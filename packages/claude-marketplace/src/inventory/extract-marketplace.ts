@@ -100,7 +100,8 @@ export async function extractClaudeMarketplaceInventory(
 		...(typeof data['description'] === 'string' && { description: data['description'] }),
 	};
 
-	const pluginsRaw = (data['plugins'] as unknown[] | undefined) ?? [];
+	// A `plugins` that is no list lists nothing: the schema's finding says what it is.
+	const pluginsRaw: unknown[] = Array.isArray(data['plugins']) ? data['plugins'] : [];
 	const declared: PluginRef[] = [];
 	const discovered: PluginInventory[] = [];
 	const root: MarketplaceRoot = {

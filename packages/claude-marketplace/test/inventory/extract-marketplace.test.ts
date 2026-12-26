@@ -180,6 +180,16 @@ describe('extractClaudeMarketplaceInventory', () => {
 			expect(inv).toMatchObject({ manifest: {}, parseErrors: [{ message: expect.stringContaining('schema validation failed') }] });
 		});
 
+		it('lists no plugin of a marketplace.json whose plugins is not a list, and says it is of the wrong shape', async () => {
+			for (const plugins of [{ a: { source: './a' } }, 'a', 7]) {
+				const root = writeMarketplaceJson(safePath.join(tempDir, `plugins-${typeof plugins}`), JSON.stringify({ name: 'mp', owner: { name: 'X' }, plugins }));
+
+				const inv = await extractClaudeMarketplaceInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+
+				expect(inv).toMatchObject({ declared: { plugins: [] }, discovered: { plugins: [] }, parseErrors: [{ message: expect.stringContaining('schema validation failed') }] });
+			}
+		});
+
 		it('treats non-object plugin entries as source=unknown', async () => {
 			const root = writeMarketplaceJson(
 				safePath.join(tempDir, 'non-object-entry'),

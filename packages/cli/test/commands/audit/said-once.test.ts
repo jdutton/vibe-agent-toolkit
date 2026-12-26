@@ -29,11 +29,11 @@ async function said(root: string, codes: readonly string[], options: Parameters<
 }
 
 describe('vat audit says what each check found', () => {
-  it.skipIf(links === null)('of a skill that a plugin links: what is wrong with it, once for each path to it', async () => {
+  it.skipIf(links === null)('of a skill that a plugin links: what is wrong with it, once, by the path the scan met it at', async () => {
     const root = treeOf({ 'ext/one/SKILL.md': LISTED, 'plug/.claude-plugin/plugin.json': MANIFEST, 'plug/skills/two/SKILL.md': LISTED });
     if (links !== null) createSymlink(links, safePath.join(root, 'ext/one'), safePath.join(root, 'plug/skills/one'), 'dir');
     expect(await said(root, ['SKILL_MISSING_FRONTMATTER', 'PLUGIN_INVALID_JSON'])).toEqual([
-      'SKILL_MISSING_FRONTMATTER ext/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/two/SKILL.md',
+      'SKILL_MISSING_FRONTMATTER ext/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER plug/skills/two/SKILL.md',
     ]);
   });
 

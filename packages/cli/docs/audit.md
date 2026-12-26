@@ -54,8 +54,8 @@ directory, each for what is in it: write `cache/**`, not `plugins/cache/**`,
 though the report prints the longer path. An excluded path is not in `files`, not counted as
 `examined`, and has no finding. A plugin or marketplace whose manifest is excluded is not audited
 as one, though a skill in it still is. One thing is still reported: what is wrong in the
-manifest of the plugin or marketplace you named, or in a SKILL.md beside that
-manifest or named itself. A pattern goes by the file a finding names as its
+manifest of the plugin or marketplace you named, or in a SKILL.md you named itself. A SKILL.md
+beside that manifest is left out as any other file is. A pattern goes by the file a finding names as its
 `location`: what is wrong in a linked document outside the directory you name is
 filed at the link in the SKILL.md, so `--exclude '../one/**'` does not hide it. Outside a git repository, no automatic exclusions apply.
 
@@ -633,7 +633,7 @@ A plugin or a marketplace that you name is scanned as any directory is: every sk
 plugin and registry file beneath it is audited, wherever it sits and whether or not the
 manifest lists it. To leave some out, use `--exclude`, or `resources.exclude` in the
 project's config. Either leaves out all that it names except one file: the manifest of the
-directory you named. Naming it adds what only its manifest can tell:
+directory you named, and not a `SKILL.md` beside it. Naming it adds what only its manifest can tell:
 
 - a component file that the manifest declares and that is not there, or a plugin source
   that is not;
@@ -645,7 +645,9 @@ directory you named. Naming it adds what only its manifest can tell:
 A plugin or a marketplace is audited once, however many paths lead to it: links, or a listing that spells
 it in another letter case than the disk does. It is reported by the path that the scan has
 for it, and by the listed one where the scan did not meet it. A listed plugin that is missing
-or may not be read is reported by each path that lists it.
+or may not be read, or whose `.claude-plugin/` may not be, is reported by each path that lists it,
+though the scan meets a skill in it. A skill is audited once by its place too, however many links
+lead to it.
 
 ### CI/CD Integration
 

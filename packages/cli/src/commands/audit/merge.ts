@@ -84,8 +84,8 @@ function pathsOf({ code, location, link }: ValidationIssue, locationRoot: string
  * `results` minus what was left out: each row of such a path, so that it is not counted as examined, and in the other
  * rows each finding that is filed there, or that says a link there could not be used.
  *
- * What is wrong in the manifest of the very directory the operator named, or in the SKILL.md beside or in place of one, is what
- * they asked about, so it is said even so. That it was refused is not.
+ * What is wrong in the manifest of the very directory the operator named, or in the SKILL.md of a skill they named, is what
+ * they asked about, so it is said even so; a SKILL.md beside a named manifest is not exempt. That it was refused is not.
  */
 function withoutExcluded(results: readonly ValidationResult[], { isExcluded, bases }: Excluded, locationRoot: string): ValidationResult[] {
   return results.flatMap((result) => {

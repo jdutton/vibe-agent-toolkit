@@ -180,7 +180,9 @@ describe.skipIf(capability === null)('vat audit of a tree with links', () => {
     writerUnder(root)(`ext/two/${ROOT_SKILL}`, BROKEN[SKILL] ?? '');
     link(root, safePath.join(root, 'ext/two'), 'plug/skills/two');
     if (inRepository) initTestGitRepo(root);
-    expect((await findingsOn(root, `plug/skills/two/${ROOT_SKILL}`)).codes).toHaveLength(1);
+    // By the path that the walk has for it: the link leads to the skill it met.
+    const { codes, elsewhere } = await findingsOn(root, `ext/two/${ROOT_SKILL}`);
+    expect([codes, elsewhere.filter((said) => said.includes(ROOT_SKILL))]).toEqual([[expect.any(String)], []]);
   });
 });
 

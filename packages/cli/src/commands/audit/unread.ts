@@ -99,8 +99,7 @@ export class UnreadPaths {
     for (const { path, subject } of this.unfollowed) {
       try {
         const isDangling = followedStatSync(path, this.locationRoot) === undefined;
-        if (subject === undefined || isExamined(subject)) continue;
-        this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
+        if (subject !== undefined && !isExamined(subject)) this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
       } catch (error) {
         this.refuse(path, error);
       }

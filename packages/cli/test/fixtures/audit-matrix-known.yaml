@@ -139,13 +139,6 @@
         "a marketplace with a linked plugin": ["named"]
       faults:
         "the plugin directory": ["may not be read"]
-- cause: "A skill that is linked is one of the directory it is in and one of the plugin that links it, and is a finding of each."
-  wrongs:
-    - wrong: "says it more than once: SKILL_MISSING_FRONTMATTER error, SKILL_MISSING_FRONTMATTER error"
-      at:
-        "a plugin with a linked skill": ["from above"]
-      faults:
-        "SKILL.md": ["has a list for frontmatter"]
 - cause: "The excluded file is the manifest of the very thing the audit was given, or decides what that is."
   doubtful: true
   wrongs:

@@ -46,18 +46,31 @@ function treeOf(files: Readonly<Record<string, string>>): string {
 const NOTES = 'PACKAGED_AGENT_INSTRUCTION_FILE';
 const rowsOf = async (dir: string, options?: Parameters<typeof documentOf>[2], from?: string): Promise<string[]> => (await saidOf(dir, options, from)).rows;
 
+/** The file-system calls of an audit of `root`, and its report. */
+async function auditedWithCalls(root: string, options: Parameters<typeof buildAuditReport>[1] = { validation: undefined }): Promise<{ calls: number; report: Awaited<ReturnType<typeof buildAuditReport>>['report'] }> {
+  const count = (): number => Object.entries(readWorkCounters()).reduce((sum, [name, times]) => (/^io\.fs\.(?:l?stat|readdir|realpath|open)$/.test(name) ? sum + times : sum), 0);
+  resetAuditCaches();
+  const before = count();
+  const { report } = await buildAuditReport(root, options, 0, silentLogger);
+  return { calls: count() - before, report };
+}
+
 /** The file-system calls of an audit of `depth` marketplaces, each of which lists the next one, and the one after it or the next again. */
 async function callsOf(depth: number, beside: Readonly<Record<string, string>>, isLinked: boolean, exclude: string[]): Promise<number> {
   const levels = Array.from({ length: depth }, (_unused, level) => 'in/'.repeat(level));
   const root = treeOf(Object.fromEntries(levels.flatMap((level) => [[`${level}${SHOP}`, isLinked ? marketplaceOf('./a', './b') : marketplaceOf('./in', './in/in')], [`${level}in/in/x.txt`, ''], ...Object.entries(beside).map(([path, text]) => [`${level}${path}`, text])])));
   if (isLinked) for (const level of levels) for (const link of ['a', 'b']) linkTo(safePath.join(root, `${level}in`), safePath.join(root, `${level}${link}`), 'dir');
-  const count = (): number => Object.entries(readWorkCounters()).reduce((sum, [name, times]) => (/^io\.fs\.(?:l?stat|readdir|realpath|open)$/.test(name) ? sum + times : sum), 0);
-  resetAuditCaches();
-  const before = count();
-  const { report } = await buildAuditReport(root, { validation: undefined, exclude }, 0, silentLogger);
-  const calls = count() - before;
+  const { calls, report } = await auditedWithCalls(root, { validation: undefined, exclude });
   expect(report.data?.files.filter(({ type }) => type === 'marketplace')).toHaveLength(depth);
   return calls;
+}
+
+/** The file-system calls of an audit of a marketplace that lists `listed`, each a link to `n`, a marketplace that holds eight plugins. */
+async function callsThrough(listed: readonly string[]): Promise<number> {
+  const held = Array.from({ length: 8 }, (_unused, index) => `p${index}`);
+  const root = treeOf(Object.fromEntries([[SHOP, marketplaceOf(...listed.map((link) => `./${link}`))], [`n/${SHOP}`, marketplaceOf(...held.map((name) => `./${name}`))], ...held.map((name) => [`n/${name}/${PLUGIN}`, pluginOf()])]));
+  for (const link of listed) linkTo(safePath.join(root, 'n'), safePath.join(root, link), 'dir');
+  return (await auditedWithCalls(root)).calls;
 }
 
 describe('a plugin that is named', () => {
@@ -100,6 +113,15 @@ describe('a plugin that is named', () => {
     const root = treeOf({ [PLUGIN]: pluginOf({ skills: ['./more'] }), 'skills/one/SKILL.md': SKILL });
     linkTo(safePath.join(root, 'skills/one'), safePath.join(root, 'skills/also'), 'dir');
     expect((await saidOf(root)).findings.filter((finding) => finding.startsWith('COMPONENT_PRESENT'))).toEqual(['COMPONENT_PRESENT_BUT_UNDECLARED skills/also/SKILL.md', 'COMPONENT_PRESENT_BUT_UNDECLARED skills/one/SKILL.md']);
+  });
+
+  it.skipIf(!HOST.links)('has a skill audited once, however many links in it lead to it', async () => {
+    const root = treeOf({ [PLUGIN]: pluginOf(), 'skills/one/SKILL.md': SKILL });
+    for (const link of ['a', 'b', 'c']) linkTo(safePath.join(root, 'skills/one'), safePath.join(root, `skills/${link}`), 'dir');
+    // Each audit of a skill reads its text itself: the run keeps no store.
+    const before = readWorkCounters()['skillText.noStore'] ?? 0;
+    await auditedWithCalls(root);
+    expect((readWorkCounters()['skillText.noStore'] ?? 0) - before).toBe(1);
   });
 
   it.skipIf(CANNOT_DENY_READS)('has the notes in a skill it ships said once, when a part of it is refused and a SKILL.md is beside its manifest', async () => {
@@ -229,6 +251,14 @@ describe('a marketplace that is named', () => {
     }
   });
 
+  it('whose plugins is not a list has that said, alone and beside a plugin.json or a SKILL.md', async () => {
+    for (const beside of [{}, { [`m/${PLUGIN}`]: pluginOf() }, { 'm/SKILL.md': SKILL }]) {
+      const root = treeOf({ ...beside, [`m/${SHOP}`]: JSON.stringify({ name: 'm', owner: { name: 'T' }, plugins: { a: { source: './a' } } }), [`m/a/${PLUGIN}`]: GONE });
+      const { findings } = await saidOf(safePath.join(root, 'm'));
+      expect(findings.filter((line) => line.startsWith('MARKETPLACE_'))).toEqual([`MARKETPLACE_INVALID_SCHEMA ${SHOP}`]);
+    }
+  });
+
   it('has each plugin it lists examined that the walk does not meet: deeper, ignored by git', async () => {
     const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./plugins/a'), [`m/plugins/a/${PLUGIN}`]: GONE, 'm/plugins/a/skills/one/SKILL.md': SKILL, '.gitignore': '/m/plugins/\n' });
     const all = { rows: ['agent-skill plugins/a/skills/one/SKILL.md', 'claude-plugin plugins/a', 'marketplace .'], findings: [`${MISSING} plugins/a/${PLUGIN}`] };
@@ -316,6 +346,72 @@ describe('a marketplace that is named', () => {
     expect(await saidOf(safePath.join(root, 'm'))).toEqual({ rows: ['marketplace .', 'marketplace a'], findings: [] });
   });
 
+  it.skipIf(!HOST.links)('looks once at a marketplace that two paths it lists lead to', async () => {
+    const [none, one, two, three] = [await callsThrough([]), await callsThrough(['a']), await callsThrough(['a', 'b']), await callsThrough(['a', 'b', 'c'])];
+    expect(three - two).toBe(two - one);
+    expect(two - one).toBeLessThan((one - none) / 2);
+  });
+
+  it.skipIf(CANNOT_DENY_READS || !HOST.links)('has each path it lists said, to a plugin whose .claude-plugin may not be read, though the walk meets a skill in it', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./l1', './l2'), [`m/real/${PLUGIN}`]: pluginOf(), 'm/real/SKILL.md': SKILL });
+    for (const link of ['l1', 'l2']) linkTo(safePath.join(root, 'm/real'), safePath.join(root, 'm', link), 'dir');
+    const marker = safePath.join(root, 'm/real/.claude-plugin');
+    chmodSync(marker, 0o000);
+    try {
+      expect((await saidOf(safePath.join(root, 'm'))).findings.filter((said) => said.startsWith('SCAN_PATH_UNREADABLE'))).toEqual(['l1', 'l2', 'real'].map((path) => `SCAN_PATH_UNREADABLE ${path}/.claude-plugin`));
+    } finally {
+      chmodSync(marker, 0o755);
+    }
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('says nothing of a SKILL.md in a plugin it lists that may not be read, and audits the one beside a .claude-plugin that may not be', async () => {
+    for (const [refused, beside, said] of [['kid', {}, []], ['kid/.claude-plugin', { 'kid/SKILL.md': SKILL }, ['agent-skill kid/SKILL.md']]] as const) {
+      const root = treeOf({ [SHOP]: marketplaceOf('./kid'), [`kid/${PLUGIN}`]: pluginOf(), ...beside });
+      chmodSync(safePath.join(root, refused), 0o000);
+      try {
+        const { findings, rows } = await saidOf(root, { recursive: false });
+        expect([findings, rows.filter((row) => row.includes('SKILL.md'))]).toEqual([[`SCAN_PATH_UNREADABLE ${refused}`], said]);
+      } finally {
+        chmodSync(safePath.join(root, refused), 0o755);
+      }
+    }
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('has a skill that is broken audited in a plugin it lists whose .claude-plugin may not be read, under --no-recursive', async () => {
+    const root = treeOf({ [SHOP]: marketplaceOf('./kid'), [`kid/${PLUGIN}`]: pluginOf(), 'kid/skills/one/SKILL.md': NO_FRONTMATTER });
+    const marker = safePath.join(root, 'kid/.claude-plugin');
+    chmodSync(marker, 0o000);
+    try {
+      expect((await saidOf(root, { recursive: false })).rows).toContain('agent-skill kid/skills/one/SKILL.md');
+    } finally {
+      chmodSync(marker, 0o755);
+    }
+  });
+
+  it('has the SKILL.md beside its manifest audited, though git ignores it', async () => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf(), 'm/SKILL.md': SKILL, '.gitignore': '/m/SKILL.md\n' });
+    runGitOrThrow(['init', '-q'], { cwd: root });
+    expect(await rowsOf(safePath.join(root, 'm'))).toEqual(['agent-skill SKILL.md', 'marketplace .']);
+  });
+
+  it('costs as much for each plugin it lists, however many it lists', async () => {
+    const callsFor = async (count: number): Promise<number> => {
+      const names = Array.from({ length: count }, (_unused, index) => `p${index}`);
+      const root = treeOf(Object.fromEntries([[SHOP, marketplaceOf(...names.map((name) => `./${name}`))], ...names.map((name) => [`${name}/${PLUGIN}`, pluginOf()])]));
+      // A path is resolved against those the walk met by what is around it, not by each it met.
+      const spies = [vi.spyOn(safePath, 'relative'), vi.spyOn(safePath, 'resolve')];
+      try {
+        await auditedWithCalls(root);
+        return spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    };
+    const [ten, twenty, thirty] = [await callsFor(10), await callsFor(20), await callsFor(30)];
+    // What grows faster than the plugins is the sort of what the walk met, by much less than a plugin each.
+    expect(thirty - twenty - (twenty - ten)).toBeLessThan((twenty - ten) / 10 / 10);
+  });
+
   it('has the notes of a plugin in another plugin said once, when the walk meets neither and the inner one is listed first', async () => {
     const root = treeOf({ [SHOP]: marketplaceOf('./far/out/in', './far/out'), [`far/out/${PLUGIN}`]: pluginOf(), [`far/out/in/${PLUGIN}`]: pluginOf(), 'far/out/in/CLAUDE.md': '# N\n' });
     expect((await saidOf(root, { recursive: false })).findings).toEqual([`${NOTES} far/out/in/CLAUDE.md`]);
@@ -345,7 +441,7 @@ describe('a marketplace that is named', () => {
       ['beside a plugin.json each', { [PLUGIN]: pluginOf() }, false, []], ['alone', {}, false, []],
       ['listed by two links each', {}, true, []], ['listed by two links each, and excluded but for those', {}, true, ['**/in']],
     ];
-    it.each(listed.filter(([, , isLinked]) => HOST.links || !isLinked))('%s costs as much for the last as for the first', async (_how, beside, isLinked, exclude) => {
+    it.each(listed.filter(([, , isLinked]) => HOST.links || !isLinked))('%s does not cost twice as much again for each level more', async (_how, beside, isLinked, exclude) => {
       const [three, six, nine] = [await callsOf(3, beside, isLinked, exclude), await callsOf(6, beside, isLinked, exclude), await callsOf(9, beside, isLinked, exclude)];
       expect(three).toBeGreaterThan(0);
       // Twice the calls for each level is eight times as many for three more.

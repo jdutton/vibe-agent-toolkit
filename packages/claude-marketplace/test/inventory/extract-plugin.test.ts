@@ -281,6 +281,17 @@ describe('extractClaudePluginInventory', () => {
 			expect(inv.parseErrors.map(({ message }) => message)).toEqual([expect.stringContaining('schema validation failed')]);
 		});
 
+		it('declares nothing of a plugin.json, or a field of one, of the wrong type, and says it is of the wrong shape', async () => {
+			for (const [name, manifest] of [['list', [{ skills: './s' }]], ['number', 7], ['fields', { name: 'p', skills: { a: './s' }, commands: 7, hooks: 7, agents: null }]] as const) {
+				const root = makePluginWithManifest(safePath.join(tempDir, `wrong-${name}`), JSON.stringify(manifest));
+
+				const inv = await extractClaudePluginInventory(root, { gitTrackerSource: NO_GIT_TRACKER, purpose: 'operatorPath' });
+
+				expect(inv.parseErrors.map(({ message }) => message)).toEqual([expect.stringContaining('schema validation failed')]);
+				expect(Object.values(inv.declared).flat().filter((ref) => ref !== null)).toEqual([]);
+			}
+		});
+
 		it('records schema validation error and falls back to raw fields', async () => {
 			// `name` is required to be a string — make it a number.
 			// Other fields (version, description) are also numbers to exercise the typeof guards.
