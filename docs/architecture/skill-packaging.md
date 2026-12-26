@@ -60,18 +60,17 @@ my-marketplace/
     └── marketplace.json
 ```
 
-A marketplace may **co-locate a single plugin** via `source: "./"` — see `format-detection.ts` co-located pattern detection. When co-located, the directory is treated as a single marketplace surface, not two surfaces, to preserve the historical contract.
+A marketplace may **be one of its own plugins**, with `source: "./"` and a `plugin.json` beside its `marketplace.json`. The directory is then both, and `vat audit` reports it as each.
 
 Applicable validation: marketplace-level codes.
 
 ## Detection
 
-`vat audit` uses `enumerateSurfaces(dir)` (in `packages/agent-skills/src/validators/format-detection.ts`) to find every manifest at a directory's root layer. A directory can contain:
+What a directory is, `vat audit` decides by which manifests are in it, and by nothing in them: `.claude-plugin/plugin.json` makes it a plugin, `.claude-plugin/marketplace.json` a marketplace, `SKILL.md` a skill. It is each one whose manifest is there, readable or not, and has a result for each. The answer is the same for a directory that is named and for one that the walk of a directory above it meets (`manifestsAt` and `hasManifest` in `packages/cli/src/commands/audit.ts`).
 
-- Zero surfaces (audit falls through to recursive scan)
-- One surface (single-validator dispatch; legacy behavior preserved)
-- Two surfaces (typically a skill-claude-plugin — skill + plugin emit independently)
-- Three surfaces (rare: skill + plugin + marketplace in one directory — allowed but unusual)
+- None of the three: a named directory is walked.
+- A `.claude-plugin/` with neither manifest: `UNKNOWN_FORMAT`, and the directory is walked.
+- A manifest the system refuses to look for: `SCAN_PATH_UNREADABLE`, and the rest of the directory is audited.
 
 ## One Production Path for Skills
 

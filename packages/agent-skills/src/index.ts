@@ -128,10 +128,9 @@ export {
   type DetectorOutput,
 } from './validators/compat-detectors.js';
 export { describeIssues } from './validators/describe-issues.js';
-export { manifestReadFailure, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
+export { manifestReadFailure, marketplaceListsItself, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
 export { validateSkill } from './validators/skill-validator.js';
-export { validate, type UnifiedValidateOptions } from './validators/unified-validator.js';
-export { detectResourceFormat, enumerateSurfaces } from './validators/format-detection.js';
+export { validateInstalledPluginsRegistry, validateKnownMarketplacesRegistry } from './validators/registry-validator.js';
 export {
   projectConfigOrNone,
   REGISTRY_INCLUDE,
@@ -175,8 +174,6 @@ export {
 export type {
   ValidationResult,
   ValidateOptions,
-  ResourceFormat,
-  Surface,
 } from './validators/types.js';
 
 // Packaging refusals of a skill's own content, told apart from defects by code

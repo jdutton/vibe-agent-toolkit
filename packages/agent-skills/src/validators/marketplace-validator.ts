@@ -1,5 +1,5 @@
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, isFsFaultError, issueLocation, parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
+import { classifyFsFault, fsFaultOf, isFsFaultError, issueLocation, parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
 
 import { isMachineFault } from '../packaging-errors.js';
 import { MarketplaceManifestSchema } from '../schemas/marketplace-manifest.js';
@@ -115,6 +115,22 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 	}
 
 	return validationResult;
+}
+
+/**
+ * Whether the marketplace at `marketplacePath` lists its own directory as one of its plugins, whatever else is wrong with
+ * its manifest. One that is not JSON, or is a directory, lists nothing; one that the system refuses to hand over throws.
+ */
+export function marketplaceListsItself(marketplacePath: string): boolean {
+	let data: unknown;
+	try {
+		data = parseShippedJson(readManifestText(safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json')), 'claude-loads-a-mark');
+	} catch (error) {
+		if (error instanceof SyntaxError || fsFaultOf(error)?.faultClass === 'wrong-type') return false;
+		throw error;
+	}
+	const plugins = (data as { plugins?: unknown } | null)?.plugins;
+	return Array.isArray(plugins) && plugins.some((plugin: { source?: unknown } | null) => ['./', '.', '.\\', ''].includes(plugin?.source as string));
 }
 
 /** The finding a manifest validator files when its manifest is absent. */

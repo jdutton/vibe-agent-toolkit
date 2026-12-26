@@ -402,7 +402,7 @@ Warnings indicate potential issues but don't prevent usage:
 
 | Code | Severity | Description | Fix |
 |------|----------|-------------|-----|
-| `UNKNOWN_FORMAT` | error | Cannot determine resource type | Ensure path contains valid resource structure |
+| `UNKNOWN_FORMAT` | error | Not something the audit knows, or a `.claude-plugin/` with neither `plugin.json` nor `marketplace.json` | Name a plugin, a marketplace, a registry file or a `SKILL.md`; add the manifest or delete the `.claude-plugin/` |
 
 ## Output Format
 
@@ -623,6 +623,10 @@ Finds and validates:
 - Marketplace directories (`.claude-plugin/marketplace.json`)
 - Registry files (`installed_plugins.json`, `known_marketplaces.json`)
 - Skill files (`SKILL.md`)
+
+A directory is each thing it has a manifest for. One with a `plugin.json` and a
+`marketplace.json` is reported as a plugin and as a marketplace, whether you name it
+or a directory above it, and whatever is wrong with either file.
 
 ### CI/CD Integration
 

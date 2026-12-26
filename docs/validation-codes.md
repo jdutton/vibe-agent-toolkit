@@ -1511,7 +1511,7 @@ judged at all — no frontmatter, no manifest, unparseable JSON. Declared as `No
 | `REGISTRY_MISSING_FILE` | error | The named registry file (`installed_plugins.json`, `known_marketplaces.json`) does not exist | Create it at the given path |
 | `REGISTRY_INVALID_JSON` | error | The registry file was read and is not valid JSON. One the operating system refused is [`SCAN_PATH_UNREADABLE`](#scan_path_unreadable) instead | Fix the JSON syntax |
 | `REGISTRY_INVALID_SCHEMA` | error | The registry file fails schema validation | Correct the named field |
-| `UNKNOWN_FORMAT` | error | `vat audit` could not classify the path as a plugin, marketplace, registry file or skill | Point it at a valid plugin directory, marketplace directory, registry file or `SKILL.md` |
+| `UNKNOWN_FORMAT` | error | A path given to `vat audit` is not a plugin, a marketplace, a registry file or a skill, or a directory has a `.claude-plugin/` with neither a `plugin.json` nor a `marketplace.json` in it | Point it at a valid plugin directory, marketplace directory, registry file or `SKILL.md`; add the manifest, or delete the `.claude-plugin/` |
 | `SKILL_TOO_LONG` | warning | The skill's markdown exceeds 5000 lines | Split it into smaller skills or reference files |
 
 ### `vat skills build` findings (never overridable)

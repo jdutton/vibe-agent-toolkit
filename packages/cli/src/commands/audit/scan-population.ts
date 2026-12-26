@@ -30,7 +30,7 @@ export const VAT_CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';
 /** The two Claude registry files the audit validates wherever it finds them. */
 const REGISTRY_FILE_NAMES: ReadonlySet<string> = new Set(['installed_plugins.json', 'known_marketplaces.json']);
 const SKILL_MANIFEST = 'SKILL.md';
-/** A directory holding this one is a plugin (or a marketplace) — the unified validator decides which. */
+/** A directory holding this one is a plugin, a marketplace, or both: the manifests in it say which. */
 const PLUGIN_MARKER_DIR = '.claude-plugin';
 
 /**
@@ -42,12 +42,12 @@ const PLUGIN_MARKER_DIR = '.claude-plugin';
 const EVERY_NAME: readonly string[] = ['**/*'];
 
 /**
- * `--no-recursive`: the root's own files plus the plugin marker of each
+ * `--no-recursive`: the root's own files and plugin marker, and the plugin marker of each
  * immediate subdirectory — which is what a one-level `readdir` used to see
  * (a subdirectory is a plugin when `.claude-plugin/` is inside it, so that one
  * marker directory is looked into and nothing else is).
  */
-const TOP_LEVEL_INCLUDE: readonly string[] = ['*', `*/${PLUGIN_MARKER_DIR}`, `*/${PLUGIN_MARKER_DIR}/*`];
+const TOP_LEVEL_INCLUDE: readonly string[] = ['*', `${PLUGIN_MARKER_DIR}/*`, `*/${PLUGIN_MARKER_DIR}`, `*/${PLUGIN_MARKER_DIR}/*`];
 /** Prunes every subdirectory's subtree except the marker directory — see {@link TOP_LEVEL_INCLUDE}. */
 const TOP_LEVEL_PRUNE = `*/!(${PLUGIN_MARKER_DIR})/**/*`;
 
@@ -321,10 +321,10 @@ function isOfInterest(relativePath: string): boolean {
   return name === SKILL_MANIFEST || name === VAT_CONFIG_FILENAME || REGISTRY_FILE_NAMES.has(name) || basenameOf(parentOf(relativePath)) === PLUGIN_MARKER_DIR;
 }
 
-/** Subjects at the root or the plugin marker of an immediate child — the `--no-recursive` population. */
+/** Subjects at the root, its plugin marker, or that of an immediate child — the `--no-recursive` population. */
 function isTopLevel(relativePath: string, isMarkerFile: boolean): boolean {
   const depth = depthOf(relativePath);
-  return isMarkerFile ? depth === 3 : depth === 1;
+  return isMarkerFile ? depth <= 3 : depth === 1;
 }
 
 /** Relative directory + rank, so a directory's own subjects sort before its subdirectories'. */
@@ -367,7 +367,7 @@ function compareSubjects(a: SubjectKey, b: SubjectKey): number {
  *
  * @param scanDir - The audited directory, absolute
  * @param relativePaths - Files the lane returned, scan-relative, forward-slashed
- * @param recursive - `false` keeps only the root's files and immediate subdirectories' plugin markers
+ * @param recursive - `false` keeps only the root's files, and its plugin marker and those of its immediate subdirectories
  * @returns Ordered subjects and the nested configs the walk used to announce
  */
 export function classifyScanPopulation(
@@ -387,11 +387,7 @@ export function classifyScanPopulation(
     if (!recursive && !isTopLevel(relativePath, isMarkerFile)) continue;
 
     if (isMarkerFile) {
-      // The scan root's own marker is not this lane's: a root that IS a
-      // plugin was dispatched to the plugin lane before any walk began, and
-      // the walk only ever asked the question of the directories it entered.
-      const pluginDir = parentOf(dir);
-      if (pluginDir !== '') pluginDirs.add(pluginDir);
+      pluginDirs.add(parentOf(dir));
     } else if (name === SKILL_MANIFEST) {
       subjects.push({ kind: 'skill', dir: safePath.join(scanDir, dir), path: safePath.join(scanDir, relativePath) });
     } else if (REGISTRY_FILE_NAMES.has(name)) {

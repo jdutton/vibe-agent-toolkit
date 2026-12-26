@@ -14,43 +14,8 @@
         "a plugin with a plugin in it, and a grouped skill": ["named", "its plugin named"]
       faults:
         "sound": []
-- cause: "A directory with both manifests: named, its marketplace's plugins are not entered; from above it is ambiguous."
+- cause: "The other plugins of a marketplace beside a plugin.json are not entered when the directory is named."
   wrongs:
-    - wrong: "says it as UNKNOWN_FORMAT error"
-      at:
-        "a marketplace that is the plugin and a skill": ["from above"]
-      faults:
-        "marketplace.json": ["is not JSON", "may not be read"]
-    - wrong: "says it as UNKNOWN_FORMAT error"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "marketplace.json": ["is not JSON"]
-    - wrong: "does not examine claude-plugin t"
-      at:
-        "a marketplace that is the plugin and a skill": ["from above"]
-      faults:
-        "marketplace.json": ["is not JSON", "may not be read"]
-    - wrong: "does not examine claude-plugin t"
-      at:
-        "a marketplace that is the plugin and a skill": ["named"]
-      faults:
-        "marketplace.json": ["may not be read"]
-    - wrong: "does not examine claude-plugin t"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "sound": []
-    - wrong: "does not examine marketplace t"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "sound": []
-    - wrong: "false UNKNOWN_FORMAT on t"
-      at:
-        "a plugin beside a marketplace of another": ["from above"]
-      faults:
-        "sound": []
     - wrong: "does not examine claude-plugin t/plugins/plug"
       at:
         "a plugin beside a marketplace of another": ["named"]
@@ -276,6 +241,11 @@
         "the .claude-plugin directory": ["may not be read"]
     - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
       at:
+        "a marketplace that is the plugin and a skill": ["named"]
+      faults:
+        "marketplace.json": ["may not be read"]
+    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
+      at:
         "a marketplace that holds a plugin, in a git repository": ["from above"]
       faults:
         "the skill directory": ["is at the end of too many links"]
@@ -313,7 +283,7 @@
     - wrong: "says it though it is excluded"
       at:
         "a directory Claude installs into": ["its marketplace named"]
-        "a plugin beside a marketplace of another": ["from above", "named"]
+        "a plugin beside a marketplace of another": ["named"]
         "a marketplace two plugins of which link back": ["named"]
       faults:
         "marketplace.json": ["is not JSON"]
@@ -329,11 +299,6 @@
         "plugin.json": ["is not JSON"]
         "marketplace.json": ["is not JSON"]
         "SKILL.md": ["has a list for frontmatter"]
-    - wrong: "says it though it is excluded"
-      at:
-        "a marketplace that is the plugin and a skill": ["from above"]
-      faults:
-        "marketplace.json": ["is not JSON", "may not be read"]
 - cause: "The plugin or marketplace was given up because its manifest was refused. The row is of the plugin, which the pattern does not name."
   wrongs:
     - wrong: "says it though it is excluded"

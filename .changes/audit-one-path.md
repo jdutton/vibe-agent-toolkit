@@ -32,8 +32,6 @@
 - **`vat audit --exclude` matches a path outside the directory you name only as it is written from there**: `../dist/**`.
   `dist/**` and `**/dist/**` no longer leave out a `dist/` beside or above that directory, which could hide a file that a
   skill needs and that could not be read.
-- **Library only: `enumerateSurfaces` no longer throws on a refused part.** A SKILL.md behind a link VAT will not follow is a
-  surface, and a `marketplace.json` that is a directory is none.
 - **`vat inventory` of a plugin files a failed link walk at the path that was refused**, once for the plugin, and not once
   for each skill that links to it.
 - **Library only: `analyzeCompatibility` and `checkSettingsCompatibility` require `isLeftOut`**, asked of each path they

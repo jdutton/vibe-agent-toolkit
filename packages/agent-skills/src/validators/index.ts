@@ -3,13 +3,11 @@ export { detectKebabCaseViolation, type KebabCaseSurface } from './kebab-case-de
 export { detectMissingRecommendedFields } from './plugin-recommended-fields.js';
 export { detectPackagedAgentInstructionFiles } from './agent-instruction-presence.js';
 export { detectHostedIncompatibleShape } from './plugin-hosted-shape.js';
-export { detectResourceFormat, enumerateSurfaces } from './format-detection.js';
 export {
 	validateInstalledPluginsRegistry,
 	validateKnownMarketplacesRegistry,
 } from './registry-validator.js';
 export { validateSkill } from './skill-validator.js';
-export { validate, type UnifiedValidateOptions } from './unified-validator.js';
 export type {
 	IssueCode,
 	IssueSeverity,
@@ -17,8 +15,6 @@ export type {
 } from '@vibe-agent-toolkit/schema';
 export type {
 	LinkedFileValidationResult,
-	ResourceFormat,
-	Surface,
 	ValidateOptions,
 	ValidationResult,
 } from './types.js';
