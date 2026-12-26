@@ -60,9 +60,11 @@ import {
   NO_DATA_STAGE_SEAMS,
   NO_GIT_MEMBERS,
   StoreQuestionUnavailableError,
+  DERIVED_TABLES,
   storedRelationSpecs,
   wholeQueryProjection,
   type DataStageSeams,
+  type DataValuesSource,
   type FactStore,
   type PopulationCache,
   type PathProjection,
@@ -85,7 +87,7 @@ import {
   type LfsPointer,
   withGitSnapshotCache,
 } from '@vibe-agent-toolkit/utils/git';
-import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
@@ -637,11 +639,14 @@ interface RunHydrationSources {
    * from the store for exactly the run's `facts` row sets. Empty when the plan names none.
    */
   readonly rowSets: ReadonlyMap<RowSetTableName, RowSetSource>;
+  /** What `data__values` is joined from, from the data stage, when a statement names it. */
+  readonly dataValues?: DataValuesSource;
 }
 
 /**
  * Hydrate the run database from one run's population: the one handle SQL runs on,
- * holding exactly the projection tables the plan names, each with this run's rows.
+ * holding exactly the projection tables the plan names, each with this run's rows, and `data__values`
+ * when the data stage handed over what it is joined from.
  *
  * 🔑 **This is what keeps the query surface an ANSWER rather than a privilege.**
  * A caller with no store selected — CI's first run, or a developer who never set
@@ -682,11 +687,12 @@ export async function hydrateRunDatabase(
     );
   }
   const specOf = new Map(storedRelationSpecs().map((spec) => [spec.name, spec]));
-  const relations = new Map(plan.relations.map((name) => {
+  const relations = new Map<string, ProjectionSqlite.RelationSource>(plan.relations.map((name) => {
     const spec = specOf.get(name);
     if (spec === undefined) throw new Error(`"${name}" is not a stored relation, so hydration has no rows for it.`);
     return [name, relationSource(sources, spec)] as const;
   }));
+  if (sources.dataValues !== undefined) relations.set(DERIVED_TABLES.dataValues.name, { joined: sources.dataValues });
   return (await loadBackend()).hydrateRunDatabase({ rootId, relations });
 }
 
@@ -717,7 +723,7 @@ function relationSource(sources: RunHydrationSources, spec: StoredRelationSpec):
 
 /**
  * The data stage's seams for one query attempt: {@link NO_DATA_STAGE_SEAMS} unless a test process
- * listed this attempt in {@link TEST_EVICT_ROW_SET_ENV}, {@link TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV} or
+ * listed this attempt in {@link TEST_EVICT_ROW_SET_ENV},
  * {@link TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV}, {@link TEST_EVICT_REDUCE_BEFORE_COPY_ENV} or {@link TEST_FAIL_REDUCE_WRITE_ENV}
  * and the run has a store. The eviction is the backend's `./testing` function, never a port member.
  *
@@ -728,11 +734,10 @@ function relationSource(sources: RunHydrationSources, spec: StoredRelationSpec):
 export async function dataStageSeamsFor(store: FactStore | undefined, attempt: number): Promise<DataStageSeams> {
   const inTest = (readEnv(TEST_USER_STATE_UNDER)?.trim() ?? '') !== '';
   const afterWrite = attemptListed(readEnv(TEST_EVICT_ROW_SET_ENV), attempt);
-  const beforeValues = attemptListed(readEnv(TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV), attempt);
   const beforeDeclaredRead = attemptListed(readEnv(TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV), attempt);
   const beforeReducedRead = attemptListed(readEnv(TEST_EVICT_REDUCE_BEFORE_COPY_ENV), attempt);
   const failReducedWrite = attemptListed(readEnv(TEST_FAIL_REDUCE_WRITE_ENV), attempt);
-  if (store === undefined || !inTest || (!afterWrite && !beforeValues && !beforeDeclaredRead && !beforeReducedRead && !failReducedWrite)) return NO_DATA_STAGE_SEAMS;
+  if (store === undefined || !inTest || (!afterWrite && !beforeDeclaredRead && !beforeReducedRead && !failReducedWrite)) return NO_DATA_STAGE_SEAMS;
   const { evictReduceForTest, evictRowSetForTest } = await import('@vibe-agent-toolkit/projection-sqlite/testing');
   const evictFirst = (facts: readonly RowSetId[]): void => {
     const [first] = facts;
@@ -740,7 +745,6 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
   };
   return {
     afterWrite: afterWrite ? evictFirst : NO_DATA_STAGE_SEAMS.afterWrite,
-    beforeValues: beforeValues ? evictFirst : NO_DATA_STAGE_SEAMS.beforeValues,
     beforeDeclaredRead: beforeDeclaredRead ? evictFirst : NO_DATA_STAGE_SEAMS.beforeDeclaredRead,
     beforeReducedRead: beforeReducedRead
       ? (keys) => {

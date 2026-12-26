@@ -232,7 +232,7 @@ function expectYamlCorpusAnswers(census: Record<string, readonly string[]>): voi
 /** Names `data__nodes` only: the coverage read's head rows, then a copy of the nodes. */
 export const NODES_SQL = 'SELECT blob, variant, doc, ordinal, pointer, value FROM data__nodes ORDER BY blob, variant, doc, ordinal';
 
-/** Names `data__values` only: the coverage read's head rows, then an extending read of the nodes. */
+/** Names `data__values` only: the coverage read's head rows, then a join of the nodes inside SQLite. */
 export const VALUES_SQL = 'SELECT path, variant, pointer, type, value FROM data__values ORDER BY path, variant, pointer';
 
 /** Names `data__files` only. */

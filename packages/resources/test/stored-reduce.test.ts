@@ -116,7 +116,7 @@ async function run(files: readonly Realized[], options: RunOptions = {}): Promis
   const result = staged(await stage(files, {
     demand: options.demand ?? BOTH,
     extractor,
-    seams: options.seams ?? { afterWrite: () => undefined, beforeValues: () => undefined, beforeDeclaredRead: () => { declaredReads += 1; }, beforeReducedRead: () => undefined, beforeReducedWrite: () => undefined },
+    seams: options.seams ?? { afterWrite: () => undefined, beforeDeclaredRead: () => { declaredReads += 1; }, beforeReducedRead: () => undefined, beforeReducedWrite: () => undefined },
     ...(options.routing === undefined ? {} : { routing: options.routing }),
     ...(options.store === undefined ? {} : { store: options.store }),
     ...(options.reduceTier === undefined ? {} : { reduceTier: options.reduceTier }),

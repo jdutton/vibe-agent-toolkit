@@ -46,11 +46,13 @@
  * earlier batch, of every instance, listed as covered at read, so no write evicts another instance's
  * row sets), then reads the head rows of what it wrote back through the reader, so the routes
  * relations and the states come from reader rows on every arm, and the named row-set tables are
- * copied inside SQLite from the store for exactly the run's `facts` row sets. `data__values` and
- * `ts_imports` read the routed pairs' nodes and imports through the reader, an extending read. A row
- * set the reader finds gone is a {@link StoredRowsEvictedError} of the row-set tier: the lane forgets
- * it and runs the stage once more, which misses on exactly it. Store off, every relation comes from
- * the rows in hand, never mixed with stored rows in one attempt.
+ * copied inside SQLite from the store for exactly the run's `facts` row sets. `data__values` is
+ * never built here: the stage hands over the routes and the nodes' source ({@link DataValuesSource})
+ * and the backend joins them, so no node row is decoded for it. `ts_imports` reads the routed pairs'
+ * imports through the reader, an extending read. A row set the reader or a copy finds gone is a
+ * {@link StoredRowsEvictedError} of the row-set tier: the lane forgets it and runs the stage once
+ * more, which misses on exactly it. Store off, every relation comes from the rows in hand, never
+ * mixed with stored rows in one attempt.
  */
 
 import { anchoredAt, fsFaultRefusal, type ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -61,14 +63,13 @@ import { foldsCase as diskFoldsCase, realpathNativeSync } from '@vibe-agent-tool
 import type { ContentKey, KeyedContent, ParserKind } from '../content-key.js';
 import type { ParseDispatcher } from '../parse-dispatcher.js';
 import { DATA_OUTPUT_CAPS, isParseLimitError, isParseWorkerDiedError, resolveParseLimits, type ParseLimitName } from '../parse-limits.js';
-import { DATA_INSTANCE, type DataNodeRow, type DataRouteRow, type DataValueRow } from '../schemas/projection-data.js';
+import { DATA_INSTANCE, type DataRouteRow } from '../schemas/projection-data.js';
 import type { GitContentRow } from '../schemas/projection-git-content.js';
 import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
 
 import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_UNREADABLE } from './blob-condition-codes.js';
 import { isSizeRefusal, readKeyedContent, type RunContentCache } from './content-cache.js';
 import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js';
-import { dataValueRows } from './data-values.js';
 import { declaredReadsOver, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor } from './declared-reads.js';
 import { allDerivedSpecs, DERIVED_TABLES, emptyRowSetRows, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
 import { looksBinary } from './document-facts.js';
@@ -331,10 +332,21 @@ export type RowSetSource =
   | { readonly rows: readonly Readonly<Record<string, unknown>>[] }
   | { readonly stored: { readonly tier: 'rowSet'; readonly store: FactStore; readonly ids: readonly RowSetId[] } };
 
-/** The derived row-set relations a run named, each with its rows. */
+/**
+ * What `data__values` is made from: every route of the run, whatever its state, and the nodes of the
+ * run's `facts` row sets. The backend holds the one definition of the relation, a join of the two, so
+ * no node row is decoded to build it.
+ */
+export interface DataValuesSource {
+  /** The run's `data__routes` rows. */
+  readonly routes: readonly DataRouteRow[];
+  /** Where `data__nodes` rows come from, as for a statement naming that table: the same value when one does. */
+  readonly nodes: RowSetSource;
+}
+
+/** The derived row-set relations the stage builds and a run named, each with its rows. */
 export interface DataDerivedRows {
   readonly dataRoutes?: readonly DataRouteRow[];
-  readonly dataValues?: readonly DataValueRow[];
   readonly tsRoutes?: readonly TsRouteRow[];
   readonly tsImports?: readonly TsImportsRow[];
 }
@@ -352,6 +364,8 @@ export type DataStageResult =
     readonly sources: ReadonlyMap<RowSetTableName, RowSetSource>;
     /** Each named derived relation's rows, from the `facts` pairs. */
     readonly derived: DataDerivedRows;
+    /** What `data__values` is made from, when it is named. */
+    readonly dataValues?: DataValuesSource;
     /** Every routed pair that has no rows, in route order; empty when every pair is `facts`. */
     readonly defects: readonly RowSetDefect[];
     /**
@@ -411,8 +425,6 @@ export function dataStageContentOf(cache: RunContentCache): DataStageContent {
 export interface DataStageSeams {
   /** After the write and its read-back, before any copy, with the run's `facts` row sets in route order. */
   afterWrite(facts: readonly RowSetId[]): void;
-  /** Before `data__values` reads the nodes, with the `data` instance's `facts` row sets. */
-  beforeValues(facts: readonly RowSetId[]): void;
   /** Before a declared read ({@link DeclaredReads}) reads the store, with the row sets it reads. */
   beforeDeclaredRead(ids: readonly RowSetId[]): void;
   /** Before a resolve step reads a stored answer's rows, with the reduce keys it reads. */
@@ -424,7 +436,6 @@ export interface DataStageSeams {
 /** No seam acts. */
 export const NO_DATA_STAGE_SEAMS: DataStageSeams = Object.freeze({
   afterWrite: () => undefined,
-  beforeValues: () => undefined,
   beforeDeclaredRead: () => undefined,
   beforeReducedRead: () => undefined,
   beforeReducedWrite: () => undefined,
@@ -736,15 +747,16 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
   // A run whose statements name only workspace_* or tsconfig_* relations of the data instance reads only what those steps declared, so it reports only those.
   const dataStepsOnly = !input.demand.tables.some((table) => ROW_SET_TABLES[table].instance === DATA_INSTANCE) && !input.demand.dataRoutes && !input.demand.dataValues;
   const reported = ({ instance, row }: RouteState): boolean => instance !== DATA_INSTANCE || !dataStepsOnly || declaredPlaces.has(placeOf(row));
+  const sources = sourcesOf(input, held);
   const result: DataStageResult = {
     outcome: 'staged',
-    sources: sourcesOf(input, held),
+    sources,
     derived: {
       ...(input.demand.dataRoutes ? { dataRoutes: dataRouteRows } : {}),
-      ...(input.demand.dataValues ? { dataValues: dataValueRows(dataRouteRows, await nodesOf(input, held, read)) } : {}),
       ...(input.demand.tsRoutes ? { tsRoutes: tsRouteRows } : {}),
       ...(input.demand.tsImports ? { tsImports: tsImportsRows(tsRouteRows, await importsOf(held, read)) } : {}),
     },
+    ...(input.demand.dataValues ? { dataValues: { routes: dataRouteRows, nodes: sources.get('dataNodes') ?? sourceOf(input, held, 'dataNodes') } } : {}),
     defects: defectsOf(states, reported),
     refusals,
     ...(workspace === undefined || !input.demand.workspace ? {} : { workspace }),
@@ -1275,17 +1287,19 @@ function factsOf(held: HeldRowSets, instance: RowSetInstanceId): RowSetId[] {
   return held.facts.filter((id) => id.instance === instance);
 }
 
-/**
- * Each named row-set table's source: a copy of the run's `facts` row sets of the table's instance from
- * the store, or the rows in hand.
- */
+/** Each named row-set table's source ({@link sourceOf}). */
 function sourcesOf(input: DataStageInput, held: HeldRowSets): ReadonlyMap<RowSetTableName, RowSetSource> {
-  const { store } = input;
-  return new Map(input.demand.tables.map((table): [RowSetTableName, RowSetSource] => {
-    if (held.inHand !== undefined) return [table, { rows: held.inHand[table] }];
-    if (store === undefined) throw new Error('A store-on row-set stage holds no rows in hand.');
-    return [table, { stored: { tier: 'rowSet', store: store.store, ids: factsOf(held, ROW_SET_TABLES[table].instance) } }];
-  }));
+  return new Map(input.demand.tables.map((table) => [table, sourceOf(input, held, table)] as const));
+}
+
+/**
+ * One row-set table's source: a copy of the run's `facts` row sets of the table's instance from the
+ * store, or the rows in hand.
+ */
+function sourceOf({ store }: DataStageInput, held: HeldRowSets, table: RowSetTableName): RowSetSource {
+  if (held.inHand !== undefined) return { rows: held.inHand[table] };
+  if (store === undefined) throw new Error('A store-on row-set stage holds no rows in hand.');
+  return { stored: { tier: 'rowSet', store: store.store, ids: factsOf(held, ROW_SET_TABLES[table].instance) } };
 }
 
 /** Where one read of the held row sets is made: what it reads, for an eviction, and the seam before it. */
@@ -1328,17 +1342,6 @@ function heldRead(input: DataStageInput, held: HeldRowSets): HeldReader {
 /** @returns The SQL names of some row-set tables, for an eviction's message */
 function relationOf(tables: readonly RowSetTableName[]): string {
   return tables.map((table) => ROW_SET_TABLES[table].name).join(', ');
-}
-
-/**
- * The nodes of the run's `data` `facts` row sets, for `data__values`, through the stage's one read
- * (store on, an extending read: the head rows already held).
- *
- * @throws A {@link StoredRowsEvictedError} of the row-set tier when a row set left the store since its head row was read
- */
-async function nodesOf(input: DataStageInput, held: HeldRowSets, read: HeldReader): Promise<readonly DataNodeRow[]> {
-  const site = { relation: DERIVED_TABLES.dataValues.name, before: input.seams.beforeValues };
-  return (await read(factsOf(held, DATA_INSTANCE), { tables: ['dataNodes'] }, site)).dataNodes;
 }
 
 /**

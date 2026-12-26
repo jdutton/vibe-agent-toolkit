@@ -620,6 +620,7 @@ export {
   runDataStage,
   type DataStageResult,
   type DataStageSeams,
+  type DataValuesSource,
   type RowSetDefect,
   type RowSetDemand,
   type RowSetSource,

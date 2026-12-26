@@ -25,7 +25,7 @@
  * learning which relations exist by asking the schema instead.
  */
 
-import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { DatabaseSync, StatementResultingChanges, StatementSync } from 'node:sqlite';
 
 import {
   compareRows,
@@ -33,6 +33,7 @@ import {
   type ContentKey,
   ContentKeySchema,
   type DerivedTableName,
+  type DataValuesSource,
   type DerivedTableSpec,
   type FactStore,
   type QueryableRelationSpec,
@@ -40,9 +41,11 @@ import {
   type RowSetId,
   type RowSetTableEntry,
   allDerivedSpecs,
+  DERIVED_TABLES,
   projectionColumnTypes,
   projectionRowShape,
   quoteIdentifier,
+  ROW_SET_TABLES,
   rowSetIdText,
   STORE_BOOKKEEPING_TABLES,
   StoredRowsEvictedError,
@@ -50,6 +53,7 @@ import {
 import { countWork, promised } from '@vibe-agent-toolkit/utils';
 import { openMemoryDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
+import { insertDataValuesSql } from './data-values.js';
 import { registerScalarFunctions } from './scalar-functions.js';
 import {
   BLOB_KEY_COLUMN,
@@ -101,11 +105,12 @@ export type StoredRows =
   };
 
 /**
- * Where one hydrated relation's rows come from: the run's own decoded rows, or the store the run was
- * served from, copied inside SQLite. Required and one of the two, so no relation is hydrated from a
- * source its caller did not name: a store-off or derived run always passes `rows`.
+ * Where one hydrated relation's rows come from: the run's own decoded rows, the store the run was
+ * served from, copied inside SQLite, or, for `data__values` alone, the routes and nodes it is joined
+ * from there (`insertDataValuesSql`). Required and one of the three, so no relation is hydrated from
+ * a source its caller did not name: a store-off or derived run never passes `stored`.
  */
-export type RelationSource = { readonly rows: RelationRows } | { readonly stored: StoredRows };
+export type RelationSource = { readonly rows: RelationRows } | { readonly stored: StoredRows } | { readonly joined: DataValuesSource };
 
 /**
  * Whether a relation's stored rows may be copied into a run database by a {@link StoredRows} source.
@@ -419,10 +424,10 @@ interface DerivedPlan {
  *   order the population produced them in.
  * - **Each relation from the source its caller named** ({@link RelationSource}): the run's
  *   decoded rows in one transaction of plain `INSERT`s (nothing to clear, evict or vacuum,
- *   since the database is new), or the store's rows copied inside SQLite
- *   (`copyStoredRelation`). Counted as one `hydration.writes` when it filled a relation,
- *   every inserted row as `hydration.rows.written` and every copied row as
- *   `hydration.rows.copied`.
+ *   since the database is new), the store's rows copied inside SQLite
+ *   (`copyStoredRelation`), or `data__values` joined there (`joinDataValues`). Counted as one
+ *   `hydration.writes` when it filled a relation, every inserted row as `hydration.rows.written`
+ *   and every copied or joined row as `hydration.rows.copied`.
  *
  * 🪤 **This deliberately does not configure the connection the way the
  * file-backed store does, and that is not a tidiness choice.** Every pragma that
@@ -441,46 +446,36 @@ interface DerivedPlan {
  *
  * @param hydration - The run's root id and the relations to hydrate
  * @returns The open run database, holding those relations; close it when done
- * @throws Error When a mapped name is not a queryable relation: a driver
- *   invariant, since the caller plans from the same registries
+ * @throws Error When a mapped name is not a queryable relation, or a source cannot fill the relation
+ *   it is mapped to: driver invariants, since the caller plans from the same registries
  */
 export function hydrateRunDatabase(hydration: RunDatabaseHydration): RunDatabase {
-  const byName = new Map(queryableSpecs().map((relation) => [relation.spec.name, relation]));
-  const fromRows: { relation: QueryableRelation; rows: RelationRows }[] = [];
-  const fromStore: { relation: QueryableRelation; stored: StoredRows }[] = [];
-  for (const [name, source] of hydration.relations) {
-    const relation = byName.get(name);
-    if (relation === undefined) {
-      throw new Error(`"${name}" is not a queryable relation, so a run database cannot hold it.`);
-    }
-    if ('rows' in source) {
-      fromRows.push({ relation, rows: source.rows });
-    } else if (isCopyEligible(relation.spec)) {
-      fromStore.push({ relation, stored: source.stored });
-    } else {
-      throw new Error(`"${name}" cannot be copied from the store: it is not copy-eligible (isCopyEligible), so its copied rows are not proved to be the run's in compareRows' order.`);
-    }
-  }
+  const { fromRows, fromStore, joined } = plannedFills(hydration.relations);
   const database = openMemoryDatabase();
   try {
     registerScalarFunctions(database);
+    let written = 0;
     // 🚨 Only what was planned. A relation absent from the map is ABSENT from
     // the database, so a statement naming it fails `no such table` rather than
     // reading an empty table that answers `0`.
     if (fromRows.length > 0) {
       const leading = [hydration.rootId, RUN_TREE_HASH];
-      let written = 0;
       inTransaction(database, () => {
         for (const { relation, rows } of fromRows) {
           written += insertRelation(database, relation, relation.extentKeyed ? leading : [], rows);
         }
       });
-      countWork('hydration.rows.written', written);
     }
     let copied = 0;
     for (const { relation, stored } of fromStore) copied += copyStoredRelation(database, relation, stored);
-    if (fromStore.length > 0) countWork('hydration.rows.copied', copied);
-    if (fromRows.length + fromStore.length > 0) countWork('hydration.writes', 1);
+    if (joined !== undefined) {
+      const filled = joinDataValues(database, joined, hydration.relations);
+      written += filled.written;
+      copied += filled.joined;
+    }
+    if (written > 0) countWork('hydration.rows.written', written);
+    if (copied > 0) countWork('hydration.rows.copied', copied);
+    if (hydration.relations.size > 0) countWork('hydration.writes', 1);
     return new SqliteRunDatabase(database);
   } catch (error) {
     database.close();
@@ -488,9 +483,109 @@ export function hydrateRunDatabase(hydration: RunDatabaseHydration): RunDatabase
   }
 }
 
+/** A hydration's relations, by how each is filled. */
+interface PlannedFills {
+  readonly fromRows: readonly { readonly relation: QueryableRelation; readonly rows: RelationRows }[];
+  readonly fromStore: readonly { readonly relation: QueryableRelation; readonly stored: StoredRows }[];
+  /** What `data__values` is joined from, when it is named so. */
+  readonly joined: DataValuesSource | undefined;
+}
+
+/**
+ * Sort a hydration's relations by how each is filled, before any database is opened.
+ *
+ * @param relations - The relations to hydrate, by SQL name
+ * @returns Them, by kind of source
+ * @throws Error When a name is not a queryable relation, or its source cannot fill it
+ */
+function plannedFills(relations: RunDatabaseHydration['relations']): PlannedFills {
+  const byName = new Map(queryableSpecs().map((relation) => [relation.spec.name, relation]));
+  const fromRows: { relation: QueryableRelation; rows: RelationRows }[] = [];
+  const fromStore: { relation: QueryableRelation; stored: StoredRows }[] = [];
+  let joined: DataValuesSource | undefined;
+  for (const [name, source] of relations) {
+    const relation = byName.get(name);
+    if (relation === undefined) {
+      throw new Error(`"${name}" is not a queryable relation, so a run database cannot hold it.`);
+    }
+    if ('rows' in source) {
+      fromRows.push({ relation, rows: source.rows });
+    } else if ('joined' in source) {
+      if (name !== DERIVED_TABLES.dataValues.name) throw new Error(`"${name}" is not joined from routes and nodes: only "${DERIVED_TABLES.dataValues.name}" is.`);
+      joined = source.joined;
+    } else if (isCopyEligible(relation.spec)) {
+      fromStore.push({ relation, stored: source.stored });
+    } else {
+      throw new Error(`"${name}" cannot be copied from the store: it is not copy-eligible (isCopyEligible), so its copied rows are not proved to be the run's in compareRows' order.`);
+    }
+  }
+  return { fromRows, fromStore, joined };
+}
+
 /**
  * Create one relation and fill it by copying the store's rows for the run's identities inside
  * SQLite: no row is decoded into JavaScript or re-encoded.
+ *
+ * @param database - The run database, outside any transaction
+ * @param relation - A relation {@link isCopyEligible} admits
+ * @param stored - The store and the identities, by tier
+ * @returns How many rows it copied
+ * @throws What {@link insertFromStore} throws, and TypeError When the source's tier is not the relation's
+ */
+function copyStoredRelation(database: DatabaseSync, relation: QueryableRelation, stored: StoredRows): number {
+  const filter = copyFilterOf(relation.spec, stored);
+  const table = quoteIdentifier(relation.spec.name);
+  const columns = projectionColumnTypes(relation.spec).map(([column]) => quoteIdentifier(column)).join(', ');
+  const order = relation.spec.primaryKey.map((column) => quoteIdentifier(column)).join(', ');
+  database.exec(relation.createSql);
+  return insertFromStore(database, stored.store, filter, () => database
+    .prepare(`INSERT INTO main.${table} (${columns}) SELECT ${columns} FROM ${STORE_SCHEMA}.${table} WHERE ${filter.where} ORDER BY ${order}`)
+    .run(filter.parameter));
+}
+
+/**
+ * Create `data__values` and fill it by joining the run's routes to its nodes inside SQLite.
+ *
+ * The nodes are read where they already are: the run database's own `data__nodes` when this hydration
+ * filled it from the same source, else the attached store's. Only rows in hand with no `data__nodes`
+ * named must be inserted first. That table and the routes' are scratch, dropped before this returns:
+ * a relation nobody named must not exist (see the header), and a named `data__routes` is written by
+ * {@link RunDatabase.writeDerived} afterwards.
+ *
+ * @param database - The run database, outside any transaction, its other relations filled
+ * @param source - The routes and the nodes' source
+ * @param relations - What this hydration was handed, by SQL name
+ * @returns How many scratch rows it inserted and how many rows it joined
+ * @throws What {@link insertFromStore} throws
+ * @throws Error When `data__routes` is hydrated too, or `data__nodes` from another source: the join
+ *   would then read, and drop, a relation that is not its own
+ */
+function joinDataValues(database: DatabaseSync, source: DataValuesSource, relations: RunDatabaseHydration['relations']): { readonly written: number; readonly joined: number } {
+  const { nodes } = source;
+  const relationOf = new Map(queryableSpecs().map((relation) => [relation.spec, relation]));
+  const [values, routesTable, nodesTable] = [DERIVED_TABLES.dataValues, DERIVED_TABLES.dataRoutes, ROW_SET_TABLES.dataNodes]
+    .map((spec) => relationOf.get(spec)) as [QueryableRelation, QueryableRelation, QueryableRelation];
+  const hydratedNodes = relations.get(nodesTable.spec.name);
+  if (relations.has(routesTable.spec.name) || (hydratedNodes !== undefined && hydratedNodes !== nodes)) {
+    throw new Error(`"${values.spec.name}" is joined from its own routes and nodes, so "${routesTable.spec.name}" cannot be hydrated beside it, nor "${nodesTable.spec.name}" from another source.`);
+  }
+  const scratch = [{ relation: routesTable, rows: source.routes as RelationRows }];
+  if (hydratedNodes === undefined && 'rows' in nodes) scratch.push({ relation: nodesTable, rows: nodes.rows });
+  let written = 0;
+  inTransaction(database, () => {
+    database.exec(values.createSql);
+    for (const { relation, rows } of scratch) written += insertRelation(database, relation, [], rows);
+  });
+  const joinFrom = (schema: string) => (): StatementResultingChanges => database.prepare(insertDataValuesSql(schema)).run();
+  const joined = hydratedNodes === undefined && 'stored' in nodes
+    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name), joinFrom(STORE_SCHEMA))
+    : Number(joinFrom('main')().changes);
+  for (const { relation } of scratch) database.exec(`DROP TABLE main.${quoteIdentifier(relation.spec.name)}`);
+  return { written, joined };
+}
+
+/**
+ * Run one `INSERT ... SELECT` over the store's rows of the run's identities, inside SQLite.
  *
  * The store is attached READ-ONLY for the copy and DETACHED before this returns, success or not, so
  * no statement the run asks can reach it (the SQL gate maps root pages only after hydration, and
@@ -502,26 +597,19 @@ export function hydrateRunDatabase(hydration: RunDatabaseHydration): RunDatabase
  * every attached database, the shared store included.
  *
  * @param database - The run database, outside any transaction (`ATTACH` cannot run inside one)
- * @param relation - A relation {@link isCopyEligible} admits
- * @param stored - The store and the identities, by tier
- * @returns How many rows it copied
+ * @param store - The store the identities were read from
+ * @param filter - The identities' ledger check
+ * @param insert - Runs the statement, reading the store under {@link STORE_SCHEMA}
+ * @returns How many rows it inserted
  * @throws {@link StoredRowsEvictedError} When an identity left the tier's ledger, naming it by tier
- * @throws TypeError When the source's tier is not the relation's
  * @throws Error When the store has no file to attach, or is closed
  */
-function copyStoredRelation(database: DatabaseSync, relation: QueryableRelation, stored: StoredRows): number {
-  const filter = copyFilterOf(relation.spec, stored);
-  const table = quoteIdentifier(relation.spec.name);
-  const columns = projectionColumnTypes(relation.spec).map(([column]) => quoteIdentifier(column)).join(', ');
-  const order = relation.spec.primaryKey.map((column) => quoteIdentifier(column)).join(', ');
-  database.exec(relation.createSql);
-  return stored.store.attachedTo(database, STORE_SCHEMA, () => {
+function insertFromStore(database: DatabaseSync, store: FactStore, filter: Pick<CopyFilter, 'assertHeld'>, insert: () => StatementResultingChanges): number {
+  return store.attachedTo(database, STORE_SCHEMA, () => {
     database.exec('BEGIN');
     try {
       filter.assertHeld(database);
-      const { changes } = database
-        .prepare(`INSERT INTO main.${table} (${columns}) SELECT ${columns} FROM ${STORE_SCHEMA}.${table} WHERE ${filter.where} ORDER BY ${order}`)
-        .run(filter.parameter);
+      const { changes } = insert();
       database.exec('COMMIT');
       return Number(changes);
     } catch (error) {
@@ -613,10 +701,11 @@ function rowSetLedgerColumn(name: keyof RowSetId): string {
  *
  * @param spec - The row-set table being copied
  * @param ids - The run's row sets; an id named twice is one
+ * @param relation - The relation being filled, for the eviction: another than the table when it is joined from it
  * @returns The filter
  * @throws TypeError When an id belongs to another instance than the table's
  */
-function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[]): CopyFilter {
+function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], relation: string = spec.name): CopyFilter {
   const foreign = ids.find((id) => id.instance !== spec.instance);
   if (foreign !== undefined) {
     throw new TypeError(`"${spec.name}" holds the "${spec.instance}" instance's row sets, not "${foreign.instance}"'s.`);
@@ -639,7 +728,7 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[]): Cop
         .prepare(`SELECT ids.key AS position FROM json_each(?) AS ids WHERE NOT EXISTS (SELECT 1 FROM ${STORE_SCHEMA}.${quoteIdentifier(ROW_SET_LEDGER.name)} WHERE ${ledgerHolds}) ORDER BY ids.key`)
         .all(parameter, spec.instance) as { position: number }[];
       const missing = gone.flatMap(({ position }) => unique.slice(position, position + 1));
-      if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation: spec.name, ids: missing });
+      if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation, ids: missing });
     },
   };
 }

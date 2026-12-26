@@ -12,8 +12,8 @@
  *   the edited pair's included, copied, none written by the rows lane.
  * - **Foreign variant:** a store shared with another root holds `(A, jsonc)` while this run routes
  *   `(A, json)` and `(B, jsonc)`: the copied tables hold no row of `(A, jsonc)`.
- * - **Narrow then wider:** naming `data__values` decodes the head rows (narrow) and then the nodes
- *   (wider), each once, cold and warm: `store.rows.decoded.repeated` zero.
+ * - **`data__values`:** joined inside SQLite from the stored nodes, so naming it decodes the head
+ *   rows and no node, cold and warm; the routes alone are inserted, for the join.
  *
  * Red runs, each seeded once in `src` and reverted, are recorded in the test they turned red.
  */
@@ -132,21 +132,18 @@ describe('the data instance, counted', () => {
     });
   });
 
-  // Red, seeded once and reverted: the stored reader (`stored-reads.ts` `rowSets`) forgetting every
-  // id it is asked for before reading, so the node read re-reads the heads the coverage read holds:
-  // rowSet.rows.decoded 49 and store.rows.decoded.repeated 8 against 41 and 0, cold and warm, 1 failure.
-  it('narrow then wider: data__values decodes each head and then each node once, cold and warm', async () => {
+  // Red before the join: every node row decoded as well, cold and warm, and none copied, 1 failure.
+  it('data__values: each head decoded once and no node, every value row joined inside SQLite, cold and warm', async () => {
     const cwd = plant();
     const arm = freshDataArm(context, false);
     const cold = await countedQuery(context, cwd, arm, VALUES_SQL);
     const warm = await countedQuery(context, cwd, arm, VALUES_SQL);
     expect(answeredRows(cold)).toHaveLength(VALUE_ROWS);
     expect(answeredRows(warm)).toEqual(answeredRows(cold));
-    const decoded = ROUTED_PAIRS + CLEAN_NODES;
-    const watched = ['rowSet.extracted', 'rowSet.rows.decoded', 'store.rows.decoded.repeated'] as const;
-    expect({ cold: countersOf(cold.counters, watched), warm: countersOf(warm.counters, watched) }).toEqual({
-      cold: { 'rowSet.extracted': ROUTED_PAIRS, 'rowSet.rows.decoded': decoded, 'store.rows.decoded.repeated': 0 },
-      warm: { 'rowSet.extracted': 0, 'rowSet.rows.decoded': decoded, 'store.rows.decoded.repeated': 0 },
+    const joined = { 'rowSet.refused': 0, 'rowSet.rows.decoded': ROUTED_PAIRS, 'hydration.rows.copied': VALUE_ROWS, 'hydration.rows.written': ROUTED_PAIRS, 'store.rows.decoded.repeated': 0 };
+    expect({ cold: countersOf(cold.counters, DATA_RUN_COUNTERS), warm: countersOf(warm.counters, DATA_RUN_COUNTERS) }).toEqual({
+      cold: { ...joined, 'rowSet.extracted': ROUTED_PAIRS, 'rowSet.storeServed': 0 },
+      warm: { ...joined, 'rowSet.extracted': 0, 'rowSet.storeServed': ROUTED_PAIRS },
     });
   });
 

@@ -784,8 +784,8 @@ and the config of both are in
   already holds (through the run's one content reader; bytes whose key no longer matches are
   `BLOB_CONTENT_CHANGED`), in the parse pool under the population's parse limits, write them, and
   read the written head rows back through the reader. In-process consumers (`data__routes`,
-  `data__values`) read only through the reader, so a cold run decodes what it just wrote exactly
-  once.
+  `ts_imports`, the resolve steps) read only through the reader, so a cold run decodes what it just
+  wrote at most once.
 - **Write, then copy.** With a store open, every named row-set table is copied inside SQLite
   (`StoredRows` with `tier: 'rowSet'`), filtered by `(blob, variant)` as a pair, never by two
   independent sets, which would admit the same bytes' row set under another variant; the ledger is
@@ -794,6 +794,10 @@ and the config of both are in
   (`isCopyEligible`): a stored, unpartitioned relation whose every primary-key column is the content
   key, an ASCII enum or an integer, so `ORDER BY` the key equals `compareRows`. Eligible is not
   copied: which relations a lane copies stays the lane's decision.
+- **`data__values` is one SQL statement**
+  ([`data-values.ts`](../../packages/projection-sqlite/src/data-values.ts)). The data stage hands
+  over the routes and the nodes' source, and hydration joins them inside SQLite, from the store or
+  from the run's own rows, so no node row is decoded for it and there is no second definition.
 - **Eviction retry.** A row set evicted before the copy refuses that attempt
   (`StoredRowsEvictedError`, tier `rowSet`, naming the ids); the reader forgets those ids, and the
   query lane's one retry re-runs the data stage, which misses on exactly them, extracts and writes

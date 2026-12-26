@@ -8,6 +8,9 @@
  * `(A, json)` and `(B, jsonc)` names both content keys and both variants, so a copy filtering
  * `blob IN (...) AND variant IN (...)` admits the foreign `(A, jsonc)`; only a pair match does not.
  *
+ * `data__values` is joined there from the routes and those nodes: the same rows whether the nodes are
+ * in hand or stored, and whether the run names them too.
+ *
  * Scalar classes (spec 3.3's absolute table) are asserted through both hydration lanes: the rows
  * lane binds each row through `encodeRow`, and the copy lane keeps the class the store's writer
  * bound, since a `scalar` column has no declared type.
@@ -22,11 +25,13 @@ import {
   type DataDocumentRow,
   type DataFileRow,
   type DataNodeRow,
+  type DataRouteRow,
   type DataVariant,
   isStoredRowsEvicted,
   type FactStore,
   type RowSetId,
   type RowSetRows,
+  type RowSetSource,
   type StoredRowsEvictedError,
 } from '@vibe-agent-toolkit/resources';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
@@ -274,3 +279,103 @@ describe('scalar classes through both hydration lanes', () => {
     expect(await classesOf(storedSource([idOf(SCALARS_BLOB, 'json')]))).toStrictEqual(ABSOLUTE_CLASSES);
   });
 });
+
+describe('data__values, joined from the routes and the nodes', () => {
+  const TWICE = nodesWithShadow();
+  const ROWS = { rows: rowsOf([A_JSON, B_JSONC, TWICE]).dataNodes };
+  const IDS = [...ROUTED, idOf(SCALARS_BLOB, 'json')];
+  /** Two paths on one row set, a route per variant, and pairs with stored nodes that are not `facts`. */
+  const ROUTES: readonly DataRouteRow[] = [
+    routeOf('a.json', A, 'json'),
+    routeOf('again/a.json', A, 'json'),
+    routeOf('b.jsonc', B, 'jsonc'),
+    { ...routeOf('bad.json', A, 'json'), state: 'defective', code: 'DATA_PARSE_ERROR' },
+    { ...routeOf('gone.json', A, 'json'), blob: null, state: 'refused', code: 'BLOB_UNREADABLE' },
+    routeOf('twice.json', SCALARS_BLOB, 'json'),
+  ];
+  const EVERY_ROW = 'SELECT rowid AS place, path, variant, pointer, value FROM "data__values"';
+  const EXPECTED = [
+    ['a.json', 'json', '', null], ['a.json', 'json', '/0', 'json-value'], ['a.json', 'json', '/1', 1],
+    ['again/a.json', 'json', '', null], ['again/a.json', 'json', '/0', 'json-value'], ['again/a.json', 'json', '/1', 1],
+    ['b.jsonc', 'jsonc', '', null], ['b.jsonc', 'jsonc', '/0', 'jsonc-value'], ['b.jsonc', 'jsonc', '/1', 2],
+    ['twice.json', 'json', '', null], ['twice.json', 'json', '/a', 'last'],
+  ].map(([path, variant, pointer, value], at) => ({ place: at + 1, path, variant, pointer, value }));
+
+  beforeEach(async () => {
+    await store.writeRowSets({ rows: TWICE, coveredAtRead: [] });
+    __resetWorkCountersForTest();
+  });
+
+  /** The two sources, each with `data__nodes` named beside the join or not. */
+  const ARMS: readonly { readonly name: string; readonly nodes: () => RowSetSource; readonly beside: boolean; readonly written: number; readonly copied: number }[] = [
+    { name: 'rows in hand', nodes: () => ROWS, beside: false, written: ROUTES.length + ROWS.rows.length, copied: EXPECTED.length },
+    { name: 'rows in hand, data__nodes named', nodes: () => ROWS, beside: true, written: ROUTES.length + ROWS.rows.length, copied: EXPECTED.length },
+    { name: 'the store', nodes: () => storedNodes(IDS), beside: false, written: ROUTES.length, copied: EXPECTED.length },
+    { name: 'the store, data__nodes named', nodes: () => storedNodes(IDS), beside: true, written: ROUTES.length, copied: EXPECTED.length + ROWS.rows.length },
+  ];
+
+  it.each(ARMS)('answers each facts route its unshadowed nodes in canonical order, from $name', async ({ nodes: sourceOfNodes, beside, written, copied }) => {
+    const nodes = sourceOfNodes();
+    const database = hydrateRunDatabase({
+      rootId: 'root-1',
+      relations: new Map<string, RelationSource>([['data__values', { joined: { routes: ROUTES, nodes } }], ...(beside ? [['data__nodes', nodes] as const] : [])]),
+    });
+    try {
+      expect(database.query(EVERY_ROW).map((row) => ({ ...row }))).toStrictEqual(EXPECTED);
+      // What the join filled for itself is gone: a relation nobody named refuses, never answers.
+      expect(() => database.query('SELECT COUNT(*) FROM "data__routes"')).toThrow(/no such table/u);
+      if (beside) expect(database.query('SELECT COUNT(*) AS n FROM "data__nodes"')[0]?.['n']).toBe(ROWS.rows.length);
+      else expect(() => database.query('SELECT COUNT(*) FROM "data__nodes"')).toThrow(/no such table/u);
+    } finally {
+      await database.close();
+    }
+    const counters = readWorkCounters();
+    expect([counters['hydration.writes'], counters['hydration.rows.written'], counters['hydration.rows.copied']]).toStrictEqual([1, written, copied]);
+  });
+
+  // A pointer read back through JavaScript is cut at a NUL by some Node 22 releases, which made these
+  // two keys one; joined inside SQLite they stay two rows.
+  it('keeps two keys that differ only past a NUL apart', async () => {
+    const blob = contentKey('6');
+    const [root, first, second] = rowSetOf(blob, 'json', seedsFor('json')).dataNodes;
+    const keyed = (node: DataNodeRow | undefined, key: string): DataNodeRow[] => (node === undefined ? [] : [{ ...node, key, idx: null, pointer: `/${key}` }]);
+    const rows = { ...rowSetOf(blob, 'json', seedsFor('json')), dataNodes: [...(root === undefined ? [] : [root]), ...keyed(first, '\0a'), ...keyed(second, '\0b')] };
+    await store.writeRowSets({ rows, coveredAtRead: [] });
+    const database = hydrateRunDatabase({ rootId: 'root-1', relations: new Map([['data__values', { joined: { routes: [routeOf('nul.json', blob, 'json')], nodes: storedNodes([idOf(blob, 'json')]) } }]]) });
+    try {
+      expect(database.query('SELECT hex(pointer) AS pointer FROM "data__values"').map((row) => row['pointer'])).toStrictEqual(['', '2F0061', '2F0062']);
+    } finally {
+      await database.close();
+    }
+  });
+
+  it('refuses, naming data__values and the evicted id, when a routed row set left the ledger before the join', () => {
+    evictFromAnotherConnection(idOf(B, 'jsonc'), { keepRows: true });
+    const thrown = thrownBy(new Map([['data__values', { joined: { routes: ROUTES, nodes: storedNodes(IDS) } }]]));
+    expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
+    expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation: 'data__values', ids: [idOf(B, 'jsonc')] });
+  });
+
+  it('refuses a join into another relation, and one whose routes or nodes the run hydrates from elsewhere', () => {
+    const joined: RelationSource = { joined: { routes: ROUTES, nodes: ROWS } };
+    expect(String(thrownBy(new Map([['data__nodes', joined]])))).toMatch(/not joined from routes and nodes/u);
+    expect(String(thrownBy(new Map<string, RelationSource>([['data__values', joined], ['data__routes', { rows: ROUTES }]])))).toMatch(/joined from its own routes and nodes/u);
+    expect(String(thrownBy(new Map<string, RelationSource>([['data__values', joined], ['data__nodes', storedSource(IDS)]])))).toMatch(/joined from its own routes and nodes/u);
+  });
+});
+
+/** The nodes' stored source for `ids`. */
+function storedNodes(ids: readonly RowSetId[]): RowSetSource {
+  return { stored: { tier: 'rowSet', store, ids } };
+}
+
+/** One `facts` route. */
+function routeOf(path: string, blob: ContentKey, variant: Variant): DataRouteRow {
+  return { root: 'root-1', path, blob, variant, state: 'facts', code: null };
+}
+
+/** `{"a": "first", "a": "last"}` as a row set: the first `/a` shadowed. */
+function nodesWithShadow(): DataRowSets {
+  const set = rowSetOf(SCALARS_BLOB, 'json', [{ type: 'string', value: 'first', lexeme: null }, { type: 'string', value: 'last', lexeme: null }]);
+  return { ...set, dataNodes: set.dataNodes.map((node) => (node.parent === null ? { ...node, type: 'object' } : { ...node, pointer: '/a', key: 'a', idx: null, shadowed: node.value === 'first' })) };
+}

@@ -24,8 +24,8 @@
 - **`@vibe-agent-toolkit/utils/io` also exports the `vat` command line's env-name constants**, with
   the same values they had inside the CLI: `CACHE_ENV`, `PROJECTION_STORE_ENV`,
   `VALIDATE_DEBUG_FACTS_ENV`, `TEST_EVICT_REDUCE_BEFORE_COPY_ENV`,
-  `TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV`, `TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV`,
-  `TEST_EVICT_ROW_SET_ENV`, `TEST_FAIL_REDUCE_WRITE_ENV` and `TEST_TREE_HASH_FILE_ENV`, plus the new
+  `TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV`, `TEST_EVICT_ROW_SET_ENV`,
+  `TEST_FAIL_REDUCE_WRITE_ENV` and `TEST_TREE_HASH_FILE_ENV`, plus the new
   `PARSE_TIMING_SPLIT_ENV`, which replaces a private constant of the same value, and the library's own
   `VAT_CACHE_DIR_ENV`, `WORK_COUNTERS_ENV`, `GIT_SPAWNS_ENV`, `REDUCE_OUTCOMES_ENV`,
   `INVENTORY_CRAWL_ENV`, `EXTENT_SOURCE_ENV` and `TEST_USER_STATE_UNDER`.

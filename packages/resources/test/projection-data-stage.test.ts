@@ -11,7 +11,7 @@ import { keyContent, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError, type ParseLimitName, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import { extractDataRows } from '../src/projection/data-extractor.js';
-import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS, type DataStageSeams } from '../src/projection/data-stage.js';
+import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS } from '../src/projection/data-stage.js';
 import { CAUSE_DECIDED_BY, isBytesDecided, type NoRowsCause } from '../src/projection/pair-failure-codes.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { collectRealization } from '../src/projection/realizations.js';
@@ -174,9 +174,11 @@ describe('runDataStage: the defects it lists, beside the rows of every other fil
     ]);
     expect(result.defects[0]?.remedy).toMatch(/exclude/u);
     expect(result.defects[0]?.detail).not.toBe('DATA_PARSE_ERROR');
-    expect([...new Set(result.derived.dataValues?.map(({ path }) => path))]).toStrictEqual(['package.json']);
-    expect(result.derived.dataValues?.filter(({ pointer }) => pointer === '/name').map(({ value }) => value)).toStrictEqual(['a']);
     expect(result.derived.dataRoutes).toHaveLength(3);
+    // `data__values` is joined by the backend: every route is handed over, whatever its state, and the facts pair's nodes.
+    expect(result.dataValues?.routes).toStrictEqual(result.derived.dataRoutes);
+    const nodes = result.dataValues?.nodes;
+    expect(nodes !== undefined && 'rows' in nodes ? nodes.rows.filter((row) => row['pointer'] === '/name').map((row) => row['value']) : undefined).toStrictEqual(['a']);
   });
 
   it('answers the same relations and lists the same defects store on, cold and warm', async () => {
@@ -318,7 +320,7 @@ const CLEAN: readonly Realized[] = [
 ];
 
 describe('runDataStage: store on and store off', () => {
-  it('answers data__routes and data__values identically on both backings, cold and warm', async () => {
+  it('answers data__routes identically on both backings, cold and warm, and hands data__values the source data__nodes has', async () => {
     const off = staged(await stage(CLEAN));
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     const cold = staged(await stage(CLEAN, { store }));
@@ -328,9 +330,8 @@ describe('runDataStage: store on and store off', () => {
       expect(arm.derived).toStrictEqual(off.derived);
       expect(arm.defects).toStrictEqual([]);
     }
-    expect(off.derived.dataValues?.filter((row) => row.path === 'package.json' && row.pointer === '/name')).toStrictEqual([
-      expect.objectContaining({ value: 'b' }),
-    ]);
+    // One value for both, so the backend reads the nodes once when a run names both relations.
+    for (const arm of [off, cold, warm]) expect(arm.dataValues?.nodes).toBe(arm.sources.get('dataNodes'));
   });
 
   it('hands rows in hand store off and a copy of exactly the facts row sets store on', async () => {
@@ -423,24 +424,6 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
 });
 
 describe('runDataStage: a row set gone from the store refuses the attempt by tier', () => {
-  it('names the row set evicted between the coverage read and the data__values node read', async () => {
-    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
-    await stage(CLEAN, { store });
-    let evicted: RowSetId | undefined;
-    const seams: DataStageSeams = {
-      ...NO_DATA_STAGE_SEAMS,
-      beforeValues: (facts) => {
-        evicted = facts[0];
-        if (evicted !== undefined) store.forgetRowSet(evicted);
-      },
-    };
-    const thrown = await stage(CLEAN, { store, seams }).catch((error: unknown) => error);
-    expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
-    if (!isStoredRowsEvicted(thrown) || thrown.eviction.tier !== 'rowSet') throw new Error('expected a row-set eviction');
-    expect(thrown.eviction.ids).toStrictEqual([evicted]);
-    expect(thrown.eviction.relation).toBe('data__values');
-  });
-
   it('names a written row set the read-back finds gone', async () => {
     const dropping = new (class extends FakeFactStore {
       override async writeRowSets(write: RowSetWrite): Promise<void> {

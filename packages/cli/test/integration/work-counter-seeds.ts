@@ -1456,8 +1456,9 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'fs.lstat': GIT_MARKER_LSTATS + FIRST_POPULATION_LSTATS,
     },
   },
-  // A served query naming `data__values`: the coverage read decodes the head row, and the values
-  // read the routed pair's two nodes through the reader. Nothing hydrated: a derived relation.
+  // A served query naming `data__values`: the coverage read decodes the head row and nothing else.
+  // The relation is joined inside SQLite from the routed pair's two stored nodes and its one route,
+  // which is inserted for the join.
   'rowSet.rows.decoded': {
     prepare: dataQuery(DATA_SEED_LABELS.decoded, 'SELECT COUNT(*) AS n FROM data__values', true),
     delta: {
@@ -1467,7 +1468,10 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       'extent.served': 1,
       'rowSet.storeServed': 1,
-      'rowSet.rows.decoded': 1 + 2,
+      'rowSet.rows.decoded': 1,
+      'hydration.writes': 1,
+      'hydration.rows.written': 1,
+      'hydration.rows.copied': 2,
       'git.calls': 3,
       'git.snapshots': 1,
       'fs.lstat': GIT_MARKER_LSTATS,
