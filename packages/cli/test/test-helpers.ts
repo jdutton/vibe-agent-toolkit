@@ -99,7 +99,7 @@ export function commitTestFixture(dir: string, message = 'fixture'): void {
  * @param files - What to write
  * @returns `root`
  */
-export function writeCorpus(root: string, files: Readonly<Record<string, string | Buffer>>): string {
+export function writeCorpus(root: string, files: Readonly<Record<string, string | Uint8Array>>): string {
   for (const [relative, content] of Object.entries(files)) {
     const absolute = safePath.join(root, relative);
     mkdirSyncReal(dirname(absolute), { recursive: true });

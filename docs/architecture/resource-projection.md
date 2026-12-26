@@ -123,7 +123,7 @@ producers as a MATERIALISED TABLE**, and `edge_resolutions` alongside it. ⚠️
 unimplemented.** `resolveEdges()` COMPUTES both per lens, and `vat resources query` /
 `vat resources check` expose them as derived relations beside `lens_contexts`,
 `claude_context_chains`, `claude_context_loads` and `changed_files` — nothing *stores*
-them, something *evaluates* them, and a lens is evaluated only when a declared statement names one
+them, something *evaluates* them, and a lens is evaluated only when a statement the run runs names one
 of its relations (see [zones.md §5](zones.md#5-references-and-edges)
 and §9 item 3). Several columns (e.g. `wordCount`, `proseCodeUnits`, `codeBlockCodeUnits`, `sectionCount`,
 `slugOccurrence`, `column`, `inCodeSpan`, `inFence`) require new parser output that `ParseFacts`

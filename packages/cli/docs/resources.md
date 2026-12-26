@@ -447,12 +447,12 @@ one `DATA_FILE_NO_ROWS` error finding at its path, once per run of `check` or `q
 `workspace_*`, `tsconfig_*` or resolved import graph relations reports only the files those steps read (for the
 workspace step each `package.json` and `pnpm-workspace.yaml`, which a `tsconfig_*` or resolved-graph statement
 also runs for its workspace links), though it still extracts
-every routed file. In `check`, every declared check's statement drives it, so `--check foo` reports
-a broken file another check reads. The finding names the file's state, code and remedy: `defective`
+every routed file. Under `check --check foo`, only what `foo` names counts. The finding names the file's state, code and remedy: `defective`
 (the bytes or the file decide it: fix it or `exclude` it) or `refused` (this run decided it: run
-again). A root `package.json` or `pnpm-workspace.yaml` the workspace step reads is never told to
-`exclude` itself, since that refuses its root `DATA_REQUEST_UNROUTED`: it is told to fix the file,
-make it smaller or simpler, or run again, the same remedy its root's `WORKSPACE_ROOT_NO_ROWS` gives. The finding fails the run
+again). A root `package.json`, `pnpm-workspace.yaml` or `tsconfig.json` is never told to `exclude`
+itself, whatever the run named, since that refuses the workspace or tsconfig relations
+`DATA_REQUEST_UNROUTED`: it is told to fix the file, make it smaller or simpler, or run again, the
+same remedy the refusal of those relations gives. The finding fails the run
 (exit 1); `query` still publishes its rows, and every check still reports its own findings. Which
 code is which state:
 [validation-codes.md](../../../docs/validation-codes.md#data-instance-codes). Ask `data__routes`
@@ -1016,8 +1016,9 @@ vat resources query 'SELECT path FROM resource_realizations LIMIT 5' --format js
 **Options:**
 - `[path]` - Project root to check (defaults to the current directory)
 - `--check <name>` - Run only this check, by its built-in name or its key in `resources.checks`.
-  The run still evaluates every lens and data relation every declared check names, so it costs what
-  a full run costs and reports the same `DATA_FILE_NO_ROWS` findings
+  It costs what that check costs and answers as in a full run, but broken data and TypeScript files
+  (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`) and routing problems are reported only for an instance the
+  check reads. So a passing `--check` run does not say a full run passes, and stderr says so
 - `--base <ref>` - The ref whose merge base with HEAD `changed_files` compares this tree with. A check reading
   `changed_files` without it fails as `RESOURCE_CHECK_BROKEN` naming the fix; other checks are
   unaffected. `vat validate --base <ref>` forwards it to its checks phase

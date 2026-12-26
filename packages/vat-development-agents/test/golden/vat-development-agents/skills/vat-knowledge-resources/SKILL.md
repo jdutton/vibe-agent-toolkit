@@ -535,7 +535,9 @@ Three consequences worth knowing:
 
 - Severity moves through the **code**, not through `CUSTOM:<name>`:
   `resources.validation.severity.CLAUDE_RULE_GLOB_INERT: ignore` (or `warning` / `error`).
-- `--check <name>` takes a built-in name exactly as it takes a config key.
+- `--check <name>` takes a built-in name exactly as it takes a config key. It costs what that check
+  costs, so use it to iterate. Broken files the check does not read are not reported: gate on a full
+  run, not on one `--check`.
 - `data.checksRun` counts built-ins too, and each built-in's entry in `data.checks` carries
   `builtin: true`. A run that declares no checks of its own is **not** a refusal any more — you get
   a stderr warning, and `checksRun: 0` now means not even a built-in ran.

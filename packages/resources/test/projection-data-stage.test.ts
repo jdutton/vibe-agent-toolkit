@@ -279,9 +279,9 @@ describe('runDataStage: a filesystem fault takes its refusal from the one fault 
     ['exhausted', 'refused', 'the machine ran out of open files, disk space or quota', EXHAUSTED_REMEDY],
     ['busy', 'refused', 'the file was busy', BUSY_REMEDY],
   ])('gives a population fault of class %s the state %s, its words and a remedy for a routed file', async (faultClass, state, words, remedy) => {
-    const result = staged(await stage([{ path: 'package.json', state: 'unreadable', faultClass }]));
+    const result = staged(await stage([{ path: 'a/package.json', state: 'unreadable', faultClass }]));
     expect(result.defects).toStrictEqual([{
-      instance: 'data', path: 'package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, remedy,
+      instance: 'data', path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, remedy,
     }]);
   });
 
@@ -505,10 +505,10 @@ describe('runDataStage: the tsconfig step', () => {
     expect(remedy).not.toMatch(/run VAT again/u);
   });
 
-  it('a tsconfig-only run never tells the root package.json to route itself away', async () => {
-    const broken: Realized[] = [{ path: 'package.json', text: '{' }, ...files.slice(1)];
+  it.each(['package.json', 'tsconfig.json'])('a tsconfig-only run never tells the root %s to route itself away', async (path) => {
+    const broken: Realized[] = files.map((file) => (file.path === path ? { path, text: '{' } : file));
     const result = staged(await stage(broken, { demand: TSCONFIG_ONLY, tsconfig: await tsconfigInput(broken) }));
-    const defect = result.defects.find((entry) => entry.path === 'package.json');
+    const defect = result.defects.find((entry) => entry.path === path);
     expect(defect?.remedy).toBe('fix the file');
   });
 
