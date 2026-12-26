@@ -893,6 +893,48 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** [`settings-compat-checker.ts`](../../packages/claude-marketplace/src/settings/settings-compat-checker.ts)
 - **Fix:** read the manifest in the check, and treat an object in `hooks` as a hooks file.
 
+### In git, a `SKILL.md` that is a link to another skill's is a skill of its own, and the real one's row is dropped
+
+- **Severity:** Important · **Effort:** M (choose the rule: its own subject or not) · **User-visible:** yes, as a skill
+  reported by the link's path and missing from `files` by its own, and a lower `examined`
+- **Mechanism:** inside a git repository the scan reads a committed file that is a link as it reads any other, so
+  `skills/also/SKILL.md`, a link to `../one/SKILL.md`, is a skill subject beside `skills/one/SKILL.md`. Both are audited;
+  the merge then keeps one row for the one file on disk, by the path it met last. A skill is one subject by its place only
+  for a DIRECTORY that is a link. Reproduced.
+- **Reproduce:** `files` lists `.` and `skills/also/SKILL.md`, and `examined` is 2; `skills/one/SKILL.md` is not there.
+
+  ```bash
+  mkdir -p p/.claude-plugin p/skills/one p/skills/also
+  echo '{"name":"p","version":"1.0.0","description":"d","author":{"name":"T"}}' > p/.claude-plugin/plugin.json
+  printf -- '---\nname: one\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# One\n' > p/skills/one/SKILL.md
+  ln -s ../one/SKILL.md p/skills/also/SKILL.md
+  git -C p init -q
+  vat audit p
+  ```
+- **Where:** the skill subjects of `enumerateAuditPopulation` in
+  [`scan-population.ts`](../../packages/cli/src/commands/audit/scan-population.ts); `withoutIdentical` in
+  [`merge.ts`](../../packages/cli/src/commands/audit/merge.ts)
+- **Fix:** decide whether a `SKILL.md` that is a link is a skill of its own. If not, key skill subjects by the place of the
+  file, as `Told` keys a skill a plugin ships; if so, keep both rows in the merge.
+
+### A listing in another letter case than the disk's gets round `--exclude`
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a plugin audited that `--exclude` names, and an exit of 1
+- **Mechanism:** on a disk that ignores letter case, a marketplace that lists `./Kid` for the directory `kid` has the
+  plugin audited by the listed path. `--exclude 'kid/**'` is matched against `Kid`, which it does not name, so the plugin
+  and its skills are audited and reported as `Kid`. Reproduced on macOS.
+- **Reproduce:** the audit exits 1 with `SKILL_MISSING_FRONTMATTER` on `Kid/skills/x/SKILL.md`.
+
+  ```bash
+  mkdir -p m/.claude-plugin m/kid/.claude-plugin m/kid/skills/x
+  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"kid","source":"./Kid","description":"d"}]}' > m/.claude-plugin/marketplace.json
+  echo '{"name":"kid","version":"1.0.0","description":"d","author":{"name":"T"}}' > m/kid/.claude-plugin/plugin.json
+  echo '# no frontmatter' > m/kid/skills/x/SKILL.md
+  vat audit m --exclude 'kid/**'
+  ```
+- **Where:** `listThrough` and `tellOf` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** match `--exclude` against the path the disk spells too, as the place of the listed path gives it.
+
 ### `vat audit` reads one marketplace.json several times, so its findings can describe two versions
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** only when the file is saved during the run

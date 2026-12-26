@@ -234,6 +234,37 @@ describe('a plugin that is named', () => {
   });
 });
 
+/** `r/p`, a plugin whose skill `x` is a link to `outside/shared`, which holds a CLAUDE.md beneath it; in git `r` alone, or nothing. */
+function linkedOut(isInGit: boolean): string {
+  const root = treeOf({ [`r/p/${PLUGIN}`]: pluginOf(), 'r/p/skills/.keep': '', 'outside/shared/SKILL.md': SKILL, 'outside/shared/deep/CLAUDE.md': '# N\n' });
+  linkTo(safePath.join(root, 'outside/shared'), safePath.join(root, 'r/p/skills/x'), 'dir');
+  if (isInGit) runGitOrThrow(['init', '-q'], { cwd: safePath.join(root, 'r') });
+  return root;
+}
+
+describe('a skill that is a link to a directory outside the audited one', () => {
+  it.skipIf(!HOST.links).each([false, true])('is examined and its directory not searched, in git %s', async (isInGit) => {
+    const { rows, findings } = await saidOf(safePath.join(linkedOut(isInGit), 'r/p'));
+    expect([rows, findings]).toEqual([['agent-skill skills/x/SKILL.md', 'claude-plugin .'], []]);
+  });
+
+  it.skipIf(!HOST.links || CANNOT_DENY_READS)('says once that a directory beneath it may not be read', async () => {
+    const root = linkedOut(false);
+    const shut = safePath.join(root, 'outside/shared/shut');
+    plantFiles(shut, { 'a.md': '' });
+    chmodSync(shut, 0o000);
+    try {
+      expect((await saidOf(safePath.join(root, 'r/p'))).findings).toEqual(['SCAN_PATH_UNREADABLE skills/x/shut']);
+    } finally {
+      chmodSync(shut, 0o755);
+    }
+  });
+
+  it.skipIf(!HOST.links)('is searched when it is the one named, by the link', async () => {
+    expect((await saidOf(safePath.join(linkedOut(false), 'r/p/skills/x'))).findings).toEqual([`${NOTES} deep/CLAUDE.md`]);
+  });
+});
+
 describe('a marketplace that is named', () => {
   const GONE = pluginOf({ commands: './gone.md' });
 
@@ -292,11 +323,11 @@ describe('a marketplace that is named', () => {
     expect(await saidOf(safePath.join(root, 'm'))).toEqual({ rows: ['claude-plugin kid', 'marketplace .'], findings: [`${MISSING} kid/${PLUGIN}`, `${NOTES} kid/CLAUDE.md`] });
   });
 
-  it.skipIf(!HOST.links)('has the notes of a broken skill that two links lead to said once', async () => {
+  it.skipIf(!HOST.links)('has a broken skill that two links lead to said once, and nothing beneath it, which is outside it', async () => {
     const root = treeOf({ [`m/${SHOP}`]: marketplaceOf(), 'm/skills/x.txt': '', 'out/SKILL.md': NO_FRONTMATTER, 'out/CLAUDE.md': '# N\n' });
     for (const link of ['a', 'b']) linkTo(safePath.join(root, 'out'), safePath.join(root, 'm/skills', link), 'dir');
     const { findings } = await saidOf(safePath.join(root, 'm'));
-    expect(findings.filter((line) => line.startsWith(NOTES))).toHaveLength(1);
+    expect(findings.filter((line) => line.startsWith(NOTES))).toEqual([]);
     expect(findings.filter((line) => line.startsWith('SKILL_MISSING_FRONTMATTER'))).toHaveLength(1);
   });
 
@@ -344,6 +375,29 @@ describe('a marketplace that is named', () => {
     for (const link of ['a', 'b']) linkTo(safePath.join(root, 'm/n'), safePath.join(root, 'm', link), 'dir');
     plantFiles(root, { 'vibe-agent-toolkit.config.yaml': 'resources:\n  exclude: ["m/n/**", "m/*/p/**", "m/far/kid/**"]\n' });
     expect(await saidOf(safePath.join(root, 'm'))).toEqual({ rows: ['marketplace .', 'marketplace a'], findings: [] });
+  });
+
+  it.skipIf(!HOST.links).each([
+    ['a skill it ships by a link has wrong', {}, 'LINK_INTEGRITY_BROKEN kid/skills/bad/SKILL.md'],
+    ['its manifest declares and is not there', { commands: ['./commands/gone.md'] }, `${MISSING} kid/${PLUGIN}`],
+  ])('has what %s said of a plugin it lists, though a SKILL.md in git is a link to that plugin', async (_what, more, said) => {
+    const root = treeOf({ [`m/${SHOP}`]: marketplaceOf('./kid'), [`m/kid/${PLUGIN}`]: pluginOf(more), 'm/kid/skills/.keep': '', 'm/aaa/.keep': '', 'ext/bad/SKILL.md': `${SKILL}\n[Gone](gone.md)\n` });
+    linkTo(safePath.join(root, 'ext/bad'), safePath.join(root, 'm/kid/skills/bad'), 'dir');
+    linkTo(safePath.join(root, 'm/kid'), safePath.join(root, 'm/aaa/SKILL.md'), 'dir');
+    runGitOrThrow(['init', '-q'], { cwd: root });
+    runGitOrThrow(['add', '-A'], { cwd: root });
+    runGitOrThrow(['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'all'], { cwd: root });
+    expect((await saidOf(safePath.join(root, 'm'))).findings).toContain(said);
+  });
+
+  it.skipIf(!HOST.links)('has a skill that one plugin it lists ships by a link audited once, where a later walk meets it in another', async () => {
+    const linking = SKILL.replace('# One\n', '# One\n\nSee [the notes](../../only-q.md).\n');
+    const root = treeOf({ [SHOP]: marketplaceOf('./p', './q'), '.gitignore': '/q/\n', [`p/${PLUGIN}`]: pluginOf(), [`q/${PLUGIN}`]: pluginOf(), 'q/skills/one/SKILL.md': linking, 'q/only-q.md': '# Q\n', 'p/skills/.keep': '' });
+    linkTo(safePath.join(root, 'q/skills/one'), safePath.join(root, 'p/skills/one'), 'dir');
+    runGitOrThrow(['init', '-q'], { cwd: root });
+    const before = readWorkCounters()['skillText.noStore'] ?? 0;
+    const { findings, rows } = await saidOf(root);
+    expect([findings.filter((said) => said.startsWith('LINK_')), rows.filter((row) => row.includes('SKILL.md')), (readWorkCounters()['skillText.noStore'] ?? 0) - before]).toEqual([[], ['agent-skill q/skills/one/SKILL.md'], 1]);
   });
 
   it.skipIf(!HOST.links)('looks once at a marketplace that two paths it lists lead to', async () => {

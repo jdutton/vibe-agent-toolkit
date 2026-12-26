@@ -1,12 +1,15 @@
 ### Breaking
 
 - **`vat audit` of a plugin or a marketplace audits everything beneath it, as an audit of the directory above does**: a
-  skill at any depth, a plugin in a plugin, a plugin the marketplace does not list, and those of a marketplace whose
-  `marketplace.json` is broken or sits beside a `plugin.json` or a `SKILL.md`. A run that exited 0 may now exit 1. Leave
-  out what you do not want with `--exclude`, or with `resources.exclude` in the config, which a named plugin or marketplace now
-  honours too, for all but its own manifest: a `SKILL.md` beside that manifest is left out by either, so a run that exited 1 for
-  it may now exit 0. A listed plugin whose `plugin.json` either names is no longer audited as a
-  plugin when you name the marketplace, as it was not from above; the skills in it still are.
+  skill at any depth, a plugin in a plugin, and a plugin the marketplace does not list. A run that exited 0 may now exit 1.
+- **`vat audit` of a marketplace whose `marketplace.json` is broken, or sits beside a `plugin.json` or a `SKILL.md`, audits
+  what is beneath it too.** A run that exited 0 may now exit 1.
+- **A plugin or a marketplace that you name honours `--exclude` and `resources.exclude` for all but its own manifest.** Leave
+  out what you do not want with either.
+- **A `SKILL.md` beside the manifest you name is left out by `--exclude` or `resources.exclude`**, as any other file is. A run
+  that exited 1 for it may now exit 0.
+- **A listed plugin whose `plugin.json` either names is no longer audited as a plugin when you name the marketplace**, as it
+  was not from above; the skills in it still are.
 - **Library only: `validate`, `detectResourceFormat`, `enumerateSurfaces` and their types are gone from
   `@vibe-agent-toolkit/agent-skills`.** Call the validator of what you have: `validateMarketplace`, `validateSkill`,
   `validateInstalledPluginsRegistry`, `validateKnownMarketplacesRegistry`, or `validatePlugin` of
@@ -30,11 +33,14 @@
   `extractClaudeMarketplaceInventory` take `skipUnexpected: true` to leave `unexpected` empty, for a caller that walks
   the tree itself.
 - **`vat audit` audits a plugin or a marketplace once, whatever paths lead to it**: links, or a listing in another letter
-  case than the disk's. It is reported by the path the scan met it at, `kid` and not `Kid` or a link to it. An audit of
-  marketplaces in marketplaces no longer takes twice as long for each level.
+  case than the disk's. It is reported by the path the scan met it at, `kid` and not `Kid` or a link to it; one the scan did
+  not meet is reported by the listed path, and `--exclude` is matched against that. An audit of marketplaces in
+  marketplaces no longer takes twice as long for each level.
 - **`vat audit` names each listed plugin that may not be read, or whose `.claude-plugin/` may not be, by each path it is listed
   by**, when several links lead to one, and though the scan meets a skill in it.
-- **`vat audit` audits a skill once, however many links lead to it**, by the path the scan met it at.
+- **`vat audit` audits a skill once, however many links to its directory lead to it**, by the path the scan met it at,
+  also when a plugin ships it by one path and a later walk meets it by another. In git, a `SKILL.md` that is itself a link is
+  a skill of its own.
 - **`vat audit` no longer stops on `INTERNAL_ERROR` at a `marketplace.json` whose `plugins` is not a list.** It is
   `MARKETPLACE_INVALID_SCHEMA`, and the rest is audited. Library: `extractClaudeMarketplaceInventory` lists no plugin of it.
 - **`vat audit --no-recursive` no longer reports a broken `SKILL.md` below the top level of a directory that is no plugin**,
