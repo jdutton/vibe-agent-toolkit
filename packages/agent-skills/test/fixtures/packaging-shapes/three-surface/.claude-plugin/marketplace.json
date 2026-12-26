@@ -1,7 +1,7 @@
 {
   "name": "three-surface-marketplace",
   "version": "1.0.0",
-  "description": "Marketplace that does NOT point at the current directory, so the co-located collapse does not apply.",
+  "description": "Marketplace of another plugin than the one beside it.",
   "plugins": [
     {
       "name": "some-other-plugin",

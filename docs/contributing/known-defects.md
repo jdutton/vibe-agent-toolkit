@@ -797,12 +797,12 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** audit each place once in a run and report it under each path that `--exclude` leaves in, or bound the number of
   visits and say so with a finding.
 
-### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json`
+### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json` or a `SKILL.md`
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings that are missing
 - **Mechanism:** for a directory with both manifests, the audit follows the marketplace only to a plugin that is the
-  directory itself. Its other plugins are never named, and nothing says so. From a directory above, they are met in
-  the walk. A plugin with no `plugin.json` of its own is walked as a plain folder, so its broken `.mcp.json` is not
+  directory itself, and beside a `SKILL.md` to none at all. Its other plugins are never named, and nothing says so. From
+  a directory above, they are met in the walk. A plugin with no `plugin.json` of its own is walked as a plain folder, so its broken `.mcp.json` is not
   reported either, even when its marketplace is named and has no `plugin.json` beside it.
 - **Reproduce:** the first audit exits 0 and does not mention `kid`; the second exits 1 on it.
 
@@ -841,27 +841,22 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
 - **Fix:** find the skills of a named plugin as the walk does, and audit a plugin found in it once.
 
-### `vat audit` does not report a `CLAUDE.md` in a skill that is in a marketplace and in no plugin
+### `vat audit` reports a `CLAUDE.md` twice for a plugin that is inside a skill
 
-- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a finding that is missing
-- **Mechanism:** a skill beneath a directory with a manifest is not searched for agent-instruction files, because the
-  validation of a plugin searches the whole of its directory. That of a marketplace searches nothing, so no one does: for
-  a skill beside its `marketplace.json`, and from above for one in a plugin with no `plugin.json`. Reproduced.
-- **Reproduce:** the first audit does not mention `CLAUDE.md`; without the `marketplace.json` it is
-  `PACKAGED_AGENT_INSTRUCTION_FILE`.
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a repeated finding
+- **Mechanism:** a skill's directory is searched at any depth for agent-instruction files, and so is a plugin's, whatever
+  searched the directory above it. From above, the notes of a plugin in a skill's directory are said of both. Reproduced.
+- **Reproduce:** `PACKAGED_AGENT_INSTRUCTION_FILE` on `s/kid/CLAUDE.md`, two times.
 
   ```bash
-  mkdir -p w/m/.claude-plugin
-  echo '{"name":"m","owner":{"name":"T"},"plugins":[]}' > w/m/.claude-plugin/marketplace.json
-  printf -- '---\nname: one\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# One\n' > w/m/SKILL.md
-  echo '# Notes' > w/m/CLAUDE.md
-  vat audit w
-  rm -r w/m/.claude-plugin
+  mkdir -p w/s/kid/.claude-plugin
+  printf -- '---\nname: s\ndescription: Turns a list of numbers into a table when asked.\n---\n\n# S\n' > w/s/SKILL.md
+  echo '{"name":"kid","version":"1.0.0"}' > w/s/kid/.claude-plugin/plugin.json
+  echo '# Notes' > w/s/kid/CLAUDE.md
   vat audit w
   ```
-- **Where:** `validateScanSubject` and `auditManifests` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** claim a directory only for a plugin, and search a skill beside a `marketplace.json` that has no `plugin.json`.
-  It lists each such skill's directory once more.
+- **Where:** `validatePluginDirectory` and `SubtreeClaims` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** let `validatePlugin` be told that its directory is searched already.
 
 ### `vat audit` of a marketplace with a broken `marketplace.json` does not examine its plugins
 
@@ -1412,10 +1407,11 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ### A tracked file deleted but not yet staged is enumerated, then reported unreadable
 
-- **Severity:** Important · **Effort:** S · **User-visible:** traced, not shown — the mechanism is
-  in the crawl every validating verb shares, but no verb has been run against it: the one
-  reproduction is this repository's own system test. Whether `vat resources validate` publishes
-  the same finding for an adopter is the first thing a fix must establish.
+- **Severity:** Important · **Effort:** S · **User-visible:** yes in `vat audit`, which calls a deleted
+  `SKILL.md` `SKILL_MISSING_FRONTMATTER` ("File does not exist") and a deleted registry file
+  `UNKNOWN_FORMAT`; traced, not shown, elsewhere. The mechanism is in the crawl every validating verb
+  shares, but the one other reproduction is this repository's own system test. Whether
+  `vat resources validate` publishes the same finding for an adopter is the first thing a fix must establish.
 - **Mechanism:** the crawl's git route takes its population from `git ls-files`, which lists the
   INDEX. A tracked markdown file removed from the working tree and not yet staged is still in the
   index, so it is enumerated; the read then fails `ENOENT` and the registry files a

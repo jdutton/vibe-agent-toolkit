@@ -223,7 +223,7 @@ const LINKS = symlinkCapability();
 type Need = 'links' | 'denial';
 export const HOST: Readonly<Record<Need, boolean>> = { links: LINKS !== null, denial: !CANNOT_DENY_READS };
 
-function linkTo(target: string, path: string, type: 'file' | 'dir'): void {
+export function linkTo(target: string, path: string, type: 'file' | 'dir'): void {
   if (LINKS === null) throw new Error('this host makes no links');
   createSymlink(LINKS, target, path, type);
 }

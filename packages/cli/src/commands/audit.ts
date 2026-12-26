@@ -1288,9 +1288,13 @@ async function unusableRootRefusal(scanPath: string): Promise<unknown> {
   }
   if (isDirectory) return unlistableDirectoryRefusal(scanPath);
   if (detectFormat(scanPath) === RESOURCE_TYPE_AGENT_SKILL) return undefined;
-  // A link to a plugin or a marketplace is audited as what it leads to; one to any other directory is not entered.
-  const { plugin, marketplace } = manifestsAt(scanPath);
-  if (plugin || marketplace || registryValidatorFor(scanPath, await followedKind(scanPath, scanPath)) !== undefined) return undefined;
+  try {
+    // A link to a plugin or a marketplace is audited as what it leads to; one to any other directory is not entered.
+    const { plugin, marketplace } = manifestsAt(scanPath);
+    if (plugin || marketplace || registryValidatorFor(scanPath, await followedKind(scanPath, scanPath)) !== undefined) return undefined;
+  } catch (error) {
+    return classifyInputFault(scanPath, error, { origin: 'argument', message: `Path does not exist: ${scanPath}` });
+  }
   return new CommandRefusalError(
     'USAGE_INVALID',
     `Path is not a resource this command can audit (a SKILL.md, a plugin or marketplace directory, or a Claude registry file): ${scanPath}`,
@@ -1346,13 +1350,24 @@ function unknownResult(path: string, issues: ValidationIssue[]): ValidationResul
 
 function unknownFormat(path: string, message: string, locationRoot: string): ValidationResult {
   const location = issueLocation(path, locationRoot);
-  const fix = 'Ensure the path points to a valid plugin directory, marketplace directory, or registry file';
+  const fix = 'Name a plugin, a marketplace, a registry file or a SKILL.md; of a .claude-plugin/ with neither manifest, add the plugin.json or marketplace.json, or delete the .claude-plugin/';
   return unknownResult(path, [{ severity: 'error', code: 'UNKNOWN_FORMAT', message, ...(location === '' ? { link: '.' } : { location }), fix }]);
 }
 
 /**
+ * The result of `path`, which is of the kind `kind` and is audited as a registry file or as nothing. Never as a directory:
+ * git lists a link as a file, so one that is met may lead to any directory of the disk.
+ */
+async function auditRegistry(path: string, kind: FollowedPathKind, locationRoot: string): Promise<ValidationResult> {
+  const validateRegistry = registryValidatorFor(path, kind);
+  if (validateRegistry !== undefined) return await validateRegistry(path, { locationRoot });
+  return unknownFormat(path, kind === 'absent' ? 'Path does not exist' : 'Not a file that the audit knows', locationRoot);
+}
+
+/**
  * Validate the directory at `dir` as each thing it is: a skill, for a SKILL.md beside the manifests, a marketplace and a
- * plugin. The other plugins of a marketplace are entered when it is that alone, or lists itself among them.
+ * plugin. The other plugins of a marketplace are entered when no SKILL.md is beside it, and no plugin.json either unless it
+ * lists itself among them.
  */
 async function auditManifests(dir: string, { plugin, marketplace }: Manifests, scan: SubjectScan): Promise<ValidationResult[]> {
   const { options, logger, locationRoot } = scan;
@@ -1361,15 +1376,16 @@ async function auditManifests(dir: string, { plugin, marketplace }: Manifests, s
   // Asked whatever else is here: a marketplace.json that is refused has the directory walked instead, which finds more.
   const isOfOthers = plugin && marketplace && !marketplaceListsItself(dir);
   const isEntered = !isSkill && !isOfOthers;
+  // First, for it alone searches the directory for agent-instruction files: where it did not, each skill searches its own.
+  const pluginResult = plugin ? await orRecorded(dir, scan, () => validatePlugin(dir, { locationRoot })) : undefined;
+  const claims = new SubtreeClaims();
+  if (pluginResult !== undefined) claims.claim(dir);
   const results: ValidationResult[] = [];
   const add = async (path: string, work: () => Promise<ValidationResult[]>): Promise<void> => {
     appendAll(results, await orRecorded(path, scan, work) ?? []);
   };
   // In order: they share the population cache and the logger.
-  if (isSkill) {
-    // `validatePlugin` crawls the same directory at any depth: a crawl for the skill would say all that is in it again.
-    await add(skillMd, async () => [await auditSkill(skillMd, options, logger, { gitTracker: await activeGitTracker(skillMd), locationRoot, crawlTree: false })]);
-  }
+  if (isSkill) await add(skillMd, async () => [await auditSkillIn(claims, skillMd, options, logger, { gitTracker: await activeGitTracker(skillMd), locationRoot })]);
   if (marketplace) {
     await add(dir, async () => {
       const result = await validateMarketplace(dir, { locationRoot });
@@ -1377,7 +1393,7 @@ async function auditManifests(dir: string, { plugin, marketplace }: Manifests, s
     });
   }
   // A skill beside the manifest is not validated again as a part of the plugin.
-  if (plugin) await add(dir, () => auditPlugin(dir, scan, new Set(isSkill ? [skillMd] : [])));
+  if (plugin) await add(dir, () => auditPlugin(dir, scan, pluginResult, claims, new Set(isSkill ? [skillMd] : [])));
   return results;
 }
 
@@ -1391,12 +1407,11 @@ function isSkillThere(skillMd: string, dir: string): boolean {
   }
 }
 
-/** The plugin at `dir`, and every skill it ships that is not in `validated`. */
-async function auditPlugin(dir: string, scan: SubjectScan, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
+/** The plugin at `dir`, whose own validation says `result`, or was refused, and every skill it ships that is not in `validated`. */
+async function auditPlugin(dir: string, scan: SubjectScan, result: ValidationResult | undefined, claims: SubtreeClaims, validated: ReadonlySet<string>): Promise<ValidationResult[]> {
   const { locationRoot } = scan;
-  const result = await orRecorded(dir, scan, () => validatePlugin(dir, { locationRoot }));
   const inv = await pluginInventoryAt(dir, scan.options);
-  const skills = await validatePluginSkills(inv, scan, validated);
+  const skills = await validatePluginSkills(inv, scan, claims, validated);
   // Its manifest and every skill it found have a validator of their own, which says what is wrong with each.
   const read = new Set([...(result === undefined ? [] : [manifestOf(dir, 'plugin')]), ...inv.discovered.skills.map(({ files }) => files.skillMd)]);
   const issues = [...detectorFindings(inv, locationRoot), ...inventoryIssues(inv.parseErrors, locationRoot, (path) => read.has(path))];
@@ -1520,9 +1535,7 @@ async function validateAuditSubject(scanPath: string, scan: SubjectScan): Promis
 		const manifests = manifestsAt(scanPath);
 		return manifests.plugin || manifests.marketplace ? auditManifests(scanPath, manifests, scan) : auditFolder(scanPath, scan);
 	}
-	const validateRegistry = registryValidatorFor(scanPath, kind);
-	if (validateRegistry !== undefined) return [await validateRegistry(scanPath, { locationRoot })];
-	return [unknownFormat(scanPath, kind === 'absent' ? 'Path does not exist' : 'Not a file that the audit knows', locationRoot)];
+	return [await auditRegistry(scanPath, kind, locationRoot)];
 }
 
 /**
@@ -1539,6 +1552,7 @@ async function auditFolder(scanPath: string, { recursive, options, logger, locat
 async function validatePluginSkills(
 	inv: ClaudePluginInventory,
 	scan: SubjectScan,
+	claims: SubtreeClaims,
 	validated: ReadonlySet<string>,
 ): Promise<ValidationResult[]> {
 	const { options, logger, locationRoot } = scan;
@@ -1552,10 +1566,9 @@ async function validatePluginSkills(
 		}
 		logger.debug(`  Validating plugin-bundled skill (inventory): ${skill.files.skillMd}`);
 		// Per skill: one that is refused costs its own subject and nothing else. A skill beside it is validated
-		// exactly as if it were not there. No crawl: `validatePlugin` already scanned the whole plugin tree,
-		// nested skill directories included, so this lane would duplicate its findings.
+		// exactly as if it were not there.
 		await orRecorded(skill.files.skillMd, scan, async () => {
-			results.push(await auditSkill(skill.files.skillMd, options, logger, { gitTracker: await activeGitTracker(resolvedPath), locationRoot, crawlTree: false }));
+			results.push(await auditSkillIn(claims, skill.files.skillMd, options, logger, { gitTracker: await activeGitTracker(resolvedPath), locationRoot }));
 		});
 	});
 	return results;
@@ -2308,7 +2321,8 @@ async function validatePluginDirectory(
   if (marketplace === true) results.push(await validateMarketplace(dir, { locationRoot }));
   const validated = plugin === true ? await orRecorded(dir, { options, logger }, () => validatePlugin(dir, { locationRoot })) : undefined;
   if (validated !== undefined) results.push(validated);
-  if (plugin === false && marketplace === false) results.push(unknownFormat(dir, 'Directory has .claude-plugin subdirectory but no plugin.json or marketplace.json', locationRoot));
+  // Git lists what is in a `.claude-plugin/` that was deleted, or that a sparse checkout leaves out: there is none to complete.
+  if (plugin === false && marketplace === false && followedKindSync(safePath.resolve(dir, '.claude-plugin'), dir) === 'directory') results.push(unknownFormat(dir, 'Directory has .claude-plugin subdirectory but no plugin.json or marketplace.json', locationRoot));
   const { parseErrors } = await pluginInventoryAt(dir, options);
   const issues = inventoryIssues(parseErrors, locationRoot, (path) => ((plugin === undefined || validated !== undefined) && path === manifestOf(dir, 'plugin')) || isAnswered(path));
   return [...results.slice(0, -1), ...withIssuesOf(dir, results.at(-1), issues)];
@@ -2457,19 +2471,30 @@ async function validateScanSubject(
   const { locationRoot } = scanCtx;
   if (subject.kind === 'plugin') {
     const results = await validatePluginDirectory(subject.dir, options, logger, locationRoot, isAnswered);
-    // A marker with no manifest that could be read is neither, and speaks for no file in the directory.
-    if (results.some(({ type }) => type !== 'unknown')) claims.claim(subject.dir);
+    // Only the validation of a plugin searches the directory: a marketplace, or a plugin that was refused, speaks for no file in it.
+    if (results.some(({ type }) => type === RESOURCE_TYPE_CLAUDE_PLUGIN)) claims.claim(subject.dir);
     return results;
   }
   if (subject.kind === 'registry') {
     logger.debug(`Validating registry: ${subject.path}`);
-    return validateAuditSubject(subject.path, { recursive: false, options, logger, locationRoot, within: [] });
+    return [await auditRegistry(subject.path, await followedKind(subject.path, locationRoot), locationRoot)];
   }
   logger.debug(`Validating Agent Skill: ${subject.path}`);
-  const crawlTree = claims.owner(subject.path) === null;
-  const result = await auditSkill(subject.path, options, logger, { gitTracker: scanCtx.gitTracker, locationRoot, crawlTree });
-  if (crawlTree && await crawlOwnsSubtree(subject.path, locationRoot)) claims.claim(subject.dir);
-  return [result];
+  return [await auditSkillIn(claims, subject.path, options, logger, scanCtx)];
+}
+
+/** {@link auditSkill}, which searches the skill's directory when nothing in `claims` has, and claims it when it did. */
+async function auditSkillIn(
+  claims: SubtreeClaims,
+  skillMd: string,
+  options: AuditRunOptions,
+  logger: ReturnType<typeof createLogger>,
+  { gitTracker, locationRoot }: Omit<SkillPlace, 'crawlTree'>,
+): Promise<ValidationResult> {
+  const crawlTree = claims.owner(skillMd) === null;
+  const result = await auditSkill(skillMd, options, logger, { gitTracker, locationRoot, crawlTree });
+  if (crawlTree && await crawlOwnsSubtree(skillMd, locationRoot)) claims.claim(safePath.resolve(skillMd, '..'));
+  return result;
 }
 
 /**

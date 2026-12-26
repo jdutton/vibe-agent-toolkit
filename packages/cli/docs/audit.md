@@ -52,7 +52,7 @@ name, whatever holds the file, and a path outside that directory is written from
 directory and all in it. With `--user` that is the `plugins/` and the `skills/`
 directory, each for what is in it: write `cache/**`, not `plugins/cache/**`,
 though the report prints the longer path. An excluded path is not in `files`, not counted as
-`examined`, and has no finding. One thing is still reported: what is wrong in the
+`examined`, and has no finding; a directory whose manifest alone is excluded keeps its row. One thing is still reported: what is wrong in the
 manifest of the plugin or marketplace you named, or in a SKILL.md beside that
 manifest or named itself. A pattern goes by the file a finding names as its
 `location`: what is wrong in a linked document outside the directory you name is
@@ -402,7 +402,7 @@ Warnings indicate potential issues but don't prevent usage:
 
 | Code | Severity | Description | Fix |
 |------|----------|-------------|-----|
-| `UNKNOWN_FORMAT` | error | Not something the audit knows, or a `.claude-plugin/` with neither `plugin.json` nor `marketplace.json` | Name a plugin, a marketplace, a registry file or a `SKILL.md`; add the manifest or delete the `.claude-plugin/` |
+| `UNKNOWN_FORMAT` | error | Not something the audit knows, or a `.claude-plugin/` holding files, but neither `plugin.json` nor `marketplace.json` | Name a plugin, a marketplace, a registry file or a `SKILL.md`; add the manifest or delete the `.claude-plugin/` |
 
 ## Output Format
 
