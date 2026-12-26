@@ -72,9 +72,9 @@ jobs:
       # the npm minimum below). npm falls through without a word when either
       # precondition is missing, so both are checked here, before the long gate.
       #
-      # This cannot prove that npm trusts this workflow for each package: that is
-      # set up on npmjs.com, nothing reads it back, and `npm whoami` does not test
-      # it. A missing or expired trust still fails at the publish step (ENEEDAUTH).
+      # This cannot check that npm trusts this workflow for each package: reading
+      # that back (`npm trust list`) takes a maintainer's login and second factor.
+      # A missing or expired trust still fails at the publish step (ENEEDAUTH).
       - name: Check the preconditions of trusted publishing
         env:
           MINIMUM: '11.5.1'

@@ -9,11 +9,11 @@ import {
   checkAfterStablePublish,
   checkBeforePublish,
   findingsExitCode,
-  isVersionPublished,
   type LatestPoll,
   packumentPath,
   parseGuardArgs,
   SCOPE_LISTING_PATH,
+  readRelease,
   type RegistryFinding,
   type RegistryGet,
 } from '../src/npm-registry-guard.js';
@@ -242,7 +242,7 @@ describe('checkBeforePublish: packages on npm that are no longer workspace packa
 
 describe('checkAfterStablePublish', () => {
   const current = packument(STABLE, { [OLD_RC]: false, [STABLE]: false });
-  const behind = packument(OLD_RC, { [OLD_RC]: false, [STABLE]: false });
+  const behind = packument(OLD_RC, { [OLD_RC]: false, [STABLE]: false }, STABLE);
 
   it('passes on the first read when every published package\'s latest is the release, without waiting', async () => {
     const p = poll();
@@ -391,6 +391,16 @@ describe('checkAfterStablePublish', () => {
     expect(findings[1]?.message).toContain('no next tag');
   });
 
+  it('gives a package behind on both tags both commands in one run', async () => {
+    const { findings } = await checkAfterStablePublish({
+      version: STABLE,
+      publishedPackages: [SCHEMA],
+      get: registry({ [packumentPath(SCHEMA)]: packument(OLD_RC, { [OLD_RC]: false, [STABLE]: false }) }),
+      poll: poll({ stallReads: 1 }),
+    });
+    expect(findings.map((f) => f.fix)).toEqual(['latest', 'next'].map((tag) => `npm dist-tag add ${SCHEMA}@${STABLE} ${tag}`));
+  });
+
   it('leaves a next that is newer than the release alone', async () => {
     const { findings } = await checkAfterStablePublish({
       version: STABLE,
@@ -422,26 +432,25 @@ describe('checkAfterStablePublish', () => {
   });
 });
 
-describe('isVersionPublished', () => {
-  it('is true only for the exact version', async () => {
-    const get = registry({ [packumentPath(UMBRELLA)]: packument(OLD_STABLE, { [OLD_STABLE]: false }) });
-    await expect(isVersionPublished(get, UMBRELLA, OLD_STABLE)).resolves.toBe(true);
-    await expect(isVersionPublished(get, UMBRELLA, STABLE)).resolves.toBe(false);
+describe('readRelease', () => {
+  const release = (get: RegistryGet, version = STABLE) => readRelease(get, UMBRELLA, version, 'next');
+
+  it('says whether npm has the exact version, and what the tag points at', async () => {
+    const get = registry({ [packumentPath(UMBRELLA)]: packument(OLD_STABLE, { [OLD_STABLE]: false }, OLD_RC) });
+    await expect(release(get, OLD_STABLE)).resolves.toEqual({ onNpm: true, tagged: OLD_RC });
+    await expect(release(get)).resolves.toEqual({ onNpm: false, tagged: OLD_RC });
   });
 
-  it('is false for a package npm does not have, unpublished included', async () => {
-    await expect(isVersionPublished(registry({}), UMBRELLA, STABLE)).resolves.toBe(false);
-    await expect(
-      isVersionPublished(registry({ [packumentPath(UMBRELLA)]: UNPUBLISHED_RECORD }), UMBRELLA, STABLE),
-    ).resolves.toBe(false);
+  it('finds neither for a package npm does not have, unpublished included', async () => {
+    for (const docs of [{}, { [packumentPath(UMBRELLA)]: UNPUBLISHED_RECORD }]) {
+      await expect(release(registry(docs))).resolves.toEqual({ onNpm: false, tagged: undefined });
+    }
   });
 
   it('fails closed on a registry error, and on a 200 that is neither a packument nor npm\'s record of this package unpublished', async () => {
-    await expect(
-      isVersionPublished(scripted({ [packumentPath(UMBRELLA)]: [new Error('ECONNRESET')] }), UMBRELLA, STABLE),
-    ).rejects.toThrow('ECONNRESET');
+    await expect(release(scripted({ [packumentPath(UMBRELLA)]: [new Error('ECONNRESET')] }))).rejects.toThrow('ECONNRESET');
     for (const body of [{}, { error: 'x' }, { name: 'some-other-package', modified: '2026-11-24T00:00:00.000Z' }]) {
-      await expect(isVersionPublished(registry({ [packumentPath(UMBRELLA)]: body }), UMBRELLA, STABLE)).rejects.toThrow(UMBRELLA);
+      await expect(release(registry({ [packumentPath(UMBRELLA)]: body }))).rejects.toThrow(UMBRELLA);
     }
   });
 });

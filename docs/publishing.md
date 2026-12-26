@@ -121,9 +121,24 @@ identity for a short-lived credential, one package at a time, and attaches prove
   floor is too old. The workflow checks the npm version and the OIDC identity before it builds.
 - **In each `package.json`:** `repository.url` naming this repository.
 
-Nothing can check the npmjs.com side ahead of a publish (`npm whoami` does not test it). A missing,
-expired or mismatched trusted publisher shows up as `ENEEDAUTH` from `npm publish`; the reason npm
-gave is on the `oidc` lines of that step's log.
+A maintainer can set up and read back the npm side from a terminal, with npm 11.15.0 or later,
+`npm login` and a second factor:
+
+```bash
+# Once per published package
+npm trust github <package> --file publish.yml --repo jdutton/vibe-agent-toolkit --allow-publish --yes
+
+# Show what npm has for a package
+npm trust list <package>
+```
+
+The first command opens npm's second-factor page; tick "skip for 5 minutes" there and the rest go
+through without asking again.
+
+CI has neither the login nor the second factor, so the workflow cannot make this check, and
+`npm whoami` does not test it. `npm trust list` shows the setting; it does not prove that a publish
+works. A missing, expired or mismatched trusted publisher shows up as `ENEEDAUTH` from
+`npm publish`; the reason npm gave is on the `oidc` lines of that step's log.
 
 Trusted publishing covers `npm publish`. It does not cover `npm unpublish` or `npm deprecate`, and
 covers `npm dist-tag` only through a separate per-package permission this repository does not use,
@@ -144,7 +159,7 @@ release is the trusted publisher's first publish:
    ```
    npm gives a first publish `latest` as well
    ([why](contributing/traps.md#a-package-first-published-as-an-rc-keeps-latest-on-that-rc-and-latest-cannot-be-removed)).
-2. Add its trusted publisher on npmjs.com, as above.
+2. Add its trusted publisher with `npm trust github`, as above.
 3. Release the next version within 2 days, or the trusted publisher expires.
 
 `bun run pre-release` fails while a package to publish is not on npm, so this cannot be forgotten
@@ -170,11 +185,14 @@ until after the tag.
 of the release tag, signed in with `npm login`:
 
 ```bash
+bun install
+
 # Build all packages
 bun run build
 
-# Run pre-publish checks
-bun run pre-publish
+# Run pre-publish checks (a tag checkout is on no branch, which git reports as HEAD).
+# Before the next step: it refuses uncommitted changes, and resolve-workspace-deps makes some.
+bun run pre-publish --allow-branch HEAD
 
 # Write exact versions over the workspace:* dependencies, which npm cannot install
 bun run resolve-workspace-deps <version>
@@ -244,9 +262,12 @@ never depends on what is missing.
 
 - **Fix the cause and re-run the failed job.** It asks npm about each package, skips the ones already
   there at this version, and publishes the rest. Do not delete or move the tag.
+- **Never re-run a superseded release.** Once a newer one is out, finish that one instead. If any
+  package's dist-tag (`latest` for a stable release, `next` for an RC) is already past this version,
+  `publish-packages` publishes nothing and fails, because it would move the tag back.
 - **If the fix needs a commit,** that is a new version: bump, tag and release again. A version already on
   npm can never be reused.
-- **A registry read that fails stops the publish** (after 3 tries); it is never taken for "not published".
+- **A registry read that fails stops the publish** before anything goes out (after 3 tries); it is never taken for "not published".
 - npm can take minutes to show a publish
   ([why](contributing/traps.md#a-registry-read-right-after-a-publish-reports-packages-missing-that-are-there)),
   so a quick re-run may be told that a version already exists. Wait, then re-run.

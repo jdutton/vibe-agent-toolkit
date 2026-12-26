@@ -13,7 +13,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import semver from 'semver';
 
 import { isEntrypoint, log, PROJECT_ROOT, safeExecSync } from './common.js';
-import { isVersionPublished, NPM_REGISTRY, type ReadRetry, type RegistryGet, registryGet, sleepMs, withRetry } from './npm-registry-guard.js';
+import { NPM_REGISTRY, type NpmRelease, type ReadRetry, readRelease, type RegistryGet, registryGet, sleepMs, withRetry } from './npm-registry-guard.js';
 import { publishedPackagesInDependencyOrder, type WorkspacePackage } from './workspace-graph.js';
 
 export type PublishablePackage = Pick<WorkspacePackage, 'dir' | 'name' | 'manifest'>;
@@ -33,6 +33,8 @@ export interface PublishOptions {
   readonly version: string;
   readonly get: RegistryGet;
   readonly retry: ReadRetry;
+  /** Decide everything, but never call `publish`: `published` is then what would be. */
+  readonly dryRun: boolean;
   /** Publish one package; throws when npm does. */
   readonly publish: (pkg: PublishablePackage) => void;
 }
@@ -41,50 +43,45 @@ function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Publish `pkg` unless npm has it at `version`. Returns why the run must stop, or which of the two it was. */
-async function publishOne(
-  pkg: PublishablePackage,
-  { version, get, retry, publish }: PublishOptions,
-): Promise<'alreadyOnNpm' | 'published' | { readonly failure: string }> {
-  let onNpm: boolean;
-  try {
-    onNpm = await withRetry(() => isVersionPublished(get, pkg.name, version), retry);
-  } catch (error) {
-    return { failure: `could not ask npm whether ${pkg.name}@${version} is already published: ${reason(error)}` };
-  }
-  if (onNpm) return 'alreadyOnNpm';
-  try {
-    publish(pkg);
-  } catch (error) {
-    return { failure: `npm publish failed for ${pkg.name}: ${reason(error)}` };
-  }
-  return 'published';
-}
-
-/** Publish `queue` in order, adding to `done`, until it is empty or a package fails. */
-async function publishQueue(
-  queue: readonly PublishablePackage[],
-  options: PublishOptions,
-  done: { readonly alreadyOnNpm: string[]; readonly published: string[] },
-): Promise<PublishOutcome> {
-  const [pkg, ...rest] = queue;
-  if (pkg === undefined) return { ...done, unconfirmed: [] };
-  const result = await publishOne(pkg, options);
-  if (typeof result === 'object') return { ...done, unconfirmed: queue.map((p) => p.name), failure: result.failure };
-  done[result].push(pkg.name);
-  return publishQueue(rest, options, done);
-}
-
-/** Publish what npm does not have yet, in order, stopping at the first failure. */
+/** Publish what npm does not have yet, in order, stopping at the first failure. Throws when it must not start. */
 export async function publishPackages(options: PublishOptions): Promise<PublishOutcome> {
-  const { packages, version } = options;
+  const { packages, version, get, retry, dryRun, publish } = options;
   // npm publishes the manifest's version, while the registry is asked about `version`.
   const mismatched = packages.filter((pkg) => pkg.manifest['version'] !== version);
   if (mismatched.length > 0) {
     const list = mismatched.map((pkg) => `${pkg.name} (${String(pkg.manifest['version'])})`).join(', ');
     throw new Error(`Nothing was published: asked for ${version}, but package.json disagrees for ${list}`);
   }
-  return await publishQueue(packages, options, { alreadyOnNpm: [], published: [] });
+
+  const tag = releaseTag(version);
+  const read = async (pkg: PublishablePackage): Promise<{ pkg: PublishablePackage } & NpmRelease> => {
+    try {
+      return { pkg, ...(await withRetry(() => readRelease(get, pkg.name, version, tag), retry)) };
+    } catch (error) {
+      throw new Error(`Nothing was published: could not read ${pkg.name} from npm: ${reason(error)}`, { cause: error });
+    }
+  };
+  const releases = await Promise.all(packages.map(read));
+
+  const ahead = releases.filter(({ tagged }) => tagged !== undefined && semver.gt(tagged, version));
+  if (ahead.length > 0) {
+    const list = ahead.map(({ pkg, tagged }) => `${pkg.name} (${tag} = ${String(tagged)})`).join(', ');
+    throw new Error(`Nothing was published: a release newer than ${version} is out, and this would move ${tag} back for ${list}`);
+  }
+
+  const alreadyOnNpm = releases.filter(({ onNpm }) => onNpm).map(({ pkg }) => pkg.name);
+  const missing = releases.filter(({ onNpm }) => !onNpm).map(({ pkg }) => pkg);
+  const published: string[] = [];
+  for (const pkg of missing) {
+    try {
+      if (!dryRun) publish(pkg);
+    } catch (error) {
+      const unconfirmed = missing.slice(published.length).map(({ name }) => name);
+      return { alreadyOnNpm, published, unconfirmed, failure: `npm publish failed for ${pkg.name}: ${reason(error)}` };
+    }
+    published.push(pkg.name);
+  }
+  return { alreadyOnNpm, published, unconfirmed: [] };
 }
 
 /** What to tell the maintainer. */
@@ -128,14 +125,18 @@ async function main(argv: readonly string[]): Promise<number> {
     version,
     get: registryGet(NPM_REGISTRY),
     retry: { tries: 3, waitMs: 5000, sleep: sleepMs },
+    dryRun,
     publish: (pkg) => {
-      log(`\n📦 ${dryRun ? '[DRY-RUN] Would publish' : 'Publishing'} ${pkg.name}@${version} with tag @${releaseTag(version)}`, 'blue');
-      if (!dryRun) npmPublish(pkg, version);
+      log(`\n📦 Publishing ${pkg.name}@${version} with tag @${releaseTag(version)}`, 'blue');
+      npmPublish(pkg, version);
     },
   });
 
   const failed = outcome.failure !== undefined;
-  if (dryRun) log('[DRY-RUN] Nothing was published; "published" below means "would be".', 'yellow');
+  if (dryRun) {
+    log(`[DRY-RUN] Nothing was published. Would publish with tag @${releaseTag(version)}: ${outcome.published.join(', ') || 'none'}`, 'yellow');
+    return ExitCode.OK;
+  }
   for (const line of outcomeLines(outcome, version)) log(line, failed ? 'red' : 'green');
   return failed ? ExitCode.ERROR : ExitCode.OK;
 }

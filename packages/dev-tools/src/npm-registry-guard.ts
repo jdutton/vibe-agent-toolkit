@@ -134,9 +134,18 @@ function readPackuments(get: RegistryGet, names: readonly string[]): Promise<(Pa
   return Promise.all(names.map((name) => readPackument(get, name)));
 }
 
-/** Whether npm has `name` at exactly `version`. Rejects on a registry error: an outage is never "not there". */
-export async function isVersionPublished(get: RegistryGet, name: string, version: string): Promise<boolean> {
-  return (await readPackument(get, name))?.versions[version] !== undefined;
+/** One package's release state on npm. */
+export interface NpmRelease {
+  /** npm has the exact version. */
+  readonly onNpm: boolean;
+  /** What the dist-tag points at; `undefined` when there is no such tag. */
+  readonly tagged: string | undefined;
+}
+
+/** `name` at `version` and its `tag`, in one read. Rejects on a registry error: an outage is never "not there". */
+export async function readRelease(get: RegistryGet, name: string, version: string, tag: string): Promise<NpmRelease> {
+  const packument = await readPackument(get, name);
+  return { onNpm: packument?.versions[version] !== undefined, tagged: packument?.['dist-tags'][tag] };
 }
 
 /** How a one-off registry read is retried before it fails closed. */
@@ -401,8 +410,9 @@ export async function checkAfterStablePublish(options: {
     state.kind === 'unreadable' ? [`${name}: ${state.reason}`] : [],
   );
   const findings = [...left].flatMap(([name, state]) => latestFinding(name, version, state) ?? []);
-  const settled = options.publishedPackages.filter((name) => !left.has(name));
-  const next = await nextReport(get, version, settled, poll);
+  // Behind on `latest` still gets its `next` read; a version not on npm cannot be tagged.
+  const taggable = options.publishedPackages.filter((name) => (left.get(name)?.kind ?? 'behind') === 'behind');
+  const next = await nextReport(get, version, taggable, poll);
   return { findings: [...findings, ...next.findings], unreadable: [...unreadable, ...next.unreadable] };
 }
 

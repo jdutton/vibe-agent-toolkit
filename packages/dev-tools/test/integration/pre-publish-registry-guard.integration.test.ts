@@ -59,12 +59,6 @@ describe('pre-publish-check --release-readiness: the npm registry guard', () => 
     expect(status).toBe(ExitCode.FINDINGS);
   });
 
-  it('fails a package that is not on npm, pointing at the first-publish steps', async () => {
-    const { status, stdout } = await run(RC, { [SCOPE_LISTING_PATH]: {} });
-    expect(stdout).toContain(`${SCHEMA} is not on npm`);
-    expect(status).toBe(ExitCode.FINDINGS);
-  });
-
   it('passes once the removed package is deprecated', async () => {
     const { status } = await run(RC, {
       [SCOPE_LISTING_PATH]: { [SCHEMA]: 'write', [REMOVED]: 'write' },
@@ -83,13 +77,13 @@ describe('pre-publish-check --release-readiness: the npm registry guard', () => 
 
 /**
  * The guard over a tree at `STABLE` publishing the schema package, against a
- * registry holding `STABLE` whose schema dist-tags are these, polled twice with
+ * registry holding `STABLE` whose schema `latest` is this (and `next` the release), polled twice with
  * no wait. Also returns every URL the registry served.
  */
-async function afterPublish(latest: string, next = latest): Promise<{ status: number | null; stdout: string; requests: string[] }> {
+async function afterPublish(latest: string): Promise<{ status: number | null; stdout: string; requests: string[] }> {
   const root = fixtureTree(STABLE, { 'packages/schema/package.json': publishedManifest(SCHEMA, STABLE) });
   const registry = await fakeRegistry({
-    [packumentPath(SCHEMA)]: { 'dist-tags': { latest, next }, versions: { [latest]: {}, [STABLE]: {} } },
+    [packumentPath(SCHEMA)]: { 'dist-tags': { latest, next: STABLE }, versions: { [latest]: {}, [STABLE]: {} } },
   });
   const run = await runDevTool('npm-registry-guard', [
     '--after-stable-publish',
@@ -120,15 +114,10 @@ describe('npm-registry-guard --after-stable-publish', () => {
     expect(status).toBe(ExitCode.FINDINGS);
   });
 
-  it('fails with the npm dist-tag command when next is left behind: CI cannot move it', async () => {
-    const { status, stdout } = await afterPublish(STABLE, '0.9.0-rc.3');
-    expect(stdout).toContain(`npm dist-tag add ${SCHEMA}@${STABLE} next`);
-    expect(status).toBe(ExitCode.FINDINGS);
-  });
-
   it('busts the registry CDN cache: every read carries its own query, so none can be served from cache', async () => {
     const { requests } = await afterPublish('0.9.0-rc.3');
-    expect(requests).toHaveLength(2);
+    // Two polls of latest, then one read of next.
+    expect(requests).toHaveLength(3);
     expect(requests.every((url) => url.startsWith(`${packumentPath(SCHEMA)}?vat-read=`))).toBe(true);
     expect(new Set(requests).size).toBe(requests.length);
   });
