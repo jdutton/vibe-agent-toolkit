@@ -38,6 +38,8 @@ export interface ClaudeMarketplaceInventoryOptions {
 	gitTrackerSource: GitTrackerSource;
 	/** REQUIRED. Whose files these are, its plugins' included: `claudeSettings` for what Claude installed, `operatorPath` for a path the operator gave. */
 	purpose: InputPurpose;
+	/** Leave the `unexpected` of each plugin empty: for a caller that walks the tree itself, and would search it, and hear what was refused in it, twice. */
+	skipUnexpected?: true;
 }
 
 /**
@@ -98,7 +100,8 @@ export async function extractClaudeMarketplaceInventory(
 		...(typeof data['description'] === 'string' && { description: data['description'] }),
 	};
 
-	const pluginsRaw = (data['plugins'] as unknown[] | undefined) ?? [];
+	// A `plugins` that is no list lists nothing: the schema's finding says what it is.
+	const pluginsRaw: unknown[] = Array.isArray(data['plugins']) ? data['plugins'] : [];
 	const declared: PluginRef[] = [];
 	const discovered: PluginInventory[] = [];
 	const root: MarketplaceRoot = {
@@ -142,8 +145,7 @@ export async function extractClaudeMarketplaceInventory(
 			// only participant that owns the per-root tracker cache.
 			discovered.push(
 				await extractClaudePluginInventory(ref.resolvedPath, {
-					gitTrackerSource: options.gitTrackerSource,
-					purpose: options.purpose,
+					...options,
 				}),
 			);
 		}

@@ -72,6 +72,8 @@ export interface ClaudePluginInventoryOptions
 	extends Omit<ClaudeSkillInventoryOptions, 'sharedPopulation' | 'dispatcher'> {
 	/** REQUIRED. Whose files these are: `claudeSettings` for what Claude installed, `operatorPath` for a path the operator gave. */
 	purpose: InputPurpose;
+	/** Leave `unexpected` empty: for a caller that walks the tree itself, and would search it, and hear what was refused in it, twice. */
+	skipUnexpected?: true;
 	/**
 	 * Optional projection-backed membership lane — see {@link SharedPopulationSource}.
 	 *
@@ -90,7 +92,7 @@ export async function extractClaudePluginInventory(
 	pluginPath: string,
 	options: ClaudePluginInventoryOptions,
 ): Promise<ClaudePluginInventory> {
-	const { sharedRegistry, sharedPopulation, gitTrackerSource, purpose } = options;
+	const { sharedRegistry, sharedPopulation, gitTrackerSource, purpose, skipUnexpected } = options;
 	const absolute = safePath.resolve(pluginPath);
 	const parseErrors: ParseErrors = [];
 
@@ -126,7 +128,7 @@ export async function extractClaudePluginInventory(
 		gitTrackerSource,
 		sharedPopulation,
 	);
-	const unexpected = await buildUnexpected(absolute, shape, list);
+	const unexpected = skipUnexpected ? { skillManifests: [], pluginManifests: [] } : await buildUnexpected(absolute, shape, list);
 
 	// In order: `parseErrors` order.
 	await forEachInOrder(SHIPPED_JSON_FILES, async (file) => {

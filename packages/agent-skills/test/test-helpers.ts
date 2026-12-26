@@ -638,33 +638,6 @@ export function createTestMarketplace(
 }
 
 /**
- * Create an ambiguous directory with both plugin.json and marketplace.json
- * Returns the path to the created directory
- */
-export function createAmbiguousDirectory(
-	baseDir: string,
-	pluginData: Record<string, unknown>,
-	marketplaceData: Record<string, unknown>,
-	dirName = 'ambiguous',
-): string {
-	const ambiguousDir = safePath.join(baseDir, dirName);
-	const claudePluginDir = safePath.join(ambiguousDir, CLAUDE_PLUGIN_DIR);
-	mkdirSyncReal(claudePluginDir, { recursive: true });
-
-	// Create both plugin.json and marketplace.json
-	fs.writeFileSync(
-		safePath.join(claudePluginDir, 'plugin.json'),
-		JSON.stringify(pluginData, null, 2),
-	);
-	fs.writeFileSync(
-		safePath.join(claudePluginDir, 'marketplace.json'),
-		JSON.stringify(marketplaceData, null, 2),
-	);
-
-	return ambiguousDir;
-}
-
-/**
  * Setup and validate skill for packaging validation tests
  *
  * Common pattern for packaging-validator tests:

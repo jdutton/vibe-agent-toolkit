@@ -409,11 +409,12 @@ describe('shared link registry — one corpus crawl per invocation', () => {
         // the same rejected promise instead of re-crawling a corpus that just failed.
         const rootCrawls = crawlBaseDirs.filter((dir) => safePath.resolve(dir) === projectRoot);
         expect(rootCrawls).toHaveLength(1);
-        expect(crawlBaseDirs).toHaveLength(1);
+        // And the audit's own walk of the directory it was given.
+        expect(crawlBaseDirs.filter((dir) => !rootCrawls.includes(dir))).toEqual([pluginDir]);
       });
     });
 
-    it('never crawls at the plugin dir when there is no project root', async () => {
+    it('never crawls the plugin dir for its links when there is no project root', async () => {
       // The premise: no config and no .git at or above the plugin.
       expect(findProjectRoot(rootlessPluginDir)).toBeNull();
 
@@ -422,11 +423,12 @@ describe('shared link registry — one corpus crawl per invocation', () => {
       // `findProjectRoot(dir) ?? dir` would root the shared registry at the PLUGIN, a
       // root `walkLinkedFiles` never derives (it falls back to `dirname(SKILL.md)`), so
       // the `baseDir === projectRoot` gate discards it and every skill re-crawls anyway.
-      // The crawl is therefore pure waste — it must not happen at all.
+      // The crawl is therefore pure waste — it must not happen at all: the one there is
+      // is the audit's own walk of the directory it was given.
       const crawled = crawlBaseDirs.map((dir) => safePath.resolve(dir));
-      expect(crawled.filter((dir) => dir === safePath.resolve(rootlessPluginDir))).toHaveLength(0);
+      expect(crawled.filter((dir) => dir === safePath.resolve(rootlessPluginDir))).toHaveLength(1);
       expect(new Set(crawled)).toEqual(
-        new Set(SKILL_NAMES.map((name) => safePath.join(rootlessPluginDir, 'skills', name))),
+        new Set([safePath.resolve(rootlessPluginDir), ...SKILL_NAMES.map((name) => safePath.join(rootlessPluginDir, 'skills', name))]),
       );
     });
   });

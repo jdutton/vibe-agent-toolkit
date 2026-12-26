@@ -28,7 +28,7 @@ vat audit [git-url-or-path] [options]
 ### Options
 
 - `--user` - Audit user-level Claude plugins installation (`~/.claude/plugins`)
-- `--no-recursive` - Scan the top level only (recursive scanning is the default; there is no `--recursive` flag)
+- `--no-recursive` - Scan the top level only (recursive scanning is the default; there is no `--recursive` flag). The skills and plugins that a named plugin or marketplace declares are audited too
 - `--compat` - Run compatibility analysis for each plugin; adds a `compatibility:` block to its entry (see [Compatibility and settings blocks](#compatibility-and-settings-blocks))
 - `--settings [file]` - Check each plugin against Claude settings (auto-discovered, or the given file); adds a `settings:` block. Requires `--compat`: without it, or with `--user`, the run is refused (`USAGE_INVALID`, exit 2). A named file that does not exist is `USAGE_INVALID`; one the OS refuses, or that does not parse or fails the settings schema, is `INPUT_UNREADABLE` — and so is an auto-discovered managed, project or user settings file in any of those states (only an absent one is skipped) — the settings check never runs silently unchecked
 - `--debug` - Enable debug logging (outputs to stderr)
@@ -52,9 +52,10 @@ name, whatever holds the file, and a path outside that directory is written from
 directory and all in it. With `--user` that is the `plugins/` and the `skills/`
 directory, each for what is in it: write `cache/**`, not `plugins/cache/**`,
 though the report prints the longer path. An excluded path is not in `files`, not counted as
-`examined`, and has no finding. One thing is still reported: what is wrong in the
-manifest of the plugin or marketplace you named, or in a SKILL.md beside that
-manifest or named itself. A pattern goes by the file a finding names as its
+`examined`, and has no finding. A plugin or marketplace whose manifest is excluded is not audited
+as one, though a skill in it still is. One thing is still reported: what is wrong in the
+manifest of the plugin or marketplace you named, or in a SKILL.md you named itself. A SKILL.md
+beside that manifest is left out as any other file is. A pattern goes by the file a finding names as its
 `location`: what is wrong in a linked document outside the directory you name is
 filed at the link in the SKILL.md, so `--exclude '../one/**'` does not hide it. Outside a git repository, no automatic exclusions apply.
 
@@ -402,7 +403,7 @@ Warnings indicate potential issues but don't prevent usage:
 
 | Code | Severity | Description | Fix |
 |------|----------|-------------|-----|
-| `UNKNOWN_FORMAT` | error | Cannot determine resource type | Ensure path contains valid resource structure |
+| `UNKNOWN_FORMAT` | error | Not something the audit knows, or a `.claude-plugin/` holding files directly in it, but neither `plugin.json` nor `marketplace.json` | Name a plugin, a marketplace, a registry file or a `SKILL.md`; add the manifest or delete the `.claude-plugin/` |
 
 ## Output Format
 
@@ -623,6 +624,34 @@ Finds and validates:
 - Marketplace directories (`.claude-plugin/marketplace.json`)
 - Registry files (`installed_plugins.json`, `known_marketplaces.json`)
 - Skill files (`SKILL.md`)
+
+A directory is each thing it has a manifest for. One with a `plugin.json` and a
+`marketplace.json` is reported as a plugin and as a marketplace, whether you name it
+or a directory above it, and whatever is wrong with either file.
+
+A plugin or a marketplace that you name is scanned as any directory is: every skill,
+plugin and registry file beneath it is audited, wherever it sits and whether or not the
+manifest lists it. To leave some out, use `--exclude`, or `resources.exclude` in the
+project's config. Either leaves out all that it names except one file: the manifest of the
+directory you named, and not a `SKILL.md` beside it. Naming it adds what only its manifest can tell:
+
+- a component file that the manifest declares and that is not there, or a plugin source
+  that is not;
+- a skill that is a link to somewhere outside the directory, of the plugin you name and of
+  each listed plugin that has a `plugin.json`;
+- a listed plugin that the scan does not reach: one that is a link to where the scan does
+  not look, that git ignores, or that is deeper than `--no-recursive` goes.
+
+A plugin or a marketplace is audited once, however many paths lead to it: links, or a listing that spells
+it in another letter case than the disk does. It is reported by the path that the scan has
+for it, and by the listed one where the scan did not meet it. A listed plugin that is missing
+or may not be read, or whose `.claude-plugin/` may not be, is reported by each path that lists it,
+though the scan meets a skill in it. A skill is audited once by its place too, however many links
+to its directory lead to it; in git, a `SKILL.md` that is itself a link is reported apart
+from the skill it leads to only where what it says differs. A skill
+that a plugin ships by a link to somewhere outside the directory you name is examined, and nothing
+beneath it is searched: name the link to search it. With `--user`, a skill directory that is a link
+is not examined at all (see Symbolic links).
 
 ### CI/CD Integration
 

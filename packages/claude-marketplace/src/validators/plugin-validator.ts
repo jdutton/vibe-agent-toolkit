@@ -78,12 +78,13 @@ function applyPostSchemaChecks(args: {
  * @param pluginPath - Absolute path to plugin directory
  * @param options - `strict` raises recommended-field findings to errors;
  *   `locationRoot` is the anchor base for emitted locations (see
- *   {@link AnchorRootOptions}).
+ *   {@link AnchorRootOptions}); `searchTree: false` leaves out the search for
+ *   agent-instruction files, for a caller that has searched a directory above.
  * @returns Validation result with issues
  */
 export async function validatePlugin(
 	pluginPath: string,
-	options?: { strict?: boolean } & AnchorRootOptions
+	options?: { strict?: boolean; searchTree?: boolean } & AnchorRootOptions
 ): Promise<ValidationResult> {
 	const issues: ValidationIssue[] = [];
 	const pluginJsonPath = safePath.join(pluginPath, '.claude-plugin', 'plugin.json');
@@ -108,7 +109,7 @@ export async function validatePlugin(
 	// `files:` block of its own — the per-skill `files:` config that could sanction
 	// a dest lives in the project config the SKILL lanes read. `[]` is the honest
 	// answer here, not a defaulted one.
-	appendAll(issues, detectPackagedAgentInstructionFiles(pluginPath, anchorRoot, [], []));
+	if (options?.searchTree !== false) appendAll(issues, detectPackagedAgentInstructionFiles(pluginPath, anchorRoot, [], []));
 
 	// One read decides missing / unreadable / unparseable: `existsSync` would read
 	// a refused parent as absent, and one `try` around read + parse would report a

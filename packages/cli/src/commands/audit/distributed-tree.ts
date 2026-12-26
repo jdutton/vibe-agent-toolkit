@@ -111,10 +111,14 @@ import { clearGitTrackers, getOrCreateGitTracker } from '../../utils/git-tracker
  */
 const provenanceCache: Map<string, SkillTreeProvenance> = new Map();
 
+/** Where each install root is on disk, by how it is spelled: asked of every skill, and the same for all of one audit. */
+const installRootPlaces: Map<string, string> = new Map();
+
 /** Clear the per-root tracker cache and the verdicts derived from it (see `resetAuditCaches`). */
 export function resetGitTrackerCache(): void {
   clearGitTrackers();
   provenanceCache.clear();
+  installRootPlaces.clear();
 }
 
 /**
@@ -180,18 +184,21 @@ export function isWithin(root: string, absolutePath: string): boolean {
 /**
  * Is this path inside one of the directories Claude installs packages INTO?
  *
- * Resolved per call, never memoized at module load: `CLAUDE_CONFIG_DIR` is an
- * environment variable the operator (and every test fixture) is entitled to
- * change between runs, and a cached answer would describe the wrong machine.
+ * The roots are asked for per call, never memoized at module load: `CLAUDE_CONFIG_DIR`
+ * is an environment variable the operator (and every test fixture) is entitled to
+ * change between runs, and a cached answer would describe the wrong machine. Where
+ * each is on disk is kept for one audit, by its spelling.
  */
 function isUnderClaudeInstallRoot(canonicalAbsolutePath: string): boolean {
   const { pluginsDir, skillsDir, marketplacesDir } = getClaudeUserPaths();
   // marketplacesDir is nested under pluginsDir; listed anyway so the set reads as
   // the three install destinations rather than as an accident of layout.
-  return [pluginsDir, skillsDir, marketplacesDir].some((dir) =>
+  return [pluginsDir, skillsDir, marketplacesDir].some((dir) => {
     // An install root is the operator's own configuration (`CLAUDE_CONFIG_DIR`/`HOME`), never a crawled entry.
-    isWithin(canonicalPath(dir, dir), canonicalAbsolutePath),
-  );
+    const place = installRootPlaces.get(dir) ?? canonicalPath(dir, dir);
+    installRootPlaces.set(dir, place);
+    return isWithin(place, canonicalAbsolutePath);
+  });
 }
 
 /**

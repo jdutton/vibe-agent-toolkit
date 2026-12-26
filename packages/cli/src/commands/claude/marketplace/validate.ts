@@ -360,8 +360,8 @@ function containedPluginDir(
  *
  * 🚨 **This walked `plugins/*` and shipped both defects that has.** The
  * denominator was a count of directories under `plugins/`, so a co-located
- * marketplace (`source: "./"` — the shape `detectResourceFormat` recognises on
- * purpose and `vat audit` recurses into) declared 1, walked 0, and was refused
+ * marketplace (`source: "./"` — a marketplace that is a plugin itself,
+ * which `vat audit` audits as both) declared 1, walked 0, and was refused
  * at exit 1 on a code no override can lower; and a manifest declaring
  * `./plugins/a` over a `plugins/` holding only an undeclared `b` validated
  * "1 of 1" and passed with `a` never looked at. Each declared `source` is now

@@ -27,6 +27,8 @@
  *      directory), and distinct files could share one `location`. Gated on
  *      `(path, code, severity, field)`. 200 -> 200, multisets identical.
  *
+ * One false `UNKNOWN_FORMAT` was since deleted by hand: see `inventory-parity.system.test.ts`.
+ *
  * Strategy: audit the corpus root recursively in one pass (mirrors what the
  * existing system tests and `vat audit <fixtureDir>` do). The full-corpus pass
  * surfaces skill issues inside cached plugins that per-directory audits miss.

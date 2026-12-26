@@ -66,4 +66,13 @@ describe('audit: packaging shapes (integration)', () => {
     const results = await runAudit(dir, { recursive: false });
     expect(results.map(({ type }) => type)).toEqual(['marketplace', SURFACE_TYPE_CLAUDE_PLUGIN]);
   });
+
+  it.each([
+    ['three-surface', ['marketplace', SURFACE_TYPE_CLAUDE_PLUGIN, 'agent-skill']],
+    ['marketplace-only', ['marketplace']],
+    ['empty-dir', []],
+  ])('%s fixture produces a result for each thing it is, in order', async (fixture, types) => {
+    const results = await runAudit(safePath.join(fixturesBase, fixture), { recursive: false });
+    expect(results.map(({ type }) => type)).toEqual(types);
+  });
 });

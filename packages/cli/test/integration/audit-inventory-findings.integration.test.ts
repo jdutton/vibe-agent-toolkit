@@ -180,17 +180,19 @@ describe.skipIf(capability === null)('vat audit of a tree with links', () => {
     writerUnder(root)(`ext/two/${ROOT_SKILL}`, BROKEN[SKILL] ?? '');
     link(root, safePath.join(root, 'ext/two'), 'plug/skills/two');
     if (inRepository) initTestGitRepo(root);
-    expect((await findingsOn(root, `plug/skills/two/${ROOT_SKILL}`)).codes).toHaveLength(1);
+    // By the path that the walk has for it: the link leads to the skill it met.
+    const { codes, elsewhere } = await findingsOn(root, `ext/two/${ROOT_SKILL}`);
+    expect([codes, elsewhere.filter((said) => said.includes(ROOT_SKILL))]).toEqual([[expect.any(String)], []]);
   });
 });
 
 describe.skipIf(CANNOT_DENY_READS)('vat audit of a marketplace that may not look at a plugin it names', () => {
-  it('says so, and not that the plugin is not there', async () => {
+  it('says so, beside the directory that the walk may not list, and not that the plugin is not there', async () => {
     const { root } = treeOf('a marketplace that holds it');
     const plugins = safePath.join(root, 'plugins');
     chmodSync(plugins, 0o000);
     try {
-      expect(await findingsOn(root, 'plugins/plug')).toEqual({ codes: ['SCAN_PATH_UNREADABLE'], elsewhere: [] });
+      expect(await findingsOn(root, 'plugins/plug')).toEqual({ codes: ['SCAN_PATH_UNREADABLE'], elsewhere: ['SCAN_PATH_UNREADABLE plugins'] });
     } finally {
       chmodSync(plugins, 0o755);
     }

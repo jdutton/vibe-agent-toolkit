@@ -3,6 +3,8 @@
  * and each path has a row of its own in the report (`merge.ts`). What a result's own steps could not read is a finding of
  * that result.
  */
+import { basename } from 'node:path';
+
 import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, fsFaultOf, issueLocation, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
@@ -34,7 +36,7 @@ export class UnreadPaths {
   /** @param locationRoot - The directory every path in the report is relative to */
   constructor(readonly locationRoot: string) {}
 
-  /** Where a path is on disk, whatever links it is spelled through; as it is spelled, where the system will not say. */
+  /** Where a path is on disk, whatever links it is spelled through; with its own name there, where the system will not say what it leads to. */
   readonly placeOf = (path: string): string => {
     const place = this.places.get(path) ?? placeUnder(this.locationRoot, path);
     this.places.set(path, place);
@@ -53,7 +55,7 @@ export class UnreadPaths {
     // Through a link the system names the real place: `--exclude` is asked by the spelling the audit goes by.
     const beneath = safePath.relative(this.placeOf(path), safePath.resolve(refused));
     const part = relativeEscapesRoot(beneath) ? safePath.resolve(refused) : safePath.resolve(path, beneath);
-    const barrier = refusedAt(part);
+    const barrier = refusedAt(part, this.locationRoot);
     const key = JSON.stringify([path, barrier]);
     if (this.refusals.has(key)) return;
     const named = [path, refused, ...(isLinkChainRefusedError(error) ? [error.refusal.link] : [])];
@@ -61,6 +63,9 @@ export class UnreadPaths {
     // `.` and not `''` where the refused path is the root itself.
     this.refusals.set(key, { path, isWhole: [part, barrier].includes(path), issue: refusedPathIssue(issueLocation(path, this.locationRoot) || '.', reason) });
   }
+
+  /** Whether the run has a row for `path`. */
+  readonly has = (path: string): boolean => [...this.refusals.values()].some((refusal) => refusal.path === path);
 
   /** Whether `path` was itself refused, and not a part of it. */
   readonly isWhole = (path: string): boolean => [...this.refusals.values()].every((refusal) => refusal.path !== path || refusal.isWhole);
@@ -111,7 +116,9 @@ function placeUnder(root: string, path: string): string {
     return canonicalPath(path, root);
   } catch (error) {
     if (fsFaultOf(error) === undefined) throw error;
-    return safePath.resolve(path);
+    // Its own link cannot be followed; the directory it is in may still be reached through one.
+    const above = safePath.resolve(path, '..');
+    return above === path ? path : safePath.join(placeUnder(root, above), basename(path));
   }
 }
 

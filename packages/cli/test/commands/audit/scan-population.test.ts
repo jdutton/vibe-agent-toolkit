@@ -63,6 +63,13 @@ describe('classifyScanPopulation', () => {
     ]);
   });
 
+  it('names the scanned directory itself for a marker of its own', () => {
+    const { subjects } = classifyScanPopulation(ROOT, ['.claude-plugin/plugin.json', 'a/SKILL.md'], true);
+
+    expect(subjects[0]).toEqual({ kind: 'plugin', dir: ROOT });
+    expect(shape(subjects)).toEqual([['plugin', ''], ['skill', 'a/SKILL.md']]);
+  });
+
   it('orders as the recursive walk did: a directory’s own subjects (plugin first) before its subdirectories’', () => {
     const { subjects } = classifyScanPopulation(ROOT, [
       'b/SKILL.md',
@@ -91,10 +98,11 @@ describe('classifyScanPopulation', () => {
     expect(shape(reversed)).toEqual(shape(forward));
   });
 
-  it('under --no-recursive keeps only the root’s files and the immediate subdirectories’ plugin markers', () => {
+  it('under --no-recursive keeps only the root’s files, its plugin marker and the immediate subdirectories’', () => {
     const { subjects } = classifyScanPopulation(ROOT, [
       'SKILL.md',
       'installed_plugins.json',
+      '.claude-plugin/notes.md',
       'plug/.claude-plugin/plugin.json',
       'plug/SKILL.md',
       'deep/plug/.claude-plugin/plugin.json',
@@ -103,6 +111,7 @@ describe('classifyScanPopulation', () => {
 
     // Byte order within a directory, as git lists: `S` before `i`.
     expect(shape(subjects)).toEqual([
+      ['plugin', ''],
       ['skill', 'SKILL.md'],
       ['registry', 'installed_plugins.json'],
       ['plugin', 'plug'],

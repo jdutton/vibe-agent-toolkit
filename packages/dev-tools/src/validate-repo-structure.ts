@@ -1025,7 +1025,6 @@ const SEVERITY_COUNTS_CONFORMING = new Set<string>([
   'packages/cli/src/commands/corpus/runner.ts',
   'packages/agent-skills/src/validators/types.ts',
   'packages/agent-skills/src/validators/skill-validator.ts',
-  'packages/agent-skills/src/validators/unified-validator.ts',
   'packages/agent-skills/src/validators/marketplace-validator.ts',
   'packages/agent-skills/src/validators/registry-validator.ts',
   'packages/claude-marketplace/src/validators/plugin-validator.ts',

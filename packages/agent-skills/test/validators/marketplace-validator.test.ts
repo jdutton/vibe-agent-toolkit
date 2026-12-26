@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +12,8 @@ import {
   createTestMarketplace,
   setupTempDir,
 } from '../test-helpers.js';
+
+const manifestOf = (marketplacePath: string): string => safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json');
 
 describe('validateMarketplace', () => {
   const { getTempDir } = setupTempDir('marketplace-validator-test-');
@@ -60,9 +64,22 @@ describe('validateMarketplace', () => {
     assertSingleError(result, 'MARKETPLACE_INVALID_JSON');
   });
 
+  it('accepts a marketplace.json with a byte-order mark, which Claude loads', async () => {
+    const marketplacePath = createTestMarketplace(getTempDir(), validMarketplaceData);
+    writeFileSync(manifestOf(marketplacePath), `\uFEFF${JSON.stringify(validMarketplaceData)}`);
+
+    assertValidationSuccess(await validateMarketplace(marketplacePath));
+  });
+
+  it('reports a marketplace.json holding null by its schema', async () => {
+    const marketplacePath = createTestMarketplace(getTempDir(), validMarketplaceData);
+    writeFileSync(manifestOf(marketplacePath), 'null');
+
+    assertSingleError(await validateMarketplace(marketplacePath), 'MARKETPLACE_INVALID_SCHEMA');
+  });
+
   it('names the encoding of a marketplace.json Claude does not load', async () => {
     const marketplacePath = createTestMarketplace(getTempDir(), validMarketplaceData);
-    const { writeFileSync } = await import('node:fs');
     writeFileSync(safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json'), Buffer.from('\uFEFF{"name":"m"}', 'utf16le'));
 
     const result = await validateMarketplace(marketplacePath);

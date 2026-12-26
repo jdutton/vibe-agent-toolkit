@@ -406,13 +406,6 @@
     "severity": "warning"
   },
   {
-    "path": "cache/claude-plugins-official/Notion/0.1.0",
-    "code": "UNKNOWN_FORMAT",
-    "location": "cache/claude-plugins-official/Notion/0.1.0",
-    "field": "",
-    "severity": "error"
-  },
-  {
     "path": "cache/claude-plugins-official/Notion/0.1.0/skills/notion/knowledge-capture/SKILL.md",
     "code": "SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT",
     "location": "cache/claude-plugins-official/Notion/0.1.0/skills/notion/knowledge-capture/SKILL.md",

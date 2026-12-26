@@ -10,8 +10,8 @@
  * relative-path `source`, and the refusal fired on `validated < declared` by
  * number. Wrong in both directions:
  *
- * - A co-located marketplace (`source: "./"`, the shape `detectResourceFormat`
- *   recognises on purpose and `vat audit` recurses into) declares 1 and walks
+ * - A co-located marketplace (`source: "./"`, a marketplace that is a plugin
+ *   itself, which `vat audit` audits as both) declares 1 and walks
  *   0 — refused at error, exit 1, on a code no `severity` override can lower.
  * - A manifest declaring `./plugins/a` over a `plugins/` holding only an
  *   undeclared `b` validated 1 ≥ declared 1 — `status: success`, exit 0, and

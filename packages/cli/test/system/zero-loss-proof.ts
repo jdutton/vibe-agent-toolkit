@@ -1,7 +1,7 @@
 /**
  * Zero-loss proof that gates a RE-ANCHOR of `legacy-audit-snapshot.json`.
  *
- * The frozen baseline is 200 findings. A change that re-spells anchors
+ * A change that re-spells anchors
  * (`location`, `field`) must not change WHICH findings are detected — and a
  * snapshot refreshed without proving that cannot tell "we re-spelled the
  * anchors" apart from "we stopped detecting something".

@@ -29,10 +29,10 @@ interface AuditMerge {
 
 /** The results a run reports, of the `results` it found and the paths it could not read. */
 export function mergeResults(results: readonly ValidationResult[], { unread, exclude, validation, projectRoot }: AuditMerge): ValidationResult[] {
-  const { locationRoot, placeOf } = unread;
+  const { locationRoot } = unread;
   const kept = withoutExcluded(results, exclude, locationRoot);
   const said = rated([...withoutExcluded(unread.rowsBeside(kept), exclude, locationRoot), ...kept], validation, { locationRoot, projectRoot });
-  return withoutIdentical(withoutAnswered(said, unread), locationRoot, placeOf);
+  return withoutIdentical(withoutAnswered(said, unread), unread);
 }
 
 /** For each key that `keyOf` gives a finding of `results`: the first of the most severe that have it. */
@@ -84,8 +84,8 @@ function pathsOf({ code, location, link }: ValidationIssue, locationRoot: string
  * `results` minus what was left out: each row of such a path, so that it is not counted as examined, and in the other
  * rows each finding that is filed there, or that says a link there could not be used.
  *
- * What is wrong in the manifest of the very directory the operator named, or in the SKILL.md beside or in place of one, is what
- * they asked about, so it is said even so. That it was refused is not.
+ * What is wrong in the manifest of the very directory the operator named, or in the SKILL.md of a skill they named, is what
+ * they asked about, so it is said even so; a SKILL.md beside a named manifest is not exempt. That it was refused is not.
  */
 function withoutExcluded(results: readonly ValidationResult[], { isExcluded, bases }: Excluded, locationRoot: string): ValidationResult[] {
   return results.flatMap((result) => {
@@ -217,10 +217,12 @@ function rated(
  * Last, once `--exclude` and the severities have taken out what they take out: a finding goes only for one that is still
  * in the report.
  */
-function withoutIdentical(results: readonly ValidationResult[], locationRoot: string, placeOf: (path: string) => string): ValidationResult[] {
+function withoutIdentical(results: readonly ValidationResult[], { locationRoot, placeOf }: UnreadPaths): ValidationResult[] {
   const subjectOf = ({ type, path }: ValidationResult): string => `${type} ${placeOf(path)}`;
-  const wordsOf = ({ code, message, field, line, link }: ValidationIssue, result: ValidationResult): string =>
-    JSON.stringify([subjectOf(result), code, message, field, line, link]);
+  const wordsOf = (issue: ValidationIssue, result: ValidationResult): string => {
+    const { code, message, field, line, link } = issue;
+    return JSON.stringify([subjectOf(result), code, message, field, line, link]);
+  };
   // Where each is said, as it is spelled: only words said at two spellings have the disk asked whether those are one place.
   const spelled = new Map<string, Set<string | undefined>>();
   for (const result of results) for (const issue of result.issues) {
@@ -229,16 +231,22 @@ function withoutIdentical(results: readonly ValidationResult[], locationRoot: st
   }
   const sayingOf = (issue: ValidationIssue, result: ValidationResult): string => {
     const words = wordsOf(issue, result);
-    return spelled.get(words)?.size === 1 || issue.location === undefined ? words : `${words} ${placeOf(safePath.resolve(locationRoot, issue.location))}`;
+    if (spelled.get(words)?.size === 1 || issue.location === undefined) return words;
+    return `${words} ${placeOf(safePath.resolve(locationRoot, issue.location))}`;
   };
   const said = foremost(results, sayingOf);
-  const told = new Set<string>();
+  const subjects = new Set<string>();
   return results.flatMap((result) => {
+    // Each saying is kept at the one issue that is foremost for it, and then no more.
     const kept = result.issues.filter((issue) => {
       const saying = sayingOf(issue, result);
-      return said.get(saying) === issue && said.delete(saying);
+      if (said.get(saying) !== issue) return false;
+      said.delete(saying);
+      return true;
     });
-    const isToldAgain = told.size === told.add(subjectOf(result)).size;
+    const subject = subjectOf(result);
+    const isToldAgain = subjects.has(subject);
+    subjects.add(subject);
     return isToldAgain && kept.length === 0 ? [] : withIssues(result, kept);
   });
 }

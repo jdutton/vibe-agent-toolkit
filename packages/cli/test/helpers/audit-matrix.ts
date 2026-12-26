@@ -223,7 +223,7 @@ const LINKS = symlinkCapability();
 type Need = 'links' | 'denial';
 export const HOST: Readonly<Record<Need, boolean>> = { links: LINKS !== null, denial: !CANNOT_DENY_READS };
 
-function linkTo(target: string, path: string, type: 'file' | 'dir'): void {
+export function linkTo(target: string, path: string, type: 'file' | 'dir'): void {
   if (LINKS === null) throw new Error('this host makes no links');
   createSymlink(LINKS, target, path, type);
 }
@@ -425,6 +425,16 @@ export async function documentOf(from: string, path: string, options: AuditComma
   const { stdout, exited } = await captureCommand(() => (from === BY_USER ? auditCommand(undefined, { ...options, user: true }) : auditCommand(pathToFileURL(path).href, options)));
   // Ending the process is a throw here, which the verb meets again and reports: its own document is the first.
   return examining(parseAllDocuments(stdout)[0]?.toJS() as Report<AuditDocument['data']>, exited);
+}
+
+/** What the audit of `dir` examined and said, each line a type or a code and the place it is of, as often as it is there. */
+export async function saidOf(dir: string, options: AuditCommandOptions = {}, from = 'named'): Promise<{ readonly rows: string[]; readonly findings: string[] }> {
+  const { data, findings } = await documentOf(from, dir, options);
+  const sorted = (lines: readonly string[]): string[] => lines.toSorted((a, b) => a.localeCompare(b));
+  return {
+    rows: sorted(data.files.map(({ type, path }) => `${type} ${path}`)),
+    findings: sorted(findings.map(({ code, location, link }) => `${code} ${location ?? link ?? '?'}`)),
+  };
 }
 
 /** Why an audit said nothing. */

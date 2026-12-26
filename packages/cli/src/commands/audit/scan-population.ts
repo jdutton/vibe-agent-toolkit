@@ -18,6 +18,7 @@
  * tests of its own.
  */
 
+import { validateInstalledPluginsRegistry, validateKnownMarketplacesRegistry } from '@vibe-agent-toolkit/agent-skills';
 import { fsFaultOf, isPathAbsentError, LINK_CHAIN_REFUSED_CODE, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
 import { assumeProjectRoot, findProjectRoot, lstatSync } from '@vibe-agent-toolkit/utils/io';
@@ -27,10 +28,11 @@ import { loadConfig } from '../../utils/config-loader.js';
 
 /** The project config the audit walks UP to, and announces when it meets one NESTED in the tree. */
 export const VAT_CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';
-/** The two Claude registry files the audit validates wherever it finds them. */
-const REGISTRY_FILE_NAMES: ReadonlySet<string> = new Set(['installed_plugins.json', 'known_marketplaces.json']);
+export type RegistryValidator = typeof validateInstalledPluginsRegistry;
+/** The two Claude registry files the audit validates wherever it finds them, by name. */
+export const REGISTRY_VALIDATORS: ReadonlyMap<string, RegistryValidator> = new Map([['installed_plugins.json', validateInstalledPluginsRegistry], ['known_marketplaces.json', validateKnownMarketplacesRegistry]]);
 const SKILL_MANIFEST = 'SKILL.md';
-/** A directory holding this one is a plugin (or a marketplace) — the unified validator decides which. */
+/** A directory holding this one is a plugin, a marketplace, or both: the manifests in it say which. */
 const PLUGIN_MARKER_DIR = '.claude-plugin';
 
 /**
@@ -42,12 +44,12 @@ const PLUGIN_MARKER_DIR = '.claude-plugin';
 const EVERY_NAME: readonly string[] = ['**/*'];
 
 /**
- * `--no-recursive`: the root's own files plus the plugin marker of each
+ * `--no-recursive`: the root's own files and plugin marker, and the plugin marker of each
  * immediate subdirectory — which is what a one-level `readdir` used to see
  * (a subdirectory is a plugin when `.claude-plugin/` is inside it, so that one
  * marker directory is looked into and nothing else is).
  */
-const TOP_LEVEL_INCLUDE: readonly string[] = ['*', `*/${PLUGIN_MARKER_DIR}`, `*/${PLUGIN_MARKER_DIR}/*`];
+const TOP_LEVEL_INCLUDE: readonly string[] = ['*', `${PLUGIN_MARKER_DIR}/*`, `*/${PLUGIN_MARKER_DIR}`, `*/${PLUGIN_MARKER_DIR}/*`];
 /** Prunes every subdirectory's subtree except the marker directory — see {@link TOP_LEVEL_INCLUDE}. */
 const TOP_LEVEL_PRUNE = `*/!(${PLUGIN_MARKER_DIR})/**/*`;
 
@@ -71,7 +73,7 @@ export type AuditScanSubject =
  * scan-relative paths makes one config mean different things depending on which
  * subdirectory you happened to name.
  */
-export interface ExcludeMatcher {
+interface ExcludeMatcher {
   readonly isMatch: (relativePath: string) => boolean;
   /** The directory the patterns are relative to — the scan root for `--exclude`, the project root for `resources.exclude`. */
   readonly base: string;
@@ -318,13 +320,13 @@ function depthOf(relativePath: string): number {
 /** Whether {@link classifyScanPopulation} makes anything of a name: asked first, for most names of a tree are none of the audit's business. */
 function isOfInterest(relativePath: string): boolean {
   const name = basenameOf(relativePath);
-  return name === SKILL_MANIFEST || name === VAT_CONFIG_FILENAME || REGISTRY_FILE_NAMES.has(name) || basenameOf(parentOf(relativePath)) === PLUGIN_MARKER_DIR;
+  return name === SKILL_MANIFEST || name === VAT_CONFIG_FILENAME || REGISTRY_VALIDATORS.has(name) || basenameOf(parentOf(relativePath)) === PLUGIN_MARKER_DIR;
 }
 
-/** Subjects at the root or the plugin marker of an immediate child — the `--no-recursive` population. */
+/** Subjects at the root, its plugin marker, or that of an immediate child — the `--no-recursive` population. */
 function isTopLevel(relativePath: string, isMarkerFile: boolean): boolean {
   const depth = depthOf(relativePath);
-  return isMarkerFile ? depth === 3 : depth === 1;
+  return isMarkerFile ? depth <= 3 : depth === 1;
 }
 
 /** Relative directory + rank, so a directory's own subjects sort before its subdirectories'. */
@@ -367,7 +369,7 @@ function compareSubjects(a: SubjectKey, b: SubjectKey): number {
  *
  * @param scanDir - The audited directory, absolute
  * @param relativePaths - Files the lane returned, scan-relative, forward-slashed
- * @param recursive - `false` keeps only the root's files and immediate subdirectories' plugin markers
+ * @param recursive - `false` keeps only the root's files, and its plugin marker and those of its immediate subdirectories
  * @returns Ordered subjects and the nested configs the walk used to announce
  */
 export function classifyScanPopulation(
@@ -387,14 +389,10 @@ export function classifyScanPopulation(
     if (!recursive && !isTopLevel(relativePath, isMarkerFile)) continue;
 
     if (isMarkerFile) {
-      // The scan root's own marker is not this lane's: a root that IS a
-      // plugin was dispatched to the plugin lane before any walk began, and
-      // the walk only ever asked the question of the directories it entered.
-      const pluginDir = parentOf(dir);
-      if (pluginDir !== '') pluginDirs.add(pluginDir);
+      pluginDirs.add(parentOf(dir));
     } else if (name === SKILL_MANIFEST) {
       subjects.push({ kind: 'skill', dir: safePath.join(scanDir, dir), path: safePath.join(scanDir, relativePath) });
-    } else if (REGISTRY_FILE_NAMES.has(name)) {
+    } else if (REGISTRY_VALIDATORS.has(name)) {
       subjects.push({ kind: 'registry', dir: safePath.join(scanDir, dir), path: safePath.join(scanDir, relativePath) });
     } else if (name === VAT_CONFIG_FILENAME && dir !== '') {
       nestedConfigs.push(safePath.join(scanDir, relativePath));
@@ -404,10 +402,14 @@ export function classifyScanPopulation(
     subjects.push({ kind: 'plugin', dir: safePath.join(scanDir, dir) });
   }
 
-  const keyed = subjects.map((subject) => ({ subject, key: sortKey(scanDir, subject) }));
-  keyed.sort((a, b) => compareSubjects(a.key, b.key));
   nestedConfigs.sort((a, b) => compareStrings(toForwardSlash(a), toForwardSlash(b)));
-  return { subjects: keyed.map(({ subject }) => subject), nestedConfigs };
+  return { subjects: inWalkOrder(scanDir, subjects), nestedConfigs };
+}
+
+/** `subjects` of the walk of `scanDir` in the order of {@link AuditScanPopulation.subjects}. */
+export function inWalkOrder(scanDir: string, subjects: readonly AuditScanSubject[]): AuditScanSubject[] {
+  const keyed = subjects.map((subject) => ({ subject, key: sortKey(scanDir, subject) }));
+  return keyed.toSorted((a, b) => compareSubjects(a.key, b.key)).map(({ subject }) => subject);
 }
 
 /**

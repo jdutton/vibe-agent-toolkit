@@ -150,7 +150,7 @@ describe('audit per-skill walk-up to nearest-ancestor config (integration)', () 
   beforeAll(() => {
     tempDir = fs.mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-audit-nested-cfg-'));
 
-    // Git init so resolveScanContext returns a real git root and the walker
+    // Git init so activeGitTracker returns a real git root and the walker
     // can use git ls-files to find fixtures.
     initTestGitRepo(tempDir);
 

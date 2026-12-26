@@ -200,10 +200,9 @@ place the edges are written; `vat resources check` holds the code to it.
 
 **Integration:**
 - Uses validators from `@vibe-agent-toolkit/agent-skills` and `@vibe-agent-toolkit/claude-marketplace`
-  - `validate()` - Unified validator for plugins/marketplaces/registries (`agent-skills`)
+  - `validateMarketplace()`, `validateInstalledPluginsRegistry()`, `validateKnownMarketplacesRegistry()` - Marketplace and registry files (`agent-skills`)
   - `validatePlugin()` - Claude plugin manifest validation (`claude-marketplace`)
   - `validateSkill()` - Skill-specific validator (`agent-skills`)
-  - `detectResourceFormat()` - Resource type detection (`agent-skills`)
   - Inventory extractors and detectors — see [Skill Packaging — Inventory Layer](./skill-packaging.md#inventory-layer)
 - Uses ResourceRegistry from `@vibe-agent-toolkit/resources`
   - Plugin relationship tracking
