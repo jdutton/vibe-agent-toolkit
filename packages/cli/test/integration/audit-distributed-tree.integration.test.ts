@@ -17,12 +17,14 @@
  * `classifyScannedSkillTree` for what replaced it.
  */
 
-import { writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { HOST, linkTo } from '../helpers/audit-matrix.js';
 import { createTempDirTracker } from '../system/test-common.js';
 import { commitTestFixture, initTestGitRepo, runAudit } from '../test-helpers.js';
 
@@ -259,6 +261,30 @@ describe('audit: distributed skill trees (integration)', () => {
 
       await withClaudeConfigDir(claudeDir, async () => {
         expect(instructionFindings(await runAudit(installed))).toEqual([CLAUDE_MD]);
+      });
+    });
+
+    it.skipIf(!HOST.links)('asks where the install root is once in an audit, however many skills it has, and again in the next', async () => {
+      const root = createTempDir();
+      const skills = ['one', 'two', 'three'];
+      for (const name of skills) writeSkill(safePath.join(root, 'store', name), [CLAUDE_MD]);
+      mkdirSyncReal(safePath.join(root, 'empty'));
+      mkdirSyncReal(safePath.join(root, 'claude'));
+      commitTestFixture(root);
+      const installed = safePath.join(root, 'claude', SKILLS_DIR);
+      linkTo(safePath.join(root, 'empty'), installed, 'dir');
+
+      await withClaudeConfigDir(safePath.join(root, 'claude'), async () => {
+        const session = installFaultFs({ within: root });
+        try {
+          expect(instructionFindings(await runAudit(safePath.join(root, 'store')))).toEqual([]);
+          expect(session.calls.filter(({ op, path }) => op === 'realpath' && safePath.relative(installed, path) === '')).toHaveLength(1);
+        } finally {
+          session.restore();
+        }
+        unlinkSync(installed);
+        linkTo(safePath.join(root, 'store'), installed, 'dir');
+        expect(instructionFindings(await runAudit(safePath.join(root, 'store')))).toEqual(skills.map((name) => `${name}/${CLAUDE_MD}`).toSorted((a, b) => a.localeCompare(b)));
       });
     });
 

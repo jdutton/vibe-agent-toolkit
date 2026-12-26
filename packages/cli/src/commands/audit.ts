@@ -13,8 +13,6 @@ import {
   detectReferenceTargetMissing,
   describeIssues,
   marketplaceListsItself,
-  validateInstalledPluginsRegistry,
-  validateKnownMarketplacesRegistry,
   validateMarketplace,
   validateSkill,
   validateSkillForPackaging,
@@ -137,6 +135,8 @@ import {
   type Excluded,
   excludedBy,
   type ExcludeMatcher,
+  REGISTRY_VALIDATORS,
+  type RegistryValidator,
   resolveProjectExcludes,
   VAT_CONFIG_FILENAME,
 } from './audit/scan-population.js';
@@ -1337,10 +1337,8 @@ function manifestsAt(dir: string): Manifests {
 }
 
 /** What `path`, of the kind `kind`, is validated by when it is one of Claude's registry files. */
-function registryValidatorFor(path: string, kind: FollowedPathKind): typeof validateInstalledPluginsRegistry | undefined {
-  if (kind !== 'file') return undefined;
-  if (basename(path) === 'installed_plugins.json') return validateInstalledPluginsRegistry;
-  return basename(path) === 'known_marketplaces.json' ? validateKnownMarketplacesRegistry : undefined;
+function registryValidatorFor(path: string, kind: FollowedPathKind): RegistryValidator | undefined {
+  return kind === 'file' ? REGISTRY_VALIDATORS.get(basename(path)) : undefined;
 }
 
 /** The result of a path that is nothing the audit knows, `issues` being all that is wrong with it. */
@@ -1373,9 +1371,10 @@ async function auditManifests(dir: string, { plugin, marketplace }: Manifests, s
   const { options, logger, locationRoot } = scan;
   const skillMd = safePath.resolve(dir, 'SKILL.md');
   const isSkill = isSkillThere(skillMd, dir);
-  // Asked whatever else is here: a marketplace.json that is refused has the directory walked instead, which finds more.
-  const isOfOthers = plugin && marketplace && !marketplaceListsItself(dir);
-  const isEntered = !isSkill && !isOfOthers;
+  // Asked whatever else is here: a marketplace.json that is refused has the directory walked instead, which finds more and says so.
+  const listsItself = plugin && marketplace ? marketplaceListsItself(dir) : true;
+  if (listsItself === undefined) return auditFolder(dir, scan);
+  const isEntered = !isSkill && listsItself;
   // First, for it alone searches the directory for agent-instruction files: where it did not, each skill searches its own.
   const pluginResult = plugin ? await orRecorded(dir, scan, () => validatePlugin(dir, { locationRoot })) : undefined;
   const claims = new SubtreeClaims();
@@ -2313,18 +2312,23 @@ async function validatePluginDirectory(
   isAnswered: (path: string) => boolean,
 ): Promise<ValidationResult[]> {
   logger.debug(`Validating resource directory: ${dir}`);
-  // Of the directory, as when it is the one named: a `.claude-plugin` that may not be searched is one thing refused.
-  const isThere = (of: keyof Manifests): Promise<boolean | undefined> => orRecorded(dir, { options, logger }, () => promised(() => hasManifest(dir, of)));
+  const marker = safePath.resolve(dir, '.claude-plugin');
+  // Of the directory, as when it is the one named, unless the scan has said of the `.claude-plugin` itself that it is refused.
+  const isMarkerRefused = options.unread.has(marker);
+  const isThere = (of: keyof Manifests): Promise<boolean | undefined> => orRecorded(isMarkerRefused ? marker : dir, { options, logger }, () => promised(() => hasManifest(dir, of)));
   const plugin = await isThere('plugin');
   const marketplace = await isThere('marketplace');
   const results: ValidationResult[] = [];
   if (marketplace === true) results.push(await validateMarketplace(dir, { locationRoot }));
   const validated = plugin === true ? await orRecorded(dir, { options, logger }, () => validatePlugin(dir, { locationRoot })) : undefined;
   if (validated !== undefined) results.push(validated);
-  // Git lists what is in a `.claude-plugin/` that was deleted, or that a sparse checkout leaves out: there is none to complete.
-  if (plugin === false && marketplace === false && followedKindSync(safePath.resolve(dir, '.claude-plugin'), dir) === 'directory') results.push(unknownFormat(dir, 'Directory has .claude-plugin subdirectory but no plugin.json or marketplace.json', locationRoot));
+  if (plugin === false && marketplace === false) {
+    // Git lists what was deleted, or what a sparse checkout leaves out: a `.claude-plugin/`, which is then none to complete, or all of the directory.
+    if (followedKindSync(marker, dir) === 'directory') results.push(unknownFormat(dir, 'Directory has .claude-plugin subdirectory but no plugin.json or marketplace.json', locationRoot));
+    else if (followedKindSync(dir, locationRoot) !== 'directory') return [];
+  }
   const { parseErrors } = await pluginInventoryAt(dir, options);
-  const issues = inventoryIssues(parseErrors, locationRoot, (path) => ((plugin === undefined || validated !== undefined) && path === manifestOf(dir, 'plugin')) || isAnswered(path));
+  const issues = inventoryIssues(parseErrors, locationRoot, (path) => ((plugin === undefined || validated !== undefined) && path === manifestOf(dir, 'plugin')) || (isMarkerRefused && path === marker) || isAnswered(path));
   return [...results.slice(0, -1), ...withIssuesOf(dir, results.at(-1), issues)];
 }
 

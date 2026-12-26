@@ -119,15 +119,18 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 
 /**
  * Whether the marketplace at `marketplacePath` lists its own directory as one of its plugins, whatever else is wrong with
- * its manifest. One that is not JSON, or is a directory, lists nothing; one that the system refuses to hand over throws.
+ * its manifest. One that is not JSON, or is a directory, lists nothing; of one that the system refuses to hand over it is not
+ * known: `undefined`.
  */
-export function marketplaceListsItself(marketplacePath: string): boolean {
+export function marketplaceListsItself(marketplacePath: string): boolean | undefined {
 	let data: unknown;
 	try {
 		data = parseShippedJson(readManifestText(safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json')), 'claude-loads-a-mark');
 	} catch (error) {
-		if (error instanceof SyntaxError || fsFaultOf(error)?.faultClass === 'wrong-type') return false;
-		throw error;
+		if (error instanceof SyntaxError) return false;
+		const fault = fsFaultOf(error);
+		if (fault === undefined) throw error;
+		return fault.faultClass === 'wrong-type' ? false : undefined;
 	}
 	const plugins = (data as { plugins?: unknown } | null)?.plugins;
 	return Array.isArray(plugins) && plugins.some((plugin: { source?: unknown } | null) => ['./', '.', '.\\', ''].includes(plugin?.source as string));

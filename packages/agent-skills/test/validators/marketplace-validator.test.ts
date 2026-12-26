@@ -46,10 +46,10 @@ describe('marketplaceListsItself', () => {
     expect(marketplaceListsItself(dir)).toBe(false);
   });
 
-  it('throws when the system refuses the manifest, which is no answer', async () => {
+  it('does not know when the system refuses the manifest', async () => {
     const dir = withManifest(getTempDir(), '{"plugins":[]}');
     await withSyncFsRefused('openSync', manifestOf(dir), 'EACCES', async () => {
-      expect(() => marketplaceListsItself(dir)).toThrow(/EACCES/);
+      expect(marketplaceListsItself(dir)).toBeUndefined();
     });
   });
 

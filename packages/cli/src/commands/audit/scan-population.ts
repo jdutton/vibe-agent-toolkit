@@ -18,6 +18,7 @@
  * tests of its own.
  */
 
+import { validateInstalledPluginsRegistry, validateKnownMarketplacesRegistry } from '@vibe-agent-toolkit/agent-skills';
 import { fsFaultOf, isPathAbsentError, LINK_CHAIN_REFUSED_CODE, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { crawlDirectory, type DirectoryRefusal, NEVER_CRAWL_GLOBS } from '@vibe-agent-toolkit/utils/crawl';
 import { assumeProjectRoot, findProjectRoot, lstatSync } from '@vibe-agent-toolkit/utils/io';
@@ -27,8 +28,9 @@ import { loadConfig } from '../../utils/config-loader.js';
 
 /** The project config the audit walks UP to, and announces when it meets one NESTED in the tree. */
 export const VAT_CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';
-/** The two Claude registry files the audit validates wherever it finds them. */
-const REGISTRY_FILE_NAMES: ReadonlySet<string> = new Set(['installed_plugins.json', 'known_marketplaces.json']);
+export type RegistryValidator = typeof validateInstalledPluginsRegistry;
+/** The two Claude registry files the audit validates wherever it finds them, by name. */
+export const REGISTRY_VALIDATORS: ReadonlyMap<string, RegistryValidator> = new Map([['installed_plugins.json', validateInstalledPluginsRegistry], ['known_marketplaces.json', validateKnownMarketplacesRegistry]]);
 const SKILL_MANIFEST = 'SKILL.md';
 /** A directory holding this one is a plugin, a marketplace, or both: the manifests in it say which. */
 const PLUGIN_MARKER_DIR = '.claude-plugin';
@@ -318,7 +320,7 @@ function depthOf(relativePath: string): number {
 /** Whether {@link classifyScanPopulation} makes anything of a name: asked first, for most names of a tree are none of the audit's business. */
 function isOfInterest(relativePath: string): boolean {
   const name = basenameOf(relativePath);
-  return name === SKILL_MANIFEST || name === VAT_CONFIG_FILENAME || REGISTRY_FILE_NAMES.has(name) || basenameOf(parentOf(relativePath)) === PLUGIN_MARKER_DIR;
+  return name === SKILL_MANIFEST || name === VAT_CONFIG_FILENAME || REGISTRY_VALIDATORS.has(name) || basenameOf(parentOf(relativePath)) === PLUGIN_MARKER_DIR;
 }
 
 /** Subjects at the root, its plugin marker, or that of an immediate child — the `--no-recursive` population. */
@@ -390,7 +392,7 @@ export function classifyScanPopulation(
       pluginDirs.add(parentOf(dir));
     } else if (name === SKILL_MANIFEST) {
       subjects.push({ kind: 'skill', dir: safePath.join(scanDir, dir), path: safePath.join(scanDir, relativePath) });
-    } else if (REGISTRY_FILE_NAMES.has(name)) {
+    } else if (REGISTRY_VALIDATORS.has(name)) {
       subjects.push({ kind: 'registry', dir: safePath.join(scanDir, dir), path: safePath.join(scanDir, relativePath) });
     } else if (name === VAT_CONFIG_FILENAME && dir !== '') {
       nestedConfigs.push(safePath.join(scanDir, relativePath));

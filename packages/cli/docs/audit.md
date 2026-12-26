@@ -402,7 +402,7 @@ Warnings indicate potential issues but don't prevent usage:
 
 | Code | Severity | Description | Fix |
 |------|----------|-------------|-----|
-| `UNKNOWN_FORMAT` | error | Not something the audit knows, or a `.claude-plugin/` holding files, but neither `plugin.json` nor `marketplace.json` | Name a plugin, a marketplace, a registry file or a `SKILL.md`; add the manifest or delete the `.claude-plugin/` |
+| `UNKNOWN_FORMAT` | error | Not something the audit knows, or a `.claude-plugin/` holding files directly in it, but neither `plugin.json` nor `marketplace.json` | Name a plugin, a marketplace, a registry file or a `SKILL.md`; add the manifest or delete the `.claude-plugin/` |
 
 ## Output Format
 

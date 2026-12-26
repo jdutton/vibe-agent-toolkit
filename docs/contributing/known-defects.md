@@ -841,11 +841,13 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
 - **Fix:** find the skills of a named plugin as the walk does, and audit a plugin found in it once.
 
-### `vat audit` reports a `CLAUDE.md` twice for a plugin that is inside a skill
+### `vat audit` reports a `CLAUDE.md` twice for a plugin that is inside a skill or a plugin
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a repeated finding
 - **Mechanism:** a skill's directory is searched at any depth for agent-instruction files, and so is a plugin's, whatever
-  searched the directory above it. From above, the notes of a plugin in a skill's directory are said of both. Reproduced.
+  searched the directory above it. From above, the notes of a plugin in a skill's directory are said of both, and so are
+  those of a plugin inside a plugin. A directory with a skill or a `plugin.json` beside a `marketplace.json` is one of these
+  too, now that it is audited as each thing it is and not as the marketplace alone. Reproduced.
 - **Reproduce:** `PACKAGED_AGENT_INSTRUCTION_FILE` on `s/kid/CLAUDE.md`, two times.
 
   ```bash

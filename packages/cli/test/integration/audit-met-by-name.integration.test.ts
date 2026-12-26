@@ -125,12 +125,29 @@ describe.skipIf(!HOST.links)('a link that has another name the audit knows, and 
   });
 });
 
-describe('a .claude-plugin/ that git lists and the disk does not have', () => {
-  it('is no format that is unknown', async () => {
+describe('a .claude-plugin/ that git lists', () => {
+  it('is no format that is unknown when the disk does not have it', async () => {
     const root = treeOf({ [`d/${PLUGIN}`]: MANIFEST, 'd/skills/one/SKILL.md': SKILL });
     track(root);
     rmSync(safePath.join(root, 'd/.claude-plugin'), { recursive: true });
     expect(await saidOf(root)).toEqual({ rows: ['agent-skill d/skills/one/SKILL.md'], findings: [] });
+  });
+
+  it('is nothing at all when the whole plugin is gone, or a file is in its place', async () => {
+    for (const inPlace of [{}, { d: 'x\n' }]) {
+      const root = treeOf({ [`d/${PLUGIN}`]: MANIFEST, 'd/.mcp.json': '{}', 'one/SKILL.md': SKILL });
+      track(root);
+      rmSync(safePath.join(root, 'd'), { recursive: true });
+      plantFiles(root, inPlace);
+      expect(await saidOf(root)).toEqual({ rows: ['agent-skill one/SKILL.md'], findings: [] });
+    }
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('is refused once when it is there and may not be searched', async () => {
+    const root = treeOf({ [`d/${PLUGIN}`]: MANIFEST, 'd/.mcp.json': BROKEN, 'd/skills/one/SKILL.md': SKILL });
+    track(root);
+    shutAt(safePath.join(root, 'd/.claude-plugin'));
+    expect(await saidOf(root)).toEqual({ rows: ['agent-skill d/skills/one/SKILL.md', 'unknown d', 'unknown d/.claude-plugin'], findings: ['PLUGIN_INVALID_JSON d/.mcp.json', 'SCAN_PATH_UNREADABLE d/.claude-plugin'] });
   });
 
   it('is one when only its manifest is gone', async () => {

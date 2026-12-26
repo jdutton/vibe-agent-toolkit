@@ -194,7 +194,9 @@ describe('a directory is each thing it has a manifest for, whether it is named o
       const { named, met } = await fromBoth({ ...beside, [`d/${PLUGIN}`]: MANIFEST, [`d/${SHOP}`]: marketplaceOf(), [`d/nested/${PLUGIN}`]: BROKEN }, (root) => {
         chmodSync(safePath.join(root, 'd', SHOP), 0o000);
       });
-      for (const said of [named, met]) expect(said).toEqual(expect.arrayContaining(['claude-plugin d', 'marketplace d', 'claude-plugin d/nested', `SCAN_PATH_UNREADABLE d/${SHOP}`]));
+      // Each as often as it is said: that the file is refused is one thing, and nothing is refused of the directory.
+      const said = ['claude-plugin d', 'claude-plugin d/nested', 'marketplace d', `PLUGIN_INVALID_JSON d/nested/${PLUGIN}`, `SCAN_PATH_UNREADABLE d/${SHOP}`, ...('d/SKILL.md' in beside ? ['agent-skill d/SKILL.md'] : [])];
+      for (const lines of [named, met]) expect(lines.toSorted((a, b) => a.localeCompare(b))).toEqual(said.toSorted((a, b) => a.localeCompare(b)));
     }
   });
 

@@ -62,6 +62,9 @@ export class UnreadPaths {
     this.refusals.set(key, { path, isWhole: [part, barrier].includes(path), issue: refusedPathIssue(issueLocation(path, this.locationRoot) || '.', reason) });
   }
 
+  /** Whether the run has a row for `path`. */
+  readonly has = (path: string): boolean => [...this.refusals.values()].some((refusal) => refusal.path === path);
+
   /** Whether `path` was itself refused, and not a part of it. */
   readonly isWhole = (path: string): boolean => [...this.refusals.values()].every((refusal) => refusal.path !== path || refusal.isWhole);
 

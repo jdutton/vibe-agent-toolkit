@@ -241,11 +241,6 @@
         "the .claude-plugin directory": ["may not be read"]
     - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
       at:
-        "a marketplace that is the plugin and a skill": ["named"]
-      faults:
-        "marketplace.json": ["may not be read"]
-    - wrong: "says it more than once: SCAN_PATH_UNREADABLE warning, SCAN_PATH_UNREADABLE warning"
-      at:
         "a marketplace that holds a plugin, in a git repository": ["from above"]
       faults:
         "the skill directory": ["is at the end of too many links"]
@@ -329,7 +324,6 @@
       at:
         "a marketplace that is the plugin and a skill": ["named"]
       faults:
-        "marketplace.json": ["may not be read"]
         "the .claude-plugin directory": ["may not be read"]
 - cause: "A link to a directory is a fault of the SKILL.md that has it, whatever the pattern says of the directory."
   wrongs:
