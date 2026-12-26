@@ -450,7 +450,7 @@ also runs for its workspace links), though it still extracts
 every routed file. Under `check --check foo`, only what `foo` names counts. The finding names the file's state, code and remedy: `defective`
 (the bytes or the file decide it: fix it or `exclude` it) or `refused` (this run decided it: run
 again). A root `package.json`, `pnpm-workspace.yaml` or `tsconfig.json` is never told to `exclude`
-itself, whatever the run named, since that refuses the workspace or tsconfig relations
+itself, whatever the run named, since that can refuse the workspace or tsconfig relations
 `DATA_REQUEST_UNROUTED`: it is told to fix the file, make it smaller or simpler, or run again, the
 same remedy the refusal of those relations gives. The finding fails the run
 (exit 1); `query` still publishes its rows, and every check still reports its own findings. Which
