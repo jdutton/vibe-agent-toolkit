@@ -784,70 +784,41 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Reproduce:** each of the 12 levels doubles the time.
 
   ```bash
-  for n in $(seq 0 11); do
-    mkdir -p "m$n/.claude-plugin"
-    echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./a"},{"name":"b","source":"./b"}]}' > "m$n/.claude-plugin/marketplace.json"
-    ln -s "../m$((n + 1))" "m$n/a"
-    ln -s "../m$((n + 1))" "m$n/b"
+  d=m
+  for n in $(seq 1 12); do
+    mkdir -p "$d/.claude-plugin" "$d/in"
+    echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"a","source":"./a"},{"name":"b","source":"./b"}]}' > "$d/.claude-plugin/marketplace.json"
+    ln -s in "$d/a"
+    ln -s in "$d/b"
+    d="$d/in"
   done
-  mkdir m12
-  vat audit m0
+  vat audit m
   ```
-- **Where:** `enterMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Where:** `tellOf` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
 - **Fix:** audit each place once in a run and report it under each path that `--exclude` leaves in, or bound the number of
   visits and say so with a finding.
 
-### `vat audit` passes over the plugins of a marketplace that sits beside a `plugin.json` or a `SKILL.md`
+### `vat audit` does not read the other files of a marketplace's plugin that has no `plugin.json`
 
-- **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings that are missing
-- **Mechanism:** for a directory with both manifests, the audit follows the marketplace only to a plugin that is the
-  directory itself, and beside a `SKILL.md` to none at all. Its other plugins are never named, and nothing says so. From
-  a directory above, they are met in the walk. A plugin with no `plugin.json` of its own is walked as a plain folder, so its broken `.mcp.json` is not
-  reported either, even when its marketplace is named and has no `plugin.json` beside it.
-- **Reproduce:** the first audit exits 0 and does not mention `kid`; the second exits 1 on it.
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes, as findings that are missing and a status of `ok`
+- **Mechanism:** a plugin with no `plugin.json` of its own is walked as a plain folder, wherever the audit starts. Its skills are
+  audited; its broken `.mcp.json` or `hooks.json` is not reported. Reproduced.
+- **Reproduce:** the audit is `ok` and examines one file.
 
   ```bash
-  mkdir -p w/both/.claude-plugin w/both/plugins/kid/.claude-plugin
-  echo '{"name":"both","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/both/.claude-plugin/plugin.json
-  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"kid","source":"./plugins/kid"}]}' > w/both/.claude-plugin/marketplace.json
-  echo '{"name":"kid","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/both/plugins/kid/.claude-plugin/plugin.json
-  echo '{bad' > w/both/plugins/kid/.mcp.json
-  vat audit w/both
-  vat audit w
+  mkdir -p m/.claude-plugin m/plugins/kid
+  echo '{"name":"m","owner":{"name":"T"},"plugins":[{"name":"kid","source":"./plugins/kid"}]}' > m/.claude-plugin/marketplace.json
+  echo '{bad' > m/plugins/kid/.mcp.json
+  vat audit m
   ```
-- **Where:** `auditManifests`, `enterMarketplace` and `validatePluginDirectory` in
-  [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** audit the marketplace of such a directory as any other, and report the
-  unread files of a plugin that has no manifest.
+- **Where:** `tellOf` and `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Fix:** report the unread files of a plugin that a marketplace lists and that has no manifest.
 
-### `vat audit` of a named plugin does not look at a grouped skill, or at a plugin in it
-
-- **Severity:** Important · **Effort:** M · **User-visible:** yes, as findings that are missing and a status of `ok`
-- **Mechanism:** a named plugin's skills come from its inventory, which looks for `skills/<name>/SKILL.md` one level
-  down. A skill at `skills/<group>/<name>/SKILL.md`, which Claude Code loads, and a plugin in the plugin are put in
-  the inventory's `unexpected`, which the audit never reads. A directory above the plugin is walked to any depth, so
-  naming the plugin audits less than naming its parent. The matrix in `audit-matrix.ts` holds this. Reproduced.
-- **Reproduce:** the first audit exits 0 and does not mention the skill; the second is an error on it.
-
-  ```bash
-  mkdir -p w/p/.claude-plugin w/p/skills/group/one
-  echo '{"name":"p","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/p/.claude-plugin/plugin.json
-  echo '# No frontmatter' > w/p/skills/group/one/SKILL.md
-  vat audit w/p
-  vat audit w
-  ```
-- **Where:** `auditPlugin` in [`audit.ts`](../../packages/cli/src/commands/audit.ts);
-  `collectSkillMdPaths` and `buildUnexpected` in
-  [`extract-plugin.ts`](../../packages/claude-marketplace/src/inventory/extract-plugin.ts)
-- **Fix:** find the skills of a named plugin as the walk does, and audit a plugin found in it once.
-
-### `vat audit` reports a `CLAUDE.md` twice for a plugin that is inside a skill or a plugin
+### `vat audit` reports a `CLAUDE.md` twice for a plugin that is inside a skill
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a repeated finding
-- **Mechanism:** a skill's directory is searched at any depth for agent-instruction files, and so is a plugin's, whatever
-  searched the directory above it. From above, the notes of a plugin in a skill's directory are said of both, and so are
-  those of a plugin inside a plugin. A directory with a skill or a `plugin.json` beside a `marketplace.json` is one of these
-  too, now that it is audited as each thing it is and not as the marketplace alone. Reproduced.
+- **Mechanism:** a skill's directory is searched at any depth for agent-instruction files, and so is a plugin's that is in
+  no other plugin. The notes of a plugin in a skill's directory are said of both. Reproduced.
 - **Reproduce:** `PACKAGED_AGENT_INSTRUCTION_FILE` on `s/kid/CLAUDE.md`, two times.
 
   ```bash
@@ -858,25 +829,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   vat audit w
   ```
 - **Where:** `validatePluginDirectory` and `SubtreeClaims` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** let `validatePlugin` be told that its directory is searched already.
-
-### `vat audit` of a marketplace with a broken `marketplace.json` does not examine its plugins
-
-- **Severity:** Minor · **Effort:** M · **User-visible:** yes; the broken manifest itself is reported
-- **Mechanism:** a named marketplace finds its plugins through its manifest alone. When that does not parse, the plugins
-  beneath it are not looked at, and nothing says so. From above, they are met in the walk. Reproduced.
-- **Reproduce:** the first audit reports the manifest only; the second reports the skill too.
-
-  ```bash
-  mkdir -p w/m/.claude-plugin w/m/plugins/a/.claude-plugin w/m/plugins/a/skills/one
-  echo '{bad' > w/m/.claude-plugin/marketplace.json
-  echo '{"name":"a","version":"1.0.0","description":"d","author":{"name":"T"}}' > w/m/plugins/a/.claude-plugin/plugin.json
-  echo '# No frontmatter' > w/m/plugins/a/skills/one/SKILL.md
-  vat audit w/m
-  vat audit w
-  ```
-- **Where:** `enterMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
-- **Fix:** walk the named directory as well, or say that its plugins were not examined.
+- **Fix:** let a skill's search leave out the plugins in it. The plugin's cannot be the one to stand down: the config of the
+  skill may rate the code as `ignore`, and nothing would then be said.
 
 ### `vat audit` of a directory says less of a skill linked from outside it than an audit of the plugin
 
@@ -905,8 +859,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   - `~/.claude/skills/linked`, a link to a skill elsewhere, with `--user`;
   - `skills/one` in a plugin that is a chain of too many links, a loop, or a link to a network path, whether the plugin or
     a directory above it is named (`--compat` mentions the first two);
-  - a `plugin.json` or a SKILL.md of a plugin that is a link to nothing or to itself, when the plugin is named; from above
-    it is reported;
   - a `hooks.json` or a `.mcp.json` that is a link to nothing, wherever the audit starts;
   - in a git repository, a plugin whose `.claude-plugin` is a link: from above it is no plugin, so its `.mcp.json` is not read.
 
@@ -950,7 +902,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a finding that is missing
 - **Mechanism:** a named marketplace is asked for its inventory, which records a plugin source it could not walk. A directory
   above it only has the inventories of its plugins built, so a source that was refused is in none. Traced.
-- **Where:** `enterMarketplace` and `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
+- **Where:** `tellOf` and `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts)
 - **Fix:** build the marketplace's inventory from either start.
 
 ### `vat audit --compat --settings` does not see hooks written inside `plugin.json`
@@ -967,9 +919,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 ### `vat audit` reads one marketplace.json several times, so its findings can describe two versions
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** only when the file is saved during the run
-- **Mechanism:** the question whether the marketplace lists itself, the marketplace validation and the
-  inventory each read and parse the file for themselves. A file saved between two of these reads is
-  judged as a marketplace of one kind and validated as another.
+- **Mechanism:** the marketplace validation and the inventory each read and parse the file for themselves. A file
+  saved between the two is validated as it was, and its plugins are found as it is.
 - **Reproduce:** make a directory with `.claude-plugin/plugin.json` (`{"name":"p","description":"d","version":"1.0.0"}`)
   and `.claude-plugin/marketplace.json`
   (`{"name":"m","owner":{"name":"o"},"plugins":[{"name":"p","source":"./","description":"d"}]}`). Save this
@@ -991,9 +942,9 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   syncBuiltinESMExports();
   process.on('exit', () => process.stderr.write(`reads of marketplace.json: ${reads}\n`));
   ```
-- **Where:** `auditManifests` and `enterMarketplace` in [`audit.ts`](../../packages/cli/src/commands/audit.ts), and
+- **Where:** `tellOf` and `validatePluginDirectory` in [`audit.ts`](../../packages/cli/src/commands/audit.ts), and
   [`marketplace-validator.ts`](../../packages/agent-skills/src/validators/marketplace-validator.ts)
-- **Fix:** read and parse the manifest once per audited directory, and pass it to each of the three.
+- **Fix:** read and parse the manifest once per audited directory, and pass it to both.
 
 ### A warm `vat validate` checks child re-reads every tracked file while one file's parse is refused
 

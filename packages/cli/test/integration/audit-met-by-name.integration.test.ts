@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseAllDocuments } from 'yaml';
 
 import { auditCommand } from '../../src/commands/audit.js';
-import { documentOf, HOST, linkTo, marketplaceOf } from '../helpers/audit-matrix.js';
+import { HOST, linkTo, marketplaceOf, saidOf } from '../helpers/audit-matrix.js';
 import { captureCommand } from '../helpers/stdout-capture.js';
 
 const scratch = tempDirTracker('audit-met-by-name-');
@@ -46,15 +46,6 @@ function track(repo: string): void {
   runGitOrThrow(['init', '-q'], { cwd: repo });
   // Git for Windows takes no link for one unless it is told that the disk has them.
   runGitOrThrow(['-c', 'core.symlinks=true', 'add', '-A'], { cwd: repo });
-}
-
-/** What the audit of `dir` says, each line a code or a type and the place it is of. */
-async function saidOf(dir: string): Promise<{ readonly rows: string[]; readonly findings: string[] }> {
-  const { data, findings } = await documentOf('named', dir, {});
-  return {
-    rows: data.files.map(({ type, path }) => `${type} ${path}`).toSorted((a, b) => a.localeCompare(b)),
-    findings: findings.map(({ code, location, link }) => `${code} ${location ?? link ?? '?'}`).toSorted((a, b) => a.localeCompare(b)),
-  };
 }
 
 /** What was asked of the disk beneath any of `dirs`. */

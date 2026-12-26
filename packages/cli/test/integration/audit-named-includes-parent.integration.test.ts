@@ -44,22 +44,22 @@ const LAYOUTS: Readonly<Record<string, Layout>> = {
   'a plugin with parts where its inventory does not look': {
     files: { [`p/${PLUGIN}`]: MANIFEST, 'p/extra/SKILL.md': NO_FRONTMATTER, [`p/nested/${PLUGIN}`]: BROKEN },
     top: ['agent-skill p/extra/SKILL.md', 'claude-plugin p', 'claude-plugin p/nested', `PLUGIN_INVALID_JSON p/nested/${PLUGIN}`, 'SKILL_MISSING_FRONTMATTER p/extra/SKILL.md'],
-    misses: { p: ['agent-skill p/extra/SKILL.md', 'claude-plugin p/nested', `PLUGIN_INVALID_JSON p/nested/${PLUGIN}`, 'SKILL_MISSING_FRONTMATTER p/extra/SKILL.md'] },
+    misses: {},
   },
   'a plugin with a grouped skill': {
     files: { [`p/${PLUGIN}`]: MANIFEST, 'p/skills/group/one/SKILL.md': NO_FRONTMATTER, 'p/skills/two/SKILL.md': NO_FRONTMATTER },
     top: ['agent-skill p/skills/group/one/SKILL.md', 'agent-skill p/skills/two/SKILL.md', 'claude-plugin p', 'SKILL_MISSING_FRONTMATTER p/skills/group/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER p/skills/two/SKILL.md'],
-    misses: { p: ['agent-skill p/skills/group/one/SKILL.md', 'SKILL_MISSING_FRONTMATTER p/skills/group/one/SKILL.md'] },
+    misses: {},
   },
   'a skill, a plugin and a marketplace of another in one directory': {
     files: { 'd/SKILL.md': NO_FRONTMATTER, [`d/${PLUGIN}`]: '{}', [`d/${SHOP}`]: marketplaceOf('./sub'), 'd/.mcp.json': BROKEN, [`d/sub/${PLUGIN}`]: BROKEN },
     top: ['agent-skill d/SKILL.md', 'claude-plugin d', 'claude-plugin d/sub', 'marketplace d', 'PLUGIN_INVALID_JSON d/.mcp.json', `PLUGIN_INVALID_JSON d/sub/${PLUGIN}`, `PLUGIN_INVALID_SCHEMA d/${PLUGIN}`, 'SKILL_MISSING_FRONTMATTER d/SKILL.md'],
-    misses: { d: ['claude-plugin d/sub', `PLUGIN_INVALID_JSON d/sub/${PLUGIN}`] },
+    misses: {},
   },
   'a skill beside a marketplace of another': {
     files: { 'd/SKILL.md': NO_FRONTMATTER, [`d/${SHOP}`]: marketplaceOf('./sub'), [`d/sub/${PLUGIN}`]: BROKEN },
     top: ['agent-skill d/SKILL.md', 'claude-plugin d/sub', 'marketplace d', `PLUGIN_INVALID_JSON d/sub/${PLUGIN}`, 'SKILL_MISSING_FRONTMATTER d/SKILL.md'],
-    misses: { d: ['claude-plugin d/sub', `PLUGIN_INVALID_JSON d/sub/${PLUGIN}`] },
+    misses: {},
   },
   'a plugin that is a marketplace of itself and of another': {
     files: { [`d/${PLUGIN}`]: '{}', [`d/${SHOP}`]: marketplaceOf('./', './sub'), [`d/sub/${PLUGIN}`]: BROKEN },
@@ -69,7 +69,7 @@ const LAYOUTS: Readonly<Record<string, Layout>> = {
   'a marketplace that is not JSON': {
     files: { [`m/${SHOP}`]: BROKEN, [`m/plugins/p/${PLUGIN}`]: BROKEN },
     top: ['claude-plugin m/plugins/p', 'marketplace m', `MARKETPLACE_INVALID_JSON m/${SHOP}`, `PLUGIN_INVALID_JSON m/plugins/p/${PLUGIN}`],
-    misses: { m: ['claude-plugin m/plugins/p', `PLUGIN_INVALID_JSON m/plugins/p/${PLUGIN}`] },
+    misses: {},
   },
   'a plugin beside a marketplace that is not JSON': {
     files: { [`m/${PLUGIN}`]: '{}', [`m/${SHOP}`]: BROKEN, 'm/skills/one/SKILL.md': NO_FRONTMATTER },
@@ -190,7 +190,7 @@ describe('a directory is each thing it has a manifest for, whether it is named o
   });
 
   it.skipIf(CANNOT_DENY_READS)('is walked when its marketplace.json may not be read, with a skill beside it or not', async () => {
-    for (const beside of [{}, { 'd/SKILL.md': SKILL }]) {
+    for (const beside of [{}, { 'd/SKILL.md': SKILL.replace('name: one', 'name: plug') }]) {
       const { named, met } = await fromBoth({ ...beside, [`d/${PLUGIN}`]: MANIFEST, [`d/${SHOP}`]: marketplaceOf(), [`d/nested/${PLUGIN}`]: BROKEN }, (root) => {
         chmodSync(safePath.join(root, 'd', SHOP), 0o000);
       });

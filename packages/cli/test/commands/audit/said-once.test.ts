@@ -37,13 +37,13 @@ describe('vat audit says what each check found', () => {
     ]);
   });
 
-  it('of a plugin in a plugin, which has the file of the inner one in its tree too', async () => {
+  it('of a plugin in a plugin, whose tree is searched with that of the outer one', async () => {
     const root = treeOf({
       'out/.claude-plugin/plugin.json': MANIFEST, 'out/CLAUDE.md': '# Outer\n',
       'out/in/.claude-plugin/plugin.json': MANIFEST.replace('plug', 'inner'), 'out/in/CLAUDE.md': '# Inner\n',
     });
     const code = 'PACKAGED_AGENT_INSTRUCTION_FILE';
-    expect((await said(root, [code])).toSorted((a, b) => a.localeCompare(b))).toEqual([`${code} out/CLAUDE.md`, `${code} out/in/CLAUDE.md`, `${code} out/in/CLAUDE.md`]);
+    expect((await said(root, [code])).toSorted((a, b) => a.localeCompare(b))).toEqual([`${code} out/CLAUDE.md`, `${code} out/in/CLAUDE.md`]);
   });
 
   it.each([

@@ -73,7 +73,7 @@ export type AuditScanSubject =
  * scan-relative paths makes one config mean different things depending on which
  * subdirectory you happened to name.
  */
-export interface ExcludeMatcher {
+interface ExcludeMatcher {
   readonly isMatch: (relativePath: string) => boolean;
   /** The directory the patterns are relative to — the scan root for `--exclude`, the project root for `resources.exclude`. */
   readonly base: string;
@@ -402,10 +402,14 @@ export function classifyScanPopulation(
     subjects.push({ kind: 'plugin', dir: safePath.join(scanDir, dir) });
   }
 
-  const keyed = subjects.map((subject) => ({ subject, key: sortKey(scanDir, subject) }));
-  keyed.sort((a, b) => compareSubjects(a.key, b.key));
   nestedConfigs.sort((a, b) => compareStrings(toForwardSlash(a), toForwardSlash(b)));
-  return { subjects: keyed.map(({ subject }) => subject), nestedConfigs };
+  return { subjects: inWalkOrder(scanDir, subjects), nestedConfigs };
+}
+
+/** `subjects` of the walk of `scanDir` in the order of {@link AuditScanPopulation.subjects}. */
+export function inWalkOrder(scanDir: string, subjects: readonly AuditScanSubject[]): AuditScanSubject[] {
+  const keyed = subjects.map((subject) => ({ subject, key: sortKey(scanDir, subject) }));
+  return keyed.toSorted((a, b) => compareSubjects(a.key, b.key)).map(({ subject }) => subject);
 }
 
 /**

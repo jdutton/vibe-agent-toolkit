@@ -1,3 +1,15 @@
+### Breaking
+
+- **`vat audit` of a plugin or a marketplace audits everything beneath it, as an audit of the directory above does**: a
+  skill at any depth, a plugin in a plugin, a plugin the marketplace does not list, and those of a marketplace whose
+  `marketplace.json` is broken or sits beside a `plugin.json` or a `SKILL.md`. A run that exited 0 may now exit 1. Leave
+  out what you do not want with `--exclude`, or with `resources.exclude` in the config, which a named plugin or marketplace now
+  honours too.
+- **Library only: `validate`, `detectResourceFormat`, `enumerateSurfaces` and their types are gone from
+  `@vibe-agent-toolkit/agent-skills`.** Call the validator of what you have: `validateMarketplace`, `validateSkill`,
+  `validateInstalledPluginsRegistry`, `validateKnownMarketplacesRegistry`, or `validatePlugin` of
+  `@vibe-agent-toolkit/claude-marketplace`.
+
 ### Fixed
 
 - **`vat audit` no longer calls a directory "Ambiguous" for having both a `plugin.json` and a `marketplace.json`**
@@ -11,19 +23,9 @@
   exit 0.
 - **`vat audit` reports a `CLAUDE.md` in a skill that no plugin's validation searches** (`PACKAGED_AGENT_INSTRUCTION_FILE`): one
   in a directory with a `marketplace.json`, or in a plugin with a part that may not be read. It said nothing of it.
+- **`vat audit` reports a `CLAUDE.md` in a plugin that is inside another plugin once**, not once for each. Library:
+  `validatePlugin` takes `searchTree: false` to leave that search to its caller.
 - **`vat audit` no longer stops on `INTERNAL_ERROR` at a link that git tracks as `installed_plugins.json` or
   `known_marketplaces.json` and that leads to a plugin.** The link is `UNKNOWN_FORMAT`, and the rest is audited.
 - **`vat audit` no longer reports a `.claude-plugin/`, or a whole plugin directory, that is in the git index and not on
   disk**, in a sparse checkout for one.
-
-### Added
-
-- **Library only: `marketplaceListsItself` of `@vibe-agent-toolkit/agent-skills`** says whether a marketplace lists its own
-  directory as a plugin, or `undefined` when its manifest may not be read.
-
-### Breaking
-
-- **Library only: `validate`, `detectResourceFormat`, `enumerateSurfaces` and their types are gone from
-  `@vibe-agent-toolkit/agent-skills`.** Call the validator of what you have: `validateMarketplace`, `validateSkill`,
-  `validateInstalledPluginsRegistry`, `validateKnownMarketplacesRegistry`, or `validatePlugin` of
-  `@vibe-agent-toolkit/claude-marketplace`.

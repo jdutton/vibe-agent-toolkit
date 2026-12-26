@@ -29,10 +29,10 @@ interface AuditMerge {
 
 /** The results a run reports, of the `results` it found and the paths it could not read. */
 export function mergeResults(results: readonly ValidationResult[], { unread, exclude, validation, projectRoot }: AuditMerge): ValidationResult[] {
-  const { locationRoot, placeOf } = unread;
+  const { locationRoot } = unread;
   const kept = withoutExcluded(results, exclude, locationRoot);
   const said = rated([...withoutExcluded(unread.rowsBeside(kept), exclude, locationRoot), ...kept], validation, { locationRoot, projectRoot });
-  return withoutIdentical(withoutAnswered(said, unread), locationRoot, placeOf);
+  return withoutIdentical(withoutAnswered(said, unread), unread);
 }
 
 /** For each key that `keyOf` gives a finding of `results`: the first of the most severe that have it. */
@@ -217,10 +217,16 @@ function rated(
  * Last, once `--exclude` and the severities have taken out what they take out: a finding goes only for one that is still
  * in the report.
  */
-function withoutIdentical(results: readonly ValidationResult[], locationRoot: string, placeOf: (path: string) => string): ValidationResult[] {
+function withoutIdentical(results: readonly ValidationResult[], { locationRoot, placeOf, isBarred }: UnreadPaths): ValidationResult[] {
   const subjectOf = ({ type, path }: ValidationResult): string => `${type} ${placeOf(path)}`;
-  const wordsOf = ({ code, message, field, line, link }: ValidationIssue, result: ValidationResult): string =>
-    JSON.stringify([subjectOf(result), code, message, field, line, link]);
+  // What is refused is refused by any path to it, which its finding names; of a subject that was itself refused, the rest
+  // of the words are which step met it. A link that is not followed is another, wherever it leads.
+  const messageOf = ({ code, message, location }: ValidationIssue, result: ValidationResult): string => {
+    if (isUnreadablePathResult(result)) return isBarred(result.path) ? '' : message;
+    return code !== REFUSED || location === undefined ? message : message.replaceAll(location, () => '');
+  };
+  const wordsOf = (issue: ValidationIssue, result: ValidationResult): string =>
+    JSON.stringify([subjectOf(result), issue.code, messageOf(issue, result), issue.field, issue.line, issue.link]);
   // Where each is said, as it is spelled: only words said at two spellings have the disk asked whether those are one place.
   const spelled = new Map<string, Set<string | undefined>>();
   for (const result of results) for (const issue of result.issues) {

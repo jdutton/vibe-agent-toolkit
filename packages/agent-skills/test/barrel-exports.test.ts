@@ -163,7 +163,6 @@ const BARREL_EXPORTS = [
   'listUntrackedPluginSkillDirs',
   'locateSkillSource',
   'manifestReadFailure',
-  'marketplaceListsItself',
   'materializeIssue',
   'mergeFilesConfig',
   'mergeFragmentsToFriction',

@@ -3,6 +3,8 @@
  * and each path has a row of its own in the report (`merge.ts`). What a result's own steps could not read is a finding of
  * that result.
  */
+import { basename } from 'node:path';
+
 import { describeIssues, type ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, fsFaultOf, issueLocation, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
@@ -28,13 +30,15 @@ export class UnreadPaths {
   /** By the path and the part of it that was refused. */
   private readonly refusals = new Map<string, Refusal>();
   private readonly unfollowed: UnfollowedLink[] = [];
+  /** The links among them that could be followed, or lead to nothing. */
+  private readonly links = new Set<string>();
   private readonly warned = new Set<string>();
   private readonly places = new Map<string, string>();
 
   /** @param locationRoot - The directory every path in the report is relative to */
   constructor(readonly locationRoot: string) {}
 
-  /** Where a path is on disk, whatever links it is spelled through; as it is spelled, where the system will not say. */
+  /** Where a path is on disk, whatever links it is spelled through; with its own name there, where the system will not say what it leads to. */
   readonly placeOf = (path: string): string => {
     const place = this.places.get(path) ?? placeUnder(this.locationRoot, path);
     this.places.set(path, place);
@@ -68,6 +72,9 @@ export class UnreadPaths {
   /** Whether `path` was itself refused, and not a part of it. */
   readonly isWhole = (path: string): boolean => [...this.refusals.values()].every((refusal) => refusal.path !== path || refusal.isWhole);
 
+  /** {@link isWhole}, and `path` is no link that was only not followed: by any other path to it, it is refused too. */
+  readonly isBarred = (path: string): boolean => this.isWhole(path) && !this.links.has(path);
+
   /** {@link refuse}, for a caller who says so at once too: `warn` is called the first time a path comes this way. */
   refuseAndWarn(path: string, error: unknown, warn: () => void): void {
     this.refuse(path, error);
@@ -97,7 +104,9 @@ export class UnreadPaths {
     for (const { path, subject } of this.unfollowed) {
       try {
         const isDangling = followedStatSync(path, this.locationRoot) === undefined;
-        if (subject !== undefined && !isExamined(subject)) this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
+        if (subject === undefined || isExamined(subject)) continue;
+        this.links.add(path);
+        this.refuse(path, new Error(isDangling ? DANGLING : UNFOLLOWED));
       } catch (error) {
         this.refuse(path, error);
       }
@@ -114,7 +123,9 @@ function placeUnder(root: string, path: string): string {
     return canonicalPath(path, root);
   } catch (error) {
     if (fsFaultOf(error) === undefined) throw error;
-    return safePath.resolve(path);
+    // Its own link cannot be followed; the directory it is in may still be reached through one.
+    const above = safePath.resolve(path, '..');
+    return above === path ? path : safePath.join(placeUnder(root, above), basename(path));
   }
 }
 

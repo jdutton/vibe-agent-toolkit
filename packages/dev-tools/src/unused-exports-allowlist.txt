@@ -95,7 +95,6 @@ packages/cli/src/commands/audit/git-url-clone.ts CloneAndAuditContext dead
 packages/cli/src/commands/audit/git-url-clone.ts CloneOptions dead
 packages/cli/src/commands/audit/hierarchical-output.ts CacheStatus dead
 packages/cli/src/commands/audit/scan-population.ts AuditScanOptions dead
-packages/cli/src/commands/audit/scan-population.ts AuditScanPopulation dead
 packages/cli/src/commands/build.ts BuildCommandOptions dead
 packages/cli/src/commands/cache/cache-control.ts CacheControlOptions dead
 packages/cli/src/commands/claude/claude-config.ts LoadedClaudeConfig dead

@@ -28,7 +28,7 @@ vat audit [git-url-or-path] [options]
 ### Options
 
 - `--user` - Audit user-level Claude plugins installation (`~/.claude/plugins`)
-- `--no-recursive` - Scan the top level only (recursive scanning is the default; there is no `--recursive` flag)
+- `--no-recursive` - Scan the top level only (recursive scanning is the default; there is no `--recursive` flag). The skills and plugins that a named plugin or marketplace declares are audited too
 - `--compat` - Run compatibility analysis for each plugin; adds a `compatibility:` block to its entry (see [Compatibility and settings blocks](#compatibility-and-settings-blocks))
 - `--settings [file]` - Check each plugin against Claude settings (auto-discovered, or the given file); adds a `settings:` block. Requires `--compat`: without it, or with `--user`, the run is refused (`USAGE_INVALID`, exit 2). A named file that does not exist is `USAGE_INVALID`; one the OS refuses, or that does not parse or fails the settings schema, is `INPUT_UNREADABLE` — and so is an auto-discovered managed, project or user settings file in any of those states (only an absent one is skipped) — the settings check never runs silently unchecked
 - `--debug` - Enable debug logging (outputs to stderr)
@@ -627,6 +627,17 @@ Finds and validates:
 A directory is each thing it has a manifest for. One with a `plugin.json` and a
 `marketplace.json` is reported as a plugin and as a marketplace, whether you name it
 or a directory above it, and whatever is wrong with either file.
+
+A plugin or a marketplace that you name is scanned as any directory is: every skill,
+plugin and registry file beneath it is audited, wherever it sits and whether or not the
+manifest lists it. To leave some out, use `--exclude`, or `resources.exclude` in the
+project's config. Naming it adds what only its manifest can tell:
+
+- a component file that the manifest declares and that is not there, or a plugin source
+  that is not;
+- a skill that is a link to somewhere outside the directory;
+- a listed plugin that the scan does not reach: one that is a link, that git ignores, or
+  that is deeper than `--no-recursive` goes.
 
 ### CI/CD Integration
 

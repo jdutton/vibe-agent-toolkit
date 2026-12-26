@@ -68,7 +68,7 @@ describe('audit: packaging shapes (integration)', () => {
   });
 
   it.each([
-    ['three-surface', ['agent-skill', 'marketplace', SURFACE_TYPE_CLAUDE_PLUGIN]],
+    ['three-surface', ['marketplace', SURFACE_TYPE_CLAUDE_PLUGIN, 'agent-skill']],
     ['marketplace-only', ['marketplace']],
     ['empty-dir', []],
   ])('%s fixture produces a result for each thing it is, in order', async (fixture, types) => {

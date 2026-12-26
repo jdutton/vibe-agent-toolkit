@@ -1,11 +1,10 @@
-import { rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 
-import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { withSyncFsRefused } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
-import { marketplaceListsItself, validateMarketplace } from '../../src/validators/marketplace-validator.js';
+import { validateMarketplace } from '../../src/validators/marketplace-validator.js';
 import {
   assertSingleError,
   assertSingleUnreadable,
@@ -15,52 +14,6 @@ import {
 } from '../test-helpers.js';
 
 const manifestOf = (marketplacePath: string): string => safePath.join(marketplacePath, '.claude-plugin', 'marketplace.json');
-
-/** A marketplace in `tempDir` whose manifest holds `text`. */
-function withManifest(tempDir: string, text: string): string {
-  const dir = createTestMarketplace(tempDir, {});
-  writeFileSync(manifestOf(dir), text);
-  return dir;
-}
-
-describe('marketplaceListsItself', () => {
-  const { getTempDir } = setupTempDir('marketplace-lists-itself-');
-
-  it.each([
-    ['its own directory', '{"plugins":[{"source":"./"}]}', true],
-    ['its own directory after another', String.raw`{"plugins":[null,{"source":"./sub"},{"source":".\\"}]}`, true],
-    ['its own directory, after a byte-order mark', '\uFEFF{"plugins":[{"source":"."}]}', true],
-    ['another directory alone', '{"plugins":[{"source":"./sub"}]}', false],
-    ['a remote alone', '{"plugins":[{"source":{"source":"github","repo":"o/r"}}]}', false],
-    ['no plugins', '{}', false],
-    ['null for a manifest', 'null', false],
-    ['text that is not JSON', '{ not json', false],
-  ])('answers for %s', (_what, text, expected) => {
-    expect(marketplaceListsItself(withManifest(getTempDir(), text))).toBe(expected);
-  });
-
-  it('takes a marketplace.json that is a directory for one that lists nothing', () => {
-    const dir = withManifest(getTempDir(), '{}');
-    rmSync(manifestOf(dir));
-    mkdirSyncReal(manifestOf(dir));
-    expect(marketplaceListsItself(dir)).toBe(false);
-  });
-
-  it('does not know when the system refuses the manifest', async () => {
-    const dir = withManifest(getTempDir(), '{"plugins":[]}');
-    await withSyncFsRefused('openSync', manifestOf(dir), 'EACCES', async () => {
-      expect(marketplaceListsItself(dir)).toBeUndefined();
-    });
-  });
-
-  it('reads the manifest once, and no other file', () => {
-    const text = '{"plugins":[{"source":"./"}]}';
-    const dir = withManifest(getTempDir(), text);
-    const before = readWorkCounters()['io.fs.readBytes'];
-    marketplaceListsItself(dir);
-    expect(readWorkCounters()['io.fs.readBytes'] - before).toBe(text.length);
-  });
-});
 
 describe('validateMarketplace', () => {
   const { getTempDir } = setupTempDir('marketplace-validator-test-');

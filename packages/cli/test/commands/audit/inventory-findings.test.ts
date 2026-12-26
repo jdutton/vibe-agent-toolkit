@@ -52,9 +52,9 @@ describe('inventoryIssues', () => {
   const saidOf = (rows: Parameters<typeof inventoryIssues>[0], answered: readonly string[] = []) =>
     inventoryIssues(rows, root, (path) => answered.some((one) => path === safePath.join(root, one))).map(({ code, location }) => `${code} ${location ?? '?'}`);
 
-  it.skipIf(CANNOT_DENY_READS)('says of a directory that was refused, and not again of a part that only the directory keeps from being read', () => {
+  it.skipIf(CANNOT_DENY_READS)('says once of a refused directory what it keeps from being read, whether or not it was asked for itself', () => {
     expect(saidOf([refused('shut'), refused('shut/one/x.json')])).toEqual(['SCAN_PATH_UNREADABLE shut']);
-    expect(saidOf([refused('shut/one/x.json')])).toEqual(['SCAN_PATH_UNREADABLE shut/one/x.json']);
+    expect(saidOf([refused('shut/one/x.json'), refused('shut/two.json')])).toEqual(['SCAN_PATH_UNREADABLE shut']);
   });
 
   it.skipIf(CANNOT_DENY_READS)('says of a file that was refused itself, in a directory that would not be listed', () => {

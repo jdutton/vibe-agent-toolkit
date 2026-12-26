@@ -57,14 +57,16 @@ export function refusedAt(path: string): string {
 
 /**
  * The findings for all that one inventory could not read or use, but for the files that another reader in this audit
- * speaks of (`isAnswered`). A refused directory that has a row is not said again for each part of it that was asked for
- * and that only the directory keeps from being read.
+ * speaks of (`isAnswered`). What the system refuses is said of the directory that keeps it from being read, or of itself:
+ * the parts of one refused directory are one refused path, whoever else met it.
  */
 export function inventoryIssues(rows: ClaudePluginInventory['parseErrors'], locationRoot: string, isAnswered: (path: string) => boolean): ValidationIssue[] {
-  const refused = new Set(rows.filter(({ unreadable }) => unreadable === true).map(({ path }) => path));
-  const isOfDirectory = (path: string): boolean => {
-    const at = refused.has(path) ? refusedAt(path) : path;
-    return at !== path && refused.has(at);
-  };
-  return rows.filter(({ path }) => !isAnswered(path) && !isOfDirectory(path)).map((row) => inventoryRowIssue(row, locationRoot));
+  const refused = new Set<string>();
+  return rows.filter(({ path }) => !isAnswered(path)).flatMap((row) => {
+    if (row.unreadable !== true) return [inventoryRowIssue(row, locationRoot)];
+    const path = refusedAt(row.path);
+    if (isAnswered(path) || refused.has(path)) return [];
+    refused.add(path);
+    return [inventoryRowIssue({ ...row, path }, locationRoot)];
+  });
 }

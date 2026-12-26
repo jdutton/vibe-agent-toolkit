@@ -427,6 +427,16 @@ export async function documentOf(from: string, path: string, options: AuditComma
   return examining(parseAllDocuments(stdout)[0]?.toJS() as Report<AuditDocument['data']>, exited);
 }
 
+/** What the audit of `dir` examined and said, each line a type or a code and the place it is of, as often as it is there. */
+export async function saidOf(dir: string, options: AuditCommandOptions = {}, from = 'named'): Promise<{ readonly rows: string[]; readonly findings: string[] }> {
+  const { data, findings } = await documentOf(from, dir, options);
+  const sorted = (lines: readonly string[]): string[] => lines.toSorted((a, b) => a.localeCompare(b));
+  return {
+    rows: sorted(data.files.map(({ type, path }) => `${type} ${path}`)),
+    findings: sorted(findings.map(({ code, location, link }) => `${code} ${location ?? link ?? '?'}`)),
+  };
+}
+
 /** Why an audit said nothing. */
 type Unanswered = 'does not end' | 'refuses to run';
 

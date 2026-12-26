@@ -128,7 +128,7 @@ export {
   type DetectorOutput,
 } from './validators/compat-detectors.js';
 export { describeIssues } from './validators/describe-issues.js';
-export { manifestReadFailure, marketplaceListsItself, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
+export { manifestReadFailure, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
 export { validateSkill } from './validators/skill-validator.js';
 export { validateInstalledPluginsRegistry, validateKnownMarketplacesRegistry } from './validators/registry-validator.js';
 export {

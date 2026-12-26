@@ -264,12 +264,12 @@ describe('a link that cannot be followed is reported whatever its name', () => {
 });
 
 describe('each path to a plugin is audited', () => {
-  withLinks('through each of two links to one marketplace, though the plugin at the other is excluded', async () => {
+  withLinks('through each of two links to one marketplace, though the plugin at the other is excluded, and what both lead to', async () => {
     const files = {
       [SHOP_JSON]: marketplaceOf('./a', './b'), 'a.txt': 'a',
       [`n/${SHOP_JSON}`]: marketplaceOf('./p'), [`n/p/${PLUGIN_JSON}`]: '{',
     };
-    const document = await auditOf(treeOf(files, { linked: { a: 'n', b: 'n' } }), { exclude: ['a/p'] });
+    const document = await auditOf(treeOf(files, { linked: { a: 'n', b: 'n' } }), { exclude: ['a/p', 'n'] });
     expect(saidIn(document)).toEqual([`PLUGIN_INVALID_JSON b/p/${PLUGIN_JSON}`]);
     expect(document.exit).toBe(1);
   });

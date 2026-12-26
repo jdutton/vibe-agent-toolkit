@@ -14,7 +14,7 @@ const gitTrackerCache: Map<string, GitTracker> = new Map();
 /**
  * Get (or build) the pre-populated tracker for one git root.
  *
- * Shared with `resolveScanContext` in audit.ts so a run pays for `git ls-files`
+ * Shared with `activeGitTracker` in audit.ts so a run pays for `git ls-files`
  * once per repository, whether the caller wants scan-time gitignore filtering or
  * a skill's provenance (`commands/audit/distributed-tree.ts`).
  */
@@ -50,7 +50,7 @@ export async function getOrCreateGitTracker(gitRoot: string): Promise<GitTracker
  * SUBDIRECTORY of the repository, and different for every skill in a monorepo.
  * A tracker is only useful shared, so the root is normalized to its repository
  * before the cache is consulted: N skills in one repository then pay for one
- * `git ls-files`, and the same trackers `resolveScanContext` built for the scan
+ * `git ls-files`, and the same trackers `activeGitTracker` built for the scan
  * are reused rather than rebuilt.
  *
  * ## Both failure modes answer `undefined`, and neither costs anything

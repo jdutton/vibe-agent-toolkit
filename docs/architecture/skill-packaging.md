@@ -68,7 +68,7 @@ Applicable validation: marketplace-level codes.
 
 What a directory is, `vat audit` decides by which manifests are in it, and by nothing in them: `.claude-plugin/plugin.json` makes it a plugin, `.claude-plugin/marketplace.json` a marketplace, `SKILL.md` a skill. It is each one whose manifest is there, readable or not, and has a result for each. The answer is the same for a directory that is named and for one that the walk of a directory above it meets (`manifestsAt` and `hasManifest` in `packages/cli/src/commands/audit.ts`).
 
-- None of the three: a named directory is walked.
+- Whatever it is, a named directory is walked, as a directory above it would be. A named plugin or marketplace is also asked what it declares, and its skills and plugins that the walk did not meet are audited (`tellOf`).
 - A `.claude-plugin/` holding files directly in it, but neither manifest: `UNKNOWN_FORMAT`, and the directory is walked. An empty one, or one with only directories in it, says nothing.
 - A link that git lists under the name of a registry file, leading to a directory: `UNKNOWN_FORMAT`. It is never walked.
 - A manifest the system refuses to look for: `SCAN_PATH_UNREADABLE`, and the rest of the directory is audited.
