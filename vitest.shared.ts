@@ -63,7 +63,7 @@ type ReporterEntry = Extract<NonNullable<TestUserConfig['reporters']>, readonly 
  *
  * ⚠️ NOT wired on win32. The allowlist is measured on Linux (and on macOS
  * locally), and this repo's own gate measurements put Windows CI at 6–9×
- * slower, past the 8× headroom a listed file has. A budget never measured on a
+ * slower, past the 3× headroom a listed file has. A budget never measured on a
  * platform is a coin flip there, not a ratchet.
  */
 export function rootSerialReporters(base: readonly ReporterEntry[]): ReporterEntry[] {
@@ -244,7 +244,17 @@ export const unitExecArgv = unitPool === 'forks' ? ['--max-old-space-size=512'] 
  * at the root makes the same test pass from the repo root and fail from the
  * package directory.
  */
-export const inlineDeps = ['@vibe-validate/git'];
+const inlineDeps = ['@vibe-validate/git'];
+
+/**
+ * The vendored TypeScript, loaded as the shipped code loads it: by Node, not through vitest's
+ * transform. It is a 9 MB prebuilt CommonJS file, and vitest would rewrite and recompile it again for
+ * every spec file that loads it. A `vi.mock` of it still applies, since what imports it is transformed.
+ */
+const externalDeps = [/\/resources\/(?:src|dist)\/vendor\/typescript\.cjs$/];
+
+/** What every tier's config, the root's included, gives vitest as `server.deps`. */
+export const testDeps = { inline: inlineDeps, external: externalDeps };
 
 export const integrationPool = 'forks' as const;
 /**
@@ -276,7 +286,7 @@ export function createUnitTestConfig(overrides: UnitTestConfigOverrides = {}) {
       '**/*.integration.test.ts',
       '**/*.system.test.ts',
     ],
-    server: { deps: { inline: inlineDeps } },
+    server: { deps: testDeps },
     // Hooks keep vitest's 10s default on purpose. Unit hooks should fail fast —
     // a unit hook that needs longer is doing real I/O and belongs in the
     // integration or system tier instead.
@@ -373,7 +383,7 @@ export function createIntegrationTestConfig(overrides: IntegrationTestConfigOver
     setupFiles: raised ? [setupFilePath, forkRssBudgetSetupPath] : [setupFilePath],
     include: ['test/**/*.integration.test.ts', 'src/**/*.integration.test.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', ...(overrides.exclude ?? [])],
-    server: { deps: { inline: inlineDeps } },
+    server: { deps: testDeps },
     // Integration hooks legitimately do real I/O (git subprocesses, fixture
     // hydration, temp-tree setup), so vitest's 10s default is too tight —
     // especially on slow Windows CI runners. Share the same platform-aware
@@ -440,7 +450,7 @@ export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}
     // the integration tier's do: a flat value is the slow runner's failure.
     ...timeouts,
     provide: { ...timeouts.provide, forkRssBudgetMb },
-    server: { deps: { inline: inlineDeps } },
+    server: { deps: testDeps },
     // Windows rmSync on large fixture trees can take significant time.
     teardownTimeout: 120_000,
     // Skipping the per-test streaming summary reduces main<->worker RPC pressure.

@@ -12,6 +12,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import type { EnumerationRoute } from '../../src/pipeline-oracles/types.js';
 import {
   compareSnapshots,
   countLineDelta,
@@ -45,6 +46,9 @@ interface SnapshotOverrides {
   cacheNamespace?: string;
   platform?: string;
   corpusRoot?: string;
+  corpusGitHead?: string | null;
+  /** The lane's route; the walk route claims no portable order. */
+  route?: EnumerationRoute;
   parseFactArtifact?: string | null;
   artifacts?: Readonly<Record<string, string>>;
 }
@@ -64,14 +68,14 @@ function loadedSnapshot(overrides: SnapshotOverrides = {}): LoadedSnapshot {
     corpusLabel: 'vat',
     platform: overrides.platform ?? 'darwin',
     nodeVersion: 'v22.11.0',
-    corpusGitHead: 'abc1234',
+    corpusGitHead: overrides.corpusGitHead === undefined ? 'abc1234' : overrides.corpusGitHead,
     corpusGitDirty: false,
     lanes: [
       {
         laneId: 'resources',
         artifact: LANE_ARTIFACT,
-        route: 'git-ls-files',
-        orderPortable: true,
+        route: overrides.route ?? 'git-ls-files',
+        orderPortable: overrides.route !== 'walk',
         enumeratedCount: 2,
         admittedCount: 2,
         collisionCount: 0,
@@ -261,9 +265,87 @@ describe('compareSnapshots constraints', () => {
     expect(rowFor(report, LANE_SELECTOR).status).toBe('removed');
     expect(report.constraints.some((note) => note.startsWith('REMOVED:'))).toBe(true);
   });
+
+  it('counts a whole one-sided artifact on the side that has it', () => {
+    const text = oracleText(2, [DOC_A_ROW]);
+    const lines = text.split('\n').length;
+
+    expect(rowFor(comparePair({}, { [LANE_ARTIFACT]: text }), LANE_SELECTOR)).toMatchObject({ status: 'added', addedLines: lines, removedLines: 0 });
+    expect(rowFor(comparePair({ [LANE_ARTIFACT]: text }, {}), LANE_SELECTOR)).toMatchObject({ status: 'removed', addedLines: 0, removedLines: lines });
+    // Captured, and empty: a different claim from never captured, and no lines at all.
+    expect(rowFor(comparePair({}, { [LANE_ARTIFACT]: '' }), LANE_SELECTOR)).toMatchObject({ status: 'added', addedLines: 0 });
+  });
+
+  it('reports parse facts only one capture named', () => {
+    const report = comparePair({}, { [PARSE_ARTIFACT]: 'facts' }, {}, { parseFactArtifact: PARSE_ARTIFACT });
+
+    expect(rowFor(report, 'parse-facts')).toMatchObject({ status: 'added', artifact: PARSE_ARTIFACT });
+  });
+
+  /** One artifact both sides hold, so only provenance differs. */
+  const held = { [LANE_ARTIFACT]: oracleText(2, []) };
+
+  it('states that a different commit may explain the differences, and a corpus with no commit as -', () => {
+    const constraints = (before: string | null, after: string | null): string[] =>
+      comparePair(held, held, { corpusGitHead: before }, { corpusGitHead: after }).constraints;
+
+    expect(constraints('abc1234', 'def5678')).toStrictEqual([expect.stringContaining('corpusGitHead differs (abc1234 → def5678)')]);
+    expect(constraints(null, 'def5678')).toStrictEqual([expect.stringContaining('(- → def5678)')]);
+    expect(constraints('abc1234', null)).toStrictEqual([expect.stringContaining('(abc1234 → -)')]);
+    expect(constraints(null, null)).toStrictEqual([]);
+  });
+
+  it('warns across hosts only about lanes whose order is the filesystem\'s', () => {
+    const across = (route: EnumerationRoute): string[] =>
+      comparePair(held, held, { platform: 'darwin' }, { platform: 'linux', route }).constraints;
+
+    expect(across('walk')).toStrictEqual([expect.stringMatching(/^PLATFORM: platform differs \(darwin → linux\).*: resources\.$/u)]);
+    expect(across('git-ls-files')).toStrictEqual([]);
+  });
 });
 
 describe('renderUnifiedDiff', () => {
+  it('says identical texts are identical, in no hunk', () => {
+    expect(renderUnifiedDiff('a\nb', 'a\nb', { maxLines: 50, context: 1 })).toStrictEqual({ text: 'identical\n', truncated: false, totalHunks: 0 });
+  });
+
+  it.each([
+    ['an insertion', 'a\nc', 'a\nb\nc', '@@ -1,2 +1,3 @@\n a\n+b\n c\n'],
+    ['a deletion', 'a\nb\nc', 'a\nc', '@@ -1,3 +1,2 @@\n a\n-b\n c\n'],
+    ['a line kept between two changes', 'a\nk\nb', 'A\nk\nB', '@@ -1,3 +1,3 @@\n-a\n+A\n k\n-b\n+B\n'],
+    ['lines added around one kept', 'x\nk\nq', 'k\ny\nz', '@@ -1,3 +1,3 @@\n-x\n k\n-q\n+y\n+z\n'],
+    ['an addition ahead of a kept line', 'k\nx', 'n\nk\ny', '@@ -1,2 +1,3 @@\n+n\n k\n-x\n+y\n'],
+  ])('aligns %s', (_name, before, after, text) => {
+    expect(renderUnifiedDiff(before, after, { maxLines: 50, context: 1 })).toStrictEqual({ text, truncated: false, totalHunks: 1 });
+  });
+
+  it('numbers a side with no line in its hunk 0, as an insertion with no context has', () => {
+    expect(renderUnifiedDiff('a\nc', 'a\nb\nc', { maxLines: 50, context: 0 }).text).toBe('@@ -0,0 +2,1 @@\n+b\n');
+    expect(renderUnifiedDiff('a\nb\nc', 'a\nc', { maxLines: 50, context: 0 }).text).toBe('@@ -2,1 +0,0 @@\n-b\n');
+  });
+
+  it('gives changes far apart a hunk each, numbered on its own lines', () => {
+    const lines = ['1', '2', '3', '4', '5', '6', '7'];
+    const after = lines.with(0, 'one').with(6, 'seven');
+
+    const result = renderUnifiedDiff(lines.join('\n'), after.join('\n'), { maxLines: 50, context: 1 });
+
+    expect(result).toStrictEqual({ text: '@@ -1,2 +1,2 @@\n-1\n+one\n 2\n@@ -6,2 +6,2 @@\n 6\n-7\n+seven\n', truncated: false, totalHunks: 2 });
+  });
+
+  it('refuses to align past the line budget, and compares by position', () => {
+    // One line longer than the budget, on either side alone.
+    const long = `${'same\n'.repeat(20_000)}last`;
+    const short = 'same\nother';
+
+    const grown = renderUnifiedDiff(short, long, { maxLines: 10, context: 1 });
+    expect(grown).toMatchObject({ truncated: true, totalHunks: 1 });
+    expect(grown.text).toContain('2 before / 20001 after lines exceed the 20000-line LCS budget');
+    expect(grown.text).toContain('-2: other\n+2: same\n');
+    expect(grown.text).toContain('1 position(s) differ; 19999 line(s) of length difference are not shown');
+    expect(renderUnifiedDiff(long, short, { maxLines: 10, context: 1 }).text).toContain('20001 before / 2 after');
+  });
+
   it('emits a hunk header and the changed lines when the diff fits', () => {
     const result = renderUnifiedDiff('a\nb\nc', 'a\nB\nc', { maxLines: 50, context: 1 });
 

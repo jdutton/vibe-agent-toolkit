@@ -93,7 +93,7 @@ function settlement(counters: Readonly<Record<WorkCounter, number>>): Record<str
 }
 
 /**
- * The exact counts of one served subject are pinned by the seeds in `work-counters-reduce-*.integration.test.ts`
+ * The exact counts of one served subject are pinned by the seeds in `work-counters-typescript-*.integration.test.ts`
  * (which plant their reds); this proof holds the relations between the three arms over the real corpus.
  */
 describe('the tsconfig step\'s stored reduce, counted (system test)', () => {

@@ -1,9 +1,13 @@
+import { cpSync } from 'node:fs';
+
 import type { ValidationResult } from '@vibe-agent-toolkit/agent-skills';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { describe, expect, it } from 'vitest';
+import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { runAudit } from '../test-helpers.js';
+import { commitTestFixture, runAudit } from '../test-helpers.js';
 
+const COMMITTED_FIXTURES = safePath.join(import.meta.dirname, '../../../agent-skills/test/fixtures/packaging-shapes');
 const MISMATCH_CODE = 'SKILL_CLAUDE_PLUGIN_NAME_MISMATCH';
 const SURFACE_TYPE_CLAUDE_PLUGIN = 'claude-plugin';
 
@@ -16,16 +20,14 @@ function expectNoMismatchOnPlugin(results: ValidationResult[]): void {
 }
 
 describe('audit: packaging shapes (integration)', () => {
-  const fixturesBase = safePath.join(
-    import.meta.dirname,
-    '..',
-    '..',
-    '..',
-    'agent-skills',
-    'test',
-    'fixtures',
-    'packaging-shapes',
-  );
+  // A repository of their own: audited in place, the run would first read this whole checkout.
+  let fixturesBase = '';
+  beforeAll(() => {
+    fixturesBase = createTempDir('vat-packaging-shapes-');
+    cpSync(COMMITTED_FIXTURES, fixturesBase, { recursive: true });
+    commitTestFixture(fixturesBase);
+  });
+  afterAll(() => removeTempDir(fixturesBase));
 
   it('standalone-skill fixture produces one agent-skill result', async () => {
     const dir = safePath.join(fixturesBase, 'standalone-skill');

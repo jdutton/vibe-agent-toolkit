@@ -13,7 +13,7 @@
 
 // First, before any module of src/: the corpus installs its `vi.mock` seams, which bind only the modules imported after it.
 import '../helpers/stored-reduce-corpus.js';
-import { compareCodeUnits, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, readWorkCounters, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { seededRandom } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -109,16 +109,13 @@ function targetKindsOf(run: RunResult, config: string): string[] {
   return (rows.targets ?? []).filter((row) => row.config === config).map((row) => row.targetKind);
 }
 
-describe.each([
-  { name: 'every subject independent of the root', files: workspaceWith(EXTRAS, INDEPENDENT), dependent: [] as string[] },
-  { name: 'an output outside the root', files: workspaceWith({ ...EXTRAS, ...OUTSIDE }, [...INDEPENDENT, 'packages/rshared/tsconfig.json']), dependent: ['packages/rshared/tsconfig.json'] },
-  { name: 'an output on another drive', files: workspaceWith({ ...EXTRAS, ...OTHER_DRIVE }, [...INDEPENDENT, 'packages/rdrive/tsconfig.json']), dependent: ['packages/rdrive/tsconfig.json'] },
-])('one tree at three roots: $name', ({ files, dependent }) => {
-  let primed: Primed;
+describe('one tree at every root', () => {
+  const dependent = ['packages/rdrive/tsconfig.json', 'packages/rshared/tsconfig.json'];
+  const files = workspaceWith({ ...EXTRAS, ...OUTSIDE, ...OTHER_DRIVE }, [...INDEPENDENT, ...dependent]);
   const runs = new Map<string, { served: RunResult; off: RunResult }>();
 
   beforeAll(async () => {
-    primed = await primeOver(files);
+    const primed = await primeOver(files);
     for (const rootPath of ROOTS.slice(1)) {
       runs.set(rootPath, {
         served: await runStage({ files, demand: 'both', store: await storeHolding(primed.filed), rootPath }),
@@ -149,9 +146,8 @@ describe.each([
 
   it.each(ROOTS.slice(1))('names the reason each dependent subject recomputes: its output, at %s', (rootPath) => {
     const counters: Partial<Record<WorkCounter, number>> = runs.get(rootPath)?.served.counters ?? {};
-    const expected = dependent.length === 0 ? undefined : dependent.length;
-    expect(counters['reduce.tsconfig.rootDependent.output']).toBe(expected);
-    expect(counters['reduce.tsResolve.rootDependent.output']).toBe(expected);
+    expect(counters['reduce.tsconfig.rootDependent.output']).toBe(dependent.length);
+    expect(counters['reduce.tsResolve.rootDependent.output']).toBe(dependent.length);
     expect(counters['reduce.tsconfig.rootDependent.absoluteInWrite']).toBeUndefined();
   });
 
@@ -163,6 +159,13 @@ describe.each([
       expect(targetKindsOf(run, 'packages/runinst/tsconfig.json'), rootPath).toStrictEqual(['external']);
       expect(targetKindsOf(run, 'packages/rconfigdir/tsconfig.json'), rootPath).toStrictEqual(['file']);
     }
+  });
+
+  it.each(ROOTS)('publishes an output that leaves the root as `../shared`, and one on another drive as `D:/out`, at %s', (rootPath) => {
+    const rows = (runs.get(rootPath)?.off.rows.tsconfig as { configs: Array<{ path: string; outDir: string }> }).configs;
+    const outDirOf = (config: string): string | undefined => rows.find((row) => row.path === config)?.outDir;
+    expect(outDirOf('packages/rshared/tsconfig.json')).toBe('../shared');
+    expect(outDirOf('packages/rdrive/tsconfig.json')).toBe('D:/out');
   });
 });
 
@@ -183,17 +186,6 @@ describe.each(ROOTS)('the write scan at %s', (rootPath) => {
     expect(run.outcomes.tsconfig['root-1:packages/rscan/tsconfig.json']).toBe('rootDependent');
     expect(run.counters['reduce.tsconfig.rootDependent.absoluteInWrite']).toBe(1);
     expect(JSON.stringify(store.filed)).not.toContain('rscan');
-  });
-});
-
-describe('the published spelling of a path option that leaves the root', () => {
-  it.each(ROOTS)('is `../shared` for `../../../shared` and `D:/out` for `D:/out`, at %s', async (rootPath) => {
-    const files = workspaceWith({ ...OUTSIDE, ...OTHER_DRIVE }, ['packages/rshared/tsconfig.json', 'packages/rdrive/tsconfig.json']);
-    const run = await runStage({ files, demand: 'both', store: undefined, rootPath });
-    const rows = (run.rows.tsconfig as { configs: Array<{ path: string; outDir: string }> }).configs;
-    const outDirOf = (config: string): string | undefined => rows.find((row) => row.path === config)?.outDir;
-    expect(outDirOf('packages/rshared/tsconfig.json')).toBe('../shared');
-    expect(outDirOf('packages/rdrive/tsconfig.json')).toBe('D:/out');
   });
 });
 
@@ -265,7 +257,7 @@ describe.each(['tsconfig', 'tsResolve'] as const satisfies readonly StepName[])(
 // (code, path, message), TypeScript version and rows, and the defects reported.
 //
 // A failure prints the seed and the case. Re-run one with `STORED_REDUCE_DIFFERENTIAL_SEED=<n>`, or widen
-// the sweep with `STORED_REDUCE_DIFFERENTIAL_CASES=<n>`.
+// the sweep with `STORED_REDUCE_DIFFERENTIAL_CASES=<n>`, which runs every one of the first n seeds.
 //
 // The depth-ordering case is also pinned by name, over every way `d` and `e` can be broken: `a` references
 // `c`, `c` references `e`, `b` references `d`, and `a` or `b` is edited. A warm run that does not walk
@@ -449,19 +441,42 @@ async function observed(files: readonly Realized[], store: FakeFactStore | undef
   return { tsconfig: result.tsconfig, tsResolve: result.tsResolve, defects: rowSetDefectIssues(result.defects) };
 }
 
+/** What a run published, as far as {@link reachOf} reads it. */
+interface Published {
+  readonly tsconfig?: { readonly outcome: string; readonly refusal?: { readonly code: string } };
+  readonly tsResolve?: { readonly outcome: string; readonly refusal?: { readonly code: string } };
+}
+
+/** @returns For each step that answered, its outcome and refusal code, and whether it served subjects, computed them, or both */
+function reachOf(run: Published, before: ReturnType<typeof readWorkCounters>, after: ReturnType<typeof readWorkCounters>): string[] {
+  return (['tsconfig', 'tsResolve'] as const).flatMap((step) => {
+    const answer = run[step];
+    if (answer === undefined) return [];
+    const moved = (counter: WorkCounter): boolean => after[counter] > before[counter];
+    const work = [moved(`reduce.${step}.subjectsServed`) ? 'served' : '', moved(`reduce.${step}.subjectsRecomputed`) ? 'computed' : ''];
+    return [[step, answer.outcome, answer.refusal?.code ?? '', ...work].filter((part) => part !== '').join(' ')];
+  });
+}
+
 /** @returns The case's warm runs (the store carried across its trees) and cold runs (store off, final tree), one of each per demand */
-async function warmAndCold(testCase: Case): Promise<{ warm: unknown; cold: unknown }> {
+async function warmAndCold(testCase: Case): Promise<{ warm: unknown[]; cold: unknown[]; reach: string[] }> {
   const finalTree = testCase.trees.at(-1) ?? testCase.configs;
   const warm: unknown[] = [];
+  const reach: string[] = [];
   const cold: unknown[] = [];
   for (const demand of DEMANDS) {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     let last: unknown;
-    for (const tree of testCase.trees) last = await observed(filesOf(testCase.invoked, tree), store, demand);
+    let before = readWorkCounters();
+    for (const tree of testCase.trees) {
+      before = readWorkCounters();
+      last = await observed(filesOf(testCase.invoked, tree), store, demand);
+    }
     warm.push(last);
+    reach.push(...reachOf(last as Published, before, readWorkCounters()));
     cold.push(await observed(filesOf(testCase.invoked, finalTree), undefined, demand));
   }
-  return { warm, cold };
+  return { warm, cold, reach };
 }
 
 /** @returns A line saying what the case was */
@@ -483,35 +498,73 @@ function firstDifference(warm: unknown, cold: unknown, at: string): string {
   return Object.is(warm, cold) ? '' : `${at}: warm ${JSON.stringify(warm)?.slice(0, 200)} cold ${JSON.stringify(cold)?.slice(0, 200)}`;
 }
 
-/** @returns The seeds this sweep runs */
-function seeds(): number[] {
+/** @returns What a case exercises: its store state, and how each config's files moved in its last edit */
+function traitsOf(testCase: Case): string[] {
+  const last = testCase.trees.at(-1) ?? [];
+  const before = testCase.trees.at(-2);
+  if (before === undefined) return ['empty store', ...last.flatMap(({ state, source, pkg }) => [`cold ${state}`, `cold source ${source}`, `cold package ${pkg}`])];
+  const textMoved = new Set(last.filter((config, index) => config.marked !== before[index]?.marked).map(({ name }) => name));
+  return [`${String(Math.min(testCase.trees.length, 3))} trees`, ...last.flatMap((config, index) => {
+    const was = before[index] ?? config;
+    return [
+      `${was.state} to ${config.state}`,
+      `source ${was.source} to ${config.source}`,
+      `package ${was.pkg} to ${config.pkg}`,
+      ...(config.sourceMarked === was.sourceMarked ? [] : ['source text moved']),
+      ...(config.pkgMarked === was.pkgMarked ? [] : ['package text moved']),
+      ...(config.extendsName !== undefined && textMoved.has(config.extendsName) ? ['base edited'] : []),
+      ...(config.references.some((name) => textMoved.has(name)) ? ['reference edited'] : []),
+      ...(config.imports.some((name) => textMoved.has(name)) ? ['import edited'] : []),
+    ];
+  })];
+}
+
+/** The runs that both serve and compute, which an order or merge defect shows in: every way each step can end. */
+const MIXED_RUNS = [
+  'tsconfig rows served computed',
+  'tsconfig refused TSCONFIG_PARSE_ERRORS served computed',
+  'tsconfig refused DATA_PARSE_ERROR served computed',
+  'tsconfig refused BLOB_UNREADABLE served computed',
+  'tsResolve rows served computed',
+  'tsResolve refused BLOB_UNREADABLE served computed',
+];
+
+/** How many cases must hold a trait before a case is run for something else. */
+const CASES_PER_TRAIT = 5;
+
+/** @returns The cases this sweep runs: of the seeds generated, each that holds a trait too few earlier ones do. Every trait any seed holds is run. */
+function sweptCases(): Case[] {
   const pinned = process.env['STORED_REDUCE_DIFFERENTIAL_SEED'];
-  if (pinned !== undefined) return [Number(pinned)];
-  return Array.from({ length: Number(process.env['STORED_REDUCE_DIFFERENTIAL_CASES'] ?? '300') }, (_, index) => 1 + index);
+  if (pinned !== undefined) return [generatedCase(Number(pinned))];
+  const every = process.env['STORED_REDUCE_DIFFERENTIAL_CASES'];
+  const cases = Array.from({ length: Number(every ?? '300') }, (_, index) => generatedCase(1 + index));
+  if (every !== undefined) return cases;
+  const held = new Map<string, number>();
+  return cases.filter((testCase) => {
+    const traits = new Set(traitsOf(testCase));
+    if ([...traits].every((trait) => (held.get(trait) ?? 0) >= CASES_PER_TRAIT)) return false;
+    for (const trait of traits) held.set(trait, (held.get(trait) ?? 0) + 1);
+    return true;
+  });
 }
 
 describe('a run served from the store against the same tree store-off', () => {
   it('agrees in outcome, refusal, defects, TypeScript version and rows over generated tsconfig graphs', async () => {
     const failures: string[] = [];
-    const outcomes = new Set<string>();
+    const reached = new Set<string>();
     /** Runs whose tsconfig step answered rows and whose resolve step refused: a refusal of the resolve step's own, not one it carries. */
     let resolveOwnRefusals = 0;
-    for (const seed of seeds()) {
-      const testCase = generatedCase(seed);
-      const { warm, cold } = await warmAndCold(testCase);
-      for (const each of warm as readonly { tsconfig?: { outcome?: string }; tsResolve?: { outcome?: string } }[]) {
-        outcomes.add(`tsconfig:${each.tsconfig?.outcome ?? 'none'}`);
-        // The tsconfig-only demand has no resolve step to report.
-        if (each.tsResolve !== undefined) outcomes.add(`tsResolve:${each.tsResolve.outcome ?? 'none'}`);
-        if (each.tsconfig?.outcome === 'rows' && each.tsResolve?.outcome === 'refused') resolveOwnRefusals++;
-      }
+    for (const testCase of sweptCases()) {
+      const { warm, cold, reach } = await warmAndCold(testCase);
+      for (const each of reach) reached.add(each);
+      resolveOwnRefusals += (warm as Published[]).filter((each) => each.tsconfig?.outcome === 'rows' && each.tsResolve?.outcome === 'refused').length;
       const found = firstDifference(warm, cold, '$');
       if (found !== '') failures.push(`${describeCase(testCase)}\n${found}`);
     }
-    // Not vacuous: the sweep reaches both an answer and a refusal, for each step, and the resolve step
-    // refuses on its own (an unreadable source or `package.json`) over a tsconfig step that answered.
+    // Not vacuous: each step answers and refuses, by each code, in a run that served some subjects and
+    // computed others, and the resolve step refuses on its own (an unreadable source or `package.json`).
     if (process.env['STORED_REDUCE_DIFFERENTIAL_SEED'] === undefined) {
-      expect([...outcomes].sort(compareCodeUnits)).toEqual(['tsResolve:refused', 'tsResolve:rows', 'tsconfig:refused', 'tsconfig:rows']);
+      expect([...reached]).toEqual(expect.arrayContaining(MIXED_RUNS));
       expect(resolveOwnRefusals).toBeGreaterThan(0);
     }
     expect(failures).toEqual([]);

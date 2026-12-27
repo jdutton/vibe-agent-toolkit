@@ -11,14 +11,13 @@
 
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
-import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
-import { createParsePool } from '../src/parse-pool.js';
-import { contentRoute } from '../src/projection/document-facts.js';
-import { extractTsRows } from '../src/projection/ts-extractor.js';
-import type { TsVariant } from '../src/schemas/projection-ts.js';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
-
+import { keyContent } from '../../src/content-key.js';
+import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
+import { createParsePool } from '../../src/parse-pool.js';
+import { contentRoute } from '../../src/projection/document-facts.js';
+import { extractTsRows } from '../../src/projection/ts-extractor.js';
+import type { TsVariant } from '../../src/schemas/projection-ts.js';
+import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import {
   answeredRows,
   BRACKET_NESTINGS,
@@ -28,20 +27,22 @@ import {
   nested,
   settled,
   tsOnPool,
-} from './helpers/ts-nesting.js';
-import { limitedPools, limitStoppedAt, TIGHT_LIMITS } from './parse-limit-fixtures.js';
+} from '../helpers/ts-nesting.js';
+import { limitedPools, limitStoppedAt, sharedPool, TIGHT_LIMITS } from '../parse-limit-fixtures.js';
 
 const limitedPool = limitedPools();
+const tightPool = sharedPool();
+const nestingPool = sharedPool(CONFIGURED_NESTING);
 
 describe('a ts extraction on the parse pool', () => {
   it('answers exactly what the extractor computes in-process, in every variant', async () => {
     const typescript = await loadVendoredTypeScript();
-    const pool = limitedPool();
+    const pool = tightPool();
     const documents: readonly [string, TsVariant][] = [
-      ["import a, { b as c } from './a.js';\nexport * from 'pkg';\nconst d = require('d');\n", 'ts'],
-      ["import type { T } from './t';\ndeclare module 'm' {}\n", 'dts'],
+      ["import a, { b as c } from '../a.js';\nexport * from 'pkg';\nconst d = require('d');\n", 'ts'],
+      ["import type { T } from '../t';\ndeclare module 'm' {}\n", 'dts'],
       ["import React from 'react';\nexport const v = <a b={1}>{[2]}</a>;\n", 'tsx'],
-      ["/** @type {import('./x').Y} */\nlet y;\nmodule.exports = y;\n", 'js'],
+      ["/** @type {import('../x').Y} */\nlet y;\nmodule.exports = y;\n", 'js'],
     ];
     for (const [text, variant] of documents) {
       const inProcess = extractTsRows(typescript, { text, variant }, TIGHT_LIMITS);
@@ -51,7 +52,7 @@ describe('a ts extraction on the parse pool', () => {
   });
 
   it('answers JSX in a `ts` file as the document\'s TS_PARSE_ERROR, not a rejection', async () => {
-    await expect(tsOnPool(limitedPool(), 'export const v = <a />;\n')).resolves.toMatchObject({ outcome: 'defect', code: 'TS_PARSE_ERROR' });
+    await expect(tsOnPool(tightPool(), 'export const v = <a />;\n')).resolves.toMatchObject({ outcome: 'defect', code: 'TS_PARSE_ERROR' });
   });
 
   it('routes a file with a NUL byte as not text, the gate the stage applies before any ts job', () => {
@@ -73,7 +74,7 @@ describe('a ts extraction on the parse pool', () => {
   });
 
   it('refuses nesting past outputDepth at the pre-scan, and the pool still extracts', async () => {
-    const pool = limitedPool(CONFIGURED_NESTING);
+    const pool = nestingPool();
     for (const nesting of BRACKET_NESTINGS) {
       await expect(limitStoppedAt(tsOnPool(pool, nested(nesting, DEFAULT_PARSE_LIMITS.outputDepth + 1), nesting.variant))).resolves.toBe('outputDepth');
     }
@@ -81,7 +82,7 @@ describe('a ts extraction on the parse pool', () => {
   });
 
   it('parses nesting AT outputDepth completely, in every bracket kind and in JSX, at the configured stack', async () => {
-    const pool = limitedPool(CONFIGURED_NESTING);
+    const pool = nestingPool();
     for (const nesting of [...BRACKET_NESTINGS, JSX_NESTING]) {
       const answer = await tsOnPool(pool, nested(nesting, DEFAULT_PARSE_LIMITS.outputDepth), nesting.variant);
       expect(answer).toMatchObject({ outcome: 'rows', rows: { files: [{ moduleSyntax: true, hasJsx: nesting.variant === 'tsx' }] } });
@@ -89,7 +90,7 @@ describe('a ts extraction on the parse pool', () => {
   });
 
   it('ends brackets nested past outputDepth at the depth cap, never at the stack: the first refused depth is the cap\'s', async () => {
-    const pool = limitedPool(CONFIGURED_NESTING);
+    const pool = nestingPool();
     for (const nesting of BRACKET_NESTINGS) {
       // `firstRefusal` doubles from twice the cap and stops at the first answer that is not rows: were the
       // pre-scan's gate gone, this is the depth at which the stack, not the cap, would end it (the
@@ -101,7 +102,7 @@ describe('a ts extraction on the parse pool', () => {
   });
 
   it('refuses JSX nested past what the stack holds, which the pre-scan does not count, as a refusal and never as rows', async () => {
-    const pool = limitedPool(CONFIGURED_NESTING);
+    const pool = nestingPool();
     // Every depth answered before the refusal is a correct answer, never a recovered one.
     const { outcome } = await firstRefusal(async (depth) => {
       const answer = await settled(tsOnPool(pool, nested(JSX_NESTING, depth), 'tsx'));

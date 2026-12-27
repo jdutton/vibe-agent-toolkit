@@ -44,6 +44,11 @@ export async function captureCommand(fn: () => void | Promise<void>, onFirstExit
   }
 }
 
+/** The document a captured command published: the first, as a `catch` that saw the stubbed exit may write another. */
+export function publishedDocument(stdout: string): Record<string, unknown> {
+  return YAML.parseAllDocuments(stdout)[0]?.toJS() as Record<string, unknown>;
+}
+
 /**
  * Run a command lane that should end refused by the writer's run-integrity check: what it
  * captured, the YAML document it published, the RESOURCE_CHECK_BROKEN finding in it, and how

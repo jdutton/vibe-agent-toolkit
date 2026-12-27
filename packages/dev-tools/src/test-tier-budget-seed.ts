@@ -13,14 +13,13 @@
  * A per-package turbo log is NOT a source: under turbo a file's duration is
  * the contention of every other package's workers, not its cost.
  *
- * What it prints, exactly: an entry for every file that measured OVER its
- * tier budget, and a refreshed entry for every file ALREADY listed (so a
- * re-seed replaces moved measurements); then a `DELIST` line for every listed
- * file whose fresh measurement × `LISTED_HEADROOM_FACTOR` no longer exceeds
- * the budget — its entry now bounds nothing. It never proposes an entry for a
- * file under budget: a listed file's ceiling is `max(budget, 8 × measuredMs)`,
- * so listing a file that is under budget can only WIDEN its ceiling, and a
- * seed that listed such "hover" files grew the allowlist on every run.
+ * What it prints, exactly: an entry for every file that measured over an
+ * unlisted file's ceiling (`unlistedCeilingMs`), listed already or not; then a
+ * `DELIST` line for every listed file that measured within it. A listed file's
+ * ceiling is `max(2 × budget, 3 × measuredMs)`, so an entry for a file the
+ * reporter would not fail can only WIDEN its ceiling. It reads ONE log: an entry
+ * carries the lowest time of several (the allowlist header's basis), so keep the
+ * lower number when a printed one is higher.
  *
  * The output is a REVIEW aid, not something to paste blind: an entry's reason
  * is derived from what the spec file's source does (real temp trees, git,
@@ -36,7 +35,6 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 
 import { PROJECT_ROOT, isEntrypoint, log } from './common.js';
 import {
-  LISTED_HEADROOM_FACTOR,
   MECHANISM,
   TEST_TIER_BUDGET_ALLOWLIST,
   TIER_BUDGET_MS,
@@ -44,6 +42,7 @@ import {
   type Mechanism,
   type TestTier,
   type TestTierBudgetEntry,
+  unlistedCeilingMs,
 } from './test-tier-budget-allowlist.js';
 
 export interface DurationRow {
@@ -119,22 +118,17 @@ export function mechanismsOf(keys: readonly MechanismKey[]): Mechanism[] {
 }
 
 /**
- * The rows to print as entries, slowest first: every file whose headroom would
- * exceed its tier budget (an entry below that bounds nothing an unlisted file
- * is not already bound to), plus every file already listed, so a re-seed
- * refreshes the measurement the reporter's stale and headroom lines read.
+ * The rows to print as entries, slowest first: every file the reporter would fail
+ * unlisted. An entry for any other can only widen its ceiling.
  */
 export function selectSeedCandidates(
   rows: readonly DurationRow[],
   budgets: Readonly<Record<TestTier, number>>,
-  allowlist: readonly TestTierBudgetEntry[],
 ): DurationRow[] {
-  const listed = new Set(allowlist.map((e) => e.file));
   return rows
     .filter((row) => {
       const tier = tierOf(row.file);
-      if (tier === undefined) return false;
-      return listed.has(row.file) || row.durationMs > budgets[tier];
+      return tier !== undefined && row.durationMs > unlistedCeilingMs(budgets[tier]);
     })
     .toSorted((a, b) => b.durationMs - a.durationMs);
 }
@@ -152,11 +146,11 @@ function renderNote(note: string | undefined): string {
 }
 
 /**
- * Listed files whose fresh measurement × `LISTED_HEADROOM_FACTOR` no longer
- * exceeds the tier budget: their entries bound nothing any more and should be
- * deleted by hand. The reporter cannot see this — its stale line is a tenth of
- * the entry's own measurement, which a file that merely settled under budget
- * never crosses — which is why the seed prints it.
+ * Listed files that measured within an unlisted file's ceiling: they would pass
+ * unlisted, so their entries only widen their ceiling. One fast run is not enough
+ * to delete an entry: check a slow run's log too. The reporter cannot see
+ * this, which is why the seed prints it: its stale line is a fraction of the entry's
+ * own measurement, which a file that merely settled under budget never crosses.
  */
 export function findDelistCandidates(
   rows: readonly DurationRow[],
@@ -166,7 +160,7 @@ export function findDelistCandidates(
   const listed = new Set(allowlist.map((e) => e.file));
   return rows.filter((row) => {
     const tier = tierOf(row.file);
-    return tier !== undefined && listed.has(row.file) && row.durationMs * LISTED_HEADROOM_FACTOR <= budgets[tier];
+    return tier !== undefined && listed.has(row.file) && row.durationMs <= unlistedCeilingMs(budgets[tier]);
   });
 }
 
@@ -195,7 +189,7 @@ function main(): void {
   // keys the budget off the filename, so a unit log fed as `integration` would
   // otherwise seed unit files against the integration budget.
   const rows = parseVitestLog(readFileSync(logPath, 'utf8')).filter((row) => tierOf(row.file) === tier);
-  const candidates = selectSeedCandidates(rows, TIER_BUDGET_MS, TEST_TIER_BUDGET_ALLOWLIST);
+  const candidates = selectSeedCandidates(rows, TIER_BUDGET_MS);
   const entries: TestTierBudgetEntry[] = [];
   for (const row of candidates) {
     const sourcePath = safePath.join(PROJECT_ROOT, row.file);
@@ -211,10 +205,10 @@ function main(): void {
       mechanisms: mechanismsOf(classifyMechanisms(readFileSync(sourcePath, 'utf8'))),
     });
   }
-  log(`// ${tier}: ${entries.length} of ${rows.length} measured files over the budget or already listed`, 'reset');
+  log(`// ${tier}: ${entries.length} of ${rows.length} measured files over an unlisted file's ceiling`, 'reset');
   process.stdout.write(renderEntries(entries));
   for (const row of findDelistCandidates(rows, TEST_TIER_BUDGET_ALLOWLIST, TIER_BUDGET_MS)) {
-    log(`// DELIST: ${row.file} is listed but measured ${row.durationMs} ms — ${LISTED_HEADROOM_FACTOR}× that is within the budget, so its entry bounds nothing`, 'yellow');
+    log(`// DELIST: ${row.file} is listed but measured ${row.durationMs} ms, within an unlisted file's ceiling: delete its entry if a slow run's log says the same`, 'yellow');
   }
 }
 

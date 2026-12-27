@@ -14,14 +14,13 @@ import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
-import { DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor } from '../src/projection/contributors/filesystem-extent.js';
-import { type CrawlSource, type EnumeratedPath, GitCrawlSource } from '../src/projection/crawl-source.js';
-import { ProjectionBuilder } from '../src/projection/projection.js';
-import { collectRealization } from '../src/projection/realizations.js';
-import type { ResourceRealizationRow } from '../src/schemas/projection-resources.js';
-
-import { createCommittedRepo, writeFileIn } from './test-helpers.js';
+import { NO_GIT_MEMBERS, RunContentCache } from '../../src/projection/content-cache.js';
+import { DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor } from '../../src/projection/contributors/filesystem-extent.js';
+import { type CrawlSource, type EnumeratedPath, GitCrawlSource } from '../../src/projection/crawl-source.js';
+import { ProjectionBuilder } from '../../src/projection/projection.js';
+import { collectRealization } from '../../src/projection/realizations.js';
+import type { ResourceRealizationRow } from '../../src/schemas/projection-resources.js';
+import { createCommittedRepo, writeFileIn } from '../test-helpers.js';
 
 const IGNORED_FILE = 'debug.log';
 const IGNORED_DIR = 'build';

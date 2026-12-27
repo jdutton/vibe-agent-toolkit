@@ -7,15 +7,16 @@
 import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
-import { parseTsconfigs, type TsconfigJobInput, type TsconfigTextLimits } from '../src/projection/tsconfig-parse.js';
-import { NO_WORKSPACE_LINKS } from '../src/projection/workspace-links.js';
-import { tsFacadeOver } from '../src/ts-facade.js';
-import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
+import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
+import { parseTsconfigs, type TsconfigJobInput, type TsconfigTextLimits } from '../../src/projection/tsconfig-parse.js';
+import { NO_WORKSPACE_LINKS } from '../../src/projection/workspace-links.js';
+import { tsFacadeOver } from '../../src/ts-facade.js';
+import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
+import { sharedPool, TIGHT_LIMITS } from '../parse-limit-fixtures.js';
 
-import { limitedPools, TIGHT_LIMITS } from './parse-limit-fixtures.js';
-
-const limitedPool = limitedPools();
+const tightPool = sharedPool();
+/** At the tight fixture's 1 MiB stack TypeScript's reader overflows at the default `outputDepth`; this is the stack a run gets. */
+const defaultStackPool = sharedPool({ stackMb: DEFAULT_PARSE_LIMITS.stackMb, outputDepth: DEFAULT_PARSE_LIMITS.outputDepth });
 
 /** The limits a job runs under: the document ones of a parse limit set. */
 function limitsOf(limits: typeof TIGHT_LIMITS): TsconfigTextLimits {
@@ -36,13 +37,12 @@ function jobOf(subjects: readonly string[], texts: Record<string, string>, listi
 /** One config, in the worker, and its document. */
 async function documentOf(texts: Record<string, unknown>, listing: readonly string[], subject = 'tsconfig.json'): Promise<{ document: Record<string, unknown>; rootDependent: readonly string[] }> {
   const held = Object.fromEntries(Object.entries(texts).map(([path, value]) => [path, JSON.stringify(value)]));
-  const answer = await limitedPool({ stackMb: DEFAULT_PARSE_LIMITS.stackMb }).tsconfig(jobOf([subject], held, listing, limitsOf(DEFAULT_PARSE_LIMITS)));
+  const answer = await defaultStackPool().tsconfig(jobOf([subject], held, listing, limitsOf(DEFAULT_PARSE_LIMITS)));
   if (answer.outcome !== 'parsed') throw new Error(`expected parsed, got ${JSON.stringify(answer)}`);
   const [only] = answer.subjects;
   if (only === undefined) throw new Error('no subject');
   return { document: only.document.document as unknown as Record<string, unknown>, rootDependent: only.rootDependent };
 }
-
 
 describe('a tsconfig parse on the parse pool', () => {
   it('answers exactly what the job computes in-process', async () => {
@@ -58,25 +58,22 @@ describe('a tsconfig parse on the parse pool', () => {
     );
     const inProcess = parseTsconfigs(tsFacadeOver(await loadVendoredTypeScript()), input);
     expect(inProcess.outcome).toBe('parsed');
-    await expect(limitedPool().tsconfig(input)).resolves.toStrictEqual(inProcess);
+    await expect(tightPool().tsconfig(input)).resolves.toStrictEqual(inProcess);
   });
 
   it('parses a config nested to outputDepth, in objects and in arrays, in a worker at the default stack', async () => {
-    // At the tight fixture's 1 MiB stack TypeScript's reader overflows on this depth (a `stackMb`
-    // refusal); the default stack is the one a run gets.
-    const pool = limitedPool({ stackMb: DEFAULT_PARSE_LIMITS.stackMb, outputDepth: DEFAULT_PARSE_LIMITS.outputDepth });
     const listing = ['tsconfig.json', 'a.ts'];
     for (const wrap of [(inner: unknown) => ({ a: inner }), (inner: unknown) => [inner]]) {
       let nested: unknown = 'x';
       for (let level = 0; level < DEFAULT_PARSE_LIMITS.outputDepth - 1; level += 1) nested = wrap(nested);
       const texts = { 'tsconfig.json': JSON.stringify({ files: ['a.ts'], deep: nested }) };
-      await expect(pool.tsconfig(jobOf(['tsconfig.json'], texts, listing, limitsOf(DEFAULT_PARSE_LIMITS))))
+      await expect(defaultStackPool().tsconfig(jobOf(['tsconfig.json'], texts, listing, limitsOf(DEFAULT_PARSE_LIMITS))))
         .resolves.toMatchObject({ outcome: 'parsed', subjects: [{ subject: 'tsconfig.json', document: { document: { path: 'tsconfig.json', fileNames: ['a.ts'], errors: [] } } }] });
     }
   });
 
   it('answers a miss as a request', async () => {
-    await expect(limitedPool().tsconfig(jobOf(['tsconfig.json'], {}, ['tsconfig.json'], limitsOf(TIGHT_LIMITS))))
+    await expect(tightPool().tsconfig(jobOf(['tsconfig.json'], {}, ['tsconfig.json'], limitsOf(TIGHT_LIMITS))))
       .resolves.toMatchObject({ outcome: 'requests', texts: ['tsconfig.json'] });
   });
 
@@ -114,7 +111,7 @@ describe('a tsconfig parse on the parse pool', () => {
   it('records the limits, so a job under another limit set answers a different record', async () => {
     const texts = { 'tsconfig.json': JSON.stringify({ files: [] }) };
     const calls = async (limits: TsconfigTextLimits): Promise<string> => {
-      const answer = await limitedPool().tsconfig(jobOf(['tsconfig.json'], texts, ['tsconfig.json'], limits));
+      const answer = await tightPool().tsconfig(jobOf(['tsconfig.json'], texts, ['tsconfig.json'], limits));
       if (answer.outcome !== 'parsed') throw new Error('expected parsed');
       return answer.subjects[0]?.calls ?? '';
     };

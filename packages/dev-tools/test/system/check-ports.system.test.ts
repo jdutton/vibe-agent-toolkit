@@ -16,7 +16,7 @@
  * Each rule is configured exactly as the deleted usage configured it (`check-port-usages.ts`),
  * laid over the repository's own config so its global ignores and git-ignored patterns still
  * decide the files. This file holds the corpus arms. The repository arm, one cold `vat resources
- * check` run and one lint over this whole repository, is a system test
+ * check` run and one lint over this whole repository, is its own file
  * (`system/check-ports-repository.system.test.ts`): its cost is the repository's, not the corpus's.
  *
  * What is held by construction and what is not: the boundary rule's `ignores` are the check's own
@@ -24,7 +24,7 @@
  * ignores are NOT derived: the `scripts` CTE of the boundary check and the `owned` CTE of the
  * self-import check each repeat, by hand, the global ignores that can match in their population.
  * A new global ignore is seen only when a file lands under it (the repository arm), and the
- * corpus holds today's ignores (the population arm of the seeded test).
+ * corpus holds today's ignores (the population arm of each corpus).
  *
  * Two one-way differences are pinned for the boundary port, so closing either turns this red: a
  * redeclared `var` whose first declarator is not the `createRequire(...)` call (the rule reads
@@ -32,7 +32,8 @@
  * a `.gitignore` pattern the check does not mirror (ESLint ignores every git-ignored pattern; the
  * check sees git content). Both make the check wider than the rule, never narrower.
  *
- * Integration tier: it runs the built `vat` over small corpora and lints them with ESLint's API.
+ * System tier: it runs the built `vat` over small corpora and lints them with ESLint's API. Each
+ * corpus is run and linted once, and every arm reads those answers.
  */
 
 import { readFileSync } from 'node:fs';
@@ -422,98 +423,77 @@ const BOUNDARY_SCRIPT = picomatch(SCRIPTS, { dot: true });
 describe('the resources.checks ports', () => {
   describe('no-self-package-import', () => {
     const dirs = portTempDirs('vat-self-import-port-', SELF_CORPUS, SELF_FORCE_TRACKED);
-    const seeded = { 'packages/a/src/seeded.ts': "import '@acme/a/seeded';\n", 'packages/a/src/test-fixtures/seeded.ts': "import '@acme/a/seeded';\n" };
-    // Its own tree and cache: the seed is committed into neither the corpus nor the store the clean arm reads.
-    const seededDirs = portTempDirs('vat-self-import-seeded-', { ...SELF_CORPUS, ...seeded }, SELF_FORCE_TRACKED);
-    let clean: CheckAnswer;
+    let answer: CheckAnswer;
+    let rule: RuleSide;
 
     beforeAll(async () => {
-      clean = await runCheck(dirs.corpus, dirs.cache, SELF_CHECK);
+      answer = await runCheck(dirs.corpus, dirs.cache, SELF_CHECK, ROUTES_QUERY);
+      rule = await selfSide(dirs.corpus, CORPUS_PACKAGES, SELF_ALL_FILES);
     });
 
-    it('is exactly as strong as the rule over every form it visits and skips, both ways', async () => {
-      const rule = await selfSide(dirs.corpus, CORPUS_PACKAGES, SELF_ALL_FILES);
-
-      expect(clean.runFindings).toStrictEqual([]);
+    it('reports what the rule reports over every form it visits and skips, both ways', () => {
+      expect(answer.runFindings).toStrictEqual([]);
       // Neither side is blind: each reports exactly the marked lines.
       expect(rule.reports).toStrictEqual(markedLines(SELF_CORPUS, '// visits'));
       expect(SELF_PARENTHESIZED).toHaveLength(2);
-      expect(bothWays(clean.findings, rule.reports)).toStrictEqual({ onlyCheck: [], onlyRule: [] });
-      expect(bothWays(clean.population, rule.population)).toStrictEqual({ onlyCheck: [], onlyRule: [] });
-      expect(clean.examined).toBe(clean.population.length);
+      expect(bothWays(answer.findings, rule.reports)).toStrictEqual({ onlyCheck: [], onlyRule: [] });
     });
 
-    it('turns red on a seeded self-import in src, and on a seeded file in a globally ignored directory', async () => {
-      const answer = await runCheck(seededDirs.corpus, seededDirs.cache, SELF_CHECK, ROUTES_QUERY);
-      const rule = await selfSide(seededDirs.corpus, CORPUS_PACKAGES, [...SELF_ALL_FILES, ...Object.keys(seeded)]);
-
-      // The finding arm: the seed is reported by both, so the clean answer is now red against the rule.
-      expect(bothWays(clean.findings, rule.reports)).toStrictEqual({ onlyCheck: [], onlyRule: ['packages/a/src/seeded.ts:1'] });
-      expect(bothWays(answer.findings, rule.reports)).toStrictEqual({ onlyCheck: [], onlyRule: [] });
-
-      // The population arm: the ignored seed is routed, and only the check's mirror of the global
-      // ignores keeps it out; without the mirror the arm is red on exactly the ignored files.
-      const routed = answer.queried['routed'] ?? [];
-      expect(routed).toContain('packages/a/src/test-fixtures/seeded.ts');
+    it('examines the files the rule is on for, and only its mirror of the global ignores keeps the rest out', () => {
       expect(bothWays(answer.population, rule.population)).toStrictEqual({ onlyCheck: [], onlyRule: [] });
-      const unmirrored = routed.filter((path) => SELF_UNFILTERED(path) && !SELF_UNOWNED(path)).toSorted(byText);
+      expect(answer.examined).toBe(answer.population.length);
+      // The ignored files are routed: without the mirror the arm is red on exactly them.
+      const unmirrored = (answer.queried['routed'] ?? []).filter((path) => SELF_UNFILTERED(path) && !SELF_UNOWNED(path)).toSorted(byText);
       expect(bothWays(unmirrored, rule.population)).toStrictEqual({
-        onlyCheck: [...Object.keys(SELF_GLOBALLY_IGNORED), ...Object.keys(SELF_FORCE_TRACKED), 'packages/a/src/test-fixtures/seeded.ts'].toSorted(byText),
+        onlyCheck: [...Object.keys(SELF_GLOBALLY_IGNORED), ...Object.keys(SELF_FORCE_TRACKED)].toSorted(byText),
         onlyRule: [],
       });
     });
   });
 
   describe('projection-sqlite-import-boundary', () => {
-    const dirs = portTempDirs('vat-backend-boundary-port-', BOUNDARY_CORPUS, { ...BOUNDARY_FORCE_TRACKED, ...BOUNDARY_FORCE_TRACKED_UNMIRRORED });
-    const seeded = { 'packages/resources/src/seeded.ts': `import '${BACKEND}/seeded';\n`, 'packages/resources/src/test-fixtures/seeded.ts': `import '${BACKEND}/seeded';\n` };
-    // Its own tree and cache, without the one importer the stale-glob arm removes.
+    const forced = { ...BOUNDARY_FORCE_TRACKED, ...BOUNDARY_FORCE_TRACKED_UNMIRRORED };
+    const dirs = portTempDirs('vat-backend-boundary-port-', BOUNDARY_CORPUS, forced);
+    // Its own tree and cache: the corpus without the one file an importer glob matches.
     const STALE_IMPORTER = 'packages/cli/test/store.test.ts';
-    const seededCorpus = { ...Object.fromEntries(Object.entries(BOUNDARY_CORPUS).filter(([path]) => path !== STALE_IMPORTER)), ...seeded };
-    const seededDirs = portTempDirs('vat-backend-boundary-seeded-', seededCorpus, { ...BOUNDARY_FORCE_TRACKED, ...BOUNDARY_FORCE_TRACKED_UNMIRRORED });
+    const staleDirs = portTempDirs('vat-backend-boundary-stale-', Object.fromEntries(Object.entries(BOUNDARY_CORPUS).filter(([path]) => path !== STALE_IMPORTER)), forced);
+    let answer: CheckAnswer;
     let importers: readonly string[] = [];
-    let clean: CheckAnswer;
+    let rule: RuleSide;
 
     beforeAll(async () => {
-      clean = await runCheck(dirs.corpus, dirs.cache, BOUNDARY_CHECK, IMPORTERS_QUERY);
-      importers = importersOf(clean.queried['importers'] ?? []);
+      answer = await runCheck(dirs.corpus, dirs.cache, BOUNDARY_CHECK, { ...IMPORTERS_QUERY, ...ROUTES_QUERY });
+      importers = importersOf(answer.queried['importers'] ?? []);
+      rule = await boundarySide(dirs.corpus, importers, BOUNDARY_ALL_FILES);
     });
 
-    it('is exactly as strong as the rule over every form it visits and skips, both ways', async () => {
-      const rule = await boundarySide(dirs.corpus, importers, BOUNDARY_ALL_FILES);
-
+    it('reports what the rule reports over every form it visits and skips, both ways', () => {
       expect(importers).toStrictEqual(['packages/projection-sqlite/**', 'packages/cli/src/utils/projection-store.ts', 'packages/cli/test/**']);
-      expect(clean.runFindings).toStrictEqual([]);
+      expect(answer.runFindings).toStrictEqual([]);
       // Neither side is blind: the rule reports exactly the marked lines.
       expect(rule.reports).toStrictEqual(markedLines(BOUNDARY_CORPUS, '// visits'));
       expect(BOUNDARY_ONE_WAY_FINDINGS).toHaveLength(1);
-      expect(bothWays(clean.findings, rule.reports)).toStrictEqual({ onlyCheck: BOUNDARY_ONE_WAY_FINDINGS, onlyRule: [] });
-      expect(bothWays(clean.population, rule.population)).toStrictEqual({ onlyCheck: BOUNDARY_ONE_WAY_POPULATION, onlyRule: [] });
-      expect(clean.examined).toBe(clean.population.length);
+      expect(bothWays(answer.findings, rule.reports)).toStrictEqual({ onlyCheck: BOUNDARY_ONE_WAY_FINDINGS, onlyRule: [] });
     });
 
-    it('turns red on a seeded backend import in resources, a seeded file in a globally ignored directory, and a stale importer glob', async () => {
-      const answer = await runCheck(seededDirs.corpus, seededDirs.cache, BOUNDARY_CHECK, ROUTES_QUERY);
-      const rule = await boundarySide(seededDirs.corpus, importers, [...BOUNDARY_ALL_FILES.filter((file) => file !== STALE_IMPORTER), ...Object.keys(seeded)]);
-
-      // The finding arm: the seed is reported by both, so the clean answer is now red against the rule.
-      expect(bothWays(clean.findings, rule.reports)).toStrictEqual({ onlyCheck: BOUNDARY_ONE_WAY_FINDINGS, onlyRule: ['packages/resources/src/seeded.ts:1'] });
-      // The importer arm: the glob whose one importer is gone is stale, and only the check says so.
-      expect(bothWays(answer.findings, rule.reports)).toStrictEqual({ onlyCheck: [...BOUNDARY_ONE_WAY_FINDINGS, `${CONFIG_FILE}:?`].toSorted(byText), onlyRule: [] });
-      expect(answer.messages.filter((message) => message.includes('"packages/cli/test/*"'))).toHaveLength(1);
-
-      // The population arm: the ignored seed is routed, and only the check's mirror of the global
-      // ignores keeps it out; without the mirror the arm is red on exactly the ignored files.
-      const routed = answer.queried['routed'] ?? [];
-      expect(routed).toContain('packages/resources/src/test-fixtures/seeded.ts');
-      expect(routed).not.toContain(BOUNDARY_WORKTREE_FILE);
+    it('examines the files the rule is on for, and only its mirror of the global ignores keeps the rest out', () => {
       expect(bothWays(answer.population, rule.population)).toStrictEqual({ onlyCheck: BOUNDARY_ONE_WAY_POPULATION, onlyRule: [] });
+      expect(answer.examined).toBe(answer.population.length);
+      // The ignored files are routed: without the mirror the arm is red on exactly them.
+      const routed = answer.queried['routed'] ?? [];
+      expect(routed).not.toContain(BOUNDARY_WORKTREE_FILE);
       const exempt = picomatch([...importers], { dot: true });
       const unmirrored = routed.filter((path) => BOUNDARY_SCRIPT(path) && !exempt(path)).toSorted(byText);
       expect(bothWays(unmirrored, rule.population)).toStrictEqual({
-        onlyCheck: [...Object.keys(BOUNDARY_GLOBALLY_IGNORED), ...Object.keys(BOUNDARY_FORCE_TRACKED).filter((file) => file !== BOUNDARY_WORKTREE_FILE), ...BOUNDARY_ONE_WAY_POPULATION, 'packages/resources/src/test-fixtures/seeded.ts'].toSorted(byText),
+        onlyCheck: [...Object.keys(BOUNDARY_GLOBALLY_IGNORED), ...Object.keys(BOUNDARY_FORCE_TRACKED).filter((file) => file !== BOUNDARY_WORKTREE_FILE), ...BOUNDARY_ONE_WAY_POPULATION].toSorted(byText),
         onlyRule: [],
       });
+    });
+
+    it('names an importer glob that matches no file any more, and changes nothing else it reports', async () => {
+      const stale = await runCheck(staleDirs.corpus, staleDirs.cache, BOUNDARY_CHECK);
+      expect(bothWays(stale.findings, answer.findings)).toStrictEqual({ onlyCheck: [`${CONFIG_FILE}:?`], onlyRule: [] });
+      expect(stale.messages.filter((message) => message.includes('"packages/cli/test/*"'))).toHaveLength(1);
     });
   });
 });

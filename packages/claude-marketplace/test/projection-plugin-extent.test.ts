@@ -15,8 +15,8 @@ import {
   NO_GIT_MEMBERS,
   ContributorRegistry,
   extentContextId,
-  crawlSourceFor,
   DEFAULT_CONTENT_DEMAND,
+  FilesystemCrawlSource,
   FilesystemExtentContributor,
   populate,
   ResolutionContextRowSchema,
@@ -56,13 +56,16 @@ const EXTERNAL_PLUGIN_NAME = 'repo-plugin';
 let pluginProjection: Projection;
 let marketplaceProjection: Projection;
 
-/** Populate a fixture root with the filesystem base plus both new extents. */
-async function project(root: string): Promise<Projection> {
+/**
+ * Populate a fixture root with the filesystem base plus both new extents. The base walks: which
+ * enumerator found the files is no claim here, and git's would snapshot this whole checkout.
+ */
+async function project(root: string, maxIterations?: number): Promise<Projection> {
   const registry = new ContributorRegistry();
-  registry.register(new FilesystemExtentContributor((at) => crawlSourceFor(at, []), DEFAULT_CONTENT_DEMAND));
+  registry.register(new FilesystemExtentContributor((at) => new FilesystemCrawlSource(at, []), DEFAULT_CONTENT_DEMAND));
   registry.register(new PluginExtentContributor());
   registry.register(new MarketplaceExtentContributor());
-  return withPopulationRun(NO_GIT_MEMBERS, async (run) => (await populate({ root, registry, run })).projection);
+  return withPopulationRun(NO_GIT_MEMBERS, async (run) => (await populate({ root, registry, run, ...(maxIterations !== undefined && { maxIterations }) })).projection);
 }
 
 /** The extent context of one kind whose id carries `discriminator`. */
@@ -125,7 +128,7 @@ function pluginNamesIn(projection: Projection, extentId: string | undefined): st
 beforeAll(async () => {
   pluginProjection = await project(PLUGIN_ROOT);
   marketplaceProjection = await project(MARKETPLACE_ROOT);
-}, 60_000);
+});
 
 describe('PluginExtentContributor', () => {
   it('populates a base the plugin extent can close over', () => {
@@ -238,21 +241,8 @@ describe('the closure fixpoint', () => {
     // row either contributor re-derives differently on a second look — a
     // re-emitted condition, an order that depends on the growing base — moves
     // its digest and fails here.
-    const registry = new ContributorRegistry();
-    registry.register(new FilesystemExtentContributor((at) => crawlSourceFor(at, []), DEFAULT_CONTENT_DEMAND));
-    registry.register(new PluginExtentContributor());
-    registry.register(new MarketplaceExtentContributor());
-    await expect(
-      withPopulationRun(NO_GIT_MEMBERS, (run) =>
-        populate({
-          root: MARKETPLACE_ROOT,
-          registry,
-          run,
-          maxIterations: 2,
-        }),
-      ),
-    ).resolves.toBeDefined();
-  }, 60_000);
+    await expect(project(MARKETPLACE_ROOT, 2)).resolves.toBeDefined();
+  });
 
   it('emits extent contexts the zone schema accepts', () => {
     // The refinement worth pinning: `extentContextId` must be null for an
@@ -267,7 +257,7 @@ describe('the closure fixpoint', () => {
 describe('ContributorRegistry.forKind (§7.5, from the consumer side)', () => {
   it('throws for "marketplace" until this contributor is registered', () => {
     const registry = new ContributorRegistry();
-    registry.register(new FilesystemExtentContributor((at) => crawlSourceFor(at, []), DEFAULT_CONTENT_DEMAND));
+    registry.register(new FilesystemExtentContributor((at) => new FilesystemCrawlSource(at, []), DEFAULT_CONTENT_DEMAND));
     expect(() => registry.forKind(MARKETPLACE_KIND)).toThrow(/No extent contributor is registered/);
     registry.register(new MarketplaceExtentContributor());
     expect(registry.forKind(MARKETPLACE_KIND)).toHaveLength(1);

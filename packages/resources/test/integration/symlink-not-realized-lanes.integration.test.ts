@@ -5,7 +5,7 @@
  * `claude_context_chains` / `claude_context_loads`).
  *
  * The contributor-level behaviour — both enumerators, every tracking state,
- * every target shape, no leaked path — is `../projection-symlink-not-realized.test.ts`.
+ * every target shape, no leaked path — is `projection-symlink-not-realized.integration.test.ts`.
  * What this adds is the wiring: the Claude-context lane replays a SHARED
  * enumeration into two populations, and a replay that dropped the declined links
  * would silently empty exactly the lane the rows exist for.

@@ -134,7 +134,7 @@ The per-file duration ratchet was once judged inside the per-package turbo lanes
 ubuntu runner a 120–540 ms file read as 1 000–3 055 ms there — 3–9× — and six consecutive CI
 runs each crossed a different handful of unlisted files (22 distinct, none twice), while turbo's
 kill-on-first-failure showed exactly one per run. Seeding from the turbo number then tripped the
-stale line (a tenth of it) on the next quiet local run: no single `measuredMs` satisfied both
+stale line on the next quiet local run: no single `measuredMs` satisfied both
 environments once the multiplier passed 10×.
 **Tell:** `OVER BUDGET` naming a different file each run, at a duration several times what the file
 takes alone; `exited with code 130` for the packages that never reported.

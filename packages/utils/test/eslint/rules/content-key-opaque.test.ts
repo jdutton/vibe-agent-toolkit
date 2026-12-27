@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { loadLocalRule, RULE_TESTER_CASES, type RuleCases, ruleTester } from '../rule-tester.js';
-import { expectTypedRulePasses, typedCaseFile } from '../typed-rule-tester.js';
+import { expectTypedRulePasses, typedCaseFile, typedRuleReports } from '../typed-rule-tester.js';
 
 const RULE = 'content-key-opaque';
 const FILE = typedCaseFile('packages/cli/src/consumer.ts');
@@ -38,6 +38,33 @@ const flagged = (code: string, messageId: string, filename = FILE): RuleCases['i
   ...at(code, filename),
   errors: [{ messageId }],
 });
+
+/**
+ * The cases of the shared file as one file, each on its own line in its own function, so the type
+ * checker starts once for all of them and not once each. A line reports exactly what its case would:
+ * its one message, or nothing for a valid case.
+ */
+function inOneFile(cases: RuleCases['invalid']): RuleCases['invalid'][number] {
+  const lines = cases.map(({ code }, index) => `function case${String(index)}() { ${code.slice(PRELUDE.length)} }`);
+  const first = PRELUDE.split('\n').length;
+  const errors = cases.flatMap(({ errors: expected }, index) => (expected as { messageId: string }[]).map((error) => ({ ...error, line: first + index })));
+  return { ...at(lines.join('\n')), errors };
+}
+
+/**
+ * Hold each line of the shared file to its own case, before RuleTester judges the file as a whole:
+ * RuleTester names a wrong count or line, and this names the case's code.
+ */
+function expectEachCaseReports(cases: RuleCases['invalid'], file: { code: string }): void {
+  const first = PRELUDE.split('\n').length;
+  const reports = typedRuleReports(RULE, { code: file.code, filename: FILE });
+  const wrong = cases.map((each, index) => ({
+    case: each.code.slice(PRELUDE.length),
+    expected: (each.errors as { messageId: string }[]).map(({ messageId }) => messageId),
+    reported: reports.filter(({ line }) => line === first + index).map(({ messageId, message }) => messageId ?? message),
+  })).filter(({ expected, reported }) => expected.join(',') !== reported.join(','));
+  expect(wrong).toEqual([]);
+}
 
 const CASES: RuleCases = {
   valid: [
@@ -145,7 +172,15 @@ const CASES: RuleCases = {
 };
 
 describe(RULE, () => {
-  it(RULE_TESTER_CASES, () => { expectTypedRulePasses(RULE, CASES); });
+  it(RULE_TESTER_CASES, () => {
+    const alone = (each: { code: string; options?: unknown }): boolean => each.options !== undefined || each.code.includes('declare ', PRELUDE.length);
+    const valid = CASES.valid as { code: string }[];
+    const shared = [...valid.map((each) => ({ ...each, errors: [] })), ...CASES.invalid].filter((each) => !alone(each));
+    expect(shared.length).toBeGreaterThan(70);
+    const together = inOneFile(shared);
+    expectEachCaseReports(shared, together);
+    expectTypedRulePasses(RULE, { valid: valid.filter(alone), invalid: [together, ...CASES.invalid.filter(alone)] });
+  });
 
   it('refuses to run without type information rather than report nothing', () => {
     const untyped = { valid: [{ code: 'const cut = key.slice(0, 4);', filename: '/repo/packages/cli/src/consumer.ts' }], invalid: [] };

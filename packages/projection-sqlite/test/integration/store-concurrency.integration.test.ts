@@ -14,10 +14,9 @@
  * thread-based harness passes without testing the claim.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   ALL_BLOB_REQUEST,
@@ -36,7 +35,7 @@ import {
   uncoveredBlobWrite,
   uncoveredRowSetWrite,
 } from '@vibe-agent-toolkit/resources/testing';
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -133,25 +132,13 @@ describe('connection configuration', () => {
     probe.close();
     expect(mode?.journal_mode).toBe('wal');
   });
-
-  it('survives several processes opening a cold store at the same instant', async () => {
-    // 🪤 This is the arm that found the sharpest version of the WAL trap:
-    // `PRAGMA journal_mode = WAL` is NOT retried through the busy handler, so
-    // four simultaneous opens of a brand-new store produced
-    // `ERR_SQLITE_ERROR: database is locked` even with the timeout already set.
-    // Every writer here opens a store that does not exist yet.
-    const results = await Promise.all(
-      Array.from({ length: WRITERS }, (_, index) => runWriter(`o${index}`, 'distinct', 1)),
-    );
-
-    for (const [index, result] of results.entries()) {
-      expect(result.code, `opener ${index}: ${result.stderr}`).toBe(0);
-    }
-  });
 });
 
 describe('concurrent writers', () => {
-  it('loses nothing when four processes write at once', async () => {
+  it('loses nothing when four processes open a cold store and write at once', async () => {
+    // Every writer opens a store that does not exist yet: `PRAGMA journal_mode = WAL` is not retried
+    // through the busy handler, so simultaneous cold opens once failed with `database is locked`.
+    //
     // Retention is handed to the children so it cannot participate. Each writer
     // takes its own tree under ONE root, so at the shipped default of three this
     // arm would drop the oldest of the four ON PURPOSE — indistinguishable from
@@ -487,9 +474,6 @@ describe('two writers sharing one store\'s row-set tier', () => {
 /** Nodes per row set in the kill arm: enough that a write spends its time inside its transaction. */
 const KILL_ARM_NODES = 2_000;
 
-/** Committed row sets the kill arm waits for before it kills the writer. */
-const KILL_AFTER_ROW_SETS = 8;
-
 /**
  * How many rows one table of the store file holds, read beside the writer.
  *
@@ -507,48 +491,25 @@ function committedRows(table: string): number {
   }
 }
 
-/** Kills per run of the kill arm: a kill lands inside a write most of the time, not every time. */
-const KILL_ROUNDS = 3;
-
-/**
- * Start a writer that writes until it is killed, and kill it once `ready` says so.
- *
- * @param args - The writer's script arguments after `<directory>`
- * @param ready - Whether enough has been committed
- * @returns Once the killed process has exited
- */
-async function killWriterWhen(args: readonly string[], ready: () => boolean): Promise<void> {
-  const child = spawn(process.execPath, [WRITER, directory, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
-  running.add(child);
-  let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  const exited = new Promise<void>((resolve) => {
-    child.on('exit', () => {
-      running.delete(child);
-      resolve();
-    });
-  });
-  const deadline = Date.now() + READ_DEADLINE_MS;
-  while (!ready() && child.exitCode === null && Date.now() < deadline) await sleep(5);
-  expect(child.exitCode, `writer ${args.join(' ')} exited before it was killed: ${stderr}`).toBeNull();
-  child.kill('SIGKILL');
-  await exited;
-}
-
 describe('a row-set writer killed mid-write', () => {
-  it('leaves no partial row set: each one stored is whole and in the ledger', async () => {
-    const expected: Readonly<Record<string, number>> = { data__files: 1, data__documents: 1, data__nodes: KILL_ARM_NODES };
-    for (let round = 1; round <= KILL_ROUNDS; round += 1) {
-      await killWriterWhen([`K${String(round)}`, 'rowsets-until-killed', String(KILL_ARM_NODES)], () => committedRows('row_set_keys') >= round * KILL_AFTER_ROW_SETS);
-      // Writable first, so the killed writer's WAL is recovered before anything is counted.
-      storeFile(false).close();
-      const { ledger, rows } = rowSetLedgerAndRows();
-      expect(ledger.size).toBeGreaterThanOrEqual(round * KILL_AFTER_ROW_SETS);
-      for (const [table, count] of Object.entries(expected)) {
-        const held = rows.get(table) ?? new Map<string, number>();
-        expect([...ledger.keys()].filter((text) => held.get(text) !== count), `round ${String(round)}: ledger row sets without their ${String(count)} ${table} rows`).toEqual([]);
-        expect([...held.keys()].filter((text) => !ledger.has(text)), `round ${String(round)}: ${table} rows without a ledger row`).toEqual([]);
-      }
+  it('leaves no partial row set: each one stored is whole and in the ledger, and the next write lands', async () => {
+    const texts = (name: string): string[] => [0, 1, 2, 3].map((slot) => rowSetIdText(contractRowSetId(`K-${name}-${String(slot)}`)));
+    expectKilled(await runWriterChild(WRITER, directory, ['K', 'rowsets-killed', String(KILL_ARM_NODES), 'INSERT INTO "data__nodes"'], running));
+    // Writable first, so the killed writer's WAL is recovered before anything is counted.
+    storeFile(false).close();
+    const { ledger, rows } = rowSetLedgerAndRows();
+    expect([...ledger.keys()].toSorted(compareCodeUnits), 'the write before the killed one, and nothing of the killed one').toEqual(texts('whole').toSorted(compareCodeUnits));
+    for (const [table, count] of Object.entries({ data__files: 1, data__documents: 1, data__nodes: KILL_ARM_NODES })) {
+      expect(rows.get(table), `${table} rows`).toEqual(new Map(texts('whole').map((text) => [text, count])));
+    }
+
+    const next = contractRowSetId('after-the-kill');
+    const store = open();
+    try {
+      await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(next)));
+      expect((await store.readRowSets([next], { tables: ['dataFiles'] })).present.has(rowSetIdText(next))).toBe(true);
+    } finally {
+      await store.close();
     }
   });
 });
