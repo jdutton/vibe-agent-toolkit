@@ -730,8 +730,8 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
   return {
     from: storedRowSetJoinSql(spec, STORE_SCHEMA),
     column: joinedRowSetColumn,
-    where: `k.${rowSetLedgerColumn('instance')} = ? AND (k.${rowSetLedgerColumn('contentKey')}, k.${rowSetLedgerColumn('variant')}) IN (SELECT ${pair('value')} FROM json_each(?))`,
-    parameters: [spec.instance, parameter],
+    where: `(k.${rowSetLedgerColumn('contentKey')}, k.${rowSetLedgerColumn('variant')}) IN (SELECT ${pair('value')} FROM json_each(?))`,
+    parameters: [parameter],
     assertHeld: (database) => {
       // Which ids the ledger does NOT hold, by their position in the bound array: exactly the
       // evicted ids, with no text form of an id rebuilt from a row.

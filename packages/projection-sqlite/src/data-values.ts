@@ -61,7 +61,7 @@ function nodeColumn(nodes: DataNodesAt, column: string): string {
 
 /**
  * The join from a route `r` to its row set's nodes `n`, matched on the bytes and the variant. The
- * store's are reached through their ledger row, narrowed to the table's instance.
+ * store's are reached through their ledger row.
  *
  * @param nodes - Where the nodes are
  * @returns The `CROSS JOIN` terms
@@ -70,5 +70,5 @@ function nodesOfRouteSql(nodes: DataNodesAt): string {
   const table = ROW_SET_TABLES.dataNodes;
   const ofRoute = ['blob', 'variant'].map((column) => `${nodeColumn(nodes, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
   if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${ofRoute}`;
-  return ` CROSS JOIN ${storedRowSetJoinSql(table, nodes.schema)} AND k."instance" = '${table.instance}' AND ${ofRoute}`;
+  return ` CROSS JOIN ${storedRowSetJoinSql(table, nodes.schema)} AND ${ofRoute}`;
 }

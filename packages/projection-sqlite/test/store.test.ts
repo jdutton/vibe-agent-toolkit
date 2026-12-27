@@ -55,7 +55,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { hydrateRunDatabase } from '../src/run-database.js';
 import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
-import { holdLockShared, isStoreInUse, markStoreAfter, settleMarkedStore } from '../src/store-file.js';
+import { holdLockShared, isStoreInUse, markStoreAfter, settleMarkedStore, storeDatabasePath, storeLockPath } from '../src/store-file.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -112,10 +112,13 @@ beforeEach(() => {
 
 afterEach(async () => {
   await store.close();
-  // A test that left a second connection open would only fail on Windows, at the removal.
-  const inUse = isStoreInUse(directory);
+  // What a test left open would only fail on Windows, at the removal. The lock shows a store; with
+  // the lock gone the database itself is asked, which shows a bare connection.
+  const storeOpen = isStoreInUse(directory);
+  rmSync(storeLockPath(storeDatabasePath(directory)), { force: true });
+  const connectionOpen = isStoreInUse(directory);
   rmSync(directory, { recursive: true, force: true });
-  expect(inUse, 'a store or a connection to it was left open').toBe(false);
+  expect({ storeOpen, connectionOpen }, 'left open by the test').toEqual({ storeOpen: false, connectionOpen: false });
 });
 
 /**

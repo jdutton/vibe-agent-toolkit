@@ -64,16 +64,17 @@ function reverseNumbers(file: string): void {
 }
 
 it('a check answers alike from a store filled in another order', async () => {
-  const findings = async ({ cacheDir, tmpDir, storeOff }: DataArm): Promise<unknown> => {
+  const findings = async ({ cacheDir, tmpDir, storeOff }: DataArm): Promise<Record<string, unknown>> => {
     const run = await runWithWorkCounters(context, cwd, ['resources', 'check', '--format', 'json'], { cacheDir, tmpDir, storeOff, probeRoot: null, cores: null });
     expect(run.result.status, run.result.stderr).toBe(0);
     // Served from the store, whichever of its processes read it: a run that extracted again never read the numbers.
     const counted = (name: WorkCounter): number => run.dumps.reduce((sum, { counters }) => sum + counters[name], 0);
     expect([counted('rowSet.extracted'), counted('rowSet.storeServed')]).toEqual([0, ROUTED_PAIRS]);
     const document = JSON.parse(run.result.stdout) as Record<string, unknown>;
-    return JSON.parse(JSON.stringify(document, (key, value: unknown) => (/^duration|Secs$|^population$/u.test(key) ? undefined : value)));
+    return JSON.parse(JSON.stringify(document, (key, value: unknown) => (/^duration|Secs$|^population$/u.test(key) ? undefined : value))) as Record<string, unknown>;
   };
   const answer = await findings(filled);
-  expect(JSON.stringify(answer)).toContain('first-nodes');
+  // The seven nodes the check keeps are in the answer, so what lies first is too.
+  expect(answer['findings']).toHaveLength(7);
   expect(await findings(reversed)).toEqual(answer);
 });

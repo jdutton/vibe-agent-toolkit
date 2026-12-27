@@ -9,7 +9,7 @@
  * - no `AUTOINCREMENT`: the reuse case;
  * - a ledger row `REPLACE`d by a write, or rows inserted ahead of their ledger row's transaction: the
  *   orphan cases;
- * - the instance left out of the copy's or the join's ledger predicate: the two-instance case;
+ * - the instance left out of the ledger join: the two-instance case;
  * - a ledger or row table scanned rather than searched: the plans case;
  * - a number kept from one transaction to the next: the evict-and-return case.
  *

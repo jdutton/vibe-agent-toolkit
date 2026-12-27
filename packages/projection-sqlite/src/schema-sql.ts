@@ -26,7 +26,7 @@
  * set's ledger row carries, and leaves those two columns to that ledger row
  * ({@link createStoredRowSetTableSql}). The number never leaves the store file.
  *
- * Blob-scoped tables get neither, because a blob fact is a pure function
+ * Blob-scoped tables get neither a tree key nor a group, because a blob fact is a pure function
  * of bytes and is shared by every tree that contains those bytes. Giving them a
  * tree key would store the same row once per tree that mentions it — the
  * re-derivation the split exists to avoid.
@@ -517,8 +517,8 @@ export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SE
 
 /**
  * The ledger's rows `k` joined to one row-set table's stored rows `n` by number: the one way a
- * statement reaches stored rows and the columns the ledger holds for them. The caller narrows `k` to
- * the table's instance. Both are searched, never scanned (the plans case of
+ * statement reaches stored rows and the columns the ledger holds for them. `k` is narrowed to the
+ * table's instance here, so no caller can leave that out. Both are searched, never scanned (the plans case of
  * `row-set-numbers.integration.test.ts`). SQLite plans a plain join alike today; `CROSS JOIN`, which
  * it never reorders, keeps the ledger first without resting on that.
  *
@@ -529,7 +529,8 @@ export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SE
 export function storedRowSetJoinSql(spec: RowSetTableEntry, schema: string): string {
   const store = quoteIdentifier(schema);
   const number = quoteIdentifier(ROW_SET_ID_COLUMN);
-  return `${store}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k CROSS JOIN ${store}.${quoteIdentifier(spec.name)} AS n ON n.${number} = k.${number}`;
+  return `${store}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k CROSS JOIN ${store}.${quoteIdentifier(spec.name)} AS n`
+    + ` ON n.${number} = k.${number} AND k."instance" = '${spec.instance}'`;
 }
 
 /** Where {@link storedRowSetJoinSql} holds a column of the relation: the ledger row for one the stored row leaves out, else the row. */
