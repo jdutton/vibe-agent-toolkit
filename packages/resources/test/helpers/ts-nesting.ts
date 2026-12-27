@@ -9,8 +9,15 @@ import type { ParsePool } from '../../src/parse-pool.js';
 import type { TsRowsAnswer } from '../../src/projection/ts-extractor.js';
 import type { TsVariant } from '../../src/schemas/projection-ts.js';
 
-/** The limits a run's pool holds for what a document nests to: the configured stack and depth cap. */
-export const CONFIGURED_NESTING = { stackMb: DEFAULT_PARSE_LIMITS.stackMb, outputDepth: DEFAULT_PARSE_LIMITS.outputDepth } as const;
+/**
+ * The limits a run's pool holds for what a document nests to: the configured stack and depth cap, and the configured
+ * clock, so a loaded runner's slow parse ends at the limit under test and never at a tight time limit first.
+ */
+export const CONFIGURED_NESTING = {
+  stackMb: DEFAULT_PARSE_LIMITS.stackMb,
+  outputDepth: DEFAULT_PARSE_LIMITS.outputDepth,
+  timeMs: DEFAULT_PARSE_LIMITS.timeMs,
+} as const;
 
 /** How one file nests: what opens a level, what the innermost level holds, and what closes it. */
 export interface Nesting {
