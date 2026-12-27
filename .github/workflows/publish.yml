@@ -29,13 +29,13 @@ jobs:
         id: version
         run: |
           VERSION=${GITHUB_REF#refs/tags/v}
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
           # Determine if stable
           if [[ "$VERSION" == *"-"* ]]; then
-            echo "is_stable=false" >> $GITHUB_OUTPUT
+            echo "is_stable=false" >> "$GITHUB_OUTPUT"
           else
-            echo "is_stable=true" >> $GITHUB_OUTPUT
+            echo "is_stable=true" >> "$GITHUB_OUTPUT"
           fi
 
       # The tag is what triggered this run; the manifest is what `npm publish`
@@ -59,49 +59,42 @@ jobs:
           fi
           echo "Tag v$TAG_VERSION matches the manifest."
 
+      # The CI matrix's Node, not the floor: trusted publishing needs a newer npm
+      # than the floor's Node ships.
       - name: Setup toolchain
         uses: ./.github/actions/setup
         with:
-          registry-url: 'https://registry.npmjs.org'
+          ci-node: 'true'
           build: 'false'
 
-      # Fails in seconds instead of ~13 minutes. npm masks write-authorization failures on
-      # `PUT` as a 404 that claims the package "is not in this registry", so a dead token
-      # surfaces at the publish step as a bogus missing-package error, after the whole build
-      # and pre-publish suite has already run. Check the credential before spending that.
+      # npm gets no token: it trades this job's OIDC identity for a short-lived
+      # one per package (https://docs.npmjs.com/trusted-publishers/, which states
+      # the npm minimum below). npm falls through without a word when either
+      # precondition is missing, so both are checked here, before the long gate.
       #
-      # ⚠️ This catches an ABSENT or EXPIRED token, and nothing more. `whoami` is a READ, so
-      # a token that authenticates but cannot write — no publish grant, or 2FA enforced with
-      # no bypass, which is the `EOTP` that cost rc.5 its third attempt — passes this step and
-      # still fails at publish. A green preflight means "the credential exists", never "the
-      # publish will succeed". There is no cheap read that proves write access, so the gap is
-      # stated rather than papered over.
-      - name: Verify npm credentials
+      # This cannot check that npm trusts this workflow for each package: reading
+      # that back (`npm trust list`) takes a maintainer's login and second factor.
+      # A missing or expired trust still fails at the publish step (ENEEDAUTH).
+      - name: Check the preconditions of trusted publishing
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          MINIMUM: '11.5.1'
         run: |
-          if ! npm_user=$(npm whoami 2>&1); then
-            echo "::error::NPM_TOKEN did not authenticate. npm said: ${npm_user}"
-            echo "::error::Rotate the secret, then re-run: gh secret set NPM_TOKEN --repo ${{ github.repository }}"
-            echo "::error::Do NOT delete and re-push the tag — this failure is upstream of the npm push."
+          NPM_VERSION=$(npm --version)
+          if [ "$(printf '%s\n' "$MINIMUM" "$NPM_VERSION" | sort -V | sed -n 1p)" != "$MINIMUM" ]; then
+            echo "::error::npm $NPM_VERSION is older than $MINIMUM, the first with trusted publishing. Nothing was published. Raise ci.nodeVersions in vibe-validate.config.yaml."
             exit 1
           fi
-          echo "Authenticated to npm as ${npm_user}"
-          # Informational only. A token can authenticate and still lack write access to a
-          # given package — note that `vibe-agent-toolkit` is unscoped, so a grant covering
-          # only the @vibe-agent-toolkit scope does not include it.
-          echo "Packages this token can reach:"
-          npm access list packages 2>&1 | head -40 || true
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::This job has no OIDC identity to give npm. Nothing was published. Restore 'id-token: write' in the job's permissions."
+            exit 1
+          fi
+          echo "npm $NPM_VERSION, with an OIDC identity to present."
 
       - name: Build all packages
         run: bun run build
 
       - name: Validate version
         run: bun run validate-version
-
-      - name: Determine version type and npm tags
-        id: version_type
-        run: bun run tsx packages/dev-tools/src/determine-publish-tags.ts ${{ steps.version.outputs.version }}
 
       # The release-readiness checks used to run only on the maintainer's
       # machine (`bun run pre-release`), and CI trusted that they had. Here they
@@ -114,12 +107,14 @@ jobs:
       - name: Resolve workspace dependencies
         run: bun run resolve-workspace-deps ${{ steps.version.outputs.version }}
 
+      # Skips what is already on npm, so re-running this job after a failure
+      # publishes the rest. Verbose, because npm reports why a token exchange
+      # failed at that level only.
       - name: Publish to npm
         id: npm_publish
-        run: bun run publish-with-rollback ${{ steps.version.outputs.version }}
+        run: bun run publish-packages ${{ steps.version.outputs.version }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          UPDATE_NEXT: ${{ steps.version_type.outputs.update_next }}
+          NPM_CONFIG_LOGLEVEL: verbose
 
       - name: Publish Claude marketplace (next)
         env:
@@ -150,7 +145,9 @@ jobs:
   # whenever the npm publish step succeeded on a stable tag. It polls the
   # registry (cache-busted) until every package's latest is the release, the set
   # left stops shrinking for 7 minutes, or 15 minutes pass, then fails printing
-  # the `npm dist-tag add` commands. It never writes to npm (owner ruling).
+  # the `npm dist-tag add` commands. It never writes to npm (owner ruling), and
+  # the publish moves only `latest`, so on a stable release this job is red until
+  # the maintainer runs the printed commands for `next`; then re-run it.
   verify-dist-tags:
     needs: publish
     if: always() && needs.publish.outputs.npm_published == 'true' && needs.publish.outputs.is_stable == 'true'
@@ -164,5 +161,5 @@ jobs:
       - name: Setup toolchain
         uses: ./.github/actions/setup
 
-      - name: Verify every published package's latest is this release
+      - name: Verify latest and next of every published package
         run: bun run npm-registry-guard --after-stable-publish ${{ needs.publish.outputs.version }} --root .

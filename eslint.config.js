@@ -252,7 +252,6 @@ const NO_EXISTSSYNC_RATCHET = { allowFiles: [
   'packages/dev-tools/src/link-workspace-packages.ts',
   PRE_PUBLISH_CHECK_FILE,
   'packages/dev-tools/src/prepare-bin.ts',
-  'packages/dev-tools/src/publish-with-rollback.ts',
   'packages/dev-tools/src/test-tier-budget-seed.ts',
   'packages/dev-tools/src/validate-repo-structure.ts',
   'packages/dev-tools/src/validate-version.ts',
@@ -310,7 +309,6 @@ export const LINK_FOLLOWING_FS_CALLS = {
   'packages/dev-tools/src/link-workspace-packages.ts': 5,
   [PRE_PUBLISH_CHECK_FILE]: 6,
   'packages/dev-tools/src/prepare-bin.ts': 2,
-  'packages/dev-tools/src/publish-with-rollback.ts': 2,
   'packages/dev-tools/src/resolve-workspace-deps.ts': 1,
   'packages/dev-tools/src/test-tier-budget-seed.ts': 2,
   'packages/dev-tools/src/validate-repo-structure.ts': 2,
@@ -377,7 +375,6 @@ export const NO_UNSAFE_BACKLOG = [
   'packages/cli/src/bin.ts', // 1
   'packages/cli/src/utils/config-loader.ts', // 1
   BUMP_VERSION_FILE, // 15
-  'packages/dev-tools/src/determine-publish-tags.ts', // 3
   PRE_PUBLISH_CHECK_FILE, // 3
   'packages/resource-compiler/src/language-service/completions.ts', // 20
   'packages/resource-compiler/src/language-service/definitions.ts', // 15
