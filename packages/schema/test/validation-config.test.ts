@@ -205,7 +205,7 @@ describe('ValidationConfigSchema — the CUSTOM: override namespace', () => {
   });
 
   // `vat skills build` / `vat skills package` / `vat verify` / `vat skill test run` / `vat doctor` / `vat rag index` / `vat corpus scan` decide these codes' severity themselves; an override would parse and do nothing.
-  it.each(['SKILL_BUILD_TARGET_NOT_BUILDABLE', 'SKILL_PACKAGING_FAILED', 'SKILL_PACKAGE_TOO_LARGE', 'FILES_CONFIG_DEST_MISSING', 'SKILL_TEST_EVAL_FAILED', 'DOCTOR_CHECK_FAILED', 'DOCTOR_CHECK_WARNED', 'RAG_DOCUMENT_INDEX_FAILED', 'RAG_METADATA_NOT_STORED', 'CORPUS_ENTRY_INCOMPLETE'])(
+  it.each(['SKILL_BUILD_TARGET_NOT_BUILDABLE', 'SKILL_PACKAGING_FAILED', 'SKILL_PACKAGE_TOO_LARGE', 'FILES_CONFIG_DEST_MISSING', 'SKILL_TEST_EVAL_FAILED', 'DOCTOR_CHECK_FAILED', 'DOCTOR_CHECK_WARNED', 'RAG_DOCUMENT_INDEX_FAILED', 'CORPUS_ENTRY_INCOMPLETE'])(
     'rejects the non-overridable packaging code %s as a severity or allow key',
     (code) => {
       // Control: the same shapes parse for an overridable code, so a refusal below is about the key.

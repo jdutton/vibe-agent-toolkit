@@ -118,25 +118,27 @@ LanceDB uses Apache Arrow format, which requires consistent column types. Each m
 | string, enum | Text |
 | number | Number |
 | boolean | 0 or 1 |
-| date | Unix timestamp in milliseconds |
+| date | Unix timestamp in milliseconds, read from an ISO 8601 date or date-time (see below) |
 | bigint | Text |
 | array | Comma-separated text, or JSON when that would not read back as the same list |
 | anything else (object, union, record, literal) | JSON; a bigint or `Date` inside it is kept as one |
 
 A field the document does not have is stored as null and reads back as missing.
 
-**A value that is not of its field's type is not stored.** The document is still indexed, and `IndexResult.warnings` has one `RAG_METADATA_NOT_STORED` entry for each such document and field, on every run until it is fixed. A required field the document does not have is reported the same way.
+**A value the field's schema does not accept is not stored.** The document is still indexed, and `IndexResult.warnings` has one `RAG_METADATA_NOT_STORED` entry for each such document and field, on every run until it is fixed. A required field the document does not have is reported the same way. This covers the whole schema: enum members, list items, object properties and refinements. A refinement that throws, or that is asynchronous, has not accepted the value, so the value is not stored and the entry says why. An asynchronous refinement is started but not awaited, so one that rejects becomes an unhandled rejection in your process: do not use them in a metadata schema.
+
+**Dates** may be a `Date`, or text that is an ISO 8601 date (`2025-01-01`) or date-time (`2025-01-01T10:00`) of a real calendar day. Text with no time zone is read as UTC, so an index and a filter agree on every machine. Anything else (`2025-02-30`, `Sprint 3`, a bare year) is not a date. The same rule applies inside lists, objects and unions, and to `z.coerce.date()`.
 
 What does not come back exactly as given:
 
-- Infinity and NaN are not stored in a number field.
-- A date field takes a `Date`, or text that JavaScript's `Date` can read (`due: 2025-01-01` in Markdown). It does not take a number, not even a year.
-- A bigint field takes a bigint or a whole number up to 2^53 - 1.
-- A date written as text inside a list, object or union stays text.
-- A `.transform()` or `.pipe()` field stores the value from before the transform. Of the `z.coerce` types, only `z.coerce.date()` converts text.
-- A `Map` or a `Set` is not kept, and neither is Infinity inside a list or object.
+- Date text comes back as a `Date` wherever the schema declares one, and a whole number up to 2^53 - 1 comes back as a bigint where it declares a bigint. In a union the first member that accepts the value decides, so put `z.string()` before `z.date()` to keep date text as text.
+- A `z.coerce` field stores the converted value.
+- A `.transform()` or `.pipe()` field stores the value from before the transform. A `.preprocess()` or `.catch()` field stores a value only if the type inside accepts it as the document gives it.
+- Infinity and NaN are not stored in a number field, and become null inside a list or object.
+- A `Map` or a `Set` is not kept.
+- An object keeps properties its schema does not name.
 
-**Changing a field's type** makes the existing index unreadable under the new schema, so every operation refuses it with `RAG_DATABASE_UNREADABLE`. Clear the index, then index again.
+**Changing a field's type** makes the existing index unreadable under the new schema, so every operation refuses it with `RAG_DATABASE_UNREADABLE`. That includes the type of a list's items, an object's property or a union's members. A change that reads every old value as it was is not refused: a wrapper such as `.optional()`, a string that becomes an enum, a new union member (in a field that already is a union), an object property added or removed. After a refusal, clear the index, then index again. Adding a field to the metadata schema needs the same.
 
 ### Filtering
 
@@ -145,7 +147,7 @@ Filters are compiled into a SQL `WHERE` clause against the LanceDB table. **Two 
 | Filter | Behaviour |
 |---|---|
 | `filters.resourceId` | Exact match on the source resource. Accepts a string or an array (`resourceid IN (...)`). An empty array matches nothing (`1 = 0`). |
-| `filters.metadata` | Any field declared in your metadata schema — default or custom. A field **not** declared in that schema **throws**: it can never match, so skipping it would widen the search exactly as the refused filters above did. A value that **stringifies to nothing** matches nothing (`1 = 0`), the same as an empty `resourceId` — that covers `[]`, `['']`, a bare `''` and `[[]]`, and it is the emptiness of the *pattern*, not the length of the array, that decides. "Filter to the set I computed, and the set is empty" is a request nothing satisfies, not a request to see everything. A value that is not of the field's type (`'false'` for a boolean) also matches nothing. `null` matches the documents that do not have the field. |
+| `filters.metadata` | Any field declared in your metadata schema — default or custom. A field **not** declared in that schema **throws**: it can never match, so skipping it would widen the search exactly as the refused filters above did. A value that **stringifies to nothing** matches nothing (`1 = 0`), the same as an empty `resourceId` — that covers `[]`, `['']`, a bare `''` and `[[]]`, and it is the emptiness of the *pattern*, not the length of the array, that decides. "Filter to the set I computed, and the set is empty" is a request nothing satisfies, not a request to see everything. A value the field's schema does not accept (`'false'` for a boolean, `2025-02-30` for a date) also matches nothing. `null` matches the documents that do not have the field. |
 
 All metadata fields (default or custom) are filterable:
 

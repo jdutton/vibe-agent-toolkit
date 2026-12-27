@@ -545,11 +545,11 @@ const provider = await LanceDBRAGProvider.create({
 - When `storeDocuments` is not enabled (default), `getDocument()` returns `null`.
 - Documents are automatically updated/deleted when their resource is updated/deleted.
 - Full document content reflects any `contentTransform` rules applied.
-- A metadata field you add to the schema is added to `rag_documents` on the next
-  `indexResources()`, and reads back as missing for the documents already there.
-- A `rag_documents` table is refused (`RAG_DATABASE_UNREADABLE`), before anything is deleted, when
-  an earlier build wrote it without marking missing metadata, or when a metadata field has changed
-  type since. The message names each such field with its old and new type. The remedy is
+- Adding a metadata field to the schema, or changing the type of one, makes the existing index
+  unreadable under the new schema. `indexResources()`, `query()` and `getStats()` refuse it with
+  `RAG_DATABASE_UNREADABLE`, before anything is deleted, and name each field that differs. They
+  refuse an index an earlier build wrote too, because it does not mark missing metadata.
+  `getDocument()` refuses both, except for an added field, which it leaves out. The remedy is
   `vat rag clear` (or `clear()`), then index again.
 - `close()` releases the connection; a later `indexResources()`, `deleteResource()`,
   `getDocument()`, `query()` or `getStats()` on the same instance reopens it and does the work

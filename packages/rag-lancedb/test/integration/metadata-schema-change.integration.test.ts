@@ -49,11 +49,24 @@ describe('a metadata field whose type changed', () => {
   });
 });
 
+describe('a list or an object whose contents changed type', () => {
+  it.each<[string, ZodTypeAny, ZodTypeAny, unknown]>([
+    ["string at '[]' and the metadata schema declares number", z.array(z.string()), z.array(z.number()), ['1']],
+    ["string at '.k' and the metadata schema declares number", z.object({ k: z.string() }), z.object({ k: z.number() }), { k: 'a' }],
+  ])('is refused: %s', async (difference, before, after, value) => {
+    await indexField(suite, before, value);
+    const provider = await reopen(after);
+
+    await expect(provider.query({ text: 'prose' })).rejects.toThrow(`its 'field' column holds ${difference}`);
+  });
+});
+
 describe('an index that is still this build\'s', () => {
   it.each<[string, ZodTypeAny, ZodTypeAny, unknown, unknown]>([
     ['whole numbers, then a fraction', z.number(), z.number(), 1, 1.5],
     ['nothing but nulls, then a value', z.boolean().optional(), z.boolean().optional(), undefined, true],
     ['a string, now one of a list', z.string(), z.enum(['a', 'b']), 'a', 'b'],
+    ['an object, now with one more optional property', z.object({ k: z.string() }), z.object({ n: z.number().optional(), k: z.string().optional() }), { k: 'a' }, { k: 'b', n: 1 }],
     ['a number, now optional', z.number(), z.number().int().optional(), 1, 2],
   ])('is read and added to: %s', async (_what, before, after, first, second) => {
     await indexField(suite, before, first);

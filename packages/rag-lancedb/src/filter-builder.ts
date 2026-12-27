@@ -9,7 +9,8 @@ import { assertFiltersProducedConditions, type RAGMetadataFilter, RAGQuerySchema
 import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
 
-import { columnTypeOf, serializeMetadataValue, toJson } from './schema.js';
+import { asDeclared, columnTypeOf } from './metadata-type.js';
+import { serializeMetadataValue, toJson } from './schema.js';
 
 /**
  * The clause for "this filter is satisfiable by nothing".
@@ -89,8 +90,9 @@ function buildLike(fieldPath: string, member: string): string {
     : clause;
 }
 
-/** A member as a stored list spells it: a bigint and a date have a form of their own there. */
+/** A member as a stored list spells it: a bigint and a date have a form of their own there. No date, no text. */
 function memberText(member: unknown): string {
+  if (member instanceof Date && Number.isNaN(member.getTime())) return '';
   return typeof member === 'bigint' || member instanceof Date ? String(toJson(member)) : String(member);
 }
 
@@ -127,10 +129,11 @@ function memberText(member: unknown): string {
  *
  * @param fieldPath - The lowercased column name
  * @param value - The filter value: a list of members, or a single member
+ * @param zodType - Zod type for this field
  * @returns A SQL fragment, or the always-false clause when nothing can satisfy it
  */
-function buildArrayFilter(fieldPath: string, value: unknown): string {
-  const members = (Array.isArray(value) ? value : [value]).map(memberText);
+function buildArrayFilter(fieldPath: string, value: unknown, zodType: ZodTypeAny): string {
+  const members = (asDeclared(zodType, Array.isArray(value) ? value : [value]) as unknown[]).map(memberText);
 
   // An empty pattern is `LIKE '%%'`, which is every row. Nothing can satisfy a request for a
   // member that is the empty string, so the whole conjunction is unsatisfiable.
@@ -174,7 +177,7 @@ export function buildMetadataFilter(key: string, value: unknown, zodType: ZodTyp
 
   // Handle array fields (stored as text)
   if (getZodTypeName(columnTypeOf(zodType)) === ZodTypeNames.ARRAY) {
-    return buildArrayFilter(fieldPath, value);
+    return buildArrayFilter(fieldPath, value, zodType);
   }
 
   // Compared in its stored form; a value that is not of the type is stored in no row

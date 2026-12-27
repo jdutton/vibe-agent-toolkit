@@ -7,11 +7,11 @@
 
 import type { CoreRAGChunk, IndexWarning, TokenCounter } from '@vibe-agent-toolkit/rag';
 import type { ResourceMetadata } from '@vibe-agent-toolkit/resources';
-import { getZodTypeName } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape } from 'zod';
 
 import type { TableColumns } from './lancedb-primitives.js';
-import { accepts, columnTypeOf, metadataColumns, serializeMetadata, toJson } from './schema.js';
+import { accepts, asDeclared, misfitOf, typeLabel } from './metadata-type.js';
+import { metadataColumns, serializeMetadata, toJson } from './schema.js';
 
 /**
  * Accumulated document record collected during indexing.
@@ -86,8 +86,8 @@ function quoted(value: unknown): string {
 }
 
 /**
- * One warning for each metadata field a document's rows hold nothing for, though the document gave a
- * value (not one of the field's type) or the schema requires one.
+ * One warning for each metadata field a row of a document holds nothing for, though the document gave a
+ * value (which the schema does not accept) or the schema requires one.
  *
  * @param resource - The document, its frontmatter the metadata it gave
  * @param rows - What is stored for it
@@ -102,8 +102,9 @@ export function metadataWarnings(
     const value = frontmatter[field] ?? null;
     const allowed = value === null && (accepts(zodType, undefined) || (field in frontmatter && accepts(zodType, null)));
     if (allowed || rows.every((row) => (row[field.toLowerCase()] ?? null) !== null)) return [];
-    const expected = getZodTypeName(columnTypeOf(zodType))?.replace(/^Zod/u, '').toLowerCase() ?? 'another type';
-    return [{ code: 'RAG_METADATA_NOT_STORED', resourceId: id, message: `Metadata field '${field}' is not stored: expected ${expected}, found ${quoted(value)}` }];
+    const misfit = value === null ? undefined : misfitOf(zodType, asDeclared(zodType, value));
+    const why = misfit === undefined ? '' : ` (${misfit})`;
+    return [{ code: 'RAG_METADATA_NOT_STORED', resourceId: id, message: `Metadata field '${field}' is not stored: expected ${typeLabel(zodType)}, found ${quoted(value)}${why}` }];
   });
 }
 

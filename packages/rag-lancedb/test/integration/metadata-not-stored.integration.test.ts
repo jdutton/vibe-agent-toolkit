@@ -49,8 +49,8 @@ describe('metadata from Markdown', () => {
     expect(second).toMatchObject({ errors: [], resourcesSkipped: 1 });
     for (const { warnings } of [first, second]) {
       expect(warnings).toEqual([
-        { code: NOT_STORED, resourceId: 'a', message: `Metadata field 'due' is not stored: expected date, found "soon"` },
-        { code: NOT_STORED, resourceId: 'a', message: `Metadata field 'rank' is not stored: expected number, found "high"` },
+        { code: NOT_STORED, resourceId: 'a', message: `Metadata field 'due' is not stored: expected date, found "soon" (Invalid date)` },
+        { code: NOT_STORED, resourceId: 'a', message: `Metadata field 'rank' is not stored: expected number, found "high" (Expected number, received string)` },
         { code: NOT_STORED, resourceId: 'a', message: `Metadata field 'owner' is not stored: expected string, found nothing` },
       ]);
     }

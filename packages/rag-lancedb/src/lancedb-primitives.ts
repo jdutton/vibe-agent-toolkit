@@ -14,7 +14,7 @@ export type RagRow = Record<string, unknown>;
 /** A column of a table. */
 export interface RagField {
   readonly name: string;
-  /** What a metadata column this package made says it holds (`date`); `null` for every other column. */
+  /** What a metadata column this package made says it holds, as JSON (`HeldKinds`); `null` for every other column. */
   readonly holds: string | null;
   /** How many values each of its lists holds; `null` for a column of anything but lists of one length. */
   readonly listSize: number | null;
@@ -24,7 +24,7 @@ export interface RagField {
 export interface TableColumns {
   /** A value of each column's type, none of them null: LanceDB infers no type from a null. */
   readonly samples: RagRow;
-  /** What each metadata column among them holds. */
+  /** What each metadata column among them holds, as JSON (`HeldKinds`). */
   readonly holds: Readonly<Record<string, string>>;
 }
 

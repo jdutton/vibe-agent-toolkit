@@ -20,6 +20,7 @@ import type { ZodObject, ZodRawShape } from 'zod';
 
 import { DOCUMENTS_TABLE_NAME, TABLE_NAME } from './database-directory.js';
 import type { RagField, RagTable } from './lancedb-primitives.js';
+import { type HeldKinds, misreading } from './metadata-type.js';
 import { metadataColumns, type LanceDBRow } from './schema.js';
 
 /** The core columns every chunk row this provider writes carries (`chunkToLanceRow`). */
@@ -96,6 +97,16 @@ async function storedColumns(table: RagTable): Promise<StoredColumns> {
 /** How a table that does not store a missing field as null is described in a refusal. */
 const STAND_IN_VALUES = 'it does not mark missing metadata, so a stand-in value for it (an empty text, -1, false) would read as a real one';
 
+/** What a column says it holds, as this build writes it; `null` when it says nothing, or in another build's way. */
+function heldBy({ holds }: RagField): HeldKinds | null {
+  try {
+    return holds === null ? null : (JSON.parse(holds) as HeldKinds);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+}
+
 /**
  * How the metadata columns a table has differ from what `schema` stores in them. Not from their Arrow types,
  * which a date shares with a boolean, and text with a bigint. A column only one side has is no difference
@@ -103,13 +114,12 @@ const STAND_IN_VALUES = 'it does not mark missing metadata, so a stand-in value 
  */
 function metadataDifferences(fields: readonly RagField[], schema: ZodObject<ZodRawShape>, core: readonly string[]): string[] {
   const { holds } = metadataColumns(schema);
-  const shared = fields.flatMap((field) => {
-    const declared = core.includes(field.name) ? undefined : holds[field.name];
-    return declared === undefined ? [] : [{ ...field, declared }];
+  const shared = fields.filter(({ name }) => !core.includes(name) && holds[name] !== undefined);
+  const changed = shared.flatMap((field) => {
+    const difference = misreading(heldBy(field) ?? {}, JSON.parse(holds[field.name] ?? '{}') as HeldKinds);
+    return difference === undefined ? [] : [`its '${field.name}' column holds ${difference}`];
   });
-  const changed = shared.flatMap(({ name, holds: held, declared }) =>
-    held === null || held === declared ? [] : [`its '${name}' column holds ${held} and the metadata schema declares ${declared}`]);
-  return shared.some((field) => field.holds === null) ? [...changed, STAND_IN_VALUES] : changed;
+  return shared.some((field) => heldBy(field) === null) ? [...changed, STAND_IN_VALUES] : changed;
 }
 
 /**

@@ -39,9 +39,9 @@
 
 ### Added
 
-- **`@vibe-agent-toolkit/rag`: `IndexResult.warnings`** (optional `string[]`), what the provider adjusted
-  about its own configuration; and **`IndexBatchRefusedError` / `partialIndexResultOf(error)`**: a batch
-  the store refuses partway (`RAG_DATABASE_UNREADABLE`) is thrown under that code carrying the
+- **`@vibe-agent-toolkit/rag`: `IndexResult.warnings`** (optional list of `{ code, message, resourceId? }`),
+  what the provider adjusted about its own configuration or could not store of a document;
+  and **`IndexBatchRefusedError` / `partialIndexResultOf(error)`**: a batch the store refuses partway (`RAG_DATABASE_UNREADABLE`) is thrown under that code carrying the
   `IndexResult` it had recorded so far (library-only).
 
 ### Changed

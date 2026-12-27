@@ -201,7 +201,7 @@ describe('missingDocumentColumns', () => {
   it('names every metadata column the table lacks, by its lowercased name, with a value of its type', () => {
     const missing = missingDocumentColumns([...__internal.CORE_DOCUMENT_COLUMNS, 'category'], testSchema.extend({ Due: z.date().optional() }));
 
-    expect(missing).toMatchObject({ samples: { priority: 0, due: 0 }, holds: { priority: 'number', due: 'date' } });
+    expect(missing).toMatchObject({ samples: { priority: 0, due: 0 }, holds: { priority: '{"column":["number"]}', due: '{"column":["date"]}' } });
     expect(missing?.samples).not.toHaveProperty('category');
   });
 
@@ -211,7 +211,8 @@ describe('missingDocumentColumns', () => {
 });
 
 describe('documentsTableRefusal', () => {
-  const field = (name: string, holds: string | null): RagField => ({ name, holds, listSize: null });
+  /** A column a table was told holds `kind`; `null` is one it was told nothing of. */
+  const field = (name: string, kind: string | null): RagField => ({ name, holds: kind === null ? null : JSON.stringify({ column: [kind] }), listSize: null });
   const refusal = (...fields: RagField[]): string => String(documentsTableRefusal('/srv/rag/db', fields, testSchema));
 
   it('names every column whose type changed, both types, the table and the remedy', () => {
@@ -223,8 +224,9 @@ describe('documentsTableRefusal', () => {
     expect(message).toContain('vat rag clear');
   });
 
-  it('refuses a column that does not say what it holds', () => {
+  it('refuses a column that does not say what it holds, or not as this build does', () => {
     expect(refusal(field('category', null))).toContain('does not mark missing metadata');
+    expect(refusal({ name: 'category', holds: 'string', listSize: null })).toContain('does not mark missing metadata');
   });
 
   it('refuses nothing for a column only one side has, or one a core field owns', () => {
@@ -252,17 +254,34 @@ describe('metadataWarnings', () => {
   it('names a field once however many rows lack it, a required one that is absent included', () => {
     const row = { rank: null, owner: null, kin: null };
     expect(messages({ rank: 'high' }, row, row)).toEqual([
-      "Metadata field 'rank' is not stored: expected number, found \"high\"",
+      "Metadata field 'rank' is not stored: expected number, found \"high\" (Expected number, received string)",
       "Metadata field 'owner' is not stored: expected string, found nothing",
       "Metadata field 'kin' is not stored: expected string, found nothing",
     ]);
     expect(messages(undefined, row)).toHaveLength(2);
   });
 
+  it('names a field that one row holds and another lacks', () => {
+    expect(messages({ kin: 'x' }, { owner: 'me', kin: 'x' }, { owner: null, kin: 'x' })).toEqual([
+      "Metadata field 'owner' is not stored: expected string, found nothing",
+    ]);
+  });
+
+  it('says where in the value, and why, when the type alone does not', () => {
+    const nested = z.object({ size: z.number().max(3), at: z.array(z.date()), check: z.string().refine(() => { throw new Error('no answer'); }) });
+    const frontmatter = { size: 5, at: ['2025-01-01', '2025-02-30'], check: 'a' };
+    const row = { size: null, at: null, check: null };
+    expect(metadataWarnings({ id: 'a', frontmatter }, [row], nested).map(({ message }) => message)).toEqual([
+      "Metadata field 'size' is not stored: expected number, found 5 (Number must be less than or equal to 3)",
+      `Metadata field 'at' is not stored: expected array, found ["2025-01-01","2025-02-30"] (1: Invalid date)`,
+      `Metadata field 'check' is not stored: expected string, found "a" (the schema threw: no answer)`,
+    ]);
+  });
+
   it('quotes a number no column holds, and the start of a long value', () => {
     const row = { rank: null, owner: null, kin: 'x' };
     const [rank, owner] = messages({ rank: Number.POSITIVE_INFINITY, owner: ['x'.repeat(100)] }, row);
     expect(rank).toMatch(/found Infinity$/u);
-    expect(owner).toMatch(/found \["x{58}\.{3}$/u);
+    expect(owner).toMatch(/found \["x{58}\.{3} \(/u);
   });
 });

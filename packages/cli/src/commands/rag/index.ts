@@ -91,7 +91,7 @@ Output:
   the crawl could not read or parse it. Its content is not searchable.
   A chunk budget clamped to the embedding model's limit is a
   RAG_CHUNKING_CONFIG_ADJUSTED warning, and a metadata field a document is indexed
-  without, because its value is not of the field's type or a required one is absent,
+  without, because the schema does not accept its value or a required one is absent,
   is a RAG_METADATA_NOT_STORED warning at the document's path (exit unaffected by
   either). Findings also go to stderr.
 

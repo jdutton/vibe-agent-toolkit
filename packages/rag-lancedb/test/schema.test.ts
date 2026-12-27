@@ -4,7 +4,7 @@
 
 import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
 import { DefaultRAGMetadataSchema } from '@vibe-agent-toolkit/rag';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { z, type ZodObject, type ZodRawShape, type ZodTypeAny } from 'zod';
 import { z as z4 } from 'zod/v4';
 
@@ -230,6 +230,17 @@ describe('a value and its column', () => {
     ['an array', z.array(z.string()), 'a,b'],
     ['a boolean', z.boolean(), 'true'],
     ['an enum', z.enum(['a']), true],
+    ['an enum, being no member', z.enum(['p', 'q']), 'zzz'],
+    ['an enum with a fallback, being no member', z.enum(['p', 'q']).catch('p'), 'zzz'],
+    ['a literal', z.literal('a'), 'zzz'],
+    ['an array of numbers', z.array(z.number()), ['a', 'b']],
+    ['an array of dates', z.array(z.date()), ['2025-01-01', 'soon']],
+    ['an object', z.object({ k: z.string() }), { k: 5 }],
+    ['a union', z.union([z.string(), z.number()]), [true]],
+    ['a refinement', z.number().max(3), 5],
+    ['Zod 4\'s idea of an enum', z4.enum(['p']) as unknown as ZodTypeAny, 'zzz'],
+    ['a schema that throws', z.string().refine(() => { throw new Error('no answer'); }), 'a'],
+    ['a schema that has to be awaited', z.string().refine(() => Promise.resolve(true)), 'a'],
   ])('a value that does not fit %s is stored as missing', (_what, field, value) => {
     expect(serializeMetadata({ field: value }, z.object({ field }))).toEqual({ field: null });
   });
@@ -319,6 +330,51 @@ describe('a wrapped type is stored as the type itself', () => {
 describe('a date a document gives as text', () => {
   it.each([z.date(), z.coerce.date(), z.date().optional()])('is stored as that date', (field) => {
     expect(roundTrip(field, { field: '2025-01-01' })).toEqual({ field: TEST_DATE });
+  });
+
+  it.each([
+    ['2024-02-29', '2024-02-29T00:00:00.000Z'],
+    ['2025-01-01T10:00', '2025-01-01T10:00:00.000Z'],
+    ['2025-01-01T10:00:30.25', '2025-01-01T10:00:30.250Z'],
+    ['2025-01-01T10:00:00Z', '2025-01-01T10:00:00.000Z'],
+    ['2025-01-01T10:00:00+01:00', '2025-01-01T09:00:00.000Z'],
+  ])('%s is %s on a machine in any time zone', (text, utc) => {
+    vi.stubEnv('TZ', 'America/New_York');
+    expect(serializeMetadata({ field: text }, z.object({ field: z.date() }))).toEqual({ field: Date.parse(utc) });
+    vi.unstubAllEnvs();
+  });
+
+  it.each(['2025-02-30', '2025-02-30T10:00Z', '2025-13-01', '2025-01-01T25:00', '2023-02-29', 'Sprint 3', '2025', '01/02/2025', ' 2025-01-01'])(
+    '%s is no date, to a coercing schema either',
+    (text) => {
+      const schema = z.object({ plain: z.date(), coerced: z.coerce.date(), list: z.array(z.coerce.date()) });
+      expect(serializeMetadata({ plain: text, coerced: text, list: [text] }, schema)).toEqual({ plain: null, coerced: null, list: null });
+    },
+  );
+
+  it.each<[string, ZodTypeAny, unknown, unknown]>([
+    ['a list', z.array(z.date()), ['2025-01-01'], [TEST_DATE]],
+    ['an object', z.object({ at: z.date().optional(), note: z.string() }), { at: '2025-01-01', note: '2025-01-01' }, { at: TEST_DATE, note: '2025-01-01' }],
+    ['a record', z.record(z.string(), z.date()), { at: '2025-01-01' }, { at: TEST_DATE }],
+    ['an intersection', z.intersection(z.object({ at: z.date() }), z.object({ k: z.string() })), { at: '2025-01-01', k: '' }, { at: TEST_DATE, k: '' }],
+    ['a tuple', z.tuple([z.string(), z.date()]), ['2025-01-01', '2025-01-01'], ['2025-01-01', TEST_DATE]],
+    ['a union, whose first fitting member decides', z.array(z.union([z.number(), z.date(), z.string()])), ['2025-01-01', 'soon'], [TEST_DATE, 'soon']],
+  ])('is stored as that date in %s', (_where, field, given, stored) => {
+    expect(roundTrip(field, { field: given })).toEqual({ field: stored });
+  });
+});
+
+describe('a value the schema converts', () => {
+  it.each<[string, ZodTypeAny, unknown, unknown]>([
+    ['a whole number, which is how Markdown gives a bigint', z.bigint(), 5, 5n],
+    ['text for z.coerce.number()', z.coerce.number(), '5', 5],
+    ['a number for z.coerce.string()', z.array(z.coerce.string()), [5], ['5']],
+  ])('is stored converted: %s', (_what, field, given, stored) => {
+    expect(roundTrip(field, { field: given })).toEqual({ field: stored });
+  });
+
+  it('is left alone where an object has a key the schema does not name', () => {
+    expect(roundTrip(z.object({ k: z.string() }), { field: { k: 'a', constructor: 'b' } })).toEqual({ field: { k: 'a', constructor: 'b' } });
   });
 });
 

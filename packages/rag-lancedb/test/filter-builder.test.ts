@@ -365,9 +365,17 @@ describe('Filter Builder', () => {
       ['a boolean', z.boolean(), ['false', 'true', '', 1]],
       ['a number', z.number(), ['', 'abc', '1', true, Number.POSITIVE_INFINITY, Number.NaN]],
       ['a string', z.string(), [1, true]],
-      ['a date', z.date(), ['', 2025, true]],
+      ['a date', z.date(), ['', 2025, true, '2025-02-30', 'Sprint 3']],
+      ['a list of dates', z.array(z.date()), ['2025-02-30', 'Sprint 3']],
+      ['an enum', z.enum(['p']), ['zzz']],
     ])('a value that is not of the type of %s matches nothing', (_what, zodType, values) => {
       expect(values.map((value) => buildMetadataFilter('field', value, zodType))).toEqual(values.map(() => '1 = 0'));
+    });
+
+    it('finds a date in a list by any spelling of its moment', () => {
+      const zodType = z.array(z.date());
+      const { field } = serializeMetadata({ field: ['2025-01-01'] }, z.object({ field: zodType }));
+      expect(likeClauseSelects(buildMetadataFilter('field', '2025-01-01T01:00+01:00', zodType), String(field))).toBe(true);
     });
 
     it('finds a bigint and a date in a list as the list stores them', () => {
