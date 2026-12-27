@@ -20,7 +20,7 @@
  * {@link SeededCounter} only.
  */
 
-import { rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { readSkillDocument, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
@@ -39,7 +39,7 @@ import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, safePath, toForward
 import { type GitObjectReaders, gitFindRoot, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
 import { PROJECTION_STORE_ENV, TEST_FAIL_REDUCE_WRITE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir , markVatCacheRoot } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir, scratchTmpdirEnv } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, expect, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, vi } from 'vitest';
 
 import { createChecksOverlapGate } from '../../src/commands/checks-overlap-gate.js';
 import { checkGitInstalled } from '../../src/commands/doctor.js';
@@ -69,8 +69,14 @@ type ReduceCounter = Extract<WorkCounter, `reduce.${string}`>;
 /** The parse route's and the content key's counters. */
 type ParseCounter = Extract<WorkCounter, `parse.${string}` | `content.${string}`>;
 
+/** The TypeScript steps' own work: the configs parsed and the references resolved. */
+type ResolveCounter = Extract<WorkCounter, `resolve.${string}`>;
+
+/** What a registry admits and claims, with no store or query. */
+type RegistryCounter = Extract<WorkCounter, `registry.${string}` | `collection.${string}` | `dataSchema.${string}` | 'schema.files.read' | 'fs.stat' | 'fs.lstat'>;
+
 /** Everything a population or a git spawn moves: the rest of the name set. */
-type PopulationCounter = Exclude<SeededCounter, StoreLaneCounter | ReduceCounter | ParseCounter>;
+type PopulationCounter = Exclude<SeededCounter, StoreLaneCounter | ReduceCounter | ParseCounter | ResolveCounter | RegistryCounter>;
 
 /** What a seed's act did, for a seed whose count is also reported in words. */
 type ActResult = string | undefined;
@@ -82,6 +88,8 @@ type Act = () => ActResult | Promise<ActResult>;
 interface SeedScope {
   /** A fresh temp directory, removed after the seed. */
   readonly dir: () => string;
+  /** A fresh temp directory, removed after the suite. */
+  readonly suiteDir: () => string;
   /** Run `dispose` after the seed, however it ended. */
   readonly defer: (dispose: () => Promise<void> | void) => void;
 }
@@ -589,6 +597,9 @@ function recordingLogger(lines: string[]): Logger {
   return { info: keep, warn: keep, error: keep, debug: keep };
 }
 
+/** A statement naming no relation. */
+const PLAIN_STATEMENT = 'SELECT 1 AS x';
+
 /** A self-referencing YAML anchor: refused at its nesting depth, at once, every run. */
 const CYCLIC_FRONTMATTER = '---\ncyc: &anchor\n  self: *anchor\n---\n\n# Cyclic\n';
 
@@ -614,33 +625,90 @@ function queriedTree(scope: SeedScope, files: Readonly<Record<string, string>>, 
 function queriedTreeAt(
   scope: SeedScope,
   files: Readonly<Record<string, string>> | ((root: string) => Readonly<Record<string, string>>),
-  statement = 'SELECT 1 AS x',
+  statement = PLAIN_STATEMENT,
 ): { root: string; query: () => Promise<ActResult> } {
   // First, so the parse cache (under the temp directory) and every directory
   // below start empty: a parse cache another run filled would turn a dispatch
   // into a hit.
-  const tmp = scratchTmpdirEnv('vat-work-seed-tmp-');
-  tmp.enter();
-  scope.defer(() => tmp.leave());
+  enterPrivateTmp(scope);
   const root = scope.dir();
   for (const [name, content] of Object.entries(typeof files === 'function' ? files(root) : files)) writeFileSync(safePath.join(root, name), content, 'utf8');
   commitTestFixture(root);
-  vi.stubEnv(VAT_CACHE_DIR_ENV, scope.dir());
+  useCacheRoot(scope.dir());
+  return { root, query: queryOf(root, statement) };
+}
+
+/** Make a fresh directory the seed's temp directory. */
+function enterPrivateTmp(scope: SeedScope): void {
+  const tmp = scratchTmpdirEnv('vat-work-seed-tmp-');
+  tmp.enter();
+  scope.defer(() => tmp.leave());
+}
+
+/** Point the store at `cacheDir` for the seed. */
+function useCacheRoot(cacheDir: string): void {
+  vi.stubEnv(VAT_CACHE_DIR_ENV, cacheDir);
   // Tag the cache root here, unmeasured: its once-per-process guard walks the
   // current directory's chain from the filesystem root (`fs.lstat`), a count set
   // by where the checkout lives, not by the population the act measures.
   markVatCacheRoot();
+}
+
+/** One run of `statement` over the tree at `root`, returning every warning it logged and its answer. */
+function queryOf(root: string, statement: string): () => Promise<ActResult> {
+  return async () => {
+    const lines: string[] = [];
+    await withQueriedProjection(
+      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined },
+      (ask) => {
+        lines.push(JSON.stringify(ask(statement)));
+      },
+    );
+    return lines.join('\n');
+  };
+}
+
+/** A committed tree and the cache one cold run left, for every seed that starts from that state. */
+interface PrimedTree {
+  /** The cold run itself, as an act: what it leaves is kept for {@link PrimedTree.again}. */
+  readonly cold: (scope: SeedScope) => Act;
+  /** The tree and a private copy of the primed cache, priming first when no seed has; asks `statement`, else the prime's own. */
+  readonly again: (scope: SeedScope, statement?: string) => Promise<{ root: string; query: () => Promise<ActResult> }>;
+}
+
+/**
+ * One cold run shared by the seeds that start after it. Each gets the tree as committed and its own
+ * copy of the cache, so what a seed edits or writes reaches no other, in any order.
+ *
+ * @param files - The tree
+ * @param statement - What the cold run asks
+ * @returns The primed tree, built at first use
+ */
+function primedTree(files: Readonly<Record<string, string>>, statement?: string): PrimedTree {
+  let kept: { readonly root: string; readonly cache: string } | undefined;
+  const cold = (scope: SeedScope): Act => {
+    const { root, query } = queriedTreeAt({ ...scope, dir: scope.suiteDir }, files, statement);
+    const cache = process.env[VAT_CACHE_DIR_ENV] ?? '';
+    return async () => {
+      const result = await query();
+      const copy = scope.suiteDir();
+      cpSync(cache, copy, { recursive: true });
+      kept ??= { root, cache: copy };
+      return result;
+    };
+  };
   return {
-    root,
-    query: async () => {
-      const lines: string[] = [];
-      await withQueriedProjection(
-        { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined },
-        (ask) => {
-          lines.push(JSON.stringify(ask(statement)));
-        },
-      );
-      return lines.join('\n');
+    cold,
+    again: async (scope, asked = statement ?? PLAIN_STATEMENT) => {
+      if (kept === undefined) await cold(scope)();
+      if (kept === undefined) throw new Error('The cold run kept nothing.');
+      const { root, cache } = kept;
+      for (const [name, content] of Object.entries(files)) writeFileSync(safePath.join(root, name), content, 'utf8');
+      const own = scope.dir();
+      cpSync(cache, own, { recursive: true });
+      enterPrivateTmp(scope);
+      useCacheRoot(own);
+      return { root, query: queryOf(root, asked) };
     },
   };
 }
@@ -683,6 +751,9 @@ function admissionSeed(label: string): Seed {
 /** One plain document: what every population seed's tree holds. */
 const PLAIN_TREE = { 'a.md': '# A\n\nPlain.\n' };
 
+/** {@link PLAIN_TREE} after one run: the cold seed's, which the served seed starts from. */
+const PLAIN_PRIMED = primedTree(PLAIN_TREE);
+
 /**
  * A memory file importing a document: the harness pass derives a pair for each. Bytes no other
  * seed holds, so no earlier seed's parse entry in this process answers one of them.
@@ -704,34 +775,14 @@ const EDITED_TREE = { 'a.md': '# Kept\n\nPlain.\n', 'b.md': '# Edited\n\nBefore.
 /** `b.md`'s bytes after the edit. */
 const EDITED_B = '# Edited\n\nAfter.\n';
 
-/** Each row-set seed's manifest name, so no two seeds share bytes. */
-const DATA_SEED_LABELS = { extracted: 'extracted-seed', served: 'served-seed', decoded: 'decoded-seed' } as const;
-
 /** A manifest that does not parse: its pair is `defective`. */
 const MALFORMED_MANIFEST = '{ "name": \n';
 
-/** A valid manifest of one `name` member: a root node and `/name`. */
-function dataManifest(label: string): string {
-  return `{ "name": "${label}" }\n`;
-}
-
 /**
- * A query over a tree of one routed `package.json` (`json`) whose statement names a `data`
- * relation, so the data stage runs; primed once, unmeasured, when `primed`. Bytes unique to the seed.
- *
- * @param label - Makes the manifest unique to this seed
- * @param statement - The statement, naming a `data` relation
- * @param primed - Whether the act is the second run, the store already holding the row set
- * @param manifest - The manifest's bytes, when they are not a valid one of their own
- * @returns The seed's prepare
+ * One routed `package.json` after a query naming a `data` relation, so the data stage ran: the
+ * extracting seed's run, which the served seeds start from.
  */
-function dataQuery(label: string, statement: string, primed: boolean, manifest = dataManifest(label)): Seed['prepare'] {
-  return async (scope) => {
-    const query = queriedTree(scope, { 'package.json': manifest }, statement);
-    if (primed) await query();
-    return query;
-  };
-}
+const DATA_PRIMED = primedTree({ 'package.json': '{ "name": "data-seed" }\n' }, 'SELECT COUNT(*) AS n FROM data__files');
 
 /**
  * A served query naming `tsconfig_files` over a package no script compiles, whose project config
@@ -786,7 +837,7 @@ function declaredTsconfigSeed(): Seed {
  * over the three-file listing, answers one config, and records the absent literal entry as one reach
  * outside git. The `outDir` makes the subject depend on the root's place, so it is not served from
  * the store but computed on the warm run (the wave), reason `rootDependent`. The warm demand checks
- * the tree is listable (`git.listings`). Every `resolve.tsconfig.*` seed is this one.
+ * the tree is listable (`git.listings`).
  *
  * @returns The seed
  */
@@ -864,6 +915,9 @@ function refusedQuery(query: () => Promise<ActResult>): () => Promise<ActResult>
 
 /** The statement every `ts_import_targets` seed asks. */
 const TS_RESOLVE_STATEMENT = 'SELECT COUNT(*) AS n FROM ts_import_targets';
+
+/** The root-independent tree after one run, so every subject of both steps is stored. */
+const DIST_PRIMED = primedTree(tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
 
 /** The pairs of {@link tsResolveTree}: each is routed, so each has a head row read once when the run is served. */
 const TS_TREE_PAIRS = Object.keys(tsResolveTree('dist')).length;
@@ -1000,8 +1054,7 @@ const RESOLVE_ONLY_RECOMPUTED = {
 function servedReduceSeed(failRestamp = false): Seed {
   return {
     prepare: async (scope) => {
-      const query = queriedTree(scope, tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
-      await query();
+      const { query } = await DIST_PRIMED.again(scope);
       // The second run serves everything and files nothing, so its only write is the re-stamp.
       if (failRestamp) vi.stubEnv(TEST_FAIL_REDUCE_WRITE_ENV, '1');
       return query;
@@ -1244,6 +1297,9 @@ const VALIDATED_SEED: Seed = claimingSeed({
   verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2, 'dataSchema.verdicts.computed': 2 },
 });
 
+/** The seeds filed under several counters: each act runs once, and every counter's case asserts the whole delta. */
+const HYDRATION_SEED = hydrationSeed();
+
 export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // A cold population: the one document, a git member, read once from git and
   // parsed (the crawl reads and hashes nothing), the extent derived and written to
@@ -1256,7 +1312,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // readability probe (`fs.stat`), reading nothing: a file git holds but the run
   // cannot open is unreadable store-on as store-off.
   'extent.derived': {
-    prepare: (scope) => queriedTree(scope, PLAIN_TREE),
+    prepare: PLAIN_PRIMED.cold,
     delta: {
       'store.reads.extent': 1,
       'store.reads.blob': 1,
@@ -1278,11 +1334,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // nothing hashed, three git calls (the key's snapshot, its flag listing and its
   // LFS attribute listing): one snapshot, no fresh one, since nothing is written.
   'extent.served': {
-    prepare: async (scope) => {
-      const query = queriedTree(scope, PLAIN_TREE);
-      await query();
-      return query;
-    },
+    prepare: async (scope) => (await PLAIN_PRIMED.again(scope)).query,
     delta: {
       'store.rows.decoded.persistent': 13,
       'store.reads.extent': 1,
@@ -1397,7 +1449,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // the root node and `/name`), its head row read back through the reader, and `data__files`
   // copied from the store inside SQLite.
   'rowSet.extracted': {
-    prepare: dataQuery(DATA_SEED_LABELS.extracted, 'SELECT COUNT(*) AS n FROM data__files', false),
+    prepare: DATA_PRIMED.cold,
     delta: {
       'store.reads.extent': 1,
       'store.reads.blob': 1,
@@ -1420,7 +1472,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // The same query again: the extent served, the row set found by the coverage read (its head row
   // decoded, nothing extracted or written) and `data__files` copied from the store.
   'rowSet.storeServed': {
-    prepare: dataQuery(DATA_SEED_LABELS.served, 'SELECT COUNT(*) AS n FROM data__files', true),
+    prepare: async (scope) => (await DATA_PRIMED.again(scope)).query,
     delta: {
       'store.rows.decoded.persistent': 11,
       'store.reads.extent': 1,
@@ -1439,7 +1491,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // A cold query naming `data__routes` over a malformed manifest: the pair is defective, so nothing
   // is written to the row-set tier and nothing hydrated; `data__routes` is a derived relation.
   'rowSet.refused': {
-    prepare: dataQuery('refused-seed', 'SELECT path, state FROM data__routes', false, MALFORMED_MANIFEST),
+    prepare: (scope) => queriedTree(scope, { 'package.json': MALFORMED_MANIFEST }, 'SELECT path, state FROM data__routes'),
     delta: {
       'store.reads.extent': 1,
       'store.reads.blob': 1,
@@ -1460,7 +1512,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   // The relation is joined inside SQLite from the routed pair's two stored nodes and its one route,
   // which is inserted for the join.
   'rowSet.rows.decoded': {
-    prepare: dataQuery(DATA_SEED_LABELS.decoded, 'SELECT COUNT(*) AS n FROM data__values', true),
+    prepare: async (scope) => (await DATA_PRIMED.again(scope, 'SELECT COUNT(*) AS n FROM data__values')).query,
     delta: {
       'store.rows.decoded.persistent': 11,
       'store.reads.extent': 1,
@@ -1477,8 +1529,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'fs.lstat': GIT_MARKER_LSTATS,
     },
   },
-  'hydration.writes': hydrationSeed(),
-  'hydration.rows.written': hydrationSeed(),
+  'hydration.writes': HYDRATION_SEED,
+  'hydration.rows.written': HYDRATION_SEED,
   // A served query naming `blob_references`: the hit decodes the extent and the blob tier with the
   // AST references only, and the run database copies every reference form from the store inside
   // SQLite. `extent.served` below decodes 13 rows over a tree of one document with no reference;
@@ -1505,18 +1557,6 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     reported: (result) => Number(/"n":(\d+)/u.exec(result ?? '')?.[1] ?? Number.NaN),
   },
   'statement.explained': explainedSeed(),
-  // The registry's stat of the file it admits: the admission seed counts it too.
-  'fs.stat': admissionSeed('stat'),
-  // The chain walk before that stat: the admission seed counts it too.
-  'fs.lstat': admissionSeed('lstat'),
-  'registry.built': {
-    prepare: () => () => {
-      expect(new ResourceRegistry().size()).toBe(0);
-      return undefined;
-    },
-    delta: { 'registry.built': 1 },
-  },
-  'registry.admitted': admissionSeed('admitted'),
   'git.calls': {
     prepare: () => () => {
       checkGitInstalled();
@@ -1556,20 +1596,6 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     },
     delta: { 'git.calls': 1, 'git.listings': 1 },
   },
-  'resolve.tsconfig.configs': tsconfigQuerySeed(),
-  'resolve.tsconfig.waves': tsconfigQuerySeed(),
-  'resolve.tsconfig.entriesListed': tsconfigQuerySeed(),
-  'resolve.tsconfig.reachesOutsideGit': tsconfigQuerySeed(),
-  'resolve.tsconfig.declared': declaredTsconfigSeed(),
-  // One seed for the seven: its act runs once (`runSeed` measures a seed once), and each counter's
-  // case asserts that it moved within the one measured delta.
-  'resolve.ts.configs': TS_RESOLVE_SEED,
-  'resolve.ts.files': TS_RESOLVE_SEED,
-  'resolve.ts.references': TS_RESOLVE_SEED,
-  'resolve.ts.hosts': TS_RESOLVE_SEED,
-  'resolve.ts.outputMapBuilds': TS_RESOLVE_SEED,
-  'resolve.ts.outputMapEntries': TS_RESOLVE_SEED,
-  'resolve.ts.modeStandIns': TS_RESOLVE_SEED,
   'skillText.storeMiss': skillTextScanSeed(true),
   'skillText.noStore': skillTextScanSeed(false),
   'skillText.storeUnopened': skillTextStoreUnopenedSeed(),
@@ -1591,6 +1617,24 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     },
     delta: { 'checks.gate.rows.read': 1 },
   },
+};
+
+const ADMISSION_SEED = admissionSeed('admitted');
+
+/** The registry's and its collections' claims. */
+export const REGISTRY_SEEDS: Readonly<Record<RegistryCounter, Seed>> = {
+  // The registry's stat of the file it admits: the admission seed counts it too.
+  'fs.stat': ADMISSION_SEED,
+  // The chain walk before that stat: the admission seed counts it too.
+  'fs.lstat': ADMISSION_SEED,
+  'registry.built': {
+    prepare: () => () => {
+      expect(new ResourceRegistry().size()).toBe(0);
+      return undefined;
+    },
+    delta: { 'registry.built': 1 },
+  },
+  'registry.admitted': ADMISSION_SEED,
   // A MIME resolver over two declaring collections, asked about three paths:
   // each collection's patterns compiled once when the resolver is built, none per path.
   'collection.matchers.compiled': {
@@ -1715,8 +1759,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
 function changedResolveSeed(): Seed {
   return {
     prepare: async (scope) => {
-      const { root, query } = queriedTreeAt(scope, tsResolveTree('dist'), TS_RESOLVE_STATEMENT);
-      await query();
+      const { root, query } = await DIST_PRIMED.again(scope);
       writeFileSync(safePath.join(root, 'b.ts'), "import { c } from './c';\nexport const b = c;\n", 'utf8');
       return query;
     },
@@ -1937,6 +1980,33 @@ function absoluteInWriteTsconfigSeed(): Seed {
   };
 }
 
+const TSCONFIG_QUERY_SEED = tsconfigQuerySeed();
+
+/** The tsconfig step's counters over a config computed each run. */
+const TSCONFIG_COMPUTED_SEEDS = {
+  'resolve.tsconfig.configs': TSCONFIG_QUERY_SEED,
+  'resolve.tsconfig.waves': TSCONFIG_QUERY_SEED,
+  'resolve.tsconfig.entriesListed': TSCONFIG_QUERY_SEED,
+  'resolve.tsconfig.reachesOutsideGit': TSCONFIG_QUERY_SEED,
+} as const satisfies Partial<Record<ResolveCounter, Seed>>;
+
+/** The tsconfig step's counter over a declared config, served whole. */
+const TSCONFIG_SERVED_SEEDS = { 'resolve.tsconfig.declared': declaredTsconfigSeed() } as const satisfies Partial<Record<ResolveCounter, Seed>>;
+
+/** The resolve step's counters: run beside the reduce counters the same one seed moves. */
+const TS_RESOLVE_SEEDS = {
+  'resolve.ts.configs': TS_RESOLVE_SEED,
+  'resolve.ts.files': TS_RESOLVE_SEED,
+  'resolve.ts.references': TS_RESOLVE_SEED,
+  'resolve.ts.hosts': TS_RESOLVE_SEED,
+  'resolve.ts.outputMapBuilds': TS_RESOLVE_SEED,
+  'resolve.ts.outputMapEntries': TS_RESOLVE_SEED,
+  'resolve.ts.modeStandIns': TS_RESOLVE_SEED,
+} as const satisfies Partial<Record<ResolveCounter, Seed>>;
+
+/** Every resolve counter's seed: the compiler rejects a counter neither step seeds. */
+export const RESOLVE_SEEDS: Readonly<Record<ResolveCounter, Seed>> = { ...TSCONFIG_COMPUTED_SEEDS, ...TSCONFIG_SERVED_SEEDS, ...TS_RESOLVE_SEEDS };
+
 const SERVED_REDUCE_SEED = servedReduceSeed();
 const RESTAMP_FAILED_REDUCE_SEED = servedReduceSeed(true);
 const CHANGED_TSCONFIG_SEED = changedTsconfigSeed();
@@ -1947,65 +2017,52 @@ const OUTSIDE_QUESTION_TSCONFIG_SEED = outsideQuestionTsconfigSeed();
 const ABSOLUTE_IN_WRITE_TSCONFIG_SEED = absoluteInWriteTsconfigSeed();
 const ABSOLUTE_IN_WRITE_RESOLVE_SEED = absoluteInWriteResolveSeed();
 
-/**
- * The stored reduce's counters, in five families by the runs that move them. A seed filed under
- * several counters runs once. {@link REDUCE_SEEDS} joins them, and the compiler rejects a counter no
- * family seeds. {@link REDUCE_FILE_SEEDS} packs the families into the integration files that run them.
- */
-const REDUCE_SERVED_SEEDS = {
+/** The reduce counters the primed root-independent tree moves: served whole, or recomputed after an edit. */
+const REDUCE_STORED_SEEDS = {
   'reduce.tsconfig.subjectsServed': SERVED_REDUCE_SEED,
   'reduce.tsconfig.callsValidated': SERVED_REDUCE_SEED,
   'reduce.tsResolve.subjectsServed': SERVED_REDUCE_SEED,
   'reduce.tsResolve.callsValidated': SERVED_REDUCE_SEED,
+  'reduce.restampFailed': RESTAMP_FAILED_REDUCE_SEED,
+  'reduce.tsconfig.recomputed.changed': CHANGED_TSCONFIG_SEED,
+  'reduce.tsResolve.recomputed.changed': CHANGED_RESOLVE_SEED,
+} as const satisfies Partial<Record<ReduceCounter, Seed>>;
+
+/** The reduce counters a run moves for a subject it computes: its output or a question it asked leaves the root, no run demanded it before, or there is no store. */
+const REDUCE_COMPUTED_SEEDS = {
   'reduce.tsconfig.subjectsRecomputed': TS_RESOLVE_SEED,
   'reduce.tsconfig.recomputed.rootDependent': TS_RESOLVE_SEED,
   'reduce.tsconfig.rootDependent.output': TS_RESOLVE_SEED,
   'reduce.tsResolve.subjectsRecomputed': TS_RESOLVE_SEED,
   'reduce.tsResolve.recomputed.rootDependent': TS_RESOLVE_SEED,
   'reduce.tsResolve.rootDependent.output': TS_RESOLVE_SEED,
-} as const satisfies Partial<Record<ReduceCounter, Seed>>;
-
-/** The reduce counters a run moves when an edit between two runs changed what a stored subject recorded. */
-const REDUCE_CHANGED_SEEDS = {
-  'reduce.tsconfig.recomputed.changed': CHANGED_TSCONFIG_SEED,
-  'reduce.tsResolve.recomputed.changed': CHANGED_RESOLVE_SEED,
-} as const satisfies Partial<Record<ReduceCounter, Seed>>;
-
-/** The reduce counters a run moves for a subject no stored answer exists for: never demanded, or with no store. */
-const REDUCE_COMPUTED_SEEDS = {
+  'reduce.tsconfig.rootDependent.outsideQuestion': OUTSIDE_QUESTION_TSCONFIG_SEED,
   'reduce.tsconfig.recomputed.absent': ABSENT_REDUCE_SEED,
   'reduce.tsResolve.recomputed.absent': ABSENT_REDUCE_SEED,
   'reduce.tsconfig.recomputed.storeOff': STORE_OFF_REDUCE_SEED,
   'reduce.tsResolve.recomputed.storeOff': STORE_OFF_REDUCE_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
-/** The reduce counters a run moves for a subject that depends on the root through a question it asked. */
-const REDUCE_QUESTION_SEEDS = {
-  'reduce.tsconfig.rootDependent.outsideQuestion': OUTSIDE_QUESTION_TSCONFIG_SEED,
-} as const satisfies Partial<Record<ReduceCounter, Seed>>;
-
-/** The reduce counters a run moves for a subject whose rows would hold the root's own spelling, or whose write failed. */
-const REDUCE_WRITTEN_SEEDS = {
+/** The reduce counters a run moves for a subject whose rows would hold the root's own spelling. */
+const REDUCE_ROOT_SEEDS = {
   'reduce.tsconfig.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_TSCONFIG_SEED,
   'reduce.tsResolve.rootDependent.absoluteInWrite': ABSOLUTE_IN_WRITE_RESOLVE_SEED,
-  'reduce.restampFailed': RESTAMP_FAILED_REDUCE_SEED,
 } as const satisfies Partial<Record<ReduceCounter, Seed>>;
 
 /** Every reduce counter's seed: the compiler rejects a counter no family seeds. */
-export const REDUCE_SEEDS: Readonly<Record<ReduceCounter, Seed>> = { ...REDUCE_SERVED_SEEDS, ...REDUCE_CHANGED_SEEDS, ...REDUCE_COMPUTED_SEEDS, ...REDUCE_QUESTION_SEEDS, ...REDUCE_WRITTEN_SEEDS };
+export const REDUCE_SEEDS: Readonly<Record<ReduceCounter, Seed>> = { ...REDUCE_STORED_SEEDS, ...REDUCE_COMPUTED_SEEDS, ...REDUCE_ROOT_SEEDS };
 
 /**
- * The families as the integration files run them: each seed is two `vat` runs, and each file pays one
- * load of TypeScript, so the families are packed to the fewest files that keep each under its budget
- * (measured: 2.6 s, 2.5 s, 1.3 s of a 5 s budget). `work-counters-reduce-written` also holds that these
- * groups together seed exactly the counters of {@link REDUCE_SEEDS}, so a family added to one record and
- * to no file cannot go unrun.
+ * The seeds that load TypeScript, as the integration files run them. A cold `vat` run is most of a
+ * seed's cost, so seeds that share one run together: those over {@link DIST_PRIMED}, and the counters
+ * of {@link TS_RESOLVE_SEED}. `work-counters-typescript-root` also holds that these groups together seed
+ * exactly {@link REDUCE_SEEDS} and {@link RESOLVE_SEEDS}, so a family in no file cannot go unrun.
  */
-export const REDUCE_FILE_SEEDS = {
-  changedAndQuestion: { ...REDUCE_CHANGED_SEEDS, ...REDUCE_QUESTION_SEEDS },
-  servedAndComputed: { ...REDUCE_SERVED_SEEDS, ...REDUCE_COMPUTED_SEEDS },
-  written: REDUCE_WRITTEN_SEEDS,
-} as const satisfies Record<string, Partial<Record<ReduceCounter, Seed>>>;
+export const TYPESCRIPT_FILE_SEEDS = {
+  stored: { ...REDUCE_STORED_SEEDS, ...TSCONFIG_SERVED_SEEDS },
+  computed: { ...REDUCE_COMPUTED_SEEDS, ...TS_RESOLVE_SEEDS },
+  root: { ...REDUCE_ROOT_SEEDS, ...TSCONFIG_COMPUTED_SEEDS },
+} as const satisfies Record<string, Partial<Record<ReduceCounter | ResolveCounter, Seed>>>;
 
 /**
  * A run's stored-document question about a file outside its root, asked twice:
@@ -2182,12 +2239,17 @@ export function seedScope(): SeedScope {
       .reverse()
       .reduce<Promise<void>>((previous, dispose) => previous.then(dispose), Promise.resolve());
   });
+  // Made before any seed's private temp directory, which goes with its seed.
+  let kept = '';
+  beforeAll(() => { kept = createTempDir('vat-work-seed-kept-'); });
+  afterAll(() => removeTempDir(kept));
   return {
     dir: () => {
       const dir = createTempDir('vat-work-seed-');
       disposers.push(() => removeTempDir(dir));
       return dir;
     },
+    suiteDir: () => mkdtempSync(safePath.join(kept, 'dir-')),
     defer: (dispose) => {
       disposers.push(dispose);
     },

@@ -133,11 +133,19 @@ interface Loaded { readonly node: Load; readonly specifier: string }
 /** What a specifier leads to: a source to follow, or why it cannot be. */
 type Target = { readonly file: string } | { readonly finding: string };
 
-function loadsOf(file: string, body: string): Loaded[] {
-  return nodesOf(sourceOf(body, file)).flatMap((node) => {
+/** Each parsed text's loads, found once: several checks ask, and `sourceOf` parses each text once. */
+const loaded = new WeakMap<ts.SourceFile, readonly Loaded[]>();
+
+function loadsOf(file: string, body: string): readonly Loaded[] {
+  const source = sourceOf(body, file);
+  const known = loaded.get(source);
+  if (known !== undefined) return known;
+  const loads = nodesOf(source).flatMap((node) => {
     const specifier = loadedSpecifier(node);
     return specifier === undefined ? [] : [{ node: node as Load, specifier }];
   });
+  loaded.set(source, loads);
+  return loads;
 }
 
 /** The names a load binds or passes on, or undefined when it takes the whole module. */

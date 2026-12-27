@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { InstrumentVersion } from '../src/envelope/coordinate.js';
 import type { ReportEnvelope } from '../src/envelope/envelope.js';
-import { compareVerdict, type VerdictComparison } from '../src/facets/verdict/compare.js';
+import { compareVerdict, diffExcerpt, type VerdictComparison } from '../src/facets/verdict/compare.js';
 import type { VerdictDeltas } from '../src/facets/verdict/deltas.js';
 import { UNCODED_REFUSAL } from '../src/facets/verdict/extract.js';
 import { type VerdictBody, VerdictBodySchema, type VerdictRow } from '../src/facets/verdict/types.js';
@@ -91,6 +91,57 @@ describe('compareVerdict — one side is one arm', () => {
     );
 
     expect(result).toMatchObject({ ok: false, refusal: expect.stringContaining('the candidate mixes two arms') });
+  });
+});
+
+/** `alias` as `instrument` captured it with one variable set, or from a tree with another fingerprint. */
+function envelopeWith(instrument: InstrumentVersion, { set = {}, fingerprint }: { set?: Record<string, string>; fingerprint?: string }): ReportEnvelope<VerdictBody> {
+  const made = envelope('one', instrument);
+  const coordinate = fingerprint === undefined
+    ? made.coordinate
+    : { ...made.coordinate, subjectVersion: { kind: 'snapshot' as const, fingerprint, fileCount: 1 } };
+  return { ...made, coordinate, body: { ...made.body, arm: { set, unset: [] } } };
+}
+
+describe('compareVerdict — two captures that cannot be compared', () => {
+  const ONE_A = envelope('one', ARM_A);
+  const ONE_B = envelope('one', ARM_B);
+  it.each([
+    ['an empty baseline', [], [ONE_B], 'the baseline holds no verdict reports'],
+    ['an empty candidate', [ONE_A], [], 'the candidate holds no verdict reports'],
+    ['one subject twice in the baseline', [ONE_A, ONE_A], [ONE_B], "the baseline holds two reports for subject 'one'"],
+    ['one subject twice in the candidate', [ONE_A], [ONE_B, ONE_B], "the candidate holds two reports for subject 'one'"],
+    ['a subject on one side only', [ONE_A, envelope('two', ARM_A)], [ONE_B, envelope('three', ARM_B)], "subject 'two' (candidate), 'three' (baseline) has no report"],
+    ['a tree that moved in between', [ONE_A], [envelopeWith(ARM_B, { fingerprint: 'moved' })], "subject 'one' moved between the captures"],
+    ['one arm on both sides', [ONE_A], [ONE_A], 'the two arms are indistinguishable'],
+    ['one build in two environments', [ONE_A], [envelopeWith(ARM_A, { set: { FLAG: '1' } })], 'no axis moved'],
+  ])('refuses %s', (_what, baseline, candidate, refusal) => {
+    expect(compareVerdict(baseline, candidate, OPTIONS)).toMatchObject({ ok: false, refusal: expect.stringContaining(refusal) });
+  });
+
+  it('takes one arm on both sides as a control, and refuses a control of two builds or of two environments', () => {
+    const control = (candidate: ReportEnvelope<VerdictBody>): unknown => compareVerdict([ONE_A], [candidate], { ...OPTIONS, control: true });
+    expect(control(ONE_A)).toMatchObject({ ok: true, control: true, exitCode: ExitCode.OK });
+    expect(control(ONE_B)).toMatchObject({ ok: false, refusal: expect.stringContaining('compares one instrument with itself') });
+    expect(control(envelopeWith(ARM_A, { set: { FLAG: '1' } }))).toMatchObject({ ok: false, refusal: expect.stringContaining('their --env/--unset differ') });
+  });
+});
+
+describe('diffExcerpt', () => {
+  it('shows what differs, without the lines both documents start and end with', () => {
+    expect(diffExcerpt('a\nb\nc\nd', 'a\nX\nY\nd')).toEqual(['@@ line 2 @@', '-b', '-c', '+X', '+Y']);
+  });
+
+  it('shows an added line that repeats its neighbour once', () => {
+    expect(diffExcerpt('a\na', 'a\na\na')).toEqual(['@@ line 3 @@', '+a']);
+  });
+
+  it('counts the lines it leaves out of a long one', () => {
+    const lines = diffExcerpt('', Array.from({ length: 500 }, (_, at) => `line ${String(at)}`).join('\n'));
+    const left = Number(/\d+/u.exec(lines.at(-1) ?? '')?.[0]);
+    // The heading, the removed empty line and the 500 added ones.
+    expect(lines.length - 1 + left).toBe(502);
+    expect(left).toBeGreaterThan(0);
   });
 });
 

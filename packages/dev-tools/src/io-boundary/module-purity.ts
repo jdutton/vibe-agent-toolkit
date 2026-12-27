@@ -130,14 +130,13 @@ function checkerOf(source: ts.SourceFile): ts.TypeChecker {
   return ts.createProgram([source.fileName], options, host).getTypeChecker();
 }
 
-/**
- * @param file - The module's path, whose extension picks the language
- * @param body - Its text
- * @param imported - The file behind each specifier, for the types it imports
- * @returns `body` with every value reference bound to its declaration in the file, or to none
- */
-export function moduleModel(file: string, body: string, imported: TypeScope['imported']): ModuleModel {
-  const source = sourceOf(body, file);
+/** What a module's own text says, whatever it imports: a {@link ModuleModel} without its types. */
+type BoundModule = Omit<ModuleModel, 'types'>;
+
+/** Each parsed text bound once, as `sourceOf` parses each once: one module sits in several zones and trees. */
+const bound = new WeakMap<ts.SourceFile, BoundModule>();
+
+function bind(source: ts.SourceFile): BoundModule {
   const checker = checkerOf(source);
   const bindingOf = (node: ts.Identifier): ts.Symbol | undefined => {
     let symbol = checker.getSymbolAtLocation(node);
@@ -147,7 +146,20 @@ export function moduleModel(file: string, body: string, imported: TypeScope['imp
   };
   const nodes = runtimeNodes(source);
   const references = nodes.filter((node) => ts.isIdentifier(node)).filter((node) => !isNameOnly(node)).map((node) => ({ node, symbol: bindingOf(node) }));
-  return { source, nodes, references, bindingOf, types: { source, imported } };
+  return { source, nodes, references, bindingOf };
+}
+
+/**
+ * @param file - The module's path, whose extension picks the language
+ * @param body - Its text
+ * @param imported - The file behind each specifier, for the types it imports
+ * @returns `body` with every value reference bound to its declaration in the file, or to none
+ */
+export function moduleModel(file: string, body: string, imported: TypeScope['imported']): ModuleModel {
+  const source = sourceOf(body, file);
+  const module = bound.get(source) ?? bind(source);
+  bound.set(source, module);
+  return { ...module, types: { source, imported } };
 }
 
 /** Whether a reference to `Math` is a plain `Math.<member>` other than `random`. */

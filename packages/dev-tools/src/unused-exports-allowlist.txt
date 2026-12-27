@@ -87,9 +87,7 @@ packages/cli/src/commands/ard/index.ts runArdEmit test-only
 packages/cli/src/commands/ard/index.ts SkippedArdSurface dead
 packages/cli/src/commands/ard/surfaces.ts ArdSurfaceCollection dead
 packages/cli/src/commands/ard/surfaces.ts ArdSurfaceDefaults dead
-packages/cli/src/commands/audit-settings.ts AuditSettingsOptions dead
 packages/cli/src/commands/audit-settings.ts FormattedProvenanceValue dead
-packages/cli/src/commands/audit-settings.ts runAuditSettings dead
 packages/cli/src/commands/audit/distributed-tree.ts SkillTreeProvenance dead
 packages/cli/src/commands/audit/git-url-clone.ts CloneAndAuditContext dead
 packages/cli/src/commands/audit/git-url-clone.ts CloneOptions dead

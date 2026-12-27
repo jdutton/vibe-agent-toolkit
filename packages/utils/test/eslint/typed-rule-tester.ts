@@ -13,7 +13,7 @@
  */
 
 import * as tsParser from '@typescript-eslint/parser';
-import { RuleTester } from 'eslint';
+import { Linter, RuleTester } from 'eslint';
 import { expect } from 'vitest';
 
 import { resolveFromImportMeta } from '../../src/io.js';
@@ -32,23 +32,33 @@ export function typedCaseFile(relative: string): string {
   return safePath.join(TYPED_FIXTURE_DIR, relative);
 }
 
-/** One RuleTester whose every case is typed by the fixture's program. */
-export const typedRuleTester = new RuleTester({
-  languageOptions: {
-    ecmaVersion: 2024,
-    sourceType: 'module',
-    parser: tsParser,
-    parserOptions: {
-      // A case's file is not on disk, so no tsconfig `include` matches it: the service types it
-      // in its default project, under the fixture's compiler options. Globs here take no `**`.
-      projectService: {
-        allowDefaultProject: TYPED_CASE_GLOBS,
-        defaultProject: 'tsconfig.json',
-      },
-      tsconfigRootDir: TYPED_FIXTURE_DIR,
+const TYPED_LANGUAGE_OPTIONS: Linter.LanguageOptions = {
+  ecmaVersion: 2024,
+  sourceType: 'module',
+  parser: tsParser,
+  parserOptions: {
+    // A case's file is not on disk, so no tsconfig `include` matches it: the service types it
+    // in its default project, under the fixture's compiler options. Globs here take no `**`.
+    projectService: {
+      allowDefaultProject: TYPED_CASE_GLOBS,
+      defaultProject: 'tsconfig.json',
     },
+    tsconfigRootDir: TYPED_FIXTURE_DIR,
   },
-});
+};
+
+/** One RuleTester whose every case is typed by the fixture's program. */
+export const typedRuleTester = new RuleTester({ languageOptions: TYPED_LANGUAGE_OPTIONS });
+
+/** What a type-aware rule reports on one file, for a suite that asserts more than a RuleTester failure says. */
+export function typedRuleReports(name: string, file: { code: string; filename: string }): Linter.LintMessage[] {
+  return new Linter({ cwd: TYPED_FIXTURE_DIR }).verify(file.code, {
+    files: ['**/*.ts'],
+    languageOptions: TYPED_LANGUAGE_OPTIONS,
+    plugins: { local: { rules: { [name]: loadLocalRule(`${name}.cjs`) } } },
+    rules: { [`local/${name}`]: 'error' },
+  }, { filename: file.filename });
+}
 
 /** {@link expectRulePasses} for a type-aware rule: run its case table under the typed tester. */
 export function expectTypedRulePasses(name: string, cases: RuleCases): void {

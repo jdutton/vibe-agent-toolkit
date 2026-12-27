@@ -134,12 +134,13 @@ const EXTENSION_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
 ]);
 
 /**
- * A text pre-check: every routed extension (`.md`, `.markdown`, `.html`, `.htm`,
- * `.txt`) contains one of these, so a file matching none holds no routed literal
- * and its parse is skipped. A detector self-test holds every extension the MIME
- * table routes against it.
+ * Text pre-checks: a file matching none holds no such literal, so its parse is skipped. A string
+ * literal is its text between quotes, a template part its text between a quote or `}` and a quote
+ * or `$`, and a regex literal spells an extension after `\.`. A detector self-test holds every
+ * kind, every extension the MIME table routes and every one of those shapes against them.
  */
-const MAY_SPELL_ROUTED_EXTENSION = /md|markdown|htm|txt/i;
+const MAY_SPELL_KIND = /['"`](?:markdown|html)['"`]/;
+const MAY_SPELL_ROUTED_EXTENSION = /['"`}]\.?(?:md|markdown|html?|txt)['"`$]|\\\.[^\n]*(?:md|markdown|htm|txt)/i;
 
 /** Whether `text` is an extension the router hands to a document parser. */
 function isRoutedExtension(text: string): boolean {
@@ -176,8 +177,7 @@ function valueNodesOf(body: string): ts.Node[] {
 
 /** The kind literals `body` holds in value positions. */
 function kindLiterals(body: string): string[] {
-  // A literal's text is spelled in the source, so a file naming no kind holds none: skip its walk.
-  if (!KINDS.some((kind) => body.includes(kind))) return [];
+  if (!MAY_SPELL_KIND.test(body)) return [];
   return valueNodesOf(body)
     .filter((node): node is ts.StringLiteralLike => ts.isStringLiteralLike(node))
     .map((node) => node.text)
@@ -363,11 +363,23 @@ describe('the parser-decision detectors', () => {
     ]);
   });
 
-  it('skip only files that cannot spell a routed extension: every one the MIME table routes passes the pre-check', () => {
+  it('see every kind and every routed extension in every literal shape: the pre-checks skip no file that holds one', () => {
     const table = packageSources().get(MIME_TABLE) ?? '';
     const routed = [...table.matchAll(/'(\.[a-z0-9]+)'/gi)].map((match) => match[1] ?? '').filter((ext) => isRoutedExtension(ext));
     expect(routed.length).toBeGreaterThanOrEqual(5);
-    expect(routed.filter((ext) => !MAY_SPELL_ROUTED_EXTENSION.test(ext))).toEqual([]);
+    const quoted = (text: string): string[] => [`f('${text}');`, `f("${text}");`, `f(\`${text}\`);`];
+    const spelled = routed.flatMap((ext) => [
+      ...quoted(ext),
+      ...quoted(ext.toUpperCase()),
+      ...(KINDS.includes(ext.slice(1)) ? [] : quoted(ext.slice(1))),
+      `f(\`${ext}\${a}\`);`,
+      `f(\`\${a}${ext}\${b}\`);`,
+      `f(\`\${a}${ext}\`);`,
+      `f(/\\${ext}$/);`,
+      String.raw`f(/\.(?:py|${ext.slice(1)})$/);`,
+    ]);
+    expect(spelled.filter((body) => extensionLiterals(body).length !== 1)).toEqual([]);
+    expect(KINDS.flatMap((kind) => quoted(kind)).filter((body) => kindLiterals(body).length !== 1)).toEqual([]);
   });
 
   it('hold a reviewed list both ways', () => {

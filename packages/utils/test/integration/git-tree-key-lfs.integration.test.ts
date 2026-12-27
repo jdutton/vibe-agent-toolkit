@@ -7,6 +7,9 @@
  * pulled when it is a pointer naming the same oid (the blob itself, its canonical encoding as
  * git-lfs's smudge writes it, or either CRLF), pulled otherwise.
  *
+ * The pointer grammar and each answer git or the OS can withhold are `../git-lfs.test.ts`'s; here one of
+ * each kind goes through a real repository.
+ *
  * The filter is an emulated clean/smudge pair (`test/fixtures/lfs-filter.mjs`), never a machine's
  * git-lfs: git runs under a home inside the fixture with no system config. Every fixture file is
  * backdated before each commit, refresh and emulated pull, so no index entry is racily clean and a
@@ -97,7 +100,6 @@ const pointerOf = lfsPointerOf;
 
 const V1 = 'version https://git-lfs.github.com/spec/v1';
 const HEX_A = 'a'.repeat(64);
-const HEX_B = 'b'.repeat(64);
 const HEX_C = 'c'.repeat(64);
 
 /** Commit `text` as `small.bin` raw, then `filter=lfs` over it: the blob is `text` byte for byte. */
@@ -227,16 +229,13 @@ describe('gitTreeKey over LFS pointers', () => {
     refusedFileCause();
   });
 
-  it.for(['check-attr', 'cat-file --batch-check', 'cat-file --batch'])(
-    'declines as unreadable when git %s answers for none of the objects it was asked about',
-    (command) => {
-      spawns.rewritten.set(command, '');
-      const key = gitTreeKey({ cwd: repo });
-      if (key.ok) throw new Error(`the key was taken: ${JSON.stringify(key.lfs)}`);
-      expect(key.kind).toBe('lfs-unreadable');
-      expect(gitSnapshotFailureOf(key).code).toBe(GIT_FAILED_CODE);
-    },
-  );
+  it('declines as unreadable when git answers for none of the objects it was asked about', () => {
+    spawns.rewritten.set('cat-file --batch', '');
+    const key = gitTreeKey({ cwd: repo });
+    if (key.ok) throw new Error(`the key was taken: ${JSON.stringify(key.lfs)}`);
+    expect(key.kind).toBe('lfs-unreadable');
+    expect(gitSnapshotFailureOf(key).code).toBe(GIT_FAILED_CODE);
+  });
 
   it('keys the pulled file without the filter configured as it keys it with, and says the filter is absent', () => {
     const withFilter = keyed();
@@ -259,7 +258,7 @@ describe('gitTreeKey over LFS pointers', () => {
     expect(touched.lfs.filter, 'with no pointer, the filter is never asked about').toBe('not-asked');
   });
 
-  it.for(['check-attr', 'cat-file', 'config'])('declines when git %s fails, as a listing git would not give', (failing) => {
+  it.for(['check-attr', 'config'])('declines when git %s fails, as a listing git would not give', (failing) => {
     spawns.failing = failing;
     const key = gitTreeKey({ cwd: repo });
     if (key.ok) throw new Error('the key was taken');
@@ -282,20 +281,8 @@ describe('gitTreeKey over files filter=lfs names that are not pointers', () => {
     expect(spawns.args.filter((args) => args[0] === 'cat-file').map((args) => args[1])).toEqual(['--batch-check']);
   });
 
-  it.for([
-    ['an oid that is not hex', `${V1}\noid sha256:not-hex\nsize 3000\n`],
-    ['two extensions of one priority', `${V1}\next-0-a sha256:${HEX_A}\next-0-b sha256:${HEX_B}\noid sha256:${HEX_C}\nsize 3000\n`],
-    ['a line past size', `${V1}\noid sha256:${HEX_C}\nsize 3000\nextra line\n`],
-    ['a byte order mark before the version line (Go\'s TrimSpace keeps it)', `\uFEFF${V1}\noid sha256:${HEX_C}\nsize 3000\n`],
-  ])('keys a small blob git-lfs cannot read as a pointer as an ordinary file, as smudge writes it unchanged: %s', ([, malformed]) => {
-    commitRawUnderLfs(malformed ?? '');
-    const key = keyed();
-    expect(key.hash).toBe(snapshotHash());
-    expect(key.lfs.pointers).toEqual([]);
-  });
-
-  it('keys a small blob with no pointer version line as an ordinary file', () => {
-    commitRawUnderLfs('just some small text\n');
+  it('keys a small blob git-lfs cannot read as a pointer as an ordinary file, as smudge writes it unchanged', () => {
+    commitRawUnderLfs(`${V1}\noid sha256:not-hex\nsize 3000\n`);
     const key = keyed();
     expect(key.hash).toBe(snapshotHash());
     expect(key.lfs.pointers).toEqual([]);
@@ -304,20 +291,13 @@ describe('gitTreeKey over files filter=lfs names that are not pointers', () => {
 
 /** The pointer git-lfs writes for HEX_C at 3,000 bytes: its canonical encoding. */
 const CANONICAL_C = `${V1}\noid sha256:${HEX_C}\nsize 3000\n`;
+const EXTENDED = `${V1}\next-0-foo sha256:${HEX_A}\noid sha256:${HEX_C}\nsize 3000\n`;
 
 describe('gitTreeKey over pointers git-lfs reads beyond the canonical three lines', () => {
   /** Each pointer as committed, and the canonical encoding smudge writes for it. */
   const READ_AS_POINTERS = [
-    ['an ext- extension line', `${V1}\next-0-foo sha256:${HEX_A}\noid sha256:${HEX_C}\nsize 3000\n`, undefined],
-    ['two ext- lines, by priority', `${V1}\next-0-foo sha256:${HEX_A}\next-1-bar sha256:${HEX_B}\noid sha256:${HEX_C}\nsize 3000\n`, undefined],
-    [
-      'two ext- lines out of priority order',
-      `${V1}\next-1-bar sha256:${HEX_B}\next-0-foo sha256:${HEX_A}\noid sha256:${HEX_C}\nsize 3000\n`,
-      `${V1}\next-0-foo sha256:${HEX_A}\next-1-bar sha256:${HEX_B}\noid sha256:${HEX_C}\nsize 3000\n`,
-    ],
+    ['an ext- extension line', EXTENDED, undefined],
     ['the pre-release hawser version', `version https://hawser.github.com/spec/v1\noid sha256:${HEX_C}\nsize 3000\n`, CANONICAL_C],
-    ['the alpha git-media version', `version http://git-media.io/v/2\noid sha256:${HEX_C}\nsize 3000\n`, CANONICAL_C],
-    ['a trailing NEL, which Go\'s TrimSpace drops', `${CANONICAL_C}\u0085`, CANONICAL_C],
   ] as const;
 
   it.for(READ_AS_POINTERS)('reads %s as a pointer not pulled, as git leaves it with no smudge filter', ([, pointer]) => {
@@ -346,14 +326,9 @@ describe('gitTreeKey over pointers git-lfs reads beyond the canonical three line
     );
   });
 
-  const extended = `${V1}\next-0-foo sha256:${HEX_A}\noid sha256:${HEX_C}\nsize 3000\n`;
-
-  it.for([
-    ['exactly as long as the pointer', 'y'.repeat(Buffer.byteLength(extended))],
-    ['neither the pointer\'s length nor the declared size', 'z'.repeat(50)],
-  ])('reads an ext- pointer\'s file %s as pulled: an extension\'s input has no size the pointer declares', ([, content]) => {
-    commitRawUnderLfs(extended);
-    fixture.stageAs('small.bin', content ?? '', extended);
+  it('reads an ext- pointer\'s file exactly as long as the pointer as pulled: an extension\'s input has no size the pointer declares', () => {
+    commitRawUnderLfs(EXTENDED);
+    fixture.stageAs('small.bin', 'y'.repeat(Buffer.byteLength(EXTENDED)), EXTENDED);
     expect(keyed().lfs.pointers).toEqual([expect.objectContaining({ lfsOid: HEX_C, pulled: true, extended: true })]);
   });
 });

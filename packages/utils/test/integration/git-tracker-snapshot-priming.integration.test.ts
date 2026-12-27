@@ -22,17 +22,16 @@
  * observed by the second — that is the race being closed".
  */
 
-
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { mkdirSyncReal, normalizedTmpdir } from '../src/io/fs/path-io.js';
-import { gitTreeSnapshot, withGitSnapshotCache } from '../src/io/git/git-snapshot.js';
-import { GitTracker } from '../src/io/git/git-tracker.js';
-import { safePath } from '../src/path-core.js';
-import { gitExecutable } from '../src/testing/executables.js';
+import { mkdirSyncReal, normalizedTmpdir } from '../../src/io/fs/path-io.js';
+import { gitTreeSnapshot, withGitSnapshotCache } from '../../src/io/git/git-snapshot.js';
+import { GitTracker } from '../../src/io/git/git-tracker.js';
+import { safePath } from '../../src/path-core.js';
+import { gitExecutable } from '../../src/testing/executables.js';
 
 /** A path that exists on disk but was created AFTER the snapshot was taken. */
 const APPEARED_AFTER = 'appeared-after.md';
@@ -49,32 +48,7 @@ function git(cwd: string, ...args: string[]): void {
   }
 }
 
-/**
- * A fresh repository with {@link COMMITTED} committed.
- *
- * 🪤 **Called from inside each test, NEVER from a `beforeEach`, and that is the
- * whole reason this is a function.** It spawns six `git` processes, and vitest's
- * unit config deliberately sets no `hookTimeout` override — `vitest.shared.ts`
- * says so in as many words: *"Unit hooks should fail fast at vitest's 10s
- * default — a unit hook that needs longer is doing real I/O and belongs in the
- * integration or system tier instead."* Six process spawns on a contended
- * `windows-latest` runner exceed that, and they did: PR #219 went red on
- * `Hook timed out in 10000ms` pointing at the `mkdirSync` on this file's first
- * setup line, which reads as a filesystem fault and is really six git spawns
- * against a 10-second budget.
- *
- * Moving the same work into the test BODY puts it under `testTimeout` —
- * `platformTestTimeout`, 900 s on win32 — which is the budget sized for real
- * I/O. Nothing about the work changed; only which clock bounds it. This is also
- * exactly what the sibling suite `integration/git-snapshot-cache.integration.test.ts` already does, so
- * the two files now agree.
- *
- * ⛔ Do not "tidy" this back into a `beforeEach`, and do not answer it with a
- * `hookTimeout` override — the config's refusal to have one is a decision, not
- * an omission.
- *
- * @returns The repository root
- */
+/** @returns The root of a fresh repository with {@link COMMITTED} committed */
 function makeRepo(): string {
   const root = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-tracker-priming-'));
   created.push(root);

@@ -31,9 +31,10 @@
  *                      `covering` does, then write a covered one's head row and
  *                      every other row set whole, `extracted` included
  *
- * Usage: node store-writer-child.mjs <directory> <writerId> rowsets-until-killed <nodes>
- *   mode `rowsets-until-killed` — write row sets of `nodes` nodes each, four per
- *                      write, until the parent kills the process
+ * Usage: node store-writer-child.mjs <directory> <writerId> rowsets-killed <nodes> <statement>
+ *   mode `rowsets-killed` - write four row sets of `nodes` nodes each twice, the process killed
+ *                      (SIGKILL) inside the second write's transaction, halfway through the runs of
+ *                      the SQL starting with `statement`
  *
  * Usage: node store-writer-child.mjs <directory> <writerId> extents-killed <rows> <statement>
  *   mode `extents-killed` - write four trees of `rows` rows a table, each half of the one before,
@@ -227,13 +228,42 @@ function wideRowSet(id, nodes) {
 }
 
 /**
- * Write row sets, four per write, one write after another until the parent kills the process:
- * recursive rather than a loop, as {@link awaitPeers} is, so one transaction is in flight at a time.
+ * Count the runs of the SQL starting with `statement`, and kill the process inside a later write.
+ *
+ * @returns `reset` starts a count; `killAtHalf` arms the kill halfway through as many runs as were counted since
  */
-async function rowSetsUntilKilled(store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES }), write = 0) {
-  const ids = [0, 1, 2, 3].map((slot) => contractRowSetId(`kill-${writerId}-${write}-${slot}`));
-  await store.writeRowSets({ rows: mergedRowSets(ids.map((id) => wideRowSet(id, Number(iterationsRaw)))), coveredAtRead: [] });
-  await rowSetsUntilKilled(store, write + 1);
+function killerOf(statement) {
+  let runs = 0;
+  let killAt = Infinity;
+  const { run } = StatementSync.prototype;
+  StatementSync.prototype.run = function counted(...values) {
+    const result = run.apply(this, values);
+    if (this.sourceSQL.startsWith(statement)) {
+      runs += 1;
+      if (runs >= killAt) process.kill(process.pid, 'SIGKILL');
+    }
+    return result;
+  };
+  return {
+    reset: () => { runs = 0; },
+    killAtHalf: () => {
+      killAt = Math.ceil(runs / 2);
+      runs = 0;
+    },
+  };
+}
+
+/** Write four row sets twice, the process dying inside the second write. */
+async function rowSetsKilled() {
+  const killer = killerOf(process.argv[6]);
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const write = async (name) => {
+    const ids = [0, 1, 2, 3].map((slot) => contractRowSetId(`${writerId}-${name}-${slot}`));
+    await store.writeRowSets({ rows: mergedRowSets(ids.map((id) => wideRowSet(id, iterations))), coveredAtRead: [] });
+  };
+  await write('whole');
+  killer.killAtHalf();
+  await write('torn');
 }
 
 /** The one root every extent writer files its trees under. */
@@ -247,7 +277,7 @@ const SHARED_ROOT = 'root-shared';
  * or at the first run of a statement only an evicting write makes.
  */
 async function extentsKilled() {
-  const statement = process.argv[6];
+  const killer = killerOf(process.argv[6]);
   const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
   const file = async (write) => {
     const from = Math.floor((iterations * write) / 2);
@@ -255,23 +285,11 @@ async function extentsKilled() {
     const rows = { ...all, roots: all.roots.slice(from), zoneProvenance: all.zoneProvenance.slice(from) };
     await store.writeExtent({ rootId: SHARED_ROOT, treeHash: `tree-${writerId}-${write}` }, rows);
   };
-  let runs = 0;
-  let killAt = Infinity;
-  const { run } = StatementSync.prototype;
-  StatementSync.prototype.run = function counted(...values) {
-    const result = run.apply(this, values);
-    if (this.sourceSQL.startsWith(statement)) {
-      runs += 1;
-      if (runs >= killAt) process.kill(process.pid, 'SIGKILL');
-    }
-    return result;
-  };
   await file(0);
   await file(1);
-  runs = 0;
+  killer.reset();
   await file(2);
-  killAt = Math.ceil(runs / 2);
-  runs = 0;
+  killer.killAtHalf();
   await file(3);
 }
 
@@ -332,6 +350,6 @@ if (mode === 'covering') await coveringWrite();
 else if (mode === 'covering-rowsets') await coveringRowSetWrite();
 else if (mode === 'reduces') await reduceWrites();
 else if (mode === 'reduces-killed') await reducesKilled();
-else if (mode === 'rowsets-until-killed') await rowSetsUntilKilled();
+else if (mode === 'rowsets-killed') await rowSetsKilled();
 else if (mode === 'extents-killed') await extentsKilled();
 else await repeatedWrites();

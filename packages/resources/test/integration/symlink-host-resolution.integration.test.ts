@@ -1,7 +1,7 @@
 /**
  * Declined-link codes decided by THIS host's resolution, from real trees.
  *
- * The unit file `projection-symlink-not-realized.test.ts` pins the row shape
+ * `projection-symlink-not-realized.integration.test.ts` pins the row shape
  * and the pure `linkTargetRealization` verdicts; these cases plant real links —
  * a case variant, a link that escapes only when followed, a root reached through
  * a link — and walk them, because the verdict is `realpathSync.native`'s and no

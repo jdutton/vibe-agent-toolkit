@@ -180,7 +180,6 @@ const UNIT_TIER_IO_RATCHET = { allowFiles: [
   'packages/utils/test/asset-reference.test.ts',
   'packages/utils/test/crawl-timing-shared.test.ts',
   'packages/utils/test/entrypoint.test.ts',
-  'packages/utils/test/git-tracker-snapshot-priming.test.ts',
   'packages/utils/test/git-tracker.test.ts',
   'packages/utils/test/git-utils.test.ts',
   'packages/utils/test/gitignore-checker.test.ts',

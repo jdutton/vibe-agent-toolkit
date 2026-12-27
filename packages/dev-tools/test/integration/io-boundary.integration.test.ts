@@ -1,6 +1,7 @@
 /**
  * The I/O boundary over the real tree. Integration tier because it reads and parses every shipping
- * source; the planted violations that prove each check red are unit tests (`test/io-boundary/`).
+ * source; the planted violations that prove each check red are unit tests (`test/io-boundary/`), and
+ * `only-in-io-files.integration.test.ts` holds that the lint rule judges the same files.
  *
  * Every check shares one file listing (`shippingCodeSources`) and one parse per file (`sourceOf`),
  * both memoised for the life of the test file. What it reads outside `packages/` must be an input
@@ -8,11 +9,9 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { isDeepStrictEqual } from 'node:util';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils/text';
-import { ESLint, type Linter } from 'eslint';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../../src/common.js';
@@ -27,22 +26,13 @@ import { readScanSources, type Scan, scanSources, shippedOutOfScope } from '../.
 import { REDUCE_ZONES, zoneFindings, type ZoneInputs } from '../../src/io-boundary/zones.js';
 import { shippingCodeSources } from '../../src/package-sources.js';
 import { readWorkspaceGraph, type WorkspacePackage } from '../../src/workspace-graph.js';
-import { NO_TYPED_PROGRAM, treeFiles } from '../eslint-clean-files.js';
+import { treeFiles } from '../eslint-clean-files.js';
+import { HAND_WRITTEN_BINS, PLANTED, PLANTED_USE } from '../io-boundary/planted-use.js';
 
 const STAND_INS = 'packages/resources/src/projection/ts-stand-ins.ts';
 const RECORDED_CALLS = 'packages/utils/src/recorded-calls.ts';
 /** The published packages that ship no code, only skills. A package that gains or loses its last source edits this. */
 const PACKAGES_WITHOUT_CODE = ['vat-development-agents'];
-/** Every bin written by hand, which no build output stands in for. A package that gains or loses one edits this. */
-const HAND_WRITTEN_BINS = ['packages/resource-compiler/bin/vat-compile-resources', 'packages/vibe-agent-toolkit/bin/vat'];
-
-const RULE = 'io/only-in-io-files';
-/** A use no shipping file makes, on a line of its own whatever the file ends with. */
-const PLANTED = '\n;globalThis.fetch;\n';
-const PLANTED_USE = 'global fetch';
-
-/** A comment that can turn a rule off for a file whose config has it on. */
-const ESLINT_COMMENT = /\/[/*]\s*eslint\b/;
 
 let packages: readonly WorkspacePackage[];
 let debt: string;
@@ -86,26 +76,6 @@ describe('the I/O of the code VAT ships', () => {
 
   it('is read from every script a published package ships as written', () => {
     expect(shippedOutOfScope(treeFiles(PROJECT_ROOT, ['packages/**/*.{ts,cts,mts,tsx,js,cjs,mjs,jsx}']), packages)).toEqual([]);
-  });
-
-  // The rule and this scan share one scanner, so what is left to differ is whether the rule runs. The
-  // config says so for every file; one file of each distinct config, and each file with an ESLint comment,
-  // is linted with a use planted in it.
-  it('is judged by the lint rule in every shipping file but the bins', async () => {
-    const eslint = new ESLint({ cwd: PROJECT_ROOT, ruleFilter: ({ ruleId }) => ruleId === RULE, overrideConfig: [NO_TYPED_PROGRAM] });
-    const pathOf = (file: string): string => safePath.join(PROJECT_ROOT, file);
-    const files = [...sources.keys()].filter((file) => !HAND_WRITTEN_BINS.includes(file));
-    const configs = new Map(await Promise.all(files.map(async (file) => [file, (await eslint.calculateConfigForFile(pathOf(file))) as Linter.Config | undefined] as const)));
-    expect(files.length).toBeGreaterThan(IO_FILES.length);
-    expect(files.filter((file) => !isDeepStrictEqual(configs.get(file)?.rules?.[RULE], [2, { files: IO_FILES }]))).toEqual([]);
-
-    const onePerConfig = new Map(files.map((file) => [`${file.slice(file.lastIndexOf('.'))} ${JSON.stringify(configs.get(file))}`, file]));
-    const linted = new Set([...onePerConfig.values(), ...files.filter((file) => ESLINT_COMMENT.test(sources.get(file) ?? ''))]);
-    const reported = await Promise.all([...linted].map(async (file) => {
-      const [result] = await eslint.lintText(`${sources.get(file) ?? ''}${PLANTED}`, { filePath: pathOf(file) });
-      return { file, uses: result?.messages.map(({ message }) => /^`([^`]+)`/.exec(message)?.[1] ?? message) };
-    }));
-    expect(reported.filter(({ uses }) => !isDeepStrictEqual(uses, [PLANTED_USE]))).toEqual([]);
   });
 
   it('leaves the root on purpose only where the record says', () => {
