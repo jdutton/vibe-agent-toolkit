@@ -16,7 +16,6 @@
  */
 
 import { deepStrictEqual, notStrictEqual, ok, strictEqual } from 'node:assert/strict';
-import { setTimeout } from 'node:timers/promises';
 
 import { compareCodeUnits, readWorkCounters } from '@vibe-agent-toolkit/utils';
 
@@ -40,6 +39,12 @@ export interface RowSetWriterContractSubject {
    * @param id - The row set to evict
    */
   evict(id: RowSetId): Promise<void>;
+  /**
+   * Make every stamp the ledger holds older than any a later write gives, their order among
+   * themselves kept, so a case about recency never waits on a clock. A store that orders by
+   * something other than time has nothing to do.
+   */
+  ageStamps(): Promise<void>;
   /**
    * The row-set ledger as the store holds it: each tracked row set (by `rowSetIdText`) and the
    * bytes it records.
@@ -208,11 +213,16 @@ async function withStore<T>(
   }
 }
 
-/** Wait until the clock a write stamps itself with has moved. */
-async function nextMillisecond(): Promise<void> {
-  const from = Date.now();
-  await setTimeout(2);
-  if (Date.now() <= from) await nextMillisecond();
+/**
+ * Assert that the stored rows are exactly the ledger's: each tracked row set's rows measure what the
+ * ledger records, and no row belongs to a row set the ledger does not track. Read off the rows
+ * themselves, because a read through the port starts from the ledger and cannot see a row left behind.
+ *
+ * @param subject - The store under test
+ * @param after - What the case just did
+ */
+async function assertRowsMatchLedger({ ledgerBytes, storedBytes }: RowSetWriterContractSubject, after: string): Promise<void> {
+  deepStrictEqual(await storedBytes(), await ledgerBytes(), `the stored rows are not the ledger's after ${after}`);
 }
 
 /** A budget no case crosses unless it means to. */
@@ -279,10 +289,12 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
   {
     name: 'a covered row set evicted since the read is left absent, never written partially',
     mutant: 'trust coveredAtRead without the ledger lookup',
-    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, evict, ledgerBytes }) => {
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const { store, evict, ledgerBytes } = subject;
       const id = contractRowSetId('evicted-covered');
       await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id)));
       await evict(id);
+      await assertRowsMatchLedger(subject, 'an eviction');
 
       await store.writeRowSets({ rows: headOnly(id), coveredAtRead: [id] });
 
@@ -290,18 +302,22 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       deepStrictEqual([...read.present], [], 'a covered row set evicted since the read was called present');
       deepStrictEqual(read.rows, emptyRowSets(), 'a covered row set evicted since the read was written partially');
       deepStrictEqual(tracked(await ledgerBytes()), [], 'a covered row set evicted since the read was re-stamped');
+      await assertRowsMatchLedger(subject, 'a write covering an evicted row set');
     }),
   },
   {
     name: 'an uncovered row set evicted earlier is written whole again (healing)',
     mutant: 'apply the covered-and-evicted rule to an uncovered row set: leave it absent',
-    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, evict }) => {
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const { store, evict } = subject;
       const id = contractRowSetId('healed');
       await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id)));
       const first = await heldRows(store, [id]);
       await evict(id);
+      await assertRowsMatchLedger(subject, 'an eviction');
 
       await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id)));
+      await assertRowsMatchLedger(subject, 'an evicted row set was written back');
 
       const read = await store.readRowSets([id], ALL_TABLES);
       deepStrictEqual([...read.present], [rowSetIdText(id)], 'an uncovered row set was not written back');
@@ -330,19 +346,21 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
     mutant: 'stamp only replaced row sets (protection of every held row set kept)',
     run: async (open: RowSetWriterContractFactory): Promise<void> => {
       // Room for two row sets. `older` is re-stamped by a write that covers it, so the next write
-      // evicts `newer`, the one now least recently held. The writes are a millisecond apart: recency
+      // evicts `newer`, the one now least recently held. Each write is made older than the next: recency
       // is the stamp's, and which of two members sharing a stamp goes is the store's own choice.
       const budget = 2 * (await measuredSize(open, 0));
       const [older, newer, later] = mintThree((seed) => contractRowSetId(`recency-${seed}`), ['older', 'newer', 'later']);
-      await withStore(open, budget, async ({ store, ledgerBytes }) => {
+      await withStore(open, budget, async (subject) => {
+        const { store, ledgerBytes, ageStamps } = subject;
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(older)));
-        await nextMillisecond();
+        await ageStamps();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(newer)));
-        await nextMillisecond();
+        await ageStamps();
         await store.writeRowSets({ rows: headOnly(older), coveredAtRead: [older] });
-        await nextMillisecond();
+        await ageStamps();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(later)));
         deepStrictEqual(tracked(await ledgerBytes()), idTexts([older, later]), 'the re-stamped row set was evicted before the one written after it');
+        await assertRowsMatchLedger(subject, 'a write evicted a row set');
       });
     },
   },
@@ -356,12 +374,14 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       const budget = 3 * (await measuredSize(open, 100));
       const first = extras.map((_, index) => contractRowSetId(`first-${index}`));
       const second = extras.map((_, index) => contractRowSetId(`second-${index}`));
-      await withStore(open, budget, async ({ store, ledgerBytes }) => {
+      await withStore(open, budget, async (subject) => {
+        const { store, ledgerBytes } = subject;
         await store.writeRowSets(uncoveredRowSetWrite(merged(first.map((id, index) => contractRowSet(id, extras[index])))));
         deepStrictEqual(tracked(await ledgerBytes()), idTexts(first), 'a write evicted its own held row sets');
         await store.writeRowSets(uncoveredRowSetWrite(merged(second.map((id, index) => contractRowSet(id, extras[index])))));
         deepStrictEqual(tracked(await ledgerBytes()), idTexts(second), 'the second write kept another set than its own');
-        deepStrictEqual(await heldRows(store, first), emptyRowSets(), 'an evicted row set kept its rows');
+        deepStrictEqual(await heldRows(store, first), emptyRowSets(), 'an evicted row set was still served');
+        await assertRowsMatchLedger(subject, 'a write evicted every row set of the one before');
       });
     },
   },
@@ -417,10 +437,12 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
   },
   {
     ...PRESENCE_CASE,
-    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, evict }) => {
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const { store, evict } = subject;
       const [kept, evicted, unwritten] = mintThree((seed) => contractRowSetId(seed), PRESENCE_SEEDS);
       await store.writeRowSets(uncoveredRowSetWrite(merged([contractRowSet(kept), contractRowSet(evicted)])));
       await evict(evicted);
+      await assertRowsMatchLedger(subject, 'an eviction beside a kept row set');
 
       const read = await store.readRowSets([kept, evicted, unwritten], { tables: ['dataFiles'] });
       deepStrictEqual([...read.present], [rowSetIdText(kept)], 'presence named another set than the one row set the ledger holds');

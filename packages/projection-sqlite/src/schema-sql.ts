@@ -67,8 +67,6 @@ import {
   type RowSetTableEntry,
   type StoredReduceSpec,
   type StoredRowLayout,
-  REDUCE_KEY_COLUMN,
-  REDUCE_ORDINAL_COLUMN,
   projectionColumnTypes,
   quoteIdentifier,
 } from '@vibe-agent-toolkit/resources';
@@ -202,7 +200,7 @@ export const REDUCE_LOOKUP_COLUMNS = ['reduce', 'subject', 'anchor'].map((column
 export const REDUCE_DOCUMENTS_TABLE = STORE_BOOKKEEPING_TABLES.reduceDocuments.name;
 
 /** The column the reduce ledger and its documents are keyed by. */
-export const REDUCE_LEDGER_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.reduceDocuments, REDUCE_KEY_COLUMN));
+export const REDUCE_LEDGER_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.reduceKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.reduceDocuments, 'reduceKey'));
 
 /** The extent tier's group ledger: per group, its table, the digest of its rows and how many there are. */
 export const EXTENT_GROUPS_TABLE = STORE_BOOKKEEPING_TABLES.extentGroups.name;
@@ -214,16 +212,38 @@ export const EXTENT_TREE_GROUPS_TABLE = STORE_BOOKKEEPING_TABLES.extentTreeGroup
 export const GROUP_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.extentGroups, declaredColumn(STORE_BOOKKEEPING_TABLES.extentTreeGroups, 'groupId'));
 
 /** The two columns an extent-scoped table's STORED rows lead with, and their primary key. */
-const GROUP_ROW_COLUMNS = STORED_ROW_LAYOUTS.extent.leading.map((column) => column.name);
+const GROUP_ROW_COLUMNS = leadingColumns(STORED_ROW_LAYOUTS.extent);
 
 /** The column holding a stored row's place in its group. */
-const GROUP_ORDINAL_COLUMN = 'groupOrdinal';
+const GROUP_ORDINAL_COLUMN = placeColumn(STORED_ROW_LAYOUTS.extent, GROUP_ID_COLUMN);
+
+/** The column holding a stored reduce row's place in its answer. */
+const REDUCE_ORDINAL_COLUMN = placeColumn(STORED_ROW_LAYOUTS.reduce, REDUCE_LEDGER_KEY_COLUMN);
+
+/** The columns a tier's stored rows lead with, in order. */
+function leadingColumns(layout: StoredRowLayout): readonly string[] {
+  return layout.leading.map((column) => column.name);
+}
+
+/**
+ * The column holding a stored row's place among those sharing its `owner`, read from a layout that
+ * leads with those two.
+ *
+ * @throws TypeError When the layout leads with anything else
+ */
+function placeColumn(layout: StoredRowLayout, owner: string): string {
+  const [first, place, ...rest] = leadingColumns(layout);
+  if (first !== owner || place === undefined || rest.length > 0) {
+    throw new TypeError(`A stored row led by "${owner}" and a place was declared to lead with ${JSON.stringify(leadingColumns(layout))}`);
+  }
+  return place;
+}
 
 /**
  * The `CREATE TABLE` for one bookkeeping table, built from its declaration and
  * from nothing else: the declaration is what the shape digest hashes, so a
  * column edited there moves the store's directory and changes this DDL together.
- * Every column is `NOT NULL`.
+ * Every column is `NOT NULL` but one SQLite numbers, which it never leaves null.
  *
  * @throws TypeError When a table SQLite numbers is not keyed by one INTEGER column
  */
@@ -319,8 +339,8 @@ export function storedPrimaryKey(spec: StoredTableSpec): readonly string[] {
 }
 
 /**
- * The `CREATE TABLE` for one projection table: a blob-scoped one's in both
- * databases, an extent-scoped one's in the run database only.
+ * The `CREATE TABLE` for one projection table in the run database. The store's
+ * are {@link createStoredBlobTableSql} and {@link createGroupRowTableSql}.
  *
  * `NOT NULL` is emitted for every column the row schema does not make nullable,
  * which turns an encoding bug into an immediate constraint failure rather than
@@ -341,6 +361,11 @@ export function createTableSql(spec: StoredTableSpec): string {
     }
   }
   return createTable(spec.name, leading, spec, storedPrimaryKey(spec));
+}
+
+/** The `CREATE TABLE` for one blob-scoped table as the fact store holds it, by its tier's layout. */
+export function createStoredBlobTableSql(spec: StoredTableSpec): string {
+  return createLaidOutTableSql(spec, STORED_ROW_LAYOUTS.blob);
 }
 
 /**
@@ -412,7 +437,7 @@ export function createRowSetTableSql(spec: RowSetTableEntry): string {
  * order the step wrote them.
  */
 export function createStoredReduceTableSql(spec: StoredReduceSpec): string {
-  return createTable(spec.name, [`${quoteIdentifier(REDUCE_KEY_COLUMN)} TEXT NOT NULL`, `${quoteIdentifier(REDUCE_ORDINAL_COLUMN)} INTEGER NOT NULL`], spec, spec.primaryKey);
+  return createLaidOutTableSql(spec, STORED_ROW_LAYOUTS.reduce);
 }
 
 /**
@@ -420,18 +445,18 @@ export function createStoredReduceTableSql(spec: StoredReduceSpec): string {
  * then the relation's own.
  */
 export function insertStoredReduceSql(spec: StoredReduceSpec): string {
-  return insertInto(spec.name, [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN, ...spec.columns]);
+  return insertInto(spec.name, [...leadingColumns(STORED_ROW_LAYOUTS.reduce), ...spec.columns]);
 }
 
 /** The `SELECT` of one stored answer's rows of one relation, the relation's own columns, in stored order. */
 export function selectStoredReduceSql(spec: StoredReduceSpec): string {
   const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
-  return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ? ORDER BY ${quoteIdentifier(REDUCE_ORDINAL_COLUMN)}`;
+  return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_LEDGER_KEY_COLUMN)} = ? ORDER BY ${quoteIdentifier(REDUCE_ORDINAL_COLUMN)}`;
 }
 
 /** The `DELETE` of one stored answer's rows of one relation. */
 export function deleteStoredReduceSql(spec: StoredReduceSpec): string {
-  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_KEY_COLUMN)} = ?`;
+  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(REDUCE_LEDGER_KEY_COLUMN)} = ?`;
 }
 
 /** The `INSERT` for one row-set table of the run database, one placeholder per declared column. */
@@ -470,14 +495,14 @@ export function storedRowSetTypes(spec: RowSetTableEntry): ReturnType<typeof pro
 
 /**
  * The `SELECT` of one row set's rows of one table, every declared column, in primary-key order.
- * Bound as `(content key, variant, number)`: the first two are the caller's own, answered back as the
- * columns the stored row leaves out, so a reader gets whole rows and never the number.
+ * Bound by name ({@link STORED_ROW_SET_PARAMETERS}): each column the stored row leaves out is the
+ * caller's own value for it, answered back, so a reader gets whole rows and never the number.
  */
 export function selectStoredRowSetSql(spec: RowSetTableEntry): string {
-  const given = Object.keys(ROW_SET_LAYOUT.inLedger).map((column) => `? AS ${quoteIdentifier(column)}`);
+  const given = Object.entries(ROW_SET_LAYOUT.inLedger).map(([column, ledgerColumn]) => `$${ledgerColumn} AS ${quoteIdentifier(column)}`);
   const own = storedRowSetColumns(spec.columns).map((column) => quoteIdentifier(column));
   const order = storedRowSetColumns(spec.primaryKey);
-  return `SELECT ${[...given, ...own].join(', ')} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(ROW_SET_ID_COLUMN)} = ?`
+  return `SELECT ${[...given, ...own].join(', ')} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(ROW_SET_ID_COLUMN)} = $${ROW_SET_ID_COLUMN}`
     + (order.length === 0 ? '' : ` ORDER BY ${quotedList(order)}`);
 }
 
@@ -486,13 +511,30 @@ export function deleteStoredRowSetSql(spec: RowSetTableEntry): string {
   return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(ROW_SET_ID_COLUMN)} = ?`;
 }
 
+/** The ledger columns {@link selectStoredRowSetSql} binds beside the number, each by its own name. */
+export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SET_LAYOUT.inLedger)
+  .map((column) => declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, column));
+
 /**
- * Where a statement joining the ledger `k` to one row-set table's stored rows `r` finds a column of
- * the relation: the ledger row for one the stored row leaves out, else the row.
+ * The ledger's rows `k` joined to one row-set table's stored rows `n` by number: the one way a
+ * statement reaches stored rows and the columns the ledger holds for them. The caller narrows `k` to
+ * the table's instance. The `CROSS JOIN` makes SQLite read the ledger first and look each row set up,
+ * never scan the table.
+ *
+ * @param spec - The row-set table
+ * @param schema - The schema the store is attached under
+ * @returns The `FROM` terms, ending in the join's `ON` condition
  */
+export function storedRowSetJoinSql(spec: RowSetTableEntry, schema: string): string {
+  const store = quoteIdentifier(schema);
+  const number = quoteIdentifier(ROW_SET_ID_COLUMN);
+  return `${store}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k CROSS JOIN ${store}.${quoteIdentifier(spec.name)} AS n ON n.${number} = k.${number}`;
+}
+
+/** Where {@link storedRowSetJoinSql} holds a column of the relation: the ledger row for one the stored row leaves out, else the row. */
 export function joinedRowSetColumn(column: string): string {
   const inLedger = Object.hasOwn(ROW_SET_LAYOUT.inLedger, column) ? ROW_SET_LAYOUT.inLedger[column] : undefined;
-  return inLedger === undefined ? `r.${quoteIdentifier(column)}` : `k.${quoteIdentifier(inLedger)}`;
+  return inLedger === undefined ? `n.${quoteIdentifier(column)}` : `k.${quoteIdentifier(inLedger)}`;
 }
 
 /** The `INSERT` for one relation a lens produces. */
@@ -535,12 +577,12 @@ export function createGroupRowTableSql(spec: StoredTableSpec): string {
 }
 
 /**
- * The `CREATE TABLE` for one table whose stored rows are laid out differently from its relation.
+ * The `CREATE TABLE` for one stored table: its relation, laid out as its tier declares.
  *
  * @throws TypeError When a declared column takes a leading column's name
  */
 function createLaidOutTableSql(spec: LaidOutTable, layout: StoredRowLayout): string {
-  const leading = layout.leading.map((column) => column.name);
+  const leading = leadingColumns(layout);
   assertNoKeyColumnClash(spec, leading);
   const stored = (column: string): boolean => !Object.hasOwn(layout.inLedger, column);
   const definitions = layout.leading.map((column) => `${quoteIdentifier(column.name)} ${column.type} NOT NULL`);
@@ -760,15 +802,16 @@ export function selectBlobKeysPresentSql(keyCount: number): string {
  * How a tier's eviction orders members of one `writtenAt`: a whole write shares one stamp, so when
  * part of a write goes, this alone picks which.
  *
- * - `insertion`: the latest ledger row stays. Only for a ledger whose every stamp moves its `rowid`.
- * - `identity`: by the identity columns, so stores holding the same members evict the same ones
- *   whatever order they were filled in.
+ * - `insertion`: the latest ledger row stays. Only for a ledger whose every stamp moves its `rowid`,
+ *   so never for one whose `rowid` is a number it declares.
+ * - `identity`: by the identity columns, so which members of one stamp go does not follow the order
+ *   they were filed in.
  */
 type TierTieBreak = 'insertion' | 'identity';
 
 /**
- * The members of one stored tier past its byte budget: the one eviction statement, for the blob
- * tier and the row-set tier alike.
+ * The members of one stored tier past its byte budget: the one eviction statement of every
+ * byte-budgeted tier.
  *
  * The members the calling write holds are named BY IDENTITY, a tuple of the ledger's identity
  * columns bound as one JSON array of arrays (`[["k","data","json"], …]`) and read through
@@ -784,9 +827,13 @@ type TierTieBreak = 'insertion' | 'identity';
  * @param ledger - The tier's ledger
  * @param identity - The columns naming a member
  * @param tieBreak - Which of the members one write stamped goes first
- * @throws TypeError When the ledger declares no such identity column
+ * @throws TypeError When the ledger declares no such identity column, or `insertion` is asked of one
+ *   whose rows it numbers: a re-stamp keeps the number, so the number says nothing of recency
  */
 export function tierPastBudgetSql(ledger: BookkeepingTable, identity: readonly string[], tieBreak: TierTieBreak): string {
+  if (tieBreak === 'insertion' && ledger.autoIncrement) {
+    throw new TypeError(`The ledger "${ledger.name}" numbers its rows, so a tie cannot be broken by insertion`);
+  }
   const ids = identity.map((column) => quoteIdentifier(declaredColumn(ledger, column))).join(', ');
   const tuple = identity.map((_, index) => `json_extract("value", '$[${index}]')`).join(', ');
   const bytes = quoteIdentifier(TIER_BYTES_COLUMN);

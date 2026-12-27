@@ -174,8 +174,8 @@ import {
   createBookkeepingTableSql,
   createGroupRowTableSql,
   createStoredRowSetTableSql,
+  createStoredBlobTableSql,
   createStoredReduceTableSql,
-  createTableSql,
   deleteBlobFactsSql,
   deleteBlobPartitionSql,
   deleteStoredRowSetSql,
@@ -190,6 +190,7 @@ import {
   selectBlobKeysPresentSql,
   selectBlobPartitionSql,
   selectStoredRowSetSql,
+  STORED_ROW_SET_PARAMETERS,
   storedRowSetTypes,
   selectStoredReduceSql,
   tierPastBudgetSql,
@@ -293,9 +294,11 @@ export const DEFAULT_BLOB_TIER_BUDGET_BYTES = 190_000_000;
  * Measured on a store one cold `vat resources check` of this repository filled,
  * after `wal_checkpoint(TRUNCATE)`: 3,924 row sets of 81,116 rows, 7,382,699
  * ledger bytes; `dbstat` put the eight tables and `row_set_keys`, its index
- * included, at 5,562,368 bytes, 0.75 file bytes per ledger byte. Below one,
- * because a small integer takes a byte or two on disk and is counted as 8. A
- * full tier is therefore about 143 MB of pages.
+ * included, at 5,562,368 bytes, 0.75 file bytes per ledger byte; a store about
+ * 14 times larger measured 0.79. Below one, because a small integer takes a
+ * byte or two on disk and is counted as 8. At 0.79 a full tier is about 150 MB
+ * of pages. A measured ratio and not a bound: a ledger row and its index entry
+ * are not counted, so a tier of many tiny row sets can exceed it.
  *
  * ⚠️ A SECOND budget on top of the blob tier's, not a share of it.
  *
@@ -912,13 +915,13 @@ function createSchema(database: DatabaseSync): void {
   // Built from the declaration the shape digest hashes: a store written before a
   // bookkeeping column existed lives under another digest, so `IF NOT EXISTS`
   // never meets a bookkeeping table of another shape. The same digest covers
-  // the layout of the rows an extent or a row set stores.
+  // the layout each tier's rows are stored in.
   for (const table of Object.values(STORE_BOOKKEEPING_TABLES)) {
     database.exec(createBookkeepingTableSql(table));
     for (const statement of createBookkeepingIndexSql(table)) database.exec(statement);
   }
   for (const spec of allSpecs()) {
-    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createTableSql(spec));
+    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createStoredBlobTableSql(spec));
   }
   for (const spec of rowSetSpecs()) {
     database.exec(createStoredRowSetTableSql(spec));
@@ -942,8 +945,8 @@ interface Retention {
 
 /**
  * One byte-budgeted tier: its ledger's past-budget statement ({@link tierPastBudgetSql}), the
- * ledger columns naming a member in the order a held tuple lists them, and its budget. The blob
- * tier and the row-set tier are two of these, evicted by the one {@link evictPastBudget}.
+ * ledger columns naming a member in the order a held tuple lists them, and its budget. The blob,
+ * row-set and reduce tiers are these, evicted by the one {@link evictPastBudget}.
  */
 interface StoreTier {
   readonly pastBudget: StatementSync;
@@ -1210,12 +1213,19 @@ const ROW_SET_KEY_PREDICATE = ROW_SET_KEY_COLUMNS.map((column) => `${quoteIdenti
  * @throws TypeError When the ledger's key names a column a row-set id does not carry
  */
 function rowSetKeyValues(id: RowSetId): readonly string[] {
+  return ROW_SET_KEY_COLUMNS.map((column) => rowSetKeyValue(id, column));
+}
+
+/**
+ * One identity column of a row set's ledger row, by the column's name.
+ *
+ * @throws TypeError When a row-set id carries no such field
+ */
+function rowSetKeyValue(id: RowSetId, column: string): string {
   const fields: Readonly<Record<string, string>> = { contentKey: id.contentKey, instance: id.instance, variant: id.variant };
-  return ROW_SET_KEY_COLUMNS.map((column) => {
-    const value = fields[column];
-    if (value === undefined) throw new TypeError(`${ROW_SET_KEYS_TABLE} keys on '${column}', which a row-set id does not carry`);
-    return value;
-  });
+  const value = fields[column];
+  if (value === undefined) throw new TypeError(`${ROW_SET_KEYS_TABLE} keys on '${column}', which a row-set id does not carry`);
+  return value;
 }
 
 /** A table bundle seen structurally: table key to rows. */
@@ -1587,8 +1597,10 @@ function readRowSetRows<Table extends RowSetTableName>(
       if (number === undefined) continue;
       const text = rowSetIdText(id);
       present.add(text);
+      const bound: Record<string, string | number> = { [ROW_SET_ID_COLUMN]: number };
+      for (const column of STORED_ROW_SET_PARAMETERS) bound[column] = rowSetKeyValue(id, column);
       for (const plan of plans.filter((candidate) => candidate.spec.instance === id.instance)) {
-        const raw = plan.select.all(id.contentKey, id.variant, number);
+        const raw = plan.select.all(bound);
         decoded += raw.length;
         // One at a time, never spread: a spread of a large read overflows the stack.
         for (const row of decodeRows(plan, raw)) result[plan.spec.key]?.push(row);
@@ -2015,8 +2027,8 @@ function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): 
 }
 
 /**
- * Drop the members of one tier past its budget: the one eviction routine, for the blob tier and
- * the row-set tier alike. The members the write holds are named by identity and never selected —
+ * Drop the members of one tier past its budget: the one eviction routine of every
+ * byte-budgeted tier. The members the write holds are named by identity and never selected —
  * see {@link tierPastBudgetSql} — and `forget` deletes each victim's rows and ledger row, inside
  * the write's transaction.
  *

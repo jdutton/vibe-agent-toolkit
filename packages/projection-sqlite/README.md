@@ -99,15 +99,16 @@ opens (the JSON walkers' pointers on that connection), one per gated call.
 
 ## What it stores, and where
 
-The store holds three tiers. The projection tables split in two, by the `scope`
+The store holds four tiers. The projection tables split in two, by the `scope`
 each declares in `PROJECTION_TABLES`; the row-set tables (`ROW_SET_TABLES`) are
-the third:
+the third, and the stored reduce answers (`storedReduceSpecs()`) the fourth:
 
 | scope | tables | keyed by | lifetime |
 |---|---|---|---|
 | `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key — the two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger — a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
 | `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)`, through groups of rows that trees share (below) | while the tree is among the most recently used of its root |
 | row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant)`, held once in the `row_set_keys` ledger: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
+| reduce | `stored_ts_import_targets`, `stored_ts_program_files`, `stored_ts_import_conditions`, and `reduce_documents` for the calls and document of every stored answer | an answer's `reduceKey`, then a row's place in the answer | bounded by the `reduce_keys` ledger: retained while its answer is among the newest whose recorded bytes (rows, calls and document) fit `reduceTierBudgetBytes` |
 
 A tree does not own its extent-scoped rows. Each table's rows are dealt into 256
 groups by their primary key; `extent_groups` files a group once, under a digest
@@ -189,16 +190,23 @@ rows, their number included and the content key and variant not. A
 `writeRowSets` keeps the newest row sets whose bytes fit `rowSetTierBudgetBytes`
 and evicts the rest in the same transaction, never one the write holds; an
 evicted row set leaves every table of its instance together with its ledger row.
-Both tiers run the one eviction statement (`tierPastBudgetSql`) over their own
-ledger and identity columns; among row sets of one `writtenAt` it goes by identity,
-so the order a store was filled in never decides what is evicted. The option is
-required: the CLI passes
-`DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (190,000,000). It is global too, and
-independent of the blob tier's: filling either tier evicts nothing from the other.
+Each tier runs the one eviction statement (`tierPastBudgetSql`) over its own
+ledger and identity columns. Row sets sharing one `writtenAt` go by identity, so
+among those the order they were filed in decides nothing. The option is required:
+the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (190,000,000).
 
-The file is therefore bounded by **two** byte budgets plus the extent tier's
+**Stored reduce answers have a third budget.** The `reduce_keys` ledger records
+when a write last held each answer and the bytes of its rows, calls and document;
+`writeReduces` evicts past `reduceTierBudgetBytes` the same way. The option is
+required: the CLI passes `DEFAULT_REDUCE_TIER_BUDGET_BYTES` (256,000,000).
+
+Every budget is global, and filling one tier evicts nothing from another.
+
+The file is therefore bounded by **three** byte budgets plus the extent tier's
 retention, not by one. The 265 MB figure is the blob tier's alone; a full
-row-set tier adds about 143 MB of pages beyond it (the ratio is on the constant).
+row-set tier adds about 150 MB of pages beyond it, by a measured ratio that is not
+a bound (it is on the constant). The reduce tier's 256,000,000 are logical bytes
+too, and their size on disk is not measured.
 
 ## When the store fails
 

@@ -374,13 +374,21 @@ describe('shapeDigestOf: the store bookkeeping tables are part of the shape', ()
     expect(shapeDigestOf(storedRelationSpecs(), bookkeeping, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
-  it.each<[string, Partial<StoredRowLayout>]>([
-    ['a leading column', { leading: [{ name: 'rowSetId', type: 'TEXT' }] }],
-    ['a column left to the ledger', { inLedger: { blob: 'contentKey' } }],
-    ['the key', { key: 'leading' }],
-    ['the rowid', { withoutRowid: false }],
-  ])('moves when a stored row layout changes %s', (_, change) => {
-    const layouts = { ...STORED_ROW_LAYOUTS, rowSet: { ...STORED_ROW_LAYOUTS.rowSet, ...change } };
+  it('declares a row layout for every stored tier', () => {
+    expect(Object.keys(STORED_ROW_LAYOUTS)).toEqual(['blob', 'extent', 'rowSet', 'reduce']);
+  });
+
+  it.each((Object.keys(STORED_ROW_LAYOUTS) as (keyof typeof STORED_ROW_LAYOUTS)[]).flatMap((tier) => {
+    const { leading, inLedger, key, withoutRowid } = STORED_ROW_LAYOUTS[tier];
+    const changes: [string, Partial<StoredRowLayout>][] = [
+      ['a leading column', { leading: [...leading, { name: 'extra', type: 'TEXT' }] }],
+      ['a column left to the ledger', { inLedger: { ...inLedger, extra: 'extra' } }],
+      ['the key', { key: key === 'leading' ? 'leading-then-own' : 'leading' }],
+      ['the rowid', { withoutRowid: !withoutRowid }],
+    ];
+    return changes.map(([what, change]) => [tier, what, change] as const);
+  }))('moves when the %s tier\'s row layout changes %s', (tier, _, change) => {
+    const layouts = { ...STORED_ROW_LAYOUTS, [tier]: { ...STORED_ROW_LAYOUTS[tier], ...change } };
     expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, layouts, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 

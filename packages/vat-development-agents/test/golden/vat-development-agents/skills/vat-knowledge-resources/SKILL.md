@@ -146,7 +146,7 @@ as text. They are **not** decoded, because decoding needs a table spec and arbit
 `<tmpdir>/.vat-cache/` — roughly 71 MB for a 12,600-file repository, bounded at three trees per
 repository, eight repositories and two separate budgets for per-file facts: about 265 MB of pages
 for the most recent content keys whose facts fit, and 190 MB of stored row bytes for the most recent
-`data__*` and `ts__*` row sets that fit (about 143 MB on disk, on top). `vat cache clear`
+`data__*` and `ts__*` row sets that fit (about 150 MB on disk, on top). `vat cache clear`
 reclaims it.
 `VAT_PROJECTION_STORE=off` opts out of the store alone; `VAT_CACHE=0` vetoes every VAT cache. The store makes the POPULATION
 cheap and is never itself queried.

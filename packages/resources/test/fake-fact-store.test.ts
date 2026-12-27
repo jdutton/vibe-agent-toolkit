@@ -40,6 +40,8 @@ const openFakeForRowSets: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes
       store.forgetRowSet(id);
       return Promise.resolve();
     },
+    // The double orders by place in its ledger, never by time.
+    ageStamps: () => Promise.resolve(),
     ledgerBytes: () => Promise.resolve(store.rowSetLedgerBytes()),
     storedBytes: () => Promise.resolve(store.rowSetStoredBytes()),
   });

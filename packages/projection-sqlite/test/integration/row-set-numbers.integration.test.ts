@@ -10,6 +10,7 @@
  * - a ledger row `REPLACE`d by a write, or rows inserted ahead of their ledger row's transaction: the
  *   orphan cases;
  * - the instance left out of the copy's or the join's ledger predicate: the two-instance case;
+ * - a ledger or row table scanned rather than searched: the plans case;
  * - a number kept from one transaction to the next: the evict-and-return case.
  *
  * A store filled in hash order numbers its row sets in hash order, so it cannot show an order taken
@@ -123,6 +124,19 @@ async function fill(store: FactStore, ids: readonly RowSetId[]): Promise<void> {
   await fill(store, rest);
 }
 
+/** Several data row sets as one write's rows, in the order given. */
+function together(ids: readonly RowSetIdOf<'data'>[]): RowSetRows {
+  const bundles = ids.map((id) => contractRowSet(id));
+  return Object.fromEntries(TABLES.map((table) => [table, bundles.flatMap((bundle): readonly unknown[] => bundle[table])])) as unknown as RowSetRows;
+}
+
+/** What one contract data row set measures in the ledger. */
+async function contractBytes(): Promise<number> {
+  const probe = openAt('probe');
+  await fill(probe.store, DATA_IDS.slice(0, 1));
+  return onFile(probe, (database) => (database.prepare('SELECT "bytes" FROM "row_set_keys"').get() as { bytes: number }).bytes);
+}
+
 /** A route naming one data row set. */
 function routeTo(id: RowSetId, index: number): DataRouteRow {
   return { root: 'root-1', path: `file-${String(index).padStart(2, '0')}.json`, blob: id.contentKey, variant: id.variant as DataVariant, state: 'facts', code: null };
@@ -168,9 +182,7 @@ describe('two stores holding the same row sets, one filled in hash order and one
   });
 
   it('evict the same members when one stamp covers them all', async () => {
-    const probe = openAt('probe');
-    await fill(probe.store, DATA_IDS.slice(0, 1));
-    const bytes = onFile(probe, (database) => (database.prepare('SELECT "bytes" FROM "row_set_keys"').get() as { bytes: number }).bytes);
+    const bytes = await contractBytes();
     const kept = 5;
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T00:00:00.000Z') });
 
@@ -183,6 +195,50 @@ describe('two stores holding the same row sets, one filled in hash order and one
     const fromSorted = await survivors('sorted', DATA_IDS);
     expect(fromSorted).toHaveLength(kept);
     expect(await survivors('shuffled', SHUFFLED.filter((id) => id.instance === 'data'))).toEqual(fromSorted);
+  });
+
+  it('keep the first members by identity when an eviction takes part of one write', async () => {
+    const kept = 5;
+    const bytes = await contractBytes();
+    const last = contractRowSetId('last');
+    const survivors = async (name: string, ids: readonly RowSetIdOf<'data'>[]): Promise<string[]> => {
+      await openAt(name).store.writeRowSets(uncoveredRowSetWrite(together(ids)));
+      const small = openAt(name, kept * bytes);
+      await small.store.writeRowSets(uncoveredRowSetWrite(contractRowSet(last)));
+      return [...numbers(small).keys()].sort(compareCodeUnits);
+    };
+    const expected = [...DATA_IDS.slice(0, kept - 1), last].map((id) => rowSetIdText(id)).sort(compareCodeUnits);
+    expect(await survivors('one-write', DATA_IDS)).toEqual(expected);
+    expect(await survivors('one-write-reversed', DATA_IDS.toReversed())).toEqual(expected);
+  });
+});
+
+describe('the statements that reach stored rows through the ledger', () => {
+  it('search both and scan neither, however many row sets the store holds', async () => {
+    const at = openAt('plans');
+    await fill(at.store, IDS);
+    const plans: string[] = [];
+    const prepare = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function planned(this: DatabaseSync, sql: string) {
+      if (sql.includes('"row_set_keys"')) {
+        plans.push(prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map((row) => String(row['detail'])).join('\n'));
+      }
+      return prepare.call(this, sql);
+    });
+    try {
+      await scanned(tableSources(at.store, IDS));
+      await scanned(valuesSource(at.store, IDS));
+    } finally {
+      spy.mockRestore();
+    }
+    // Each table and the join, each with its ledger check ahead of it.
+    expect(plans).toHaveLength(2 * (TABLES.length + 1));
+    for (const plan of plans) {
+      expect(plan).toMatch(/SEARCH \S+ USING (?:COVERING )?INDEX sqlite_autoindex_row_set_keys_1 \(contentKey=\? AND instance=\? AND variant=\?\)/u);
+      // The ids asked for and the run's own route: neither grows with the store.
+      const scans = plan.split('\n').filter((step) => step.startsWith('SCAN ')).map((step) => step.split(' ')[1]);
+      expect(scans.filter((name) => !['ids', 'json_each', 'r'].includes(String(name)))).toEqual([]);
+    }
   });
 });
 

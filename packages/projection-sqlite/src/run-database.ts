@@ -64,7 +64,7 @@ import {
   joinedRowSetColumn,
   type QueryableRelation,
   queryableSpecs,
-  ROW_SET_ID_COLUMN,
+  storedRowSetJoinSql,
 } from './schema-sql.js';
 import { type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
 import { failAfter, inTransaction } from './store.js';
@@ -706,8 +706,7 @@ function rowSetLedgerColumn(name: keyof RowSetId): string {
  * The row-set tier's filter: the ledger's rows of the table's instance, `(contentKey, variant)`
  * matched as a PAIR against the ids, and each one's stored rows found by its number. The number
  * joins and does nothing else: the copy orders by the relation's own key, so it fills the run
- * database alike whatever order the store was filled in. The `CROSS JOIN` makes SQLite read the
- * ledger first and look each row set up, never scan the table.
+ * database alike whatever order the store was filled in.
  *
  * ⛔ Never `contentKey IN (...) AND variant IN (...)`: with `(A, json)` and `(B, jsonc)` routed, that
  * admits the store's `(A, jsonc)`, a foreign row set of the same bytes read as another variant.
@@ -727,10 +726,9 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
   const parameter = JSON.stringify(unique.map((id) => [id.contentKey, id.variant]));
   const pair = (source: string): string => `json_extract(${source}, '$[0]'), json_extract(${source}, '$[1]')`;
   const ledger = `${STORE_SCHEMA}.${quoteIdentifier(ROW_SET_LEDGER.name)}`;
-  const number = quoteIdentifier(ROW_SET_ID_COLUMN);
   const ledgerHolds = `${rowSetLedgerColumn('instance')} = ? AND (${rowSetLedgerColumn('contentKey')}, ${rowSetLedgerColumn('variant')}) = (${pair('ids.value')})`;
   return {
-    from: `${ledger} AS k CROSS JOIN ${STORE_SCHEMA}.${quoteIdentifier(spec.name)} AS r ON r.${number} = k.${number}`,
+    from: storedRowSetJoinSql(spec, STORE_SCHEMA),
     column: joinedRowSetColumn,
     where: `k.${rowSetLedgerColumn('instance')} = ? AND (k.${rowSetLedgerColumn('contentKey')}, k.${rowSetLedgerColumn('variant')}) IN (SELECT ${pair('value')} FROM json_each(?))`,
     parameters: [spec.instance, parameter],

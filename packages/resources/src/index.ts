@@ -478,8 +478,6 @@ export {
   isProjectionStoreDirectoryName,
   projectionShapeDigest,
   projectionStoreDirectoryName,
-  REDUCE_KEY_COLUMN,
-  REDUCE_ORDINAL_COLUMN,
   reduceSubjectText,
   splitProjectionByScope,
   storedReduceSpecs,
@@ -488,8 +486,8 @@ export type { RootlessRow, RootlessRows } from './schemas/stored-reduce.js';
 export { installReduceOutcomesDump } from './projection/reduce-outcomes-dump.js';
 
 // The store's bookkeeping tables as data (a backend builds their DDL from it;
-// the shape digest hashes it), the layout of the rows it stores differently from
-// their relation, and the measure the tiers' byte budgets are kept in.
+// the shape digest hashes it), the layout of each tier's stored
+// rows, and the measure the tiers' byte budgets are kept in.
 export {
   type BookkeepingColumn,
   type BookkeepingColumnType,
@@ -500,7 +498,6 @@ export {
   STORE_BOOKKEEPING_TABLES,
   STORED_ROW_LAYOUTS,
   type StoredRowLayout,
-  type StoredRowTier,
   storedRowBytes,
 } from './projection/store-bookkeeping.js';
 

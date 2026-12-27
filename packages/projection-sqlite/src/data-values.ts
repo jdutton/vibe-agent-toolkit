@@ -14,7 +14,7 @@
 
 import { DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES } from '@vibe-agent-toolkit/resources';
 
-import { ROW_SET_ID_COLUMN, ROW_SET_KEYS_TABLE } from './schema-sql.js';
+import { joinedRowSetColumn, storedRowSetJoinSql } from './schema-sql.js';
 
 /** Where the nodes are: the run database's own `data__nodes`, or the store's, attached under a schema name. */
 export type DataNodesAt = { readonly in: 'run' } | { readonly in: 'store'; readonly schema: string };
@@ -29,7 +29,9 @@ const ROUTE_COLUMNS: ReadonlySet<string> = new Set(['root', 'path', 'variant']);
  * the other way. Moving those two lead bytes past F4 makes the byte order the code-unit order; `EE`
  * and `EF` occur in UTF-8 only as lead bytes, so nothing else moves.
  */
-const POINTER_ORDER = "replace(replace(n.\"pointer\", CAST(x'EE' AS TEXT), CAST(x'F5' AS TEXT)), CAST(x'EF' AS TEXT), CAST(x'F6' AS TEXT))";
+function pointerOrder(pointer: string): string {
+  return `replace(replace(${pointer}, CAST(x'EE' AS TEXT), CAST(x'F5' AS TEXT)), CAST(x'EF' AS TEXT), CAST(x'F6' AS TEXT))`;
+}
 
 /**
  * The statement that fills `main.data__values` from `main.data__routes` and the nodes: each `facts`
@@ -43,27 +45,30 @@ const POINTER_ORDER = "replace(replace(n.\"pointer\", CAST(x'EE' AS TEXT), CAST(
 export function insertDataValuesSql(nodes: DataNodesAt): string {
   const { columns, name } = DERIVED_TABLES.dataValues;
   const into = columns.map((column) => quoteIdentifier(column)).join(', ');
-  const from = columns.map((column) => `${ROUTE_COLUMNS.has(column) ? 'r' : 'n'}.${quoteIdentifier(column)}`).join(', ');
+  const node = (column: string): string => nodeColumn(nodes, column);
+  const from = columns.map((column) => (ROUTE_COLUMNS.has(column) ? `r.${quoteIdentifier(column)}` : node(column))).join(', ');
   return `INSERT INTO main.${quoteIdentifier(name)} (${into}) SELECT ${from}`
     + ` FROM main.${quoteIdentifier(DERIVED_TABLES.dataRoutes.name)} AS r`
     + nodesOfRouteSql(nodes)
-    + ` WHERE r."state" = 'facts' AND NOT n."shadowed"`
-    + ` ORDER BY r.rowid, n."doc", ${POINTER_ORDER}`;
+    + ` WHERE r."state" = 'facts' AND NOT ${node('shadowed')}`
+    + ` ORDER BY r.rowid, ${node('doc')}, ${pointerOrder(node('pointer'))}`;
+}
+
+/** One of the node relation's columns, where {@link nodesOfRouteSql} puts it. */
+function nodeColumn(nodes: DataNodesAt, column: string): string {
+  return nodes.in === 'store' ? joinedRowSetColumn(column) : `n.${quoteIdentifier(column)}`;
 }
 
 /**
- * The join from a route `r` to its row set's nodes `n`. A stored node names its row set by the number
- * its ledger row carries, so the store's are reached through that row; the instance is the table's own.
+ * The join from a route `r` to its row set's nodes `n`, matched on the bytes and the variant. The
+ * store's are reached through their ledger row, narrowed to the table's instance.
  *
  * @param nodes - Where the nodes are
  * @returns The `CROSS JOIN` terms
  */
 function nodesOfRouteSql(nodes: DataNodesAt): string {
-  const { instance, name } = ROW_SET_TABLES.dataNodes;
-  if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(name)} AS n ON n."blob" = r."blob" AND n."variant" = r."variant"`;
-  const schema = quoteIdentifier(nodes.schema);
-  const number = quoteIdentifier(ROW_SET_ID_COLUMN);
-  return ` CROSS JOIN ${schema}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k`
-    + ` ON k."contentKey" = r."blob" AND k."instance" = '${instance}' AND k."variant" = r."variant"`
-    + ` CROSS JOIN ${schema}.${quoteIdentifier(name)} AS n ON n.${number} = k.${number}`;
+  const table = ROW_SET_TABLES.dataNodes;
+  const ofRoute = ['blob', 'variant'].map((column) => `${nodeColumn(nodes, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
+  if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${ofRoute}`;
+  return ` CROSS JOIN ${storedRowSetJoinSql(table, nodes.schema)} AND k."instance" = '${table.instance}' AND ${ofRoute}`;
 }

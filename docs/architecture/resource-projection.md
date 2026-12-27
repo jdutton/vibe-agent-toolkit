@@ -93,7 +93,7 @@ digest of the row schemas' shape instead (`projectionShapeDigest()` in `projecti
 every stored relation (`storedRelationSpecs()`: the projection tables and the row-set tables, each
 with its column kinds, a `scalar` column's companions included). The
 digest also covers the store's bookkeeping tables (`extents`, `blob_keys`, `row_set_keys` and the rest) and
-the layout of the rows it stores differently from their relation (`STORED_ROW_LAYOUTS`), declared as data in
+the layout each tier's rows are stored in (`STORED_ROW_LAYOUTS`), declared as data in
 `projection/store-bookkeeping.ts` and built into SQL from that declaration, so a change to either
 moves the store to a new directory too.
 

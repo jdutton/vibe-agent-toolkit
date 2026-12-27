@@ -93,8 +93,7 @@ import {
   STORED_ROW_LAYOUTS,
   type BlobByteMeasure,
   type StoreBookkeepingTables,
-  type StoredRowLayout,
-  type StoredRowTier,
+  type StoredRowLayouts,
 } from './store-bookkeeping.js';
 import { type PROJECTION_TABLES, type ProjectionRow, type ProjectionTableName } from './table-registry.js';
 
@@ -270,14 +269,8 @@ export const STORED_REDUCE_DOCUMENTS: Readonly<Record<StoredReduceName, ZodTypeA
   dataSchemaVerdict: StoredDataVerdictSchema,
 };
 
-/** The column a stored reduce row set is filed under. */
-export const REDUCE_KEY_COLUMN = 'reduceKey';
-
-/**
- * The column that keeps a stored subject's rows in the order the step wrote them: a row's index in
- * its relation's list. Not `ordinal`, which five of the nine relations carry as a column of their own.
- */
-export const REDUCE_ORDINAL_COLUMN = 'rowOrdinal';
+/** The columns every stored reduce row leads with, which are its key: its answer, then its place in it. */
+const REDUCE_LEADING_COLUMNS = STORED_ROW_LAYOUTS.reduce.leading.map((column) => column.name);
 
 /** The derived relation column a stored row never carries. */
 const REDUCE_ROOT_COLUMN = 'root';
@@ -298,7 +291,7 @@ export interface StoredReduceSpec extends ProjectionColumnTypeSource {
 /**
  * Every stored reduce relation, in {@link STORED_REDUCE_RELATIONS} order: the three tables the tier
  * adds beside the projection and row-set tables. The shape digest, the backend's DDL and its
- * statements read this and nothing else.
+ * statements read this and the tier's row layout ({@link STORED_ROW_LAYOUTS}), and nothing else.
  *
  * @throws TypeError When a listed relation is not a derived relation or has no `root` column
  */
@@ -308,7 +301,7 @@ export function storedReduceSpecs(): readonly StoredReduceSpec[] {
     const derived = derivedByName.get(relation);
     if (derived === undefined) throw new TypeError(`${relation} is not a derived relation`);
     if (!derived.columns.includes(REDUCE_ROOT_COLUMN)) throw new TypeError(`${relation} has no root column to leave out`);
-    for (const reserved of [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN]) {
+    for (const reserved of REDUCE_LEADING_COLUMNS) {
       if (derived.columns.includes(reserved)) throw new TypeError(`${relation} has a column named ${reserved}, which the tier keys its rows by`);
     }
     return {
@@ -316,7 +309,7 @@ export function storedReduceSpecs(): readonly StoredReduceSpec[] {
       relation,
       name: `stored_${relation}`,
       schema: derived.schema,
-      primaryKey: [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN],
+      primaryKey: REDUCE_LEADING_COLUMNS,
       columns: derived.columns.filter((column) => column !== REDUCE_ROOT_COLUMN),
     };
   }));
@@ -769,7 +762,7 @@ export function projectionShapeDigest(): string {
 export function shapeDigestOf(
   specs: readonly StoredRelationSpec[],
   bookkeeping: StoreBookkeepingTables,
-  layouts: Readonly<Record<StoredRowTier, StoredRowLayout>>,
+  layouts: StoredRowLayouts,
   measure: BlobByteMeasure,
   reduceSpecs: readonly StoredReduceSpec[],
   documents: Readonly<Record<StoredReduceName, ZodTypeAny>>,

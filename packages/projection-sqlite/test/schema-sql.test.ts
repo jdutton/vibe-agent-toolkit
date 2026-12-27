@@ -285,10 +285,10 @@ describe('the row-set tables', () => {
   it('read, insert and delete one stored row set by its number, answering whole rows in primary-key order', () => {
     const spec = ROW_SET_TABLES.dataDocuments;
     expect(selectStoredRowSetSql(spec)).toBe(
-      'SELECT ? AS "blob", ? AS "variant", "doc", "rootType", "nodeCount", "maxDepth" FROM "data__documents"'
-      + ' WHERE "rowSetId" = ? ORDER BY "doc"',
+      'SELECT $contentKey AS "blob", $variant AS "variant", "doc", "rootType", "nodeCount", "maxDepth" FROM "data__documents"'
+      + ' WHERE "rowSetId" = $rowSetId ORDER BY "doc"',
     );
-    expect(selectStoredRowSetSql(ROW_SET_TABLES.dataFiles)).toMatch(/ WHERE "rowSetId" = \?$/u);
+    expect(selectStoredRowSetSql(ROW_SET_TABLES.dataFiles)).toMatch(/ WHERE "rowSetId" = \$rowSetId$/u);
     expect(deleteStoredRowSetSql(spec)).toBe('DELETE FROM "data__documents" WHERE "rowSetId" = ?');
     expect(insertStoredRowSetSql(spec)).toBe(
       'INSERT INTO "data__documents" ("rowSetId", "doc", "rootType", "nodeCount", "maxDepth") VALUES (?, ?, ?, ?, ?)',
@@ -298,7 +298,7 @@ describe('the row-set tables', () => {
 
   it('refuse a relation declaring a column by the number\'s name', () => {
     const spec = { ...ROW_SET_TABLES.dataDocuments, columns: [...ROW_SET_TABLES.dataDocuments.columns, 'rowSetId'] };
-    expect(() => createStoredRowSetTableSql(spec as unknown as RowSetTableEntry)).toThrow(TypeError);
+    expect(() => createStoredRowSetTableSql(spec as unknown as RowSetTableEntry)).toThrow(/"data__documents" declares a column named "rowSetId"/u);
   });
 
   it('are queryable relations with their own DDL and no extent key', () => {
@@ -326,6 +326,11 @@ describe('a tier\'s past-budget statement', () => {
     const byIdentity = tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'identity');
     expect(byIdentity).toContain('"writtenAt" DESC, "contentKey", "instance", "variant" ROWS');
     expect(byIdentity).not.toMatch(/rowid|rowSetId/u);
+  });
+
+  it('refuses to break a tie by insertion where the rowid is the ledger\'s declared number', () => {
+    const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    expect(() => tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'insertion')).toThrow(/"row_set_keys" numbers its rows/u);
   });
 
   it('refuses an identity column its ledger does not declare', () => {

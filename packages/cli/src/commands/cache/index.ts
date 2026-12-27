@@ -73,7 +73,7 @@ Description:
   most recently written content
   keys whose facts fit about 265 MB, and, on a separate budget on top of that,
   the most recently written data__* and ts__* row sets that fit 190 MB of
-  stored row bytes (about 143 MB on disk), and, on a third budget of its
+  stored row bytes (about 150 MB on disk), and, on a third budget of its
   own, the most recently written stored tsconfig and import-resolution answers
   that fit 256 MB of logical row bytes (their size on disk is not
   measured). vat cache prune removes every namespace but this build's

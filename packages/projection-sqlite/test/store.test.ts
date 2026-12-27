@@ -30,6 +30,8 @@ import {
   type ProjectionTableName,
   NO_GIT_MEMBERS,
   rowSetIdText,
+  STORED_ROW_LAYOUTS,
+  storedReduceSpecs,
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
 import {
@@ -1775,6 +1777,15 @@ const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBy
       evictRowSetForTest(opened, id);
       return Promise.resolve();
     },
+    ageStamps: () => {
+      const database = new DatabaseSync(safePath.join(at, 'projection.db'));
+      try {
+        database.exec(`UPDATE "row_set_keys" SET "writtenAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "writtenAt", '-1 hour')`);
+      } finally {
+        database.close();
+      }
+      return Promise.resolve();
+    },
     ledgerBytes: () => Promise.resolve(rowSetLedgerBytes(at)),
     storedBytes: () => Promise.resolve(rowSetStoredBytes(at)),
   });
@@ -1845,6 +1856,34 @@ describe('the extent writer contract', () => {
       await expect(contractCase.run(openForExtentContract), contractCase.mutant).resolves.toBeUndefined();
     });
   }
+});
+
+describe('the stored tables', () => {
+  it.each(Object.keys(STORED_ROW_LAYOUTS) as (keyof typeof STORED_ROW_LAYOUTS)[])('of the %s tier are laid out as its declared layout says', (tier) => {
+    const layout = STORED_ROW_LAYOUTS[tier];
+    const leading = layout.leading.map(({ name }) => name);
+    const specs = {
+      blob: allSpecs().filter(({ scope }) => scope === 'blob'),
+      extent: allSpecs().filter(({ scope }) => scope === 'extent'),
+      rowSet: rowSetSpecs(),
+      reduce: storedReduceSpecs(),
+    }[tier];
+    expect(specs).not.toEqual([]);
+    openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const database = openStoreFile(directory);
+    try {
+      for (const spec of specs) {
+        const own = (columns: readonly string[]): string[] => columns.filter((column) => !Object.hasOwn(layout.inLedger, column));
+        const columns = database.prepare(`PRAGMA table_info("${spec.name}")`).all() as { name: string; pk: number }[];
+        const key = columns.filter(({ pk }) => pk > 0).toSorted((left, right) => left.pk - right.pk).map(({ name }) => name);
+        expect(columns.map(({ name }) => name), spec.name).toEqual([...leading, ...own(spec.columns)]);
+        expect(key, spec.name).toEqual(layout.key === 'leading' ? leading : [...leading, ...own(spec.primaryKey)]);
+        expect(database.prepare('SELECT "wr" FROM pragma_table_list(?)').get(spec.name)?.['wr'], spec.name).toBe(layout.withoutRowid ? 1 : 0);
+      }
+    } finally {
+      database.close();
+    }
+  });
 });
 
 describe('the row-set writer contract', () => {
