@@ -20,8 +20,6 @@
 import { existsSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { deleteBlobFactsSql } from '@vibe-agent-toolkit/projection-sqlite';
-import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { overOutputRowsMarkdown } from '@vibe-agent-toolkit/utils/testing';
@@ -29,7 +27,7 @@ import { describe, expect, it } from 'vitest';
 
 import { namesPath } from '../helpers/absence-seeds.js';
 import type { ArmDirs, Git, I0Seed } from '../helpers/cache-differential.js';
-import { storeFilesUnder } from '../helpers/projection-store-probe.js';
+import { evictStoredBlob, storeFilesUnder } from '../helpers/projection-store-probe.js';
 import {
   appendEdit,
   contentKeyAt,
@@ -53,12 +51,8 @@ function editTheFile(corpus: string): Promise<void> {
 /** The file whose key the eviction seed deletes from the blob tier. */
 const EVICTED = 'docs/one.md';
 
-/** The blob-scoped tables: every table a blob's facts live in. */
-const BLOB_TABLES = storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'blob');
-
 /**
- * Evict one content key as the store's own eviction does: its rows in every blob-scoped table,
- * with the store's own statement, and its `blob_keys` ledger row; assert it held both.
+ * Evict one content key from a cell's store; assert it held rows and a ledger row.
  *
  * @param dirs - The primed cell
  * @param key - The content key
@@ -68,11 +62,8 @@ function evictKey(dirs: ArmDirs, key: string): void {
   if (file === undefined || others.length > 0) throw new Error(`expected one projection store under ${dirs.store}`);
   const database = new DatabaseSync(file);
   try {
-    database.exec('BEGIN IMMEDIATE');
-    const deleted = BLOB_TABLES.reduce((sum, spec) => sum + Number(database.prepare(deleteBlobFactsSql(spec, 1)).run(key).changes), 0);
-    const ledger = Number(database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key).changes);
-    database.exec('COMMIT');
-    expect(deleted, `${EVICTED}: the prime held its blob rows`).toBeGreaterThan(0);
+    const { rows, ledger } = evictStoredBlob(database, key);
+    expect(rows, `${EVICTED}: the prime held its blob rows`).toBeGreaterThan(0);
     expect(ledger, `${EVICTED}: the prime held its ledger row`).toBe(1);
   } finally {
     database.close();

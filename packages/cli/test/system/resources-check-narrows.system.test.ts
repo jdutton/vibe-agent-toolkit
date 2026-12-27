@@ -208,9 +208,9 @@ describe('the work of a check run alone', () => {
 describe('a stored row lost since it was filed', () => {
   it.each([
     ['a check over paths', 'paths', 'resource_realizations', '"groupId", "groupOrdinal"'],
-    ['a check over sections', 'sections', 'blob_sections', 'rowid'],
+    ['a check over sections', 'sections', 'blob_sections', '"blobId", "ordinal"'],
     ['the inert-glob built-in', GLOB_INERT, 'claude_rule_patterns', '"groupId", "groupOrdinal"'],
-    ['the frontmatter built-in', FRONTMATTER_INVALID, 'blobs', 'rowid'],
+    ['the frontmatter built-in', FRONTMATTER_INVALID, 'blobs', '"blobId"'],
   ])('%s, run alone, notices one of its own, and answers whole', async (_check, name, relation, key) => {
     expect((await run(root, name)).population, 'the premise: the store serves the tree').toBe('store');
     onStore(cache, (database) => {

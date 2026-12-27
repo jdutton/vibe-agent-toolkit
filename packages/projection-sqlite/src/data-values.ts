@@ -14,7 +14,7 @@
 
 import { DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES } from '@vibe-agent-toolkit/resources';
 
-import { joinedRowSetColumn, storedRowSetJoinSql } from './schema-sql.js';
+import { joinedColumn, numberedJoinSql } from './schema-sql.js';
 
 /** Where the nodes are: the run database's own `data__nodes`, or the store's, attached under a schema name. */
 export type DataNodesAt = { readonly in: 'run' } | { readonly in: 'store'; readonly schema: string };
@@ -56,7 +56,7 @@ export function insertDataValuesSql(nodes: DataNodesAt): string {
 
 /** One of the node relation's columns, where {@link nodesOfRouteSql} puts it. */
 function nodeColumn(nodes: DataNodesAt, column: string): string {
-  return nodes.in === 'store' ? joinedRowSetColumn(column) : `n.${quoteIdentifier(column)}`;
+  return nodes.in === 'store' ? joinedColumn(ROW_SET_TABLES.dataNodes, column) : `n.${quoteIdentifier(column)}`;
 }
 
 /**
@@ -70,5 +70,5 @@ function nodesOfRouteSql(nodes: DataNodesAt): string {
   const table = ROW_SET_TABLES.dataNodes;
   const ofRoute = ['blob', 'variant'].map((column) => `${nodeColumn(nodes, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
   if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${ofRoute}`;
-  return ` CROSS JOIN ${storedRowSetJoinSql(table, nodes.schema)} AND ${ofRoute}`;
+  return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND ${ofRoute}`;
 }

@@ -58,13 +58,13 @@ import { registerScalarFunctions } from './scalar-functions.js';
 import {
   BLOB_KEY_COLUMN,
   BLOB_KEYS_TABLE,
-  blobKeyColumn,
   createDerivedTableSql,
   insertDerivedSql,
-  joinedRowSetColumn,
+  joinedColumn,
+  numberedJoinSql,
   type QueryableRelation,
   queryableSpecs,
-  storedRowSetJoinSql,
+  type StoredTableSpec,
 } from './schema-sql.js';
 import { type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
 import { failAfter, inTransaction } from './store.js';
@@ -651,35 +651,36 @@ interface CopyFilter {
  */
 function copyFilterOf(spec: QueryableRelationSpec, stored: StoredRows): CopyFilter {
   if (stored.tier === 'blob') {
-    if (spec.kind !== 'projection') throw new TypeError(`"${spec.name}" is not a blob-scoped table, so a blob-tier source cannot fill it.`);
-    return blobCopyFilter(spec.name, blobKeyColumn(spec), stored.contentKeys);
+    if (spec.kind !== 'projection' || spec.scope !== 'blob') throw new TypeError(`"${spec.name}" is not a blob-scoped table, so a blob-tier source cannot fill it.`);
+    return blobCopyFilter(spec, stored.contentKeys);
   }
   if (spec.kind !== 'rowSet') throw new TypeError(`"${spec.name}" is not a row-set table, so a row-set source cannot fill it.`);
   return rowSetCopyFilter(spec, stored.ids);
 }
 
 /**
- * The blob tier's filter: the content-key column `IN` the keys, checked against `blob_keys`.
+ * The blob tier's filter: the ledger's rows of the keys, and each one's stored rows found by its
+ * number, which joins and does nothing else, as {@link rowSetCopyFilter}'s does. Checked against
+ * `blob_keys`.
  *
- * @param relation - The relation's SQL name, for the eviction
- * @param keyColumn - Its content-key column
+ * @param spec - The blob-scoped table being copied
  * @param contentKeys - The hit's keys; a key named twice is one
  * @returns The filter
  */
-function blobCopyFilter(relation: string, keyColumn: string, contentKeys: readonly ContentKey[]): CopyFilter {
+function blobCopyFilter(spec: StoredTableSpec, contentKeys: readonly ContentKey[]): CopyFilter {
   const keys = [...new Set(contentKeys)];
   const parameter = JSON.stringify(keys);
   const admitted = 'IN (SELECT value FROM json_each(?))';
   return {
-    from: `${STORE_SCHEMA}.${quoteIdentifier(relation)}`,
-    column: quoteIdentifier,
-    where: `${quoteIdentifier(keyColumn)} ${admitted}`,
+    from: numberedJoinSql(spec, STORE_SCHEMA),
+    column: (column) => joinedColumn(spec, column),
+    where: `k.${quoteIdentifier(BLOB_KEY_COLUMN)} ${admitted}`,
     parameters: [parameter],
     assertHeld: (database) => {
       const { held } = database
         .prepare(`SELECT COUNT(*) AS held FROM ${STORE_SCHEMA}.${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} ${admitted}`)
         .get(parameter) as { held: number };
-      if (held !== keys.length) throw new StoredRowsEvictedError({ tier: 'blob', relation, missing: keys.length - held });
+      if (held !== keys.length) throw new StoredRowsEvictedError({ tier: 'blob', relation: spec.name, missing: keys.length - held });
     },
   };
 }
@@ -728,8 +729,8 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
   const ledger = `${STORE_SCHEMA}.${quoteIdentifier(ROW_SET_LEDGER.name)}`;
   const ledgerHolds = `${rowSetLedgerColumn('instance')} = ? AND (${rowSetLedgerColumn('contentKey')}, ${rowSetLedgerColumn('variant')}) = (${pair('ids.value')})`;
   return {
-    from: storedRowSetJoinSql(spec, STORE_SCHEMA),
-    column: joinedRowSetColumn,
+    from: numberedJoinSql(spec, STORE_SCHEMA),
+    column: (column) => joinedColumn(spec, column),
     where: `(k.${rowSetLedgerColumn('contentKey')}, k.${rowSetLedgerColumn('variant')}) IN (SELECT ${pair('value')} FROM json_each(?))`,
     parameters: [parameter],
     assertHeld: (database) => {

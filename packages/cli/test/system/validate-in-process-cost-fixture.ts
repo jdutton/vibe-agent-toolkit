@@ -197,8 +197,8 @@ const DAMAGED_MEMBER = 'docs/two.md';
  * Of `resource_realizations`, the row of {@link DAMAGED_MEMBER}: no phase reads a directory's row,
  * the config's or the bundled `.json`'s, and which row is first is no fact of the fixture. Row ids
  * derive from the root's path, a new temp directory every run, and decide which rows share a group and
- * their order in it. Every row of the other extent tables is read; blob rows are filed in content-key
- * order, whatever the root, and the first of each table and form the arms name is read.
+ * their order in it. Every row of the other extent tables is read; a blob table's first row is the first
+ * by content key, whatever the root, and the first of each table and form the arms name is read.
  *
  * @param cacheDir - The warm cache
  * @param into - An empty directory for the copy
@@ -208,7 +208,7 @@ const DAMAGED_MEMBER = 'docs/two.md';
  */
 function damagedCopy(cacheDir: string, into: string, table: keyof typeof PROJECTION_TABLES, form: string | null): number {
   cpSync(cacheDir, into, { recursive: true });
-  const { name, scope } = PROJECTION_TABLES[table];
+  const { name, scope, primaryKey } = PROJECTION_TABLES[table];
   if (scope === 'extent' && form !== null) throw new Error(`"${name}" has no reference form`);
   return withStoreDatabase(into, (database) => {
     if (scope === 'extent') {
@@ -219,9 +219,14 @@ function damagedCopy(cacheDir: string, into: string, table: keyof typeof PROJECT
       database.prepare('UPDATE "extent_groups" SET "rowCount" = "rowCount" - 1 WHERE "groupId" = ?').run(row.groupId);
       return Number(database.prepare(`DELETE FROM "${name}" WHERE "groupId" = ? AND "groupOrdinal" = ?`).run(row.groupId, row.groupOrdinal).changes);
     }
-    const where = form === null ? '' : ' WHERE syntacticForm = ?';
-    const statement = database.prepare(`DELETE FROM "${name}" WHERE rowid = (SELECT MIN(rowid) FROM "${name}"${where})`);
-    return Number((form === null ? statement.run() : statement.run(form)).changes);
+    // The stored key: the content key's number, then the relation's own key columns.
+    const [, ...own] = primaryKey;
+    const key = ['blobId', ...own];
+    const row = database.prepare(`SELECT ${key.join(', ')} FROM "${name}" JOIN "blob_keys" USING ("blobId")${form === null ? '' : ' WHERE syntacticForm = ?'}`
+      + ` ORDER BY ${['contentKey', ...own].join(', ')} LIMIT 1`).get(...(form === null ? [] : [form]));
+    if (row === undefined) return 0;
+    const isRow = key.map((column) => `${column} IS ?`).join(' AND ');
+    return Number(database.prepare(`DELETE FROM "${name}" WHERE ${isRow}`).run(...key.map((column) => row[column] ?? null)).changes);
   });
 }
 

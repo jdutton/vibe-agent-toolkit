@@ -18,7 +18,6 @@ import {
   allDerivedSpecs,
   contentKeyParts,
   isStoredRowsEvicted,
-  PROJECTION_TABLES,
   storedRelationSpecs,
   type BlobScopedRows,
   type FactStore,
@@ -36,8 +35,7 @@ import {
   type RelationSource,
   type RunDatabase,
 } from '../../src/run-database.js';
-import { blobKeyColumn } from '../../src/schema-sql.js';
-import { SqliteFactStore } from '../../src/store.js';
+import { evictBlobForTest, SqliteFactStore } from '../../src/store.js';
 import { FIRST_BLOB, SECOND_BLOB, contentKey, sampleBlobRows } from '../fixtures.js';
 
 const THIRD_BLOB = contentKey('c');
@@ -156,15 +154,8 @@ describe('hydrating a stored relation by copying it inside SQLite', () => {
   });
 
   it('refuses, coded, when an admitted key left the store between the read and the copy', async () => {
-    // Eviction removes a key's ledger row with its rows: done here on a second connection, as another
-    // process's write would between this run's read and its copy.
-    const evictor = new DatabaseSync(safePath.join(directory, 'projection.db'));
-    try {
-      evictor.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(SECOND_BLOB);
-      evictor.prepare(`DELETE FROM "blob_references" WHERE "${blobKeyColumn(PROJECTION_TABLES.blobReferences)}" = ?`).run(SECOND_BLOB);
-    } finally {
-      evictor.close();
-    }
+    // As another process's write would, between this run's read and its copy.
+    evictBlobForTest(store, SECOND_BLOB);
     let thrown: unknown;
     try {
       hydrateRunDatabase({ rootId: 'root-1', relations: new Map([['blob_references', { stored: { tier: 'blob', store, contentKeys: [FIRST_BLOB, SECOND_BLOB] } }]]) });

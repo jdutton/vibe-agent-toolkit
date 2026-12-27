@@ -144,8 +144,8 @@ as text. They are **not** decoded, because decoding needs a table spec and arbit
 
 **The projection store is ON by default.** VAT writes a SQLite cache of each scanned tree under
 `<tmpdir>/.vat-cache/` — roughly 71 MB for a 12,600-file repository, bounded at three trees per
-repository, eight repositories and three separate budgets: about 265 MB of pages
-for the most recent content keys whose facts fit, 190 MB of stored row bytes for the most recent
+repository, eight repositories and three separate budgets: 190 MB of stored row bytes
+for the most recent content keys whose facts fit (about 130 MB on disk), 190 MB of stored row bytes for the most recent
 `data__*` and `ts__*` row sets that fit (about 150 MB on disk, on top), and 256 MB of logical row
 bytes for the most recent stored tsconfig and import-resolution answers (size on disk not measured). `vat cache clear`
 reclaims it.

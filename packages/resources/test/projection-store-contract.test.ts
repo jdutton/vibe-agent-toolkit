@@ -365,12 +365,15 @@ describe('shapeDigestOf: the store bookkeeping tables are part of the shape', ()
       .not.toBe(realDigest());
   });
 
-  it.each<[string, Partial<BookkeepingTable>]>([
-    ['key', { primaryKey: ['contentKey', 'variant'] }],
-    ['identity', { unique: ['contentKey', 'variant'] }],
-    ['numbering', { autoIncrement: false }],
-  ])('moves when the row-set ledger\'s %s changes', (_, change) => {
-    const bookkeeping = { ...STORE_BOOKKEEPING_TABLES, rowSetKeys: { ...STORE_BOOKKEEPING_TABLES.rowSetKeys, ...change } };
+  it.each((['blobKeys', 'rowSetKeys'] as const).flatMap((ledger) => {
+    const changes: [string, Partial<BookkeepingTable>][] = [
+      ['key', { primaryKey: ['contentKey', 'variant'] }],
+      ['identity', { unique: ['contentKey', 'variant'] }],
+      ['numbering', { autoIncrement: false }],
+    ];
+    return changes.map(([what, change]) => [ledger, what, change] as const);
+  }))('moves when the %s ledger\'s %s changes', (ledger, _, change) => {
+    const bookkeeping = { ...STORE_BOOKKEEPING_TABLES, [ledger]: { ...STORE_BOOKKEEPING_TABLES[ledger], ...change } };
     expect(shapeDigestOf(storedRelationSpecs(), bookkeeping, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
@@ -388,11 +391,11 @@ describe('shapeDigestOf: the store bookkeeping tables are part of the shape', ()
     expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, layouts, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
-  it('names another store directory for a build with another ledger declaration, so an old store is never opened', async () => {
-    const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+  it.each(['blobKeys', 'rowSetKeys'] as const)('names another store directory for a build whose %s ledger has no number, so an old store is never opened', async (name) => {
+    const ledger = STORE_BOOKKEEPING_TABLES[name];
     const textKeyed = {
       ...STORE_BOOKKEEPING_TABLES,
-      rowSetKeys: { ...rowSetKeys, columns: rowSetKeys.columns.slice(1), primaryKey: rowSetKeys.unique, autoIncrement: false, unique: [] },
+      [name]: { ...ledger, columns: ledger.columns.slice(1), primaryKey: ledger.unique, autoIncrement: false, unique: [] },
     };
     expect(await directoryUnderBookkeeping(STORE_BOOKKEEPING_TABLES), 'the control: the real declaration through the mock').toBe(projectionStoreDirectoryName());
     expect(await directoryUnderBookkeeping(textKeyed)).not.toBe(projectionStoreDirectoryName());

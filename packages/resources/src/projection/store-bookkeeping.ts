@@ -57,7 +57,11 @@ export interface StoredRowLayout {
   readonly inLedger: Readonly<Record<string, string>>;
   /** Whether the key is the leading columns alone, or those and then the relation's own key columns that are stored. */
   readonly key: 'leading' | 'leading-then-own';
-  /** Whether the rows are kept in the key's own B-tree, with no hidden rowid and no second copy of the key. */
+  /**
+   * Whether the rows are kept in the key's own B-tree, with no hidden rowid and no second copy of the
+   * key. SQLite takes no null in such a key, so a table whose row schema makes a stored key column
+   * nullable keeps its rowid whatever this says.
+   */
   readonly withoutRowid: boolean;
 }
 
@@ -170,6 +174,9 @@ const BYTES: BookkeepingColumn = { name: 'bytes', type: 'INTEGER' };
 /** The column naming a content key, in both tier ledgers. */
 const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
 
+/** The column numbering a content key, in the blob ledger and ahead of each of its stored rows. */
+const BLOB_ID: BookkeepingColumn = { name: 'blobId', type: 'INTEGER' };
+
 /** The column numbering a row set, in its ledger and ahead of each of its stored rows. */
 const ROW_SET_ID: BookkeepingColumn = { name: 'rowSetId', type: 'INTEGER' };
 
@@ -204,16 +211,17 @@ const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
  * - `blob_keys` records, per content key, when a write last held it and the
  *   logical bytes its stored rows measure (`storedRowBytes`, summed over every
  *   blob-scoped row of the key). The blob tier is evicted by those bytes against
- *   a byte budget, newest kept first.
+ *   a byte budget, newest kept first. `blobId` is the number its stored rows carry in place of the
+ *   content key. It means nothing outside this file: it is read and used inside one transaction and
+ *   orders nothing. It is never assigned twice, as defence in depth: a write clears a number's rows
+ *   before it files its own under it.
  * - `row_set_keys` is the row-set tier's own ledger, the same record per row set
  *   (`contentKey`, `instance`, `variant`: the three fields of a `RowSetId`,
  *   never a hash of them), against its own budget. Presence is read from it;
  *   one ledger per tier, so a large data corpus never evicts blob facts. `rowSetId` is the number its
- *   stored rows carry in place of the content key and the variant (the instance is the table's own).
- *   It means nothing outside this file: it is read and used inside one transaction and orders
- *   nothing. It is never assigned twice, as defence in depth: a write clears a number's rows before
- *   it files its own under it, and every read and join matches the instance, so no row left behind
- *   could be read as another row set's even if it were.
+ *   stored rows carry in place of the content key and the variant (the instance is the table's own),
+ *   on `blobId`'s terms. Every read and join matches the instance too, so no row left behind could be
+ *   read as another row set's even if a number were assigned twice.
  * - `reduce_keys` is the reduce tier's ledger: one row per stored subject answer, under the digest
  *   of its reduce, subject, anchor and recorded calls (`reduceKey`, `reduceKeyOf`), with the subject
  *   and the anchor that narrow a lookup and
@@ -246,10 +254,10 @@ export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
   },
   blobKeys: {
     name: 'blob_keys',
-    columns: [CONTENT_KEY, WRITTEN_AT, BYTES],
-    primaryKey: [CONTENT_KEY.name],
-    autoIncrement: false,
-    unique: [],
+    columns: [BLOB_ID, CONTENT_KEY, WRITTEN_AT, BYTES],
+    primaryKey: [BLOB_ID.name],
+    autoIncrement: true,
+    unique: [CONTENT_KEY.name],
   },
   rowSetKeys: {
     name: 'row_set_keys',
@@ -288,14 +296,15 @@ const GROUP_ORDINAL: BookkeepingColumn = { name: 'groupOrdinal', type: 'INTEGER'
 /**
  * The declared layouts.
  *
- * - `blob`: the relation as declared, whose own key starts with the content key.
+ * - `blob`: the ledger's number in place of the content key, which every row of a key would repeat:
+ *   `contentKey` in `blobs`, `blob` in the tables that hang off it.
  * - `extent`: rows of groups that trees share, keyed by group and place in it.
  * - `rowSet`: the ledger's number in place of the content key and the variant, which every row of a
  *   row set would repeat.
  * - `reduce`: rows of one stored answer, keyed by the answer and their place in it.
  */
 export const STORED_ROW_LAYOUTS: StoredRowLayouts = {
-  blob: { leading: [], inLedger: {}, key: 'leading-then-own', withoutRowid: false },
+  blob: { leading: [BLOB_ID], inLedger: { contentKey: CONTENT_KEY.name, blob: CONTENT_KEY.name }, key: 'leading-then-own', withoutRowid: true },
   extent: { leading: [GROUP_ID, GROUP_ORDINAL], inLedger: {}, key: 'leading', withoutRowid: true },
   rowSet: { leading: [ROW_SET_ID], inLedger: { blob: CONTENT_KEY.name, variant: 'variant' }, key: 'leading-then-own', withoutRowid: true },
   reduce: { leading: [REDUCE_KEY, REDUCE_ORDINAL], inLedger: {}, key: 'leading', withoutRowid: false },

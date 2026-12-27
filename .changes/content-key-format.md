@@ -24,7 +24,7 @@
   (`PROJECTION_STORE_BUDGET_INVALID`), exported. `retainedBlobKeys` is removed.
   Pass `DEFAULT_BLOB_TIER_BUDGET_BYTES` (190,000,000), the budget the CLI uses.
 - **The projection store bounds its blob tier by bytes, not by a key count.** A write keeps the most
-  recently held content keys whose recorded row bytes fit the budget (about 265 MB of database pages
+  recently held content keys whose recorded row bytes fit the budget (about 130 MB of database pages
   at the default), never evicting the keys the write itself holds, whatever their timestamps. The
   previous bound was the 50,000 most recent keys. A key the store replaces now clears its rows for every harness, not only
   the harnesses this write carries, so its recorded bytes stay exact.

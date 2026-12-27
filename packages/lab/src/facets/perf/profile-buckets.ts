@@ -93,7 +93,7 @@ export const VALIDATE_PHASE_BUCKETS: readonly BucketRule[] = [
   },
   {
     bucket: STORE_WRITE,
-    functionName: /^(?:writeBlobRows|writeExtentRows|writeBlobFacts|writeExtent|heldBlobWrite|rowsToReplace|clearSpaceForBlobs|evict\w*|forgetTrees)$/u,
+    functionName: /^(?:writeBlobRows|writeExtentRows|writeBlobFacts|writeExtent|holdBlobKeys|rowsToReplace|clearSpaceForBlobs|evict\w*|forgetTrees)$/u,
     url: PROJECTION_STORE,
   },
   { bucket: EXTENT_READ, functionName: /^(?:readTree)$/u, url: EXTENT_GROUPS },

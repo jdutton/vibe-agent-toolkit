@@ -22,7 +22,6 @@ const BARREL_EXPORTS = [
   'createBookkeepingTableSql',
   'createTableSql',
   'defaultStoreDirectory',
-  'deleteBlobFactsSql',
   'hydrateRunDatabase',
   'insertSql',
   'isCopyEligible',

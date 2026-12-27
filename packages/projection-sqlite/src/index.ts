@@ -58,7 +58,6 @@ export {
   blobKeyColumn,
   createBookkeepingTableSql,
   createTableSql,
-  deleteBlobFactsSql,
   insertSql,
   selectBlobFactsSql,
   storedColumns,

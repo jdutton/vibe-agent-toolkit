@@ -61,12 +61,14 @@ import {
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
+  evictBlobForTest,
   evictRowSetForTest,
   openSqliteFactStore,
 } from '../src/store.js';
 import { encodeRow, type SqliteResultValue } from '../src/values.js';
 
 import {
+  ageStampsOf,
   FIRST_BLOB,
   SECOND_BLOB,
   contentKey,
@@ -76,6 +78,7 @@ import {
   sampleBlobRows,
   sampleExtentRows,
   sampleProjection,
+  storedBlobRows,
   storedRowSetRows,
   storedRowSetText,
 } from './fixtures.js';
@@ -1305,10 +1308,12 @@ function measuredBytes(rows: BlobScopedRows): Record<string, number> {
   const bundle = rows as unknown as Record<string, readonly Record<string, unknown>[]>;
   for (const spec of allSpecs()) {
     if (spec.scope !== 'blob') continue;
-    const columns = projectionColumnTypes(spec);
+    const keyColumn = blobKeyColumn(spec);
+    // The stored row: every declared column but the content key, and the blob's number, whose value measures alike.
+    const columns = projectionColumnTypes({ ...spec, columns: spec.columns.filter((column) => column !== keyColumn) });
     for (const row of bundle[spec.key] ?? []) {
-      const key = String(row[blobKeyColumn(spec)]);
-      bytes[key] = (bytes[key] ?? 0) + storedRowBytes(encodeRow(columns, row));
+      const key = String(row[keyColumn]);
+      bytes[key] = (bytes[key] ?? 0) + storedRowBytes([0, ...encodeRow(columns, row)]);
     }
   }
   return bytes;
@@ -1330,20 +1335,23 @@ function keyBytes(rows: BlobScopedRows, key: ContentKey): number {
  * through the store: what the ledger must equal for every key.
  *
  * @param at - The store directory
- * @returns Per content key, the `storedRowBytes` of its stored rows
+ * @returns Per content key, the `storedRowBytes` of its stored rows; a row no ledger row numbers throws
  */
 function storedBytes(at: string = directory): Record<string, number> {
+  return bytesByMember(at, (database) => blobSpecs().flatMap((spec) => storedBlobRows(database, spec.name)));
+}
+
+/** Every blob-scoped table. */
+function blobSpecs(): ReturnType<typeof allSpecs> {
+  return allSpecs().filter(({ scope }) => scope === 'blob');
+}
+
+/** `storedRowBytes` summed over each member's stored rows, read from the file. */
+function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => readonly { readonly text: string; readonly row: Record<string, SqliteResultValue> }[]): Record<string, number> {
   const database = openStoreFile(at);
   try {
     const bytes: Record<string, number> = {};
-    for (const spec of allSpecs()) {
-      if (spec.scope !== 'blob') continue;
-      const keyColumn = blobKeyColumn(spec);
-      for (const row of database.prepare(`SELECT * FROM "${spec.name}"`).all() as Record<string, SqliteResultValue>[]) {
-        const key = String(row[keyColumn]);
-        bytes[key] = (bytes[key] ?? 0) + storedRowBytes(Object.values(row));
-      }
-    }
+    for (const { text, row } of rowsOf(database)) bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
     return bytes;
   } finally {
     database.close();
@@ -1354,7 +1362,7 @@ function storedBytes(at: string = directory): Record<string, number> {
  * Rows held for one content key across every blob-scoped table, read from the
  * file rather than through the store.
  *
- * 🪤 All four tables, and never `blobs` alone. A blob the derivation stage
+ * 🪤 Every blob-scoped table, and never `blobs` alone. A blob the derivation stage
  * declined to parse has a `blob_conditions` row and no `blobs` row at all, so an
  * eviction that reclaimed only `blobs` would leave the declined tier growing
  * behind a green count — which is exactly the tier a binary-heavy corpus fills.
@@ -1365,15 +1373,7 @@ function storedBytes(at: string = directory): Record<string, number> {
 function blobRowCounts(key: ContentKey): Record<string, number> {
   const database = openStoreFile();
   try {
-    const counts: Record<string, number> = {};
-    for (const spec of allSpecs()) {
-      if (spec.scope !== 'blob') continue;
-      const [keyColumn] = spec.primaryKey;
-      counts[spec.name] = (database
-        .prepare(`SELECT COUNT(*) AS total FROM "${spec.name}" WHERE "${String(keyColumn)}" = ?`)
-        .get(key) as { total: number }).total;
-    }
-    return counts;
+    return Object.fromEntries(blobSpecs().map(({ name }) => [name, storedBlobRows(database, name).filter(({ text }) => text === key).length]));
   } finally {
     database.close();
   }
@@ -1422,7 +1422,9 @@ describe('the blob tier is bounded', () => {
     const evicting = openWithBlobBudget(2 * sampleBytes());
     const oldest = contentKey('a');
     await evicting.writeBlobFacts(uncoveredBlobWrite(sampleBlobRows(oldest)));
+    ageStampsOf(directory, 'blob_keys');
     await evicting.writeBlobFacts(uncoveredBlobWrite(sampleBlobRows(contentKey('b'))));
+    ageStampsOf(directory, 'blob_keys');
     const beforeEviction = blobRowTotal(oldest);
 
     await evicting.writeBlobFacts(uncoveredBlobWrite(sampleBlobRows(contentKey('c'))));
@@ -1471,8 +1473,8 @@ describe('the blob tier is bounded', () => {
 
   it('never evicts the keys it is writing when ONE write holds more bytes than the budget', async () => {
     // ⛔ The case the one-key-per-write test above cannot see. Every key of a
-    // single write shares its timestamp and holds the newest rowids, but a cut
-    // by bytes alone would take the write's own oldest keys — and the coverage
+    // single write shares its timestamp, and it is the newest, but a cut by
+    // bytes alone would take some of the write's own, and the coverage
     // check is all-or-nothing, so one missing key would make every run of a tree
     // larger than the budget a full re-derivation that could never hit.
     const evicting = openWithBlobBudget(3 * declinedBytes());
@@ -1620,10 +1622,10 @@ describe('the blob ledger records exactly what each key stores', () => {
 /**
  * One declined-blob row whose size is set by its message, and its bytes by hand.
  *
- * A `blob_conditions` row stores six values: the key (`markdown.sha256.` and 64
- * hex digits, 80 UTF-8 bytes), `code` `BLOB_NOT_TEXT` (13), `ordinal` 0 (a
- * number, 8), `severity` `warning` (7), the message (`messageLength` ASCII
- * bytes) and `line` null (0): 108 bytes plus the message.
+ * A stored `blob_conditions` row holds six values: the blob's number (8), `code`
+ * `BLOB_NOT_TEXT` (13), `ordinal` 0 (a number, 8), `severity` `warning` (7), the
+ * message (`messageLength` ASCII bytes) and `line` null (0): 36 bytes plus the
+ * message. The content key is the ledger row's, and is not counted.
  *
  * @param key - The content key
  * @param messageLength - How many bytes the message holds
@@ -1637,7 +1639,7 @@ function sizedConditionRows(key: ContentKey, messageLength: number): BlobScopedR
 }
 
 /** What {@link sizedConditionRows} measures for a message of `messageLength` bytes. */
-const conditionRowBytes = (messageLength: number): number => 108 + messageLength;
+const conditionRowBytes = (messageLength: number): number => 36 + messageLength;
 
 /** The ledger as the file holds it: each tracked key and its recorded bytes. */
 function ledgerBytes(at: string = directory): Record<string, number> {
@@ -1653,14 +1655,15 @@ function ledgerBytes(at: string = directory): Record<string, number> {
 describe('the blob tier is kept within a byte budget', () => {
   it('evicts the oldest keys until the newest fit, by their bytes and not their count', async () => {
     // Five single-key writes of unequal size, oldest first; the budget is the
-    // bytes of three of them (B, C, D: 208 + 308 + 208 = 824). Newest first after
-    // each write, a key goes once the running sum passes 824:
-    //   C: C 308, B 516, A 1024 -> A goes;  E: E 408, D 616, C 924 -> C and B go.
+    // bytes of three of them (B, C, D: 136 + 236 + 136 = 508). Newest first after
+    // each write, a key goes once the running sum passes 508:
+    //   C: C 236, B 372, A 808 -> A goes;  E: E 336, D 472, C 708 -> C and B go.
     // A window of three keys would keep C; the byte budget keeps D and E alone.
     const sizes = { a: 400, b: 100, c: 200, d: 100, e: 300 } as const;
     const budget = conditionRowBytes(sizes.b) + conditionRowBytes(sizes.c) + conditionRowBytes(sizes.d);
     const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     for (const [seed, length] of Object.entries(sizes)) {
+      ageStampsOf(directory, 'blob_keys');
       await evicting.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(contentKey(seed), length)));
     }
     await evicting.close();
@@ -1724,42 +1727,27 @@ describe('the blob tier is kept within a byte budget', () => {
 
 /**
  * The SQLite store under the shared writer contract: a fresh store in a new
- * directory under this case's, its ledger and stored rows read from the file.
+ * directory under this case's, evicted through {@link evictBlobForTest}, its
+ * ledger and stored rows read from the file.
  */
 const openForContract: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => {
   // A fresh directory per open: a case opens a probe store before its own.
   const at = emptyStoreDirectory(safePath.join(directory, 'contract-'));
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   return Promise.resolve({
-    store: openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }),
-    evict: (key) => evictByHand(at, key),
+    store: opened,
+    evict: (key) => {
+      evictBlobForTest(opened, key);
+      return Promise.resolve();
+    },
+    ageStamps: () => {
+      ageStampsOf(at, 'blob_keys');
+      return Promise.resolve();
+    },
     ledgerBytes: () => Promise.resolve(ledgerBytes(at)),
     storedBytes: () => Promise.resolve(storedBytes(at)),
   });
 };
-
-/**
- * Evict one key as `evictBlobKeysPastBudget` does: every blob-scoped table's
- * rows and the ledger row, in one transaction.
- *
- * @param at - The store directory
- * @param key - The key
- * @returns Once done
- */
-function evictByHand(at: string, key: ContentKey): Promise<void> {
-  const database = new DatabaseSync(safePath.join(at, 'projection.db'));
-  try {
-    database.exec('BEGIN IMMEDIATE');
-    for (const spec of allSpecs()) {
-      if (spec.scope !== 'blob') continue;
-      database.prepare(`DELETE FROM "${spec.name}" WHERE "${String(spec.primaryKey[0])}" = ?`).run(key);
-    }
-    database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
-    database.exec('COMMIT');
-  } finally {
-    database.close();
-  }
-  return Promise.resolve();
-}
 
 describe('the blob writer contract', () => {
   for (const contractCase of BLOB_WRITER_CONTRACT) {
@@ -1767,6 +1755,10 @@ describe('the blob writer contract', () => {
       await expect(contractCase.run(openForContract), contractCase.mutant).resolves.toBeUndefined();
     });
   }
+
+  it('refuses to evict from a store that is not a SQLite fact store', () => {
+    expect(() => evictBlobForTest({} as FactStore, contentKey('foreign'))).toThrow(TypeError);
+  });
 });
 
 /**
@@ -1784,12 +1776,7 @@ const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBy
       return Promise.resolve();
     },
     ageStamps: () => {
-      const database = new DatabaseSync(safePath.join(at, 'projection.db'));
-      try {
-        database.exec(`UPDATE "row_set_keys" SET "writtenAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "writtenAt", '-1 hour')`);
-      } finally {
-        database.close();
-      }
+      ageStampsOf(at, 'row_set_keys');
       return Promise.resolve();
     },
     ledgerBytes: () => Promise.resolve(rowSetLedgerBytes(at)),
@@ -1820,18 +1807,7 @@ function rowSetLedgerBytes(at: string = directory): Record<string, number> {
  * @returns Each row set's text and the bytes its rows measure
  */
 function rowSetStoredBytes(at: string = directory): Record<string, number> {
-  const database = openStoreFile(at);
-  try {
-    const bytes: Record<string, number> = {};
-    for (const spec of rowSetSpecs()) {
-      for (const { text, row } of storedRowSetRows(database, spec)) {
-        bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
-      }
-    }
-    return bytes;
-  } finally {
-    database.close();
-  }
+  return bytesByMember(at, (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec)));
 }
 
 /** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
@@ -1883,7 +1859,9 @@ describe('the stored tables', () => {
         const key = columns.filter(({ pk }) => pk > 0).toSorted((left, right) => left.pk - right.pk).map(({ name }) => name);
         expect(columns.map(({ name }) => name), spec.name).toEqual([...leading, ...own(spec.columns)]);
         expect(key, spec.name).toEqual(layout.key === 'leading' ? leading : [...leading, ...own(spec.primaryKey)]);
-        expect(database.prepare('SELECT "wr" FROM pragma_table_list(?)').get(spec.name)?.['wr'], spec.name).toBe(layout.withoutRowid ? 1 : 0);
+        // A key column the row schema makes nullable keeps the table's rowid: WITHOUT ROWID would refuse the null.
+        const nullableKey = projectionColumnTypes(spec).some(([column, { nullable }]) => nullable && key.includes(column));
+        expect(database.prepare('SELECT "wr" FROM pragma_table_list(?)').get(spec.name)?.['wr'], spec.name).toBe(layout.withoutRowid && !nullableKey ? 1 : 0);
       }
     } finally {
       database.close();

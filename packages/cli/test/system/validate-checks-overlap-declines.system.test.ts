@@ -21,11 +21,11 @@
 
 import { readdirSync, rmSync, writeFileSync } from 'node:fs';
 
-import { isProjectionTable, PROJECTION_TABLES, quoteIdentifier, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
+import { PROJECTION_TABLES, quoteIdentifier } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { storeFilesUnder } from '../helpers/projection-store-probe.js';
+import { BLOB_NUMBER, evictStoredBlob, storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir, fs } from './test-common.js';
@@ -50,9 +50,6 @@ const MEMBER = 'docs/a.md';
 /** The member admitted after {@link MEMBER}, so its probe can be made to follow the spawn. */
 const LATER_MEMBER = 'docs/b.md';
 
-/** The blob-scoped tables, read off the registry, so a blob table added later is evicted too. */
-const BLOB_TABLES = storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'blob');
-
 let fixture: OverlapFixture;
 // The run a case has in flight, so a red case cannot leave it (or its held child) running.
 let inFlight: InFlight | undefined;
@@ -75,11 +72,7 @@ describe('vat validate — the checks overlap over store states the gate judges,
     const both = await runBothModes(fixture, [], {
       store: 'warm',
       prepare: (cache) => editStore(cache, (database) => {
-        const key = storedContentKey(database, MEMBER);
-        for (const spec of BLOB_TABLES) {
-          const [column] = spec.primaryKey;
-          database.prepare(`DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(column ?? '')} = ?`).run(key);
-        }
+        evictStoredBlob(database, storedContentKey(database, MEMBER));
       }),
     });
 
@@ -91,7 +84,7 @@ describe('vat validate — the checks overlap over store states the gate judges,
     const both = await runBothModes(fixture, [], {
       store: 'warm',
       prepare: (cache) => editStore(cache, (database) => {
-        const changed = database.prepare(`UPDATE ${quoteIdentifier(PROJECTION_TABLES.blobs.name)} SET "headingCount" = "headingCount" + 1 WHERE "contentKey" = ?`)
+        const changed = database.prepare(`UPDATE ${quoteIdentifier(PROJECTION_TABLES.blobs.name)} SET "headingCount" = "headingCount" + 1 WHERE "blobId" = ${BLOB_NUMBER}`)
           .run(storedContentKey(database, MEMBER)).changes;
         expect(Number(changed), 'the damaged blobs row').toBe(1);
       }),

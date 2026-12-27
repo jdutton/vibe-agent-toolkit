@@ -105,7 +105,7 @@ the third, and the stored reduce answers (`storedReduceSpecs()`) the fourth:
 
 | scope | tables | keyed by | lifetime |
 |---|---|---|---|
-| `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key — the two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger — a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
+| `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key, held once in the `blob_keys` ledger: a stored row leads with that ledger row's number in place of the content key, and the number never leaves the store file. The two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger, a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
 | `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)`, through groups of rows that trees share (below) | while the tree is among the most recently used of its root |
 | row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant)`, held once in the `row_set_keys` ledger: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
 | reduce | `stored_ts_import_targets`, `stored_ts_program_files`, `stored_ts_import_conditions`, and `reduce_documents` for the calls and document of every stored answer | an answer's `reduceKey`, then a row's place in the answer | bounded by the `reduce_keys` ledger: retained while its answer is among the newest whose recorded bytes (rows, calls and document) fit `reduceTierBudgetBytes` |
@@ -173,14 +173,16 @@ are a pure function of bytes and are shared by every tree and root containing
 those bytes, so they cannot be attributed to one extent without a scan that could
 race another process between its `writeBlobFacts` and its `writeExtent`. Instead
 a `blob_keys` ledger records, for each content key, when a write last held it
-and how many bytes its rows store (`storedRowBytes` over the encoded values, kept
-exact as pairs are replaced and added). A write keeps the newest keys whose
+and how many bytes its rows store (`storedRowBytes` over the encoded values, the
+key's number included and the content key not, kept exact as pairs are replaced
+and added). A write keeps the newest keys whose
 bytes fit `blobTierBudgetBytes` and evicts the rest, in the same transaction;
 the keys the write itself holds are never evicted, whatever their size or
-timestamps (they are excluded by key). The
+timestamps (they are excluded by key). Keys sharing one `writtenAt` go by content key, so
+among those the order they were filed in decides nothing. The
 option is required: the CLI passes `DEFAULT_BLOB_TIER_BUDGET_BYTES`
-(190,000,000), about 265 MB of database pages for the blob tier (the arithmetic
-is on the constant). The budget is **global**, because a blob fact has no root:
+(190,000,000), about 130 MB of database pages for the blob tier by a measured
+ratio that is not a bound (it is on the constant). The budget is **global**, because a blob fact has no root:
 every repository on the machine shares it.
 
 **Row sets are evicted the same way, against a budget of their own.** The
@@ -203,9 +205,9 @@ required: the CLI passes `DEFAULT_REDUCE_TIER_BUDGET_BYTES` (256,000,000).
 Every budget is global, and filling one tier evicts nothing from another.
 
 The file is therefore bounded by **three** byte budgets plus the extent tier's
-retention, not by one. The 265 MB figure is the blob tier's alone; a full
+retention, not by one. The 130 MB figure is the blob tier's alone; a full
 row-set tier adds about 150 MB of pages beyond it, by a measured ratio that is not
-a bound (it is on the constant). The reduce tier's 256,000,000 are logical bytes
+a bound either. The reduce tier's 256,000,000 are logical bytes
 too, and their size on disk is not measured.
 
 ## When the store fails

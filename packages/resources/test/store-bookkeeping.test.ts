@@ -34,6 +34,21 @@ describe('storedRowBytes', () => {
 });
 
 describe('STORE_BOOKKEEPING_TABLES', () => {
+  it('declares the blob ledger, numbered by SQLite and unique by content key', () => {
+    expect(STORE_BOOKKEEPING_TABLES.blobKeys).toStrictEqual({
+      name: 'blob_keys',
+      columns: [
+        { name: 'blobId', type: 'INTEGER' },
+        { name: 'contentKey', type: 'TEXT' },
+        { name: 'writtenAt', type: 'TEXT' },
+        { name: 'bytes', type: 'INTEGER' },
+      ],
+      primaryKey: ['blobId'],
+      autoIncrement: true,
+      unique: ['contentKey'],
+    });
+  });
+
   it('declares the row-set ledger, numbered by SQLite and unique by the three fields of a row-set id', () => {
     expect(STORE_BOOKKEEPING_TABLES.rowSetKeys).toStrictEqual({
       name: 'row_set_keys',

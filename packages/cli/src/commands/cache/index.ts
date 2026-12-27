@@ -71,7 +71,8 @@ Description:
   Only the projection store evicts anything on its own: it keeps the three
   most recently used trees per root (a write or a served read is a use), the
   most recently written content
-  keys whose facts fit about 265 MB, and, on a separate budget on top of that,
+  keys whose facts fit 190 MB of stored row bytes (about 130 MB on disk),
+  and, on a separate budget on top of that,
   the most recently written data__* and ts__* row sets that fit 190 MB of
   stored row bytes (about 150 MB on disk), and, on a third budget of its
   own, the most recently written stored tsconfig and import-resolution answers

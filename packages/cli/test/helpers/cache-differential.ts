@@ -67,7 +67,6 @@ import {
   type ContentKey,
   contentKeyParts,
   contentRoute,
-  isProjectionTable,
   parseContentKey,
   type ParserKind,
   PROJECTION_TABLES,
@@ -75,7 +74,6 @@ import {
   queryableRelationSpecs,
   quoteIdentifier,
   readContentWithKey,
-  storedRelationSpecs,
   uncoveredContentKeys,
 } from '@vibe-agent-toolkit/resources';
 import { FindingSchema, reportSchema } from '@vibe-agent-toolkit/schema';
@@ -102,7 +100,7 @@ import {
   surfacedCodesOf,
   type AbsenceMember,
 } from './absence-causes.js';
-import { contributorsCharged, rowsStoredUnder, storeFilesUnder } from './projection-store-probe.js';
+import { BLOB_TABLES, blobRowCounts, contributorsCharged, deleteBlobRows, evictStoredBlob, rowsStoredUnder, storeFilesUnder } from './projection-store-probe.js';
 
 // ── Names ───────────────────────────────────────────────────────────────────
 
@@ -739,22 +737,6 @@ function declinedTell(run: RunRecord, dirs: ArmDirs): void {
 
 // ── Partial eviction ────────────────────────────────────────────────────────
 
-/** The blob-scoped tables, read off the registry, so a blob table added later is evicted too. */
-const BLOB_TABLES = storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'blob');
-
-/**
- * The column a blob-scoped table is keyed by: its first primary-key column, which is
- * what the store keys every blob-tier select, delete and eviction on.
- *
- * @param spec - A blob-scoped table's registry entry
- * @returns The content-key column
- */
-function contentKeyColumn(spec: (typeof BLOB_TABLES)[number]): string {
-  const [first] = spec.primaryKey;
-  if (first === undefined) throw new Error(`${spec.name} declares no primary key`);
-  return first;
-}
-
 /** What a measured run does over a partly evicted blob tier: re-derive it, and where it says its answer came from. */
 interface EvictionOutcome {
   /** Whether the run wrote, and so accounts for every evicted key again; otherwise it wrote nothing and accounts for none. */
@@ -874,14 +856,6 @@ function withStore<T>(dirs: Pick<ArmDirs, 'store'>, body: (database: DatabaseSyn
   }
 }
 
-/** Rows each blob-scoped table holds for one content key. */
-function blobRowCounts(database: DatabaseSync, key: string): Record<string, number> {
-  return Object.fromEntries(BLOB_TABLES.map((spec) => {
-    const sql = `SELECT COUNT(*) AS n FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(contentKeyColumn(spec))} = ?`;
-    return [spec.name, (database.prepare(sql).get(key) as { n: number }).n];
-  }));
-}
-
 /** Whether the blob tier accounts for a key: a `blobs` row or a `blob_conditions` row at all. This is a presence probe, not the coverage rule: coverage is the one predicate (`uncoveredContentKeys`, over `BlobFactsReader.answer`). */
 function accountedFor(database: DatabaseSync, key: string): boolean {
   const counts = blobRowCounts(database, key);
@@ -903,10 +877,9 @@ function keyedContentKeys(database: DatabaseSync): string[] {
 
 /**
  * Evict a named subset of the blob tier the prime wrote: each given content key,
- * deleted from every blob-scoped table. Only the store's rows go: the parse cache
+ * as the store's own eviction takes it. Only the store's rows go: the parse cache
  * keeps its entries, so the measured run re-derives the evicted rows from parse
- * hits. The store's own `blob_keys` manifest is not a projection table and is
- * left: it orders eviction, and a re-derivation rewrites it.
+ * hits.
  *
  * @param dirs - The primed cell
  * @param evicted - Keyed content keys of that cell to evict
@@ -918,12 +891,7 @@ function evictBlobKeys(dirs: Pick<ArmDirs, 'store'>, evicted: readonly string[])
     const held = keyed.filter((key) => !evicted.includes(key));
     // Every key accounted for before, so it is the eviction that removes one.
     expect(keyed.filter((key) => !accountedFor(database, key)), 'keys the prime left unaccounted for').toEqual([]);
-    database.exec('BEGIN IMMEDIATE');
-    for (const spec of BLOB_TABLES) {
-      const statement = database.prepare(`DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(contentKeyColumn(spec))} = ?`);
-      for (const key of evicted) statement.run(key);
-    }
-    database.exec('COMMIT');
+    for (const key of evicted) evictStoredBlob(database, key);
     const none = Object.fromEntries(BLOB_TABLES.map((spec) => [spec.name, 0]));
     for (const key of evicted) expect(blobRowCounts(database, key), `evicted ${key}`).toEqual(none);
     expect(held.filter((key) => !accountedFor(database, key)), 'held keys the eviction reached').toEqual([]);
@@ -935,14 +903,13 @@ const SKILL_TEXT_TABLES = [PROJECTION_TABLES.skillTextFacts, PROJECTION_TABLES.s
 
 /** Whether the store holds a key's skill-text record: its one `skill_text_facts` row. */
 function holdsSkillText(database: DatabaseSync, key: string): boolean {
-  const facts = quoteIdentifier(PROJECTION_TABLES.skillTextFacts.name);
-  return (database.prepare(`SELECT COUNT(*) AS n FROM ${facts} WHERE "blob" = ?`).get(key) as { n: number }).n > 0;
+  return (blobRowCounts(database, key)[PROJECTION_TABLES.skillTextFacts.name] ?? 0) > 0;
 }
 
 /** Every key whose skill-text record the store holds, sorted. */
 function skillTextKeysIn(database: DatabaseSync): string[] {
   const facts = quoteIdentifier(PROJECTION_TABLES.skillTextFacts.name);
-  return (database.prepare(`SELECT "blob" AS key FROM ${facts} ORDER BY "blob"`).all() as { key: string }[]).map((row) => row.key);
+  return (database.prepare(`SELECT "contentKey" AS key FROM ${facts} JOIN "blob_keys" USING ("blobId") ORDER BY "contentKey"`).all() as { key: string }[]).map((row) => row.key);
 }
 
 /**
@@ -983,10 +950,7 @@ export function evictHalfTheSkillText(dirs: Pick<ArmDirs, 'store'>, mustEvict: r
     };
     const before = evicted.map((key) => others(key));
     database.exec('BEGIN IMMEDIATE');
-    for (const spec of SKILL_TEXT_TABLES) {
-      const statement = database.prepare(`DELETE FROM ${quoteIdentifier(spec.name)} WHERE "blob" = ?`);
-      for (const key of evicted) statement.run(key);
-    }
+    for (const key of evicted) deleteBlobRows(database, key, SKILL_TEXT_TABLES);
     database.exec('COMMIT');
     for (const key of evicted) expect(holdsSkillText(database, key), `skill text of ${key} deleted`).toBe(false);
     expect(evicted.map((key) => others(key)), 'every other blob fact of an evicted key kept').toEqual(before);
