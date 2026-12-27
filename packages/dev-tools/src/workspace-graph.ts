@@ -1,6 +1,10 @@
 /**
  * The workspace dependency graph, read from the one place it is declared:
- * every `packages/*\/package.json` and its `workspace:` specifiers.
+ * every `packages/*\/package.json`. A dependency whose name is a workspace
+ * package is an edge, whatever its specifier says: `resolve-workspace-deps`
+ * replaces every `workspace:*` before the publish order is read. That a
+ * specifier uses the protocol is the `workspace-protocol` check's business
+ * (`vibe-agent-toolkit.config.yaml`).
  *
  * 🔑 **`package.json` is the only owner of "what depends on what".** Everything
  * that needs the graph derives it from here: `generate-tsconfig-refs.ts` writes the references,
@@ -20,10 +24,10 @@ import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DEPENDENCY_FIELDS } from './resolve-workspace-deps.js';
 
-/** The `workspace:` protocol prefix Bun writes for an in-repo dependency. */
-const WORKSPACE_PROTOCOL = 'workspace:';
-
-/** A dependency field's kind, for callers that want only what `src/` can import. */
+/**
+ * A dependency field's kind: `runtime` is what compiled `src/` may import, `dev`
+ * is `devDependencies`.
+ */
 export type DependencyKind = 'runtime' | 'dev';
 
 /** One workspace package, as the graph sees it. */
@@ -36,12 +40,6 @@ export interface WorkspacePackage {
   readonly isPrivate: boolean;
   /** The parsed manifest, for callers that read fields the graph does not model. */
   readonly manifest: Readonly<Record<string, unknown>>;
-  /**
-   * Manifest names of the workspace packages this one declares, by kind.
-   * `runtime` is `dependencies` + `peerDependencies` + `optionalDependencies`
-   * (what compiled `src/` may import); `dev` is `devDependencies`.
-   */
-  readonly workspaceDeps: Readonly<Record<DependencyKind, readonly string[]>>;
 }
 
 /** The whole graph plus a name index. */
@@ -57,24 +55,6 @@ const FIELDS_BY_KIND: Readonly<Record<DependencyKind, readonly (typeof DEPENDENC
   runtime: ['dependencies', 'peerDependencies', 'optionalDependencies'],
   dev: ['devDependencies'],
 };
-
-/**
- * Names declared under `fields` whose specifier uses the workspace protocol.
- * Sorted, so every derived artifact is byte-stable across runs.
- */
-function workspaceNamesIn(manifest: Record<string, unknown>, fields: readonly string[]): string[] {
-  const names = new Set<string>();
-  for (const field of fields) {
-    const block = manifest[field];
-    if (typeof block !== 'object' || block === null) continue;
-    for (const [name, specifier] of Object.entries(block as Record<string, unknown>)) {
-      if (typeof specifier === 'string' && specifier.startsWith(WORKSPACE_PROTOCOL)) {
-        names.add(name);
-      }
-    }
-  }
-  return [...names].sort((a, b) => a.localeCompare(b));
-}
 
 /**
  * Read one package directory into a {@link WorkspacePackage}, or `undefined`
@@ -110,16 +90,7 @@ function readPackage(packagesDir: string, dir: string): WorkspacePackage | undef
     throw new Error(`${manifestPath} declares no "name"; every workspace package must be nameable`);
   }
 
-  return {
-    dir,
-    name,
-    isPrivate: manifest['private'] === true,
-    manifest,
-    workspaceDeps: {
-      runtime: workspaceNamesIn(manifest, FIELDS_BY_KIND.runtime),
-      dev: workspaceNamesIn(manifest, FIELDS_BY_KIND.dev),
-    },
-  };
+  return { dir, name, isPrivate: manifest['private'] === true, manifest };
 }
 
 /**
@@ -159,10 +130,8 @@ export function readWorkspaceGraph(repoRoot: string): WorkspaceGraph {
 }
 
 /**
- * The workspace packages `pkg` depends on, as graph nodes — dependencies whose
- * name no package in the graph carries are ignored (a `workspace:` specifier
- * naming nothing is a Bun install error long before it is this module's
- * problem).
+ * The workspace packages `pkg` depends on, as graph nodes, sorted by directory.
+ * A dependency whose name no package in the graph carries is external.
  */
 export function workspaceDependenciesOf(
   pkg: WorkspacePackage,
@@ -170,7 +139,9 @@ export function workspaceDependenciesOf(
   kinds: readonly DependencyKind[] = ['runtime', 'dev'],
 ): WorkspacePackage[] {
   const names = new Set<string>();
-  for (const kind of kinds) for (const name of pkg.workspaceDeps[kind]) names.add(name);
+  for (const field of kinds.flatMap((kind) => FIELDS_BY_KIND[kind])) {
+    for (const name of Object.keys(pkg.manifest[field] ?? {})) names.add(name);
+  }
   return [...names]
     .map((name) => graph.byName.get(name))
     .filter((dep): dep is WorkspacePackage => dep !== undefined)

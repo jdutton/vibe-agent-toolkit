@@ -22,7 +22,6 @@ function graphOf(...dirs: string[]): WorkspaceGraph {
     name: `@scope/${dir}`,
     isPrivate: true,
     manifest: {},
-    workspaceDeps: { runtime: [], dev: [] },
   }));
   return { packages, byName: new Map(packages.map((pkg) => [pkg.name, pkg] as const)) };
 }

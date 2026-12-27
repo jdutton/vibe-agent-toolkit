@@ -21,14 +21,15 @@ import type { WorkspaceGraph, WorkspacePackage } from '../src/workspace-graph.js
 function graphOf(
   specs: Array<{ dir: string; deps?: string[]; devDeps?: string[]; build?: boolean }>,
 ): WorkspaceGraph {
+  const block = (deps: string[] = []): Record<string, string> => Object.fromEntries(deps.map((dep) => [`@scope/${dep}`, 'workspace:*']));
   const packages: WorkspacePackage[] = specs.map((spec) => ({
     dir: spec.dir,
     name: `@scope/${spec.dir}`,
     isPrivate: false,
-    manifest: spec.build === false ? {} : { scripts: { build: 'tsc' } },
-    workspaceDeps: {
-      runtime: (spec.deps ?? []).map((dep) => `@scope/${dep}`),
-      dev: (spec.devDeps ?? []).map((dep) => `@scope/${dep}`),
+    manifest: {
+      ...(spec.build === false ? {} : { scripts: { build: 'tsc' } }),
+      dependencies: block(spec.deps),
+      devDependencies: block(spec.devDeps),
     },
   }));
   return { packages, byName: new Map(packages.map((pkg) => [pkg.name, pkg])) };
