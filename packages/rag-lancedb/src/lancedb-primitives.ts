@@ -7,6 +7,7 @@
 import * as lancedb from '@lancedb/lancedb';
 import { appendAll } from '@vibe-agent-toolkit/utils';
 import { libraryCall } from '@vibe-agent-toolkit/utils/io';
+import { Schema } from 'apache-arrow';
 
 /** One row, or one record to write as one: its columns by name. */
 export type RagRow = Record<string, unknown>;
@@ -20,6 +21,13 @@ export interface RagField {
   readonly listSize: number | null;
 }
 
+/** A table's columns, and what its nulls say. */
+export interface RagSchema {
+  readonly fields: readonly RagField[];
+  /** Whether its writer declared that a missing metadata field is stored as null; one that did not stored a stand-in value. */
+  readonly missingIsNull: boolean;
+}
+
 /** Which rows a read gives. */
 interface RagSelection {
   /** A SQL predicate; every row without one. */
@@ -29,7 +37,7 @@ interface RagSelection {
 
 /** An open table. */
 export interface RagTable {
-  fields(): Promise<RagField[]>;
+  schema(): Promise<RagSchema>;
   countRows(): Promise<number>;
   /** The rows `selection` gives, with all their columns unless it names some. */
   rows(selection: RagSelection & { readonly columns?: readonly string[] | undefined }): Promise<RagRow[]>;
@@ -47,8 +55,11 @@ export interface RagStore {
   /** Every table's name, in the order LanceDB lists them. */
   tableNames(): Promise<string[]>;
   openTable(name: string): Promise<RagTable>;
-  /** Make a table of `records`, at least one, whose columns are inferred from them. */
-  createTable(name: string, records: readonly RagRow[]): Promise<RagTable>;
+  /**
+   * Make a table of `records`, which declares that a missing metadata field is null.
+   * Its columns are inferred from `typedBy`, a record with no null.
+   */
+  createTable(name: string, records: readonly RagRow[], typedBy: RagRow): Promise<RagTable>;
   close(): Promise<void>;
 }
 
@@ -66,9 +77,15 @@ function copied(rows: unknown[]): RagRow[] {
   return JSON.parse(JSON.stringify(rows)) as RagRow[];
 }
 
+/** What a table this package makes declares of itself, kept by LanceDB in the table's own schema. */
+const MISSING_IS_NULL = ['vat:missing-metadata', 'null'] as const;
+
 function ragTable(table: lancedb.Table, call: StoreCall): RagTable {
   return {
-    fields: async () => (await call(() => table.schema())).fields.map(fieldOf),
+    schema: async () => {
+      const { fields, metadata } = await call(() => table.schema());
+      return { fields: fields.map(fieldOf), missingIsNull: metadata.get(MISSING_IS_NULL[0]) === MISSING_IS_NULL[1] };
+    },
     countRows: () => call(() => table.countRows()),
     rows: ({ where, columns, limit }) =>
       call(async () => {
@@ -125,7 +142,10 @@ export async function openRagStore(path: string): Promise<RagStore> {
   return {
     tableNames: () => allTableNames(connection, call),
     openTable: async (name) => ragTable(await call(() => connection.openTable(name)), call),
-    createTable: async (name, records) => ragTable(await call(() => connection.createTable(name, [...records])), call),
+    createTable: async (name, records, typedBy) => {
+      const schema = new Schema(lancedb.makeArrowTable([typedBy]).schema.fields, new Map([MISSING_IS_NULL]));
+      return ragTable(await call(() => connection.createTable(name, [...records], { schema })), call);
+    },
     close: () => call(() => Promise.resolve(connection.close())),
   };
 }

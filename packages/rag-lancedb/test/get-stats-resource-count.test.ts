@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { __internal } from '../src/chunk-table-failure.js';
 import { LanceDBRAGProvider } from '../src/lancedb-rag-provider.js';
-import { serializeMetadata } from '../src/schema.js';
+import { metadataColumnSamples } from '../src/schema.js';
 
 import { createStubEmbeddingProvider } from './test-helpers.js';
 
@@ -29,10 +29,11 @@ vi.mock('@lancedb/lancedb', () => {
     countRows: async () => rows.length,
     // The columns this provider writes, so the shape check every read makes first passes.
     schema: async () => ({
-      fields: [...__internal.CORE_CHUNK_COLUMNS, ...Object.keys(serializeMetadata({}, DefaultRAGMetadataSchema))].map((name) => ({
+      fields: [...__internal.CORE_CHUNK_COLUMNS, ...Object.keys(metadataColumnSamples(DefaultRAGMetadataSchema))].map((name) => ({
         name,
         type: name === 'vector' ? { listSize: 4 } : {},
       })),
+      metadata: new Map([['vat:missing-metadata', 'null']]),
     }),
     close: () => undefined,
     query: () => {

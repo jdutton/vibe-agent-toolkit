@@ -94,24 +94,27 @@ describe('judgeSamples', () => {
     expect(judge([sample(file, 2_001)])).toMatchObject([{ kind: 'over-budget' }]);
   });
 
-  it('fails a listed file that runs under a fifth of its own measurement, naming the entry to delete', () => {
+  it('fails a listed file that runs under a tenth of its own measurement, naming the entry to delete', () => {
     const file = 'packages/x/test/fixed.test.ts';
-    const verdicts = judge([sample(file, 399)], [entry(file, 2_000)]);
+    const verdicts = judge([sample(file, 199)], [entry(file, 2_000)]);
     expect(verdicts).toHaveLength(1);
-    expect(verdicts[0]).toMatchObject({ kind: 'stale-entry', file, tier: 'unit', staleBelowMs: 400 });
+    expect(verdicts[0]).toMatchObject({ kind: 'stale-entry', file, tier: 'unit', staleBelowMs: 200 });
   });
 
-  it('passes a listed file anywhere from its stale line up to its headroom — a 4× swing between hosts is not a fix', () => {
+  it('passes a listed file anywhere from its stale line up to its headroom — a fast laptop is not a fix', () => {
     const file = 'packages/x/test/small.test.ts';
-    expect(judge([sample(file, 400)], [entry(file, 2_000)])).toEqual([]);
+    expect(judge([sample(file, 200)], [entry(file, 2_000)])).toEqual([]);
+    // Two unchanged files as a subset run on a fast laptop read them.
+    expect(judge([sample(file, 249)], [entry(file, 1_459)])).toEqual([]);
+    expect(judge([sample(file, 1_240)], [entry(file, 7_089)])).toEqual([]);
     expect(judge([sample(file, 900)], [entry(file, 2_000)])).toEqual([]);
     expect(judge([sample(file, 5_999)], [entry(file, 2_000)])).toEqual([]);
   });
 
-  it('measures the stale line against the entry, not the budget: an entry measured at 120 ms is stale under 24 ms', () => {
+  it('measures the stale line against the entry, not the budget: an entry measured at 120 ms is stale under 12 ms', () => {
     const file = 'packages/x/test/small.test.ts';
-    expect(judge([sample(file, 24)], [entry(file, 120)])).toEqual([]);
-    expect(judge([sample(file, 23)], [entry(file, 120)])).toHaveLength(1);
+    expect(judge([sample(file, 12)], [entry(file, 120)])).toEqual([]);
+    expect(judge([sample(file, 11)], [entry(file, 120)])).toHaveLength(1);
   });
 
   it('judges both sides in one pass — a stale entry and a headroom breach in the same run are both verdicts', () => {
@@ -149,7 +152,7 @@ describe('judgeSamples', () => {
     // Pinned here so a drift in either file reads as a failing test rather
     // than a quietly moved goalpost.
     expect(TIER_BUDGET_MS).toEqual({ unit: 1_000, integration: 5_000, system: 30_000 });
-    expect(STALE_FRACTION).toBeCloseTo(0.2);
+    expect(STALE_FRACTION).toBeCloseTo(0.1);
     expect(LISTED_HEADROOM_FACTOR).toBe(3);
     expect(UNLISTED_NOISE_FACTOR).toBe(2);
   });

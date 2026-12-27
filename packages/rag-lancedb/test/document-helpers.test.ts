@@ -144,7 +144,7 @@ describe('createDocumentRecord', () => {
   /**
    * Serialization is the SCHEMA's call, exactly as it is for chunk rows: an
    * array field declared as one is stored comma-joined, and a value that does
-   * not match its declared type is stored as that type's sentinel rather than
+   * not match its declared type is stored as null rather than
    * as a JSON string the reader would then have to guess at.
    */
   it('serializes frontmatter values by their declared type, as chunk rows do', () => {
@@ -170,11 +170,9 @@ describe('createDocumentRecord', () => {
   });
 
   /**
-   * Every schema column is present on every record, sentinel or not. The
-   * documents table's Arrow schema is inferred from the first row written, so
-   * a record that omitted the columns its document lacked gave the table the
-   * first document's shape — and every later document carrying a column the
-   * first did not was refused at insert time.
+   * Every schema column is present on every record, null or not: the
+   * documents table's columns come from the first record written, and LanceDB
+   * refuses a later one with a column the table lacks.
    */
   it('writes every schema column even when the resource has no frontmatter', () => {
     const resource = makeResource({ frontmatter: undefined });
@@ -182,8 +180,7 @@ describe('createDocumentRecord', () => {
 
     expect(record.resourceid).toBe('res-1');
     expect(record.tokencount).toBe(3); // "some text here" = 3 words
-    expect(record['category']).toBe('');
-    expect(record['priority']).toBe(-1);
+    expect(record).toMatchObject({ category: null, priority: null });
   });
 
   it('should lowercase frontmatter field keys', () => {
@@ -200,25 +197,24 @@ describe('createDocumentRecord', () => {
 
 /**
  * The columns a record carries that an older table lacks, each with the
- * sentinel its existing rows are to be filled with. The answer comes from the
+ * typed null its existing rows are to be filled with. The answer comes from the
  * table's own column list against the schema — no stored version number.
  */
 describe('missingDocumentColumns', () => {
   const CORE_COLUMNS = ['resourceid', 'filepath', 'content', 'contenthash', 'tokencount', 'totalchunks', 'indexedat'];
 
-  it('names every metadata column a v0.1.42-shaped table lacks, with the sentinel of its type', () => {
-    // v0.1.42 wrote core columns plus only the frontmatter keys the first document had.
+  it('names every metadata column the table lacks, with a null of its type', () => {
     const missing = missingDocumentColumns([...CORE_COLUMNS, 'category'], testSchema);
 
-    expect(missing).toEqual([{ name: 'priority', fill: -1 }]);
+    expect(missing).toEqual([{ name: 'priority', valueSql: 'CAST(NULL AS DOUBLE)' }]);
   });
 
   it('lowercases the schema key before comparing, as the record does', () => {
     const missing = missingDocumentColumns(CORE_COLUMNS, z.object({ Title: z.string(), Rank: z.number().optional() }));
 
     expect(missing).toEqual([
-      { name: 'title', fill: '' },
-      { name: 'rank', fill: -1 },
+      { name: 'title', valueSql: 'CAST(NULL AS STRING)' },
+      { name: 'rank', valueSql: 'CAST(NULL AS DOUBLE)' },
     ]);
   });
 
@@ -233,11 +229,8 @@ describe('missingDocumentColumns', () => {
 
 /**
  * A column the table HAS can still be wrong: the writer that created it may
- * have typed it differently from what this build serializes. v0.1.42 stored a
- * boolean as `JSON.stringify(true)` in a Utf8 column and a numeric-looking
- * title as Float64; this build writes a boolean as `1`/`0` and a title as a
- * string. LanceDB casts on `add` rather than refusing, so an unchecked write
- * turns `true` into `"1"` and reads back `false`. The comparison is by type,
+ * have had a metadata schema that typed it differently. LanceDB casts on `add`
+ * rather than refusing, so an unchecked write turns `true` into `"1"`. The comparison is by type,
  * column for column, on the two schemas' own printed types — no version number.
  */
 describe('mismatchedDocumentColumns', () => {

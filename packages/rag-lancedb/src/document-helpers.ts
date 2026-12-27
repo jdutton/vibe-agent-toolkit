@@ -9,7 +9,7 @@ import type { CoreRAGChunk, TokenCounter } from '@vibe-agent-toolkit/rag';
 import type { ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import type { ZodObject, ZodRawShape } from 'zod';
 
-import { serializeMetadata } from './schema.js';
+import { metadataColumnSamples, serializeMetadata } from './schema.js';
 
 /**
  * Accumulated document record collected during indexing.
@@ -23,7 +23,7 @@ export interface DocumentRecord {
   tokencount: number;
   totalchunks: number;
   indexedat: number;
-  [key: string]: string | number;
+  [key: string]: string | number | null;
 }
 
 /**
@@ -57,28 +57,20 @@ export function overlayChunkMetadata<TMetadata extends Record<string, unknown>>(
   });
 }
 
-/**
- * A column a document record carries that the documents table does not have,
- * with the value every existing row is to be given for it.
- */
+/** A column a document record carries that the documents table does not have. */
 export interface MissingDocumentColumn {
   name: string;
-  /** The sentinel an absent metadata field is stored as: `''` or `-1` */
-  fill: string | number;
+  /** A null of the column's type, for the rows already there: their documents had no such field recorded. */
+  valueSql: string;
 }
 
 /**
  * The metadata columns a document record carries that a documents table lacks.
  *
- * A table written by an earlier build has whatever columns that build's record
- * had: v0.1.42 wrote only the frontmatter keys each document happened to carry,
- * so its tables lack every column no frontmatter supplies (`headingpath`,
- * `startline`, …) and any the first document lacked. This build writes every
- * metadata column on every record, and LanceDB refuses a record with a column
- * the table does not have. The difference is answered by comparing the table's
- * own column list with the record's — not by a version number — and each
- * missing column is filled with the sentinel that reads back as "absent", which
- * is what those rows' documents had for it.
+ * A table made under another metadata schema has that schema's columns, and
+ * LanceDB refuses a record with a column the table does not have. The
+ * difference is answered by comparing the table's own column list with the
+ * record's, not by a version number.
  *
  * Columns the table has and the record lacks are not reported: LanceDB stores
  * `null` for those, so they need no repair.
@@ -92,14 +84,9 @@ export function missingDocumentColumns(
   metadataSchema: ZodObject<ZodRawShape>,
 ): MissingDocumentColumn[] {
   const present = new Set(tableColumns);
-  // Serializing an empty document yields every metadata column at its sentinel.
-  const sentinels: Record<string, string | number> = serializeMetadata<Record<string, string | number>>(
-    {},
-    metadataSchema,
-  );
-  return Object.entries(sentinels)
+  return Object.entries(metadataColumnSamples(metadataSchema))
     .filter(([name]) => !present.has(name))
-    .map(([name, fill]) => ({ name, fill }));
+    .map(([name, sample]) => ({ name, valueSql: `CAST(NULL AS ${typeof sample === 'number' ? 'DOUBLE' : 'STRING'})` }));
 }
 
 /**
@@ -130,13 +117,9 @@ export interface DocumentColumnTypeMismatch {
  * The columns a documents table shares with this build's record but types
  * differently.
  *
- * A column can be PRESENT and still wrong: v0.1.42 stored a non-string,
- * non-number frontmatter value as `JSON.stringify(value)` — a boolean became a
- * Utf8 column holding `"true"`, a date a Utf8 column holding an ISO string —
- * and a numeric-looking title a Float64 column. This build serializes a boolean
- * as `1`/`0`, a date as epoch milliseconds and a title as a string. LanceDB
- * does not refuse the mismatch on `add`: it casts, so `true` lands as `"1"` and
- * reads back `false`, a title lands as null and reads back as absent — with no
+ * A column can be PRESENT and still wrong: a metadata schema that made a field
+ * text and now makes it a boolean finds a Utf8 column where this build writes
+ * `1`/`0`. LanceDB does not refuse the mismatch on `add`: it casts, with no
  * error, and permanently, since `addColumns` cannot retype a column. The only
  * honest answer is to refuse the write before anything is deleted.
  *
@@ -180,7 +163,7 @@ export function describeDocumentColumnMismatches(
     .map((m) => `'${m.name}' is stored as ${m.storedType} but this build writes ${m.expectedType}`)
     .join('; ');
   return (
-    `The '${tableName}' table at ${dbPath} was written by a build that typed its columns differently: ${columns}. ` +
+    `The '${tableName}' table at ${dbPath} was written with its columns typed differently: ${columns}. ` +
     'Writing into it would silently coerce every new value into the stored type, so nothing was written. ' +
     'Run `vat rag clear` (or `clear()`) and re-index.'
   );
@@ -191,7 +174,7 @@ export function describeDocumentColumnMismatches(
  *
  * Builds the record from resource metadata, transformed content, and every
  * metadata field the schema declares — serialized exactly as chunk rows
- * serialize theirs, sentinel included when the document's frontmatter lacks
+ * serialize theirs, null included when the document's frontmatter lacks
  * the field. The documents table's columns are inferred from the FIRST row
  * written, so a record that carried only the keys its own document had gave
  * the table the first document's shape, and any later document with a key the

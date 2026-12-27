@@ -65,7 +65,7 @@ shrink, and an entry buys headroom, never exemption:
   with one line that counts them and names the three files furthest over their budget;
 - a file **listed** that runs over `max(2 × tier budget, 3 × measuredMs)` fails the run
   (`OVER HEADROOM`) — fix the regression, or re-measure and update `measuredMs` with the reason;
-- a file **listed** that runs under 20 % of its own `measuredMs` fails the run (`STALE ENTRY`)
+- a file **listed** that runs under 10 % of its own `measuredMs` fails the run (`STALE ENTRY`)
   until its entry is deleted.
 
 **Where it is judged — and only there:** the three root configs (`vitest.config.ts`,

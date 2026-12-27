@@ -133,21 +133,15 @@ vi.mock('@lancedb/lancedb', () => {
       .slice(0, cap)
       .map((row) => project(row, columns));
 
-  // A table's columns are those of its first row, typed as LanceDB infers
+  // A table's columns are those of the record it is typed by, as LanceDB infers
   // them from JS values: a number is Float64, anything else here is Utf8. The
   // type is printed, as the provider compares it (`String(field.type)`).
   const fieldsOf = (row: Record<string, unknown>): { name: string; type: string }[] =>
     Object.entries(row).map(([name, value]) => ({ name, type: typeof value === 'number' ? 'Float64' : 'Utf8' }));
   const columnsOf = (name: string): string[] => Object.keys(rowsOf(name)[0] ?? {});
 
-  // The two literal shapes the provider hands `addColumns`: `'text'` and
-  // `CAST(n AS DOUBLE)`. Anything else throws, like an unsupported predicate.
-  const FILL_LITERAL = /^(?:'(?<text>.*)'|CAST\((?<num>-?\d+) AS DOUBLE\))$/su;
-  const evaluateFill = (valueSql: string): string | number => {
-    const groups = FILL_LITERAL.exec(valueSql)?.groups;
-    if (!groups) throw new Error(`fake lancedb: unsupported fill expression: ${valueSql}`);
-    return groups['num'] === undefined ? (groups['text'] ?? '').replaceAll("''", "'") : Number(groups['num']);
-  };
+  // Each table's schema as it was made with, what the table declares of itself included.
+  const schemas = new Map<string, unknown>();
 
   const makeTable = (name: string) => ({
     add: async (rows: Record<string, unknown>[]) => {
@@ -161,11 +155,7 @@ vi.mock('@lancedb/lancedb', () => {
       }
       store.tables.set(name, [...rowsOf(name), ...rows]);
     },
-    schema: async () => ({ fields: fieldsOf(rowsOf(name)[0] ?? {}) }),
-    addColumns: async (transforms: { name: string; valueSql: string }[]) => {
-      const fills = Object.fromEntries(transforms.map((t) => [t.name, evaluateFill(t.valueSql)]));
-      store.tables.set(name, rowsOf(name).map((row) => ({ ...row, ...fills })));
-    },
+    schema: async () => schemas.get(name),
     delete: async (predicate: string) => {
       store.tables.set(name, rowsOf(name).filter((row) => !matches(row, predicate)));
     },
@@ -203,11 +193,12 @@ vi.mock('@lancedb/lancedb', () => {
       createTable: async (
         name: string,
         rows: Record<string, unknown>[],
-        options?: { mode?: string },
+        options?: { mode?: string; schema?: unknown },
       ) => {
         refuseInjected(name, rows);
         if (options?.mode === 'overwrite' || !store.tables.has(name)) store.tables.set(name, []);
         store.tables.set(name, [...rowsOf(name), ...rows]);
+        schemas.set(name, options?.schema);
         return makeTable(name);
       },
       openTable: async (name: string) => {

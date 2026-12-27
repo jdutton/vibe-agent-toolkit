@@ -43,7 +43,7 @@ import {
 } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape } from 'zod';
 
-import { chunkTableReadFailure, type ChunkTableShape, foreignTableRefusal } from './chunk-table-failure.js';
+import { chunkTableReadFailure, type ChunkTableShape, foreignTableRefusal, unmarkedDocumentsRefusal } from './chunk-table-failure.js';
 import { resolveChunkingConfig } from './chunking-config.js';
 import { DOCUMENTS_TABLE_NAME, removeRagDatabase, TABLE_NAME } from './database-directory.js';
 import { getDirectorySize } from './directory-size.js';
@@ -62,9 +62,10 @@ import {
   chunkToLanceRow,
   deserializeMetadata,
   lanceRowToChunk,
-  serializeMetadata,
+  metadataColumnSamples,
   type LanceDBRow,
   type SerializedMetadata,
+  withColumnSamples,
 } from './schema.js';
 
 /**
@@ -374,8 +375,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * it: LanceDB accepts rows of another vector size, truncating them.
    */
   private async requireChunkTableShape(table: RagTable): Promise<void> {
-    const fields = await this.readingChunkTable(() => table.fields(), table);
-    const refusal = foreignTableRefusal(this.chunkTableShape(), fields);
+    const schema = await this.readingChunkTable(() => table.schema(), table);
+    const refusal = foreignTableRefusal(this.chunkTableShape(), schema);
     if (refusal) throw refusal;
   }
 
@@ -521,6 +522,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     if (!docsTable) {
       return null;
     }
+    const refusal = unmarkedDocumentsRefusal(this.config.dbPath, await docsTable.schema());
+    if (refusal) throw refusal;
 
     const [row] = (await docsTable.rows({ where: `resourceid = '${escapeSQLString(resourceId)}'`, limit: 1 })) as DocumentRecord[];
     if (row === undefined) {
@@ -536,7 +539,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       totalChunks: row.totalchunks,
       indexedAt: new Date(row.indexedat),
       // The inverse of what `createDocumentRecord` wrote: every metadata column
-      // is present on every row, so a sentinel has to read back as "absent".
+      // is present on every row, so a null has to read back as "absent".
       metadata: deserializeMetadata(row as SerializedMetadata<Record<string, unknown>>, this.metadataSchema),
     };
   }
@@ -686,20 +689,20 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * Bring the documents table's shape into agreement with the record this
    * build writes, or refuse the batch if it cannot be.
    *
-   * Two ways an existing table can disagree with this build, answered in
-   * this order and both from the table's own schema — no stored version number:
+   * Three ways an existing table can disagree with this build, answered in
+   * this order and all from the table's own schema, no stored version number:
    *
-   * 1. **A column the table has, typed differently.** v0.1.42 stored a boolean
-   *    as `JSON.stringify(true)` in a Utf8 column and a numeric-looking title
-   *    as Float64; this build writes `1`/`0` and a string. LanceDB does not
-   *    refuse that on `add` — it CASTS, so `true` lands as `"1"` and reads back
-   *    `false`, silently and permanently (`addColumns` cannot retype a column).
+   * 0. **A table that does not mark missing metadata as null.** An earlier
+   *    build wrote it; refused, since a stand-in value reads as a real one.
+   * 1. **A column the table has, typed differently**, by another metadata
+   *    schema. LanceDB does not refuse that on `add`: it CASTS, silently and
+   *    permanently (`addColumns` cannot retype a column).
    *    Refused by name, with both types and the remedy, before anything is
    *    deleted. The expected type is not hand-written: it is what LanceDB's own
    *    inference (`inferredFields`) assigns to the record this build writes, so
    *    it moves with the writer and with LanceDB, never with a constant here.
-   * 2. **A column the table lacks.** Added, filling existing rows with the
-   *    "absent" sentinel. LanceDB refuses a record with a column the table
+   * 2. **A column the table lacks.** Added, filling existing rows with
+   *    null, which reads back as missing. LanceDB refuses a record with a column the table
    *    does not have, and that refusal used to land after the `update` path
    *    had deleted the changed resource. `addColumns` is one commit; no row is
    *    read or rewritten, and a table that already has every column is left
@@ -708,6 +711,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * Columns the table has and the record lacks need nothing: LanceDB stores
    * `null` for a field a record omits.
    *
+   * @throws {VatError} `RAG_DATABASE_UNREADABLE` for a table that does not mark missing metadata
    * @throws {Error} naming every mismatched column, its stored and expected
    *   types, and `vat rag clear` — before this batch has deleted anything
    */
@@ -717,27 +721,19 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       return;
     }
 
-    const stored = await table.fields();
-    const expected = inferredFields([serializeMetadata<Record<string, unknown>>({}, this.metadataSchema)]);
+    const schema = await table.schema();
+    const refusal = unmarkedDocumentsRefusal(this.config.dbPath, schema);
+    if (refusal) throw refusal;
+
+    const stored = schema.fields;
+    const expected = inferredFields([metadataColumnSamples(this.metadataSchema)]);
     const mismatched = mismatchedDocumentColumns(stored, expected);
     if (mismatched.length > 0) {
       throw new Error(describeDocumentColumnMismatches(DOCUMENTS_TABLE_NAME, this.config.dbPath, mismatched));
     }
 
     const missing = missingDocumentColumns(stored.map((column) => column.name), this.metadataSchema);
-    if (missing.length === 0) {
-      return;
-    }
-
-    // A JS number becomes a Float64 column when LanceDB infers a table from
-    // records, so the added column is declared DOUBLE to match the value the
-    // next `add` will carry for it.
-    await table.addColumns(
-      missing.map(({ name, fill }) => ({
-        name,
-        valueSql: typeof fill === 'number' ? `CAST(${fill} AS DOUBLE)` : `'${escapeSQLString(fill)}'`,
-      })),
-    );
+    if (missing.length > 0) await table.addColumns(missing);
   }
 
   /**
@@ -788,7 +784,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     const table = await this.openDocumentsTable();
     if (!table) {
       const connection = await this.connected();
-      this.documentsTable = await connection.createTable(DOCUMENTS_TABLE_NAME, [record]);
+      this.documentsTable = await connection.createTable(DOCUMENTS_TABLE_NAME, [record], withColumnSamples(record, this.metadataSchema));
       return;
     }
 
@@ -1018,7 +1014,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       await this.table.add(rows);
     } else {
       const connection = await this.connected();
-      this.table = await connection.createTable(TABLE_NAME, rows);
+      this.table = await connection.createTable(TABLE_NAME, rows, withColumnSamples(rows[0] ?? {}, this.metadataSchema));
     }
 
     result.resourcesIndexed++;

@@ -12,6 +12,7 @@ import {
   buildMetadataWhereClause,
   buildWhereClause,
 } from '../src/filter-builder.js';
+import { serializeMetadata } from '../src/schema.js';
 
 /**
  * 🔑 A minimal SQL `LIKE` evaluator, so the metacharacter tests below can assert the PROPERTY
@@ -107,10 +108,13 @@ function matchLikeTokens(tokens: readonly LikeToken[], value: string): boolean {
   return tokenIndex === tokens.length;
 }
 
-/** Does the emitted single-`LIKE` condition select a row whose column holds `value`? */
+/** Does the emitted condition, one `LIKE` or two joined by `OR`, select a row whose column holds `value`? */
 function likeClauseSelects(clause: string, value: string): boolean {
-  const { pattern, escapeChar } = parseLikeClause(clause);
-  return matchLikeTokens(tokenizeLikePattern(pattern, escapeChar), value);
+  const alternatives = clause.startsWith('(') ? clause.slice(1, -1).split(' OR ') : [clause];
+  return alternatives.some((alternative) => {
+    const { pattern, escapeChar } = parseLikeClause(alternative);
+    return matchLikeTokens(tokenizeLikePattern(pattern, escapeChar), value);
+  });
 }
 
 describe('Filter Builder', () => {
@@ -202,7 +206,7 @@ describe('Filter Builder', () => {
     });
 
     // 🔑 FINDING 4 — a multi-element list is matched ELEMENT BY ELEMENT, not as one CSV
-    // substring. Arrays are stored by `serializeArray` in `schema.ts` as `value.join(',')`,
+    // substring. Arrays are stored by `storeArray` in `schema.ts` as `value.join(',')`,
     // so the single-pattern form `tags LIKE '%auth,security%'` demanded that the caller
     // guess the STORED ORDER: a document tagged `security,auth` did not match, and the
     // caller got zero rows with nothing to say why.
@@ -339,6 +343,34 @@ describe('Filter Builder', () => {
       const zodType = z.array(z.string()).optional();
       const result = buildMetadataFilter('keywords', 'security', zodType);
       expect(result).toBe("keywords LIKE '%security%'");
+    });
+
+    // A row is selected by the value it reads back: each clause compares with what the column stores.
+    it.each([
+      ['a date', z.date().optional(), new Date(-1), 'field = -1'],
+      ['a date as JSON text', z.date().optional(), '1970-01-01T00:00:00.000Z', 'field = 0'],
+      ['text that is no date', z.date().optional(), 'someday', '1 = 0'],
+      ['a bigint', z.bigint().optional(), 9_007_199_254_740_993n, "field = '9007199254740993'"],
+      ['an object', z.object({ key: z.string() }).optional(), { key: "it's" }, `field = '{"key":"it''s"}'`],
+      ['a union', z.union([z.string(), z.number()]).optional(), '7', `field = '"7"'`],
+      ['text with a default', z.string().default('x'), 'x', "field = 'x'"],
+      ['a boolean with a default', z.boolean().default(false), false, 'field = 0'],
+      ['an array with a default', z.array(z.string()).default([]), 'a', "field LIKE '%a%'"],
+    ])('compares %s with its stored form', (_what, zodType, value, clause) => {
+      expect(buildMetadataFilter('field', value, zodType)).toBe(clause);
+    });
+
+    it.each([z.string(), z.number(), z.boolean(), z.array(z.string())])('a null filter selects rows without the field, not a stand-in value', (zodType) => {
+      expect(buildMetadataFilter('field', null, zodType.nullable())).toBe('field IS NULL');
+    });
+
+    it.each(['say "hi"', String.raw`back\slash`])('finds the array member %s in either stored form', (member) => {
+      const zodType = z.array(z.string());
+      const clause = buildMetadataFilter('field', [member], zodType);
+      for (const list of [[member, 'other'], [member, 'one, two']]) {
+        const { field } = serializeMetadata({ field: list }, z.object({ field: zodType }));
+        expect(likeClauseSelects(clause, String(field))).toBe(true);
+      }
     });
 
     it('should convert camelCase keys to lowercase', () => {

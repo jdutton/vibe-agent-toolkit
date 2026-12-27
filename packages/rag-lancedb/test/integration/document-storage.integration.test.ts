@@ -341,7 +341,7 @@ Important security information about authentication.`
    * to have gave the table whatever shape the first document had, and every
    * later document with a key the first lacked was refused ("Found field not in
    * schema"). Chunk rows never had this problem: they write every metadata
-   * column on every row, sentinel or not, and document rows now do the same.
+   * column on every row, null or not, and document rows now do the same.
    */
   it.skipIf(onnxModelUnreachable())('stores a later document whose frontmatter carries a field the first document did not', async () => {
     suite.provider = await LanceDBRAGProvider.create({ dbPath: suite.dbPath, ...STORE_DOCS_CONFIG });

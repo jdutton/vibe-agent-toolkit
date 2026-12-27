@@ -6,8 +6,10 @@
  */
 
 import { assertFiltersProducedConditions, RAGQuerySchema } from '@vibe-agent-toolkit/rag';
-import { getZodTypeName, unwrapZodType, ZodTypeNames } from '@vibe-agent-toolkit/utils';
+import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
+
+import { columnTypeOf, serializeMetadataValue } from './schema.js';
 
 /**
  * The clause for "this filter is satisfiable by nothing".
@@ -73,6 +75,12 @@ function escapeLikePattern(value: string): string {
  * the whole index in silence.
  */
 function buildMemberLike(fieldPath: string, member: string): string {
+  // `storeArray` writes some lists as JSON, where a quote, a backslash or a control character is escaped.
+  const asJson = JSON.stringify(member).slice(1, -1);
+  return asJson === member ? buildLike(fieldPath, member) : `(${buildLike(fieldPath, member)} OR ${buildLike(fieldPath, asJson)})`;
+}
+
+function buildLike(fieldPath: string, member: string): string {
   const pattern = `%${escapeLikePattern(member)}%`;
   const clause = `${fieldPath} LIKE '${escapeSQLString(pattern)}'`;
 
@@ -105,8 +113,8 @@ function buildMemberLike(fieldPath: string, member: string): string {
  * counts conditions and cannot tell one that matches everything from one that discriminates,
  * so a vacuous clause sails through the backstop that exists to prevent exactly this.
  *
- * 🔑 Each member gets its OWN `LIKE`. Arrays are stored as `value.join(',')`
- * (`serializeArray` in `schema.ts`), so matching the whole list as one substring —
+ * 🔑 Each member gets its OWN `LIKE`. Arrays are stored as `value.join(',')`, or as JSON
+ * (`storeArray` in `schema.ts`), so matching the whole list as one substring —
  * `tags LIKE '%auth,security%'` — required the caller to guess the stored ORDER: a document
  * tagged `security,auth` did not match `['auth','security']`, and the caller got zero rows
  * with nothing to say why. That direction is narrowing rather than widening, so it was never
@@ -139,7 +147,9 @@ function buildArrayFilter(fieldPath: string, value: unknown): string {
  * - Strings: Exact match with SQL escaping (`domain = 'security'`)
  * - Numbers: Exact match (`priority = 1`)
  * - Arrays (stored as CSV): one LIKE per member, ANDed (`(tags LIKE '%a%' AND tags LIKE '%b%')`)
- * - Booleans: Exact match (`active = true`)
+ * - Booleans: Exact match (`active = 1`)
+ * - Anything else: Exact match with its stored form
+ * - `null`, for any type: the rows without the field (`domain IS NULL`)
  *
  * BREAKING CHANGE: Metadata fields are now stored as top-level columns.
  * Filters use direct column access instead of struct notation.
@@ -150,28 +160,16 @@ function buildArrayFilter(fieldPath: string, value: unknown): string {
  * @returns SQL WHERE clause fragment
  */
 export function buildMetadataFilter(key: string, value: unknown, zodType: ZodTypeAny): string {
-  // Unwrap optional/nullable types to get actual type
-  const actualType = unwrapZodType(zodType);
-  const typeName = getZodTypeName(actualType);
+  const typeName = getZodTypeName(columnTypeOf(zodType));
 
   // Metadata fields are stored with lowercase column names following SQL convention
   // No quotes needed since lowercase columns are unambiguous
   const fieldPath = key.toLowerCase();
 
-  // Handle enum fields (enums are stored as strings)
-  if (typeName === ZodTypeNames.ENUM || typeName === ZodTypeNames.NATIVENUM) {
-    const strValue = String(value);
-    return `${fieldPath} = '${escapeSQLString(strValue)}'`;
-  }
-
-  // Handle string fields
-  if (typeName === ZodTypeNames.STRING) {
-    const strValue = String(value);
-    return `${fieldPath} = '${escapeSQLString(strValue)}'`;
-  }
+  if (value === null) return `${fieldPath} IS NULL`;
 
   // Handle number fields
-  if (typeName === ZodTypeNames.NUMBER || typeName === ZodTypeNames.BIGINT) {
+  if (typeName === ZodTypeNames.NUMBER) {
     return `${fieldPath} = ${Number(value)}`;
   }
 
@@ -181,14 +179,20 @@ export function buildMetadataFilter(key: string, value: unknown, zodType: ZodTyp
     return `${fieldPath} = ${numericValue}`;
   }
 
-  // Handle array fields (stored as CSV strings)
+  // A filter that came as JSON carries a date as text
+  if (typeName === ZodTypeNames.DATE) {
+    const time = new Date(value as string | number | Date).getTime();
+    return Number.isNaN(time) ? ALWAYS_FALSE : `${fieldPath} = ${time}`;
+  }
+
+  // Handle array fields (stored as text)
   if (typeName === ZodTypeNames.ARRAY) {
     return buildArrayFilter(fieldPath, value);
   }
 
-  // Fallback: string comparison
-  const strValue = String(value);
-  return `${fieldPath} = '${escapeSQLString(strValue)}'`;
+  // Every other type is stored as text; a value that is not of the type is stored in no row
+  const stored = serializeMetadataValue(value, zodType);
+  return stored === null ? ALWAYS_FALSE : `${fieldPath} = '${escapeSQLString(String(stored))}'`;
 }
 
 /**

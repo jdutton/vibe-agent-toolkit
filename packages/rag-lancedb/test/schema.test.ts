@@ -5,7 +5,7 @@
 import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
 import { DefaultRAGMetadataSchema } from '@vibe-agent-toolkit/rag';
 import { describe, it, expect } from 'vitest';
-import { z } from 'zod';
+import { z, type ZodTypeAny } from 'zod';
 
 import {
   chunkToLanceRow,
@@ -94,16 +94,16 @@ const createTestRowWithDefaultMetadata = () =>
     endline: 20,
   });
 
-const createTestRowWithSentinelValues = () =>
+const createTestRowWithMissingValues = () =>
   createTestRow({
     filepath: TEST_FILE_PATH,
-    tags: '',
-    type: '',
-    title: '',
-    headingpath: '',
-    headinglevel: -1,
-    startline: -1,
-    endline: -1,
+    tags: null,
+    type: null,
+    title: null,
+    headingpath: null,
+    headinglevel: null,
+    startline: null,
+    endline: null,
   });
 
 const createTestRowWithCustomMetadata = () =>
@@ -122,22 +122,10 @@ describe('serializeMetadata', () => {
     expect(result).toEqual({ name: 'Alice' });
   });
 
-  it('should serialize optional strings to empty string sentinel', () => {
-    const schema = z.object({ name: z.string().optional() });
-    const result = serializeMetadata({}, schema);
-    expect(result).toEqual({ name: '' });
-  });
-
   it('should serialize numbers', () => {
     const schema = z.object({ age: z.number() });
     const result = serializeMetadata({ age: 42 }, schema);
     expect(result).toEqual({ age: 42 });
-  });
-
-  it('should serialize optional numbers to -1 sentinel', () => {
-    const schema = z.object({ age: z.number().optional() });
-    const result = serializeMetadata({}, schema);
-    expect(result).toEqual({ age: -1 });
   });
 
   it('should serialize arrays to comma-separated strings', () => {
@@ -152,22 +140,10 @@ describe('serializeMetadata', () => {
     expect(result).toEqual({ tags: '' });
   });
 
-  it('should serialize optional arrays to empty string sentinel', () => {
-    const schema = z.object({ tags: z.array(z.string()).optional() });
-    const result = serializeMetadata({}, schema);
-    expect(result).toEqual({ tags: '' });
-  });
-
   it('should serialize dates to Unix timestamps', () => {
     const schema = z.object({ createdAt: z.date() });
     const result = serializeMetadata({ createdAt: TEST_DATE }, schema);
     expect(result).toEqual({ createdat: TEST_DATE.getTime() });
-  });
-
-  it('should serialize optional dates to -1 sentinel', () => {
-    const schema = z.object({ createdAt: z.date().optional() });
-    const result = serializeMetadata({}, schema);
-    expect(result).toEqual({ createdat: -1 });
   });
 
   it('should serialize objects to JSON strings', () => {
@@ -190,22 +166,10 @@ describe('deserializeMetadata', () => {
     expect(result).toEqual({ name: 'Alice' });
   });
 
-  it('should deserialize empty string sentinel to undefined for optional strings', () => {
-    const schema = z.object({ name: z.string().optional() });
-    const result = deserializeMetadata({ name: '' }, schema);
-    expect(result).toEqual({});
-  });
-
   it('should deserialize numbers', () => {
     const schema = z.object({ age: z.number() });
     const result = deserializeMetadata({ age: 42 }, schema);
     expect(result).toEqual({ age: 42 });
-  });
-
-  it('should deserialize -1 sentinel to undefined for optional numbers', () => {
-    const schema = z.object({ age: z.number().optional() });
-    const result = deserializeMetadata({ age: -1 }, schema);
-    expect(result).toEqual({});
   });
 
   it('should deserialize comma-separated strings to arrays', () => {
@@ -214,22 +178,10 @@ describe('deserializeMetadata', () => {
     expect(result).toEqual({ tags: ['a', 'b', 'c'] });
   });
 
-  it('should deserialize empty string to undefined for optional arrays', () => {
-    const schema = z.object({ tags: z.array(z.string()).optional() });
-    const result = deserializeMetadata({ tags: '' }, schema);
-    expect(result).toEqual({});
-  });
-
   it('should deserialize Unix timestamps to dates', () => {
     const schema = z.object({ createdAt: z.date() });
     const result = deserializeMetadata({ createdat: TEST_DATE.getTime() }, schema);
     expect(result).toEqual({ createdAt: TEST_DATE });
-  });
-
-  it('should deserialize -1 sentinel to undefined for optional dates', () => {
-    const schema = z.object({ createdAt: z.date().optional() });
-    const result = deserializeMetadata({ createdat: -1 }, schema);
-    expect(result).toEqual({});
   });
 
   it('should deserialize JSON strings to objects', () => {
@@ -261,32 +213,79 @@ describe('a value and its column', () => {
 
   it.each([
     ['text that is not JSON', 'plain text'],
-    ['a number', 7],
   ])('a column of no modelled type gives back %s as it is', (_what, stored) => {
     expect(deserializeMetadata({ field: stored }, z.object({ field: z.union([z.string(), z.number()]) }))).toEqual({ field: stored });
   });
 
-  // A value of another type than the schema's: the column gets what "absent" is stored as.
   it.each([
-    ['text', z.string(), 5, ''],
-    ['a number', z.number(), 'five', -1],
-    ['a date', z.date(), '2025-01-01', -1],
-    ['an array', z.array(z.string()), 'a,b', ''],
-    ['a boolean', z.boolean(), 'true', 0],
-  ])('a value that is not %s is stored as absent', (_what, field, value, stored) => {
-    expect(serializeMetadata({ field: value }, z.object({ field }))).toEqual({ field: stored });
+    ['text', z.string(), 5],
+    ['a number', z.number(), 'five'],
+    ['a bigint', z.bigint(), 1.5],
+    ['a date', z.date(), '2025-01-01'],
+    ['an invalid date', z.date(), new Date(Number.NaN)],
+    ['an array', z.array(z.string()), 'a,b'],
+    ['a boolean', z.boolean(), 'true'],
+    ['an enum', z.enum(['a']), true],
+  ])('a value that does not fit %s is stored as missing', (_what, field, value) => {
+    expect(serializeMetadata({ field: value }, z.object({ field }))).toEqual({ field: null });
   });
 
-  // A column of another type than the schema's: a required field gets its type's empty value, an optional one is left out.
   it.each([
-    ['text', z.string(), 5, ''],
-    ['a number', z.number(), 'five', 0],
-    ['a date', z.date(), 'today', new Date(0)],
-    ['an array', z.array(z.string()), 5, []],
-    ['an object', z.object({}), 5, {}],
-  ])('a column that does not hold %s', (_what, field, stored, empty) => {
-    expect(deserializeMetadata({ field: stored }, z.object({ field }))).toEqual({ field: empty });
+    ['text', z.string(), 5],
+    ['a number', z.number(), 'five'],
+    ['a date', z.date(), 'today'],
+    ['an array', z.array(z.string()), 5],
+    ['an object', z.object({}), 5],
+  ])('a column that does not hold %s is read as missing, never as an invented value', (_what, field, stored) => {
+    expect(deserializeMetadata({ field: stored }, z.object({ field }))).toEqual({});
     expect(deserializeMetadata({ field: stored }, z.object({ field: field.optional() }))).toEqual({});
+  });
+});
+
+enum Level { Low, High }
+
+/** One field of each type, with the present values a stand-in for "missing" would be mistaken for. */
+const FIELD_TYPES: ReadonlyArray<{ type: string; field: ZodTypeAny; present: readonly unknown[] }> = [
+  { type: 'string', field: z.string(), present: ['', 'null', 'text'] },
+  { type: 'number', field: z.number(), present: [0, -1, 1.5] },
+  { type: 'bigint', field: z.bigint(), present: [0n, -1n, 9_007_199_254_740_993n] },
+  { type: 'boolean', field: z.boolean(), present: [false, true] },
+  { type: 'date', field: z.date(), present: [new Date(0), new Date(-1), TEST_DATE] },
+  { type: 'enum', field: z.enum(['', 'draft']), present: ['', 'draft'] },
+  { type: 'numeric enum', field: z.nativeEnum(Level), present: [Level.Low, Level.High] },
+  { type: 'array of text', field: z.array(z.string()), present: [[], [''], ['a', 'b'], ['a, b', 'say "c"'], ['[1]']] },
+  { type: 'array of numbers', field: z.array(z.number()), present: [[], [0], [1, 2]] },
+  { type: 'object', field: z.object({ key: z.string().optional() }), present: [{}, { key: '' }] },
+  { type: 'union', field: z.union([z.string(), z.number()]), present: ['', '7', 7, 0] },
+];
+
+/** What `metadata` reads back as, checked against its own schema. */
+function roundTrip(field: ZodTypeAny, metadata: Record<string, unknown>): Record<string, unknown> {
+  const schema = z.object({ field });
+  const restored = deserializeMetadata(serializeMetadata(metadata, schema), schema);
+  expect(schema.safeParse(restored).error?.issues).toBeUndefined();
+  return restored;
+}
+
+describe('a missing field and a present one', () => {
+  describe.each(FIELD_TYPES)('$type', ({ field, present }) => {
+    it('missing reads back as missing, optional or with a default', () => {
+      expect(roundTrip(field.optional(), {})).toEqual({});
+      expect(roundTrip(field.default(present[0]), {})).toEqual({});
+    });
+
+    it('a present value reads back unchanged under every wrapper', () => {
+      for (const value of present) {
+        for (const wrapped of [field, field.optional(), field.nullable(), field.default(present[0])]) {
+          expect(roundTrip(wrapped, { field: value })).toEqual({ field: value });
+        }
+      }
+    });
+
+    it('null reads back as null, or as missing where the schema takes both', () => {
+      expect(roundTrip(field.nullable(), { field: null })).toEqual({ field: null });
+      expect(roundTrip(field.nullish(), { field: null })).toEqual({});
+    });
   });
 });
 
@@ -325,7 +324,7 @@ describe('chunkToLanceRow (generic)', () => {
     expect(row['title']).toBe(TEST_TITLE);
   });
 
-  it('should handle optional metadata fields with sentinel values', () => {
+  it('stores every missing metadata field as null', () => {
     const chunk: CoreRAGChunk & DefaultRAGMetadata = {
       chunkId: TEST_CHUNK_ID,
       resourceId: TEST_RESOURCE_ID,
@@ -341,12 +340,7 @@ describe('chunkToLanceRow (generic)', () => {
     const row = chunkToLanceRow(chunk, TEST_RESOURCE_CONTENT_HASH, DefaultRAGMetadataSchema);
 
     // Metadata fields are now at top level with lowercase column names
-    expect(row['tags']).toBe(''); // Empty string sentinel
-    expect(row['type']).toBe(''); // Empty string sentinel
-    expect(row['title']).toBe(''); // Empty string sentinel
-    expect(row['headinglevel']).toBe(-1); // -1 sentinel
-    expect(row['startline']).toBe(-1); // -1 sentinel
-    expect(row['endline']).toBe(-1); // -1 sentinel
+    expect(row).toMatchObject({ tags: null, type: null, title: null, headinglevel: null, startline: null, endline: null });
   });
 
   it('should serialize custom metadata types', () => {
@@ -380,8 +374,8 @@ describe('lanceRowToChunk (generic)', () => {
     expect(chunk['endLine']).toBe(20);
   });
 
-  it('should handle sentinel values as undefined', () => {
-    const row = createTestRowWithSentinelValues();
+  it('leaves out every field whose column is null', () => {
+    const row = createTestRowWithMissingValues();
     const chunk = lanceRowToChunk(row, DefaultRAGMetadataSchema);
 
     expect(chunk['filePath']).toBe(TEST_FILE_PATH);
@@ -558,12 +552,12 @@ describe('round-trip serialization', () => {
       embeddingModel: TEST_MODEL,
       embeddedAt: TEST_DATE,
       // User does NOT set these metadata fields — they are undefined,
-      // so serializeMetadata produces sentinel -1 for optional numbers
+      // so serializeMetadata stores them as null
     };
 
     const row = chunkToLanceRow(chunk, TEST_RESOURCE_CONTENT_HASH, CollidingSchema);
 
-    // Core values (5 and 10) must win over metadata sentinels (-1)
+    // Core values (5 and 10) must win over metadata nulls
     expect(row.chunkindex).toBe(5);
     expect(row.totalchunks).toBe(10);
   });
