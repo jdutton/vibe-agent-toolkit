@@ -96,6 +96,10 @@ log: the floor's numbers are the ones judged. Review before pasting.
 The reporter is **not wired on Windows**: the allowlist is measured on Linux, and this repo's own
 Windows CI runs 6–9× slower, past the headroom. A Windows seed would enable it there.
 
+**CI splits the system tier in two by file** ([how](build-system.md#the-gate-in-ci)), so a package
+with a system tier needs at least two system files (enforced by: `validate-structure`, `checkGateParts`).
+Files of one package can land on different runners, so none may rely on another having run.
+
 **Goldens (`UPDATE_DRIFT_GOLDEN=1`).** The two byte-golden suites — `packaged-output-drift`
 (system, `vat-development-agents`) and `pipeline-oracles` (integration, `cli`) — compare BUILT
 output. Their failure messages carry the regeneration command; the procedure is always **build

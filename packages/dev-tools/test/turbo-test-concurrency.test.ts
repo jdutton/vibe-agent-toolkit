@@ -2,10 +2,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { cliIntegrationTestWorkers, forkRssBudgetMb, maxTestWorkers } from '../../../vitest.shared.js';
+import { cliIntegrationTestWorkers, createSystemTestConfig, forkRssBudgetMb, maxTestWorkers } from '../../../vitest.shared.js';
 import { PROJECT_ROOT } from '../src/common.js';
+import { TEST_SHARD_ENV } from '../src/gate-parts.js';
 
 /**
  * Regression guard for the cross-package OOM fix.
@@ -32,18 +33,19 @@ import { PROJECT_ROOT } from '../src/common.js';
  */
 
 /** turbo.json is JSONC; its comments are whole `//` lines, so dropping those lines is enough. */
-function readTurboJson(): { tasks: Record<string, { dependsOn?: string[] }> } {
+function readTurboJson(): { tasks: Record<string, { dependsOn?: string[]; env?: string[] }> } {
   const raw = readFileSync(safePath.join(PROJECT_ROOT, 'turbo.json'), 'utf-8');
   const withoutComments = raw
     .split('\n')
     .filter((line) => !line.trimStart().startsWith('//'))
     .join('\n');
-  return JSON.parse(withoutComments) as { tasks: Record<string, { dependsOn?: string[] }> };
+  return JSON.parse(withoutComments) as ReturnType<typeof readTurboJson>;
 }
 
 interface PackageTestBlock {
   maxWorkers: number;
   fileParallelism?: boolean;
+  passWithNoTests?: boolean;
   isolate?: boolean;
   setupFiles: string[];
   provide: { forkRssBudgetMb?: number };
@@ -157,6 +159,8 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
       expect(test.fileParallelism, `${dir} system tier`).not.toBe(false);
       // The RSS detector reads one file's peak only while every file gets a fresh fork.
       expect(test.isolate, `${dir} system tier`).not.toBe(false);
+      // A shard that collects no file must fail its CI job, and vitest fails it only without this.
+      expect(test.passWithNoTests, `${dir} system tier`).not.toBe(true);
       expect(test.setupFiles.some((file) => file.endsWith('vitest.fork-rss-budget.setup.js')), `${dir} system tier without the RSS budget`).toBe(true);
       expect(test.provide.forkRssBudgetMb, `${dir} system tier`).toBe(forkRssBudgetMb);
       scanned.push(dir);
@@ -168,5 +172,23 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
   it('leaves test:unit parallel (light, no native models — no cap needed)', () => {
     expect(rootPkg.scripts['test:unit']).toContain('turbo run test:unit');
     expect(rootPkg.scripts['test:unit']).not.toContain('--concurrency=');
+  });
+});
+
+describe('system tier sharding (one CI job per shard)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  // The `<pkg>#test:system` entries are held to this one by `checkBuiltOutputEdges`.
+  it('hashes the shard, so one shard never replays another\'s pass', () => {
+    expect(readTurboJson().tasks['test:system']?.env).toContain(TEST_SHARD_ENV);
+  });
+
+  it('gives vitest the shard the environment names, and every file when it names none', () => {
+    vi.stubEnv(TEST_SHARD_ENV, '2/2');
+    expect(createSystemTestConfig()).toMatchObject({ shard: '2/2' });
+    vi.stubEnv(TEST_SHARD_ENV, '');
+    expect(createSystemTestConfig()).not.toHaveProperty('shard');
   });
 });

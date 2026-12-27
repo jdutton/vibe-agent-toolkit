@@ -31,6 +31,12 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
+# A newer push to a pull request cancels its older run. Any other run has no number, so its run
+# id is its group and nothing cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

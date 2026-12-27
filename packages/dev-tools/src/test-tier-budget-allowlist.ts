@@ -137,6 +137,9 @@ export interface TestTierBudgetEntry {
   readonly note?: string;
 }
 
+/** The system tier's files, from a package's own directory: what every system config collects. */
+export const SYSTEM_TEST_GLOBS: readonly string[] = ['test/**/*.system.test.ts', 'src/**/*.system.test.ts'];
+
 /** Tier a spec file belongs to, by its filename suffix; `undefined` for a non-spec file. */
 export function tierOf(file: string): TestTier | undefined {
   if (file.endsWith('.system.test.ts')) return 'system';

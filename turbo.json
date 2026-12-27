@@ -318,7 +318,7 @@
         "$TURBO_ROOT$/docs/**/*.md",
         "$TURBO_ROOT$/.changes/**",
         "$TURBO_ROOT$/.claude/rules/*.md",
-        "$TURBO_ROOT$/.github/workflows/validate.yml",
+        "$TURBO_ROOT$/.github/workflows/*.yml",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/CLAUDE.md",
         "$TURBO_ROOT$/README.md",
@@ -400,7 +400,8 @@
         "$TURBO_ROOT$/vibe-agent-toolkit.config.yaml"
       ],
       "outputs": [],
-      "cache": true
+      "cache": true,
+      "env": ["VAT_TEST_SHARD"]
     },
     "@vibe-agent-toolkit/lab#test:unit": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
@@ -413,12 +414,17 @@
     "@vibe-agent-toolkit/lab#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
       "outputs": [],
-      "cache": true
+      "cache": true,
+      "env": ["VAT_TEST_SHARD"]
     },
+    // `VAT_TEST_SHARD` names the half of the tier's files a CI job runs (`gate-parts.ts` in
+    // dev-tools). It is HASHED, never passed through: unhashed, one shard's pass would replay for
+    // the other. Every `<pkg>#test:system` entry repeats it (`checkBuiltOutputEdges`).
     "test:system": {
       "dependsOn": ["^build", "build"],
       "outputs": [],
-      "cache": true
+      "cache": true,
+      "env": ["VAT_TEST_SHARD"]
     },
     // --- Suites that execute a sibling package's BUILT output ---
     // A test that spawns or imports a package's `dist/` needs the task that produces
@@ -437,13 +443,15 @@
     "@vibe-agent-toolkit/rag-lancedb#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
       "outputs": [],
-      "cache": true
+      "cache": true,
+      "env": ["VAT_TEST_SHARD"]
     },
     // resources: `external-url-validation.system.test.ts` runs the cli's `dist/bin/vat.js`.
     "@vibe-agent-toolkit/resources#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
       "outputs": [],
-      "cache": true
+      "cache": true,
+      "env": ["VAT_TEST_SHARD"]
     },
     // resources: `git-crawl-io-cost.integration.test.ts` preloads the lab's built I/O
     // counter (`lab/dist/facets/io/counter.cjs`).

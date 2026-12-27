@@ -181,6 +181,21 @@ lintable file sits outside the hashed inputs), that `IGNORE_FILES` is exactly th
 imports, and that `lint:root`'s places match what it lints. Each check runs both ways. ESLint's own `--cache` is never used (see
 [traps](contributing/traps.md#eslints---cache-replays-a-clean-verdict-a-type-aware-rule-would-now-red)).
 
+## The gate in CI
+
+`vibe-validate.config.yaml` is the one list of steps, and `bun run validate` runs all of it. CI runs
+the same phases in parts, one runner each, on every platform and Node of `validate.yml` and
+`node-floor.yml`: `checks`, `integration`, `system-1` and `system-2`. `bun run validate:part <part>`
+runs one. `packages/dev-tools/src/gate-parts.ts` says which phases a part runs; `validate-structure`
+fails when a phase is in no part or in two, or when a workflow's matrix leaves a part out. A part
+starts from a fresh checkout and the setup action's `bun run build`; what else a suite needs built
+is a turbo edge, as it is locally.
+
+The two system parts each run half of every package's system files: `VAT_TEST_SHARD=1/2` reaches
+vitest's `shard` through `createSystemTestConfig`, and `turbo.json` hashes it on every `test:system`
+task, so one half's cached pass never answers for the other. Do not pass `--shard` through turbo
+(`turbo run test:system -- --shard=1/2`): turbo appends it to the `build` tasks too.
+
 ## Troubleshooting
 
 **"Cannot find module '@vibe-agent-toolkit/utils'" during build**:

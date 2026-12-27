@@ -16,12 +16,16 @@
 #   full        everything, including the steps marked `runScope: ci`.
 #               What CI runs (`validate.yml`, generated from this file) and what
 #               `bun run validate` runs locally — that script sets `CI=1`, which
-#               is the only switch vibe-validate exposes for `runScope`.
+#               is the only switch vibe-validate exposes for `runScope`. CI runs the
+#               phases below in PARTS, each on its own runner; which part runs a phase
+#               is `packages/dev-tools/src/gate-parts.ts`, and a phase in no part fails
+#               `validate-structure` and every part.
 #
 # `runScope: ci` is vibe-validate's supported per-step gate (`ValidationStepSchema`
 # in @vibe-validate/config): a step so marked is skipped whenever `process.env.CI`
 # is unset. There is no `--phase`, no second config file, and no per-hook step
-# list in vibe-validate 0.20 — this is the mechanism.
+# list in vibe-validate 0.20's command line — this is the mechanism. (A CI part
+# calls the runner in `@vibe-validate/core`, which takes the phases to run.)
 #
 # ⚠️ The vibe-validate cache is keyed on the git TREE HASH alone, and a step
 # skipped by runScope is recorded as passed (0 s). A pre-commit-tier pass on a
@@ -41,7 +45,7 @@
 ci:
   nodeVersions: ['24']
   os: ['ubuntu-latest', 'windows-latest']
-  failFast: false
+  failFast: false # the only legal value: `validate-structure` refuses `true`, which cancels the other parts unread
   dependencyLockCheck:
     runOn: pre-commit
 
