@@ -210,11 +210,17 @@ measure yours with `du` after a warm run. Internals: [where the caches live](htt
   real path and its git tree hash. One exception: changed bytes
   that still read as valid are not detected.
 - **A store that fails slows a run and never fails it.** VAT names the file and the error once on stderr
-  and goes on without the store. `database is locked`: another `vat` was using it; nothing to do. A
-  read-only store or directory: make `VAT_CACHE_DIR` writable. A full disk: free space, or
-  `vat cache prune`. `The file is damaged`: the next run that can have it to itself deletes it and starts
-  an empty one (`Discarded it`). `its lock file ... failed`: make `projection.db.lock` writable, or delete
-  that file while no `vat` command is running.
+  and goes on without the store. What each notice asks for:
+  - `database is locked`: nothing; another `vat` was using it.
+  - `Make the file and its directory writable`: do that, or point `VAT_CACHE_DIR` elsewhere.
+  - `Free some space`: do that (`vat cache prune` may help), or point `VAT_CACHE_DIR` elsewhere.
+  - `The file is damaged`: nothing; the next run that can have it to itself deletes it and starts an
+    empty one (`Discarded it and started an empty one`).
+  - `The file may be damaged`: nothing; that run checks it first, and deletes it only if it is.
+  - `is sound and was kept`, or `This is a defect in VAT`: report the error it quotes; the file is fine.
+  - `its lock file ... failed`: make `projection.db.lock` and its directory writable, or delete that
+    file while no `vat` command is running.
+  - `did not close cleanly`: nothing; the run's result stands.
 - **The cache holds your repository's text.** Frontmatter values, headings, link text and targets,
   skill-text match strings and finding messages that may quote source, in both the store and the
   parse cache. Every file `resources.extractors.data` routes is stored whole as `data__*` rows: each

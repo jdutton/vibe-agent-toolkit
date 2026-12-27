@@ -80,7 +80,7 @@ function diskFull(): Error {
 describe('the stored-document questions\' connection', () => {
   it('opens with a busy timeout of zero, so another process\'s lock refuses at once', async () => {
     await openQuestion();
-    expect(backend.openCalls.options).toStrictEqual([{ onDiscard: expect.any(Function), busyTimeoutMs: 0, blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
+    expect(backend.openCalls.options).toStrictEqual([{ onDiscard: expect.any(Function), onSound: expect.any(Function), busyTimeoutMs: 0, blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
   });
 
   it.each([

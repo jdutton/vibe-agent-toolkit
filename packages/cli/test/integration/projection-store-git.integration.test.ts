@@ -151,7 +151,7 @@ describe('the directory the backend is opened with', () => {
     await opened?.close();
 
     expect(backend.openCalls.count).toBe(1);
-    expect(backend.openCalls.options).toStrictEqual([{ onDiscard: expect.any(Function), blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
+    expect(backend.openCalls.options).toStrictEqual([{ onDiscard: expect.any(Function), onSound: expect.any(Function), blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
   });
 });
 
@@ -179,11 +179,21 @@ describe('a damaged store file the open replaced', () => {
   });
 });
 
+describe('a marked store file the open checked and kept', () => {
+  it('is told to the operator once, with its path, as probably a defect in VAT', async () => {
+    backend.cleared.push('UNIQUE constraint failed: blobs.contentKey');
+    const { opened, written } = await openAfterFailures();
+
+    expect(written).toEqual([`The projection store at ${FAKE_DATABASE_PATH} is sound and was kept. A run went without it after "UNIQUE constraint failed: blobs.contentKey", which is probably a defect in VAT: please report it.\n`]);
+    await opened?.close();
+  });
+});
+
 describe('a store that fails', () => {
   it.each([
     ['its open is refused', new FakeUnavailableNowError(), /^The projection store at \S+projection\.db failed \(database is locked\).*only slower\.\n$/u],
     ['its damaged file is still held by another run', new FakeDamagedError(), /^The projection store at \S+projection\.db failed \(database disk image is malformed\).*The file is damaged: the next run/u],
-    ['its lock file is none', new FakeLockError(), /its lock file \S+projection\.db\.lock failed \(file is not a database\).*Nothing is wrong with the store: .*delete the lock file/u],
+    ['its lock file is none', new FakeLockError(), /its lock file \S+projection\.db\.lock failed \(file is not a database\).*delete the lock file/u],
   ])('leaves the run without a store, and tells the operator once: %s', async (_case, failure, told) => {
     const { opened, written } = await openAfterFailures(failure);
 
@@ -287,6 +297,22 @@ describe('withPopulationCache', () => {
     try {
       await expect(withPopulationCache({ root: repoRoot }, () => Promise.resolve(42))).resolves.toBe(42);
       expect(capture.written.join('')).toMatch(/did not close cleanly.*database or disk is full/u);
+    } finally {
+      capture.restore();
+    }
+  });
+
+  it('says what becomes of a file whose close is what found it damaged', async () => {
+    process.env[PROJECTION_STORE_ENV] = PROJECTION_STORE_SQLITE;
+    backend.closeFailures.push(Object.assign(new FakeDamagedError(), { code: 'ERR_SQLITE_ERROR', errcode: 11 }));
+
+    const capture = captureStderr();
+    try {
+      await expect(withPopulationCache({ root: repoRoot }, () => Promise.resolve(42))).resolves.toBe(42);
+      expect(capture.written).toEqual([
+        "The projection store did not close cleanly (database disk image is malformed). The run's result stands."
+        + ' The file is damaged: the next run that can have it to itself deletes it and starts an empty one.\n',
+      ]);
     } finally {
       capture.restore();
     }

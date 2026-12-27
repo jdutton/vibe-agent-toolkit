@@ -200,29 +200,33 @@ further 190,000,000 ledger bytes of row sets, plus their page overhead, beyond i
 
 ## When the store fails
 
-`storeFaultOf(error)` reads what a store call threw: `moment` (a lock, a full
-disk, a read-only file), `damaged` (the file's bytes), `suspect` (a lost table or
-a broken constraint, which a wrong statement raises too), `lock` (the lock file
-beside the store, never the store), or nothing for an error that is not the
-store's. This package throws; going on without the store is the caller's decision,
+`storeFaultOf(error, databasePath)` reads what a store call threw: `moment` (a
+lock, or the machine), `readOnly` (a file or directory this user may not write),
+`full` (no room on the disk), `defect` (a call only VAT can get wrong), `damaged`
+(the file's bytes), `suspect` (a lost table or a broken constraint, which a wrong
+statement raises too), `lock` (the lock file beside the store), or nothing for an
+error that is not the store's. This package throws; going on without the store is the caller's decision,
 and `vat` always takes it.
 
 `projection.db.lock` says who has the store open: every connection holds it shared
 from before its open until after its close. `markLostStore` leaves
 `projection.db.damaged` beside a store that failed as `damaged` or `suspect`, and
-deletes nothing. `openSqliteFactStore` replaces a store that is marked, or that it
-finds damaged itself, once it holds the lock alone, and tells `onDiscard` why;
-while another run has the store open it throws instead.
+deletes nothing. `openSqliteFactStore` settles a store that is marked, or that it
+finds damaged itself, once it holds the lock alone. It replaces a damaged one and
+tells `onDiscard` why. It checks a `suspect` one first (`integrity_check` and a
+trial write), and keeps it, telling `onSound` why it was marked, when nothing is
+wrong with it. While the store is open anywhere it throws instead.
 
 ## Traps this package exists to have already solved
 
 - **`busy_timeout` is set before `journal_mode = WAL`** — the WAL switch takes a
   brief exclusive lock and a connection with no busy handler installed fails it.
-- **…and the busy handler does not cover that statement anyway.** Measured: four
+- **…and the busy handler does not cover all of that statement.** Measured: four
   processes opening a fresh store at once produced `database is locked` from the
   WAL switch with a 5,000 ms timeout already set. WAL is a persistent property of
   the *file*, so the switch is check-then-retry and a losing racer usually finds
-  the mode already changed.
+  the mode already changed. All the tries together wait no longer than the one
+  busy timeout.
 - **Reads run in an explicit `BEGIN DEFERRED`.** Reading nine tables in
   autocommit is nine read transactions, which is exactly the torn read this
   store promises cannot happen. It also fixes a staleness failure that is

@@ -23,6 +23,7 @@ export const STORE_COMMANDS = {
   query: ['resources', 'query', 'SELECT rawRef, syntacticForm FROM blob_references ORDER BY rawRef, syntacticForm'],
   check: ['resources', 'check'],
   validate: ['validate'],
+  resourcesValidate: ['resources', 'validate'],
   inventory: ['inventory', '.'],
   context: ['claude', 'context', '--format', 'json'],
 } as const satisfies Readonly<Record<string, readonly string[]>>;

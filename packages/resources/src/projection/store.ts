@@ -473,12 +473,13 @@ export interface StoreAttachTarget {
 }
 
 /**
- * How a store failed: `moment`, the moment or the machine, over a file nothing is known against;
- * `damaged`, the file's own bytes; `suspect`, what a damaged file and a wrong statement of VAT's
- * both raise (a lost table, a broken constraint), so only the file can say which; `lock`, the file
- * that says who has the store open, never the store.
+ * How a store failed. Over a file nothing is known against: `moment`, a lock or the machine;
+ * `readOnly`, a file or directory this user may not write; `full`, no room on the disk; `defect`, a
+ * call only VAT can get wrong. `damaged`, the file's own bytes. `suspect`, what a damaged file and a
+ * wrong statement of VAT's both raise (a lost table, a broken constraint), so only the file can say
+ * which. `lock`, the file that says who has the store open.
  */
-export type StoreFault = 'moment' | 'damaged' | 'suspect' | 'lock';
+export type StoreFault = 'moment' | 'readOnly' | 'full' | 'defect' | 'damaged' | 'suspect' | 'lock';
 
 /**
  * The storage port: what a backend for the resource projection implements,

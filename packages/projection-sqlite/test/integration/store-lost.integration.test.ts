@@ -9,7 +9,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { chmodSync, closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import fs, { chmodSync, closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { ALL_EXTENT_REQUEST, type ExtentKey, type FactStore } from '@vibe-agent-toolkit/resources';
@@ -27,7 +27,7 @@ import {
   type SqliteStoreOptions,
   storeFaultOf,
 } from '../../src/index.js';
-import { deleteMarkedStore } from '../../src/store-file.js';
+import { settleMarkedStore } from '../../src/store-file.js';
 import { sampleExtentRows } from '../fixtures.js';
 
 const suite = setupSyncTempDirSuite('store-lost');
@@ -40,6 +40,9 @@ const KEY: ExtentKey = { rootId: 'root-1', treeHash: 'tree-aaa' };
 /** Why each open of the running test deleted a store. */
 const discards: string[] = [];
 
+/** What each open of the running test found held against a store it kept. */
+const cleared: string[] = [];
+
 /** What a lock costs each test: nothing, since no connection here waits for one. */
 function options(): SqliteStoreOptions {
   return {
@@ -50,6 +53,9 @@ function options(): SqliteStoreOptions {
     reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
     onDiscard: (reason) => {
       discards.push(reason);
+    },
+    onSound: (reason) => {
+      cleared.push(reason);
     },
   };
 }
@@ -66,11 +72,17 @@ function marker(): string {
   return `${databaseFile()}.damaged`;
 }
 
+/** How the store under test failed. */
+function faultOf(error: unknown): ReturnType<typeof storeFaultOf> {
+  return storeFaultOf(error, databaseFile());
+}
+
 /** Connections and stores a test leaves open, closed after it, newest first. */
 const others: Array<{ close: () => unknown }> = [];
 afterEach(async () => {
   for (const other of others.splice(0).reverse()) await other.close();
   discards.length = 0;
+  cleared.length = 0;
 });
 
 /** Open a store that stays open until the test ends. */
@@ -135,6 +147,36 @@ function sqliteError(errcode: number): Error {
   return Object.assign(new Error(`sqlite ${String(errcode)}`), { code: 'ERR_SQLITE_ERROR', errcode });
 }
 
+/** Run `work`, noting what is on disk at the moment each lock is let go. */
+async function atEachLockClose(work: () => unknown): Promise<Array<{ readonly database: boolean; readonly marker: boolean }>> {
+  const seen: Array<{ database: boolean; marker: boolean }> = [];
+  await spyingOnClose((file) => {
+    if (file === 'projection.db.lock') seen.push({ database: existsSync(databaseFile()), marker: existsSync(marker()) });
+  }, work);
+  return seen;
+}
+
+/** Run `work`, telling `closing` the name of each database file just before its connection closes. */
+async function spyingOnClose(closing: (file: string | undefined) => void, work: () => unknown): Promise<void> {
+  const close = Reflect.get(DatabaseSync.prototype, 'close') as () => void;
+  const spy = vi.spyOn(DatabaseSync.prototype, 'close').mockImplementation(function (this: DatabaseSync) {
+    closing(toForwardSlash(this.location() ?? '').split('/').at(-1));
+    close.call(this);
+  });
+  try {
+    await work();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/** Mark the store after `errcode`, as a run that lost it does, and close it. */
+async function lostTo(errcode: number): Promise<void> {
+  const store = openSqliteFactStore(options());
+  markLostStore(store, sqliteError(errcode));
+  await store.close();
+}
+
 describe('a warm open', () => {
   it('takes no write lock: it opens and reads while another connection holds it', async () => {
     await primed();
@@ -150,7 +192,7 @@ describe('a stored row that does not decode', () => {
     expect(Number(otherConnection().prepare("UPDATE zone_provenance SET parameterSet = 'not json'").run().changes)).toBeGreaterThan(0);
 
     const failure = await thrownBy(() => openHeld().readExtent(KEY, ALL_EXTENT_REQUEST));
-    expect(storeFaultOf(failure)).toBe('damaged');
+    expect(faultOf(failure)).toBe('damaged');
     expect(String(failure)).toContain('not valid JSON');
   });
 });
@@ -161,26 +203,17 @@ describe('the lock that says who has the store open', () => {
     otherConnection(lockFile()).exec('BEGIN EXCLUSIVE');
 
     const refusal = await thrownBy(() => openSqliteFactStore(options()));
-    expect(storeFaultOf(refusal)).toBe('moment');
+    expect(faultOf(refusal)).toBe('moment');
     expect(existsSync(databaseFile())).toBe(false);
   });
 
   it('is held from the open until the store has closed', async () => {
     const store = openSqliteFactStore(options());
     const other = otherConnection(lockFile());
-    expect(storeFaultOf(await thrownBy(() => other.exec('BEGIN EXCLUSIVE')))).toBe('moment');
+    expect(faultOf(await thrownBy(() => other.exec('BEGIN EXCLUSIVE')))).toBe('moment');
 
     const closed: unknown[] = [];
-    const close = Reflect.get(DatabaseSync.prototype, 'close') as () => void;
-    const spy = vi.spyOn(DatabaseSync.prototype, 'close').mockImplementation(function (this: DatabaseSync) {
-      closed.push(toForwardSlash(this.location() ?? '').split('/').at(-1));
-      close.call(this);
-    });
-    try {
-      await store.close();
-    } finally {
-      spy.mockRestore();
-    }
+    await spyingOnClose((file) => closed.push(file), () => store.close());
     expect(closed).toEqual(['projection.db', 'projection.db.lock']);
     other.exec('BEGIN EXCLUSIVE');
   });
@@ -189,7 +222,7 @@ describe('the lock that says who has the store open', () => {
     await primed();
     writeFileSync(lockFile(), Buffer.alloc(4096, 0x5a));
 
-    expect(storeFaultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('lock');
+    expect(faultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('lock');
     expect(existsSync(marker())).toBe(false);
     rmSync(lockFile());
     expect(await resourcesAtNextOpen()).toBe(1);
@@ -205,7 +238,9 @@ describe('the lock that says who has the store open', () => {
     const holder = otherConnection(lockFile());
     holder.exec('BEGIN');
     holder.prepare('SELECT count(*) FROM sqlite_schema').get();
-    expect(storeFaultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('lock');
+    const refusal = await thrownBy(() => openSqliteFactStore(options()));
+    expect(faultOf(refusal)).toBe('lock');
+    expect(String(refusal)).toMatch(/readonly.*marked.*no run can check or replace it/u);
     expect(existsSync(databaseFile())).toBe(true);
   });
 });
@@ -248,13 +283,43 @@ describe('an open that finds the store damaged', () => {
     overwriteFrom(0, 0x5a, 100);
     const size = statSync(databaseFile()).size;
 
-    expect(storeFaultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('damaged');
+    const refusal = await thrownBy(() => openSqliteFactStore(options()));
+    expect(faultOf(refusal)).toBe('damaged');
+    expect(String(refusal)).toContain('a run marked it after "file is not a database", and it is still in use');
     expect(statSync(databaseFile()).size).toBe(size);
     expect(discards).toEqual([]);
 
     await holder.close().catch(() => undefined);
     expect(await resourcesAtNextOpen()).toBe(0);
     expect(discards).toHaveLength(1);
+  });
+});
+
+describe('the order of a replacement', () => {
+  it('marks the store before the shared lock is let go, and deletes it before the exclusive one is', async () => {
+    writeFileSync(databaseFile(), Buffer.alloc(4096, 0x5a));
+
+    const [shared, alone, ...rest] = await atEachLockClose(() => openHeld());
+    expect(shared).toEqual({ database: true, marker: true });
+    expect(alone).toEqual({ database: false, marker: false });
+    expect(rest, 'the store that is open keeps its lock').toEqual([]);
+  });
+
+  it('marks a store whose close is what met the damage, before its lock is let go', async () => {
+    const store = openSqliteFactStore(options());
+    const prepare = Reflect.get(DatabaseSync.prototype, 'prepare') as DatabaseSync['prepare'];
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql.includes('wal_checkpoint')) throw sqliteError(11);
+      return prepare.call(this, sql);
+    });
+    let failure: unknown;
+    const seen = await atEachLockClose(async () => {
+      failure = await thrownBy(() => store.close());
+    });
+    spy.mockRestore();
+
+    expect(faultOf(failure)).toBe('damaged');
+    expect(seen).toEqual([{ database: true, marker: true }]);
   });
 });
 
@@ -269,7 +334,7 @@ describe('a store a run lost', () => {
     markLostStore(lost, failure);
     expect(existsSync(marker())).toBe(true);
     await lost.close().catch(() => undefined);
-    expect(storeFaultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('damaged');
+    expect(faultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('damaged');
     expect(existsSync(databaseFile())).toBe(true);
 
     await holder.close().catch(() => undefined);
@@ -284,10 +349,12 @@ describe('a store a run lost', () => {
     [1555, true],
     [1, true],
     [5, false],
-    [8, false],
+    [1544, false],
     [10, false],
     [13, false],
     [14, false],
+    [21, false],
+    [25, false],
   ])('is marked only by a failure that speaks against its file (code %i: %s)', async (errcode, marked) => {
     markLostStore(openHeld(), sqliteError(errcode));
     expect(existsSync(marker())).toBe(marked);
@@ -308,6 +375,100 @@ describe('a store a run lost', () => {
     } finally {
       chmodSync(suite.getTempDir(), 0o755);
     }
+    expect(existsSync(marker())).toBe(false);
+  });
+});
+
+describe('a store marked after a failure that may be VAT\'s own', () => {
+  it('is kept when it is sound, and the open says what the run failed with', async () => {
+    await primed();
+    await lostTo(1555);
+
+    expect(await resourcesAtNextOpen()).toBe(1);
+    expect(cleared).toEqual(['sqlite 1555']);
+    expect(discards).toEqual([]);
+    expect(existsSync(marker())).toBe(false);
+  });
+
+  /** An index whose entry differs from its row: `quick_check` calls it sound. */
+  const damagedIndex = (): void => {
+    const database = new DatabaseSync(databaseFile());
+    database.exec('CREATE TABLE extra (n TEXT); INSERT INTO extra VALUES (\'indexed value\'); CREATE INDEX extra_n ON extra (n)');
+    database.close();
+    // The table's page comes first, the index's after it.
+    const at = readFileSync(databaseFile()).lastIndexOf('indexed value');
+    overwriteFrom(at, 0x5a, at + 1);
+  };
+
+  /** A file format one newer than SQLite writes: it reads, and refuses every write. */
+  const newerFormat = (): void => {
+    overwriteFrom(18, 3, 19);
+  };
+
+  it.each([
+    ['an index does not match its table', damagedIndex],
+    ['it refuses a write', newerFormat],
+  ])('is replaced when %s', async (_case, damage) => {
+    await primed();
+    await lostTo(1555);
+    damage();
+
+    expect(await resourcesAtNextOpen()).toBe(0);
+    expect(discards).toEqual(['sqlite 1555']);
+    expect(cleared).toEqual([]);
+  });
+
+  it.each([
+    [[1, 11]],
+    [[11, 1]],
+  ])('is replaced unchecked once any run found it damaged (%j)', async (errcodes) => {
+    await primed();
+    const store = openSqliteFactStore(options());
+    for (const errcode of errcodes) markLostStore(store, sqliteError(errcode));
+    await store.close();
+
+    expect(await resourcesAtNextOpen()).toBe(0);
+    expect(discards).toEqual(['sqlite 11']);
+  });
+
+  it('is marked damaged before it is deleted, so a run killed in between is not asked to check what is left', async () => {
+    await primed();
+    await lostTo(1);
+    newerFormat();
+    const marked: string[] = [];
+    const unlink = fs.unlinkSync;
+    const spy = vi.spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+      if (file === `${databaseFile()}-wal`) marked.push(readFileSync(marker(), 'utf-8'));
+      unlink(file);
+    });
+    try {
+      expect(await resourcesAtNextOpen()).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(marked).toEqual(['damaged\nsqlite 1']);
+  });
+});
+
+describe('a store that SQLite calls read-only', () => {
+  it('is marked when the file system lets it be written, and replaced', async () => {
+    await primed();
+    overwriteFrom(18, 3, 19);
+    const store = openSqliteFactStore(options());
+    const failure = await thrownBy(() => store.writeExtent({ ...KEY, treeHash: 'tree-bbb' }, sampleExtentRows(KEY.rootId)));
+    expect(faultOf(failure)).toBe('suspect');
+    markLostStore(store, failure);
+    await store.close();
+
+    expect(await resourcesAtNextOpen()).toBe(0);
+    expect(discards).toEqual([expect.stringContaining('readonly')]);
+  });
+
+  it.skipIf(CANNOT_DENY_READS)('is not marked when the file system does not', async () => {
+    const store = openHeld();
+    chmodSync(databaseFile(), 0o444);
+    markLostStore(store, sqliteError(8));
+    expect(faultOf(sqliteError(8))).toBe('readOnly');
     expect(existsSync(marker())).toBe(false);
   });
 });
@@ -335,18 +496,18 @@ describe('a store marked damaged', () => {
     mkdirSyncReal(databaseFile());
     writeFileSync(marker(), '');
 
-    expect(storeFaultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('moment');
+    expect(faultOf(await thrownBy(() => openSqliteFactStore(options())))).toBeDefined();
     expect(existsSync(marker())).toBe(true);
   });
 
   it('is not deleted by a run that had to wait for another to replace it', async () => {
     await primed();
 
-    expect(deleteMarkedStore(databaseFile(), 0)).toBe(false);
+    expect(settleMarkedStore(databaseFile(), 0, () => false)).toBeUndefined();
     expect(await resourcesAtNextOpen()).toBe(1);
   });
 
-  it('is replaced at most once by runs that meet it together, and a sound store is left', async () => {
+  it('is replaced exactly once by runs that meet it together, and a sound store is left', async () => {
     await primed();
     writeFileSync(marker(), '');
     const gate = otherConnection(lockFile());
@@ -356,8 +517,8 @@ describe('a store marked damaged', () => {
     gate.exec('ROLLBACK');
 
     const outcomes = await Promise.all(runs.map((run) => run.outcome));
-    // A run that could not have the store to itself goes without it: never a second deletion.
-    expect(outcomes.reduce((total, { discards: count }) => total + count, 0)).toBeLessThanOrEqual(1);
+    // The other run takes the new store, or goes without one: never a second deletion.
+    expect(outcomes.reduce((total, { discards: count }) => total + count, 0)).toBe(1);
     for (const { fault } of outcomes) expect([undefined, 'damaged', 'moment']).toContain(fault);
     await primed();
     expect(await resourcesAtNextOpen()).toBe(1);

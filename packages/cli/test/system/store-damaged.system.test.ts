@@ -34,7 +34,7 @@ const healthy = new Map<string, { readonly run: StoreRun; readonly cacheRoot: st
 beforeAll(async () => {
   context.setup();
   tree = commandTree(context);
-  for (const command of ['validate', 'context'] as const) {
+  for (const command of ['validate', 'resourcesValidate', 'context'] as const) {
     const cacheRoot = context.createTempDir();
     healthy.set(command, { run: await runOver(context, tree, STORE_COMMANDS[command], cacheRoot), cacheRoot });
   }
@@ -60,6 +60,7 @@ describe('a store damaged after it was written', () => {
     ['validate', 'zeroed pages', zeroPages, 2, 'database disk image is malformed'],
     ['context', 'zeroed pages', zeroPages, 1, 'database disk image is malformed'],
     ['validate', 'a value that is not JSON', garbleAnchors, 2, 'a stored row does not decode'],
+    ['resourcesValidate', 'a value that is not JSON', garbleAnchors, 1, 'a stored row does not decode'],
   ] as const)('vat %s over %s answers as it does with a healthy one, and marks the file', async (command, _fault, damage, notices, reason) => {
     const { run, cacheRoot } = damagedAfter(command, (file) => damage(file));
 
@@ -67,7 +68,7 @@ describe('a store damaged after it was written', () => {
 
     expectSameAnswerWithoutStore(damaged, run, notices);
     expect(damaged.stderr).toContain(`failed (${reason}`);
-    expect(damaged.stderr).toContain('The file is damaged: the next run that can have it to itself starts it again.');
+    expect(damaged.stderr).toContain('The file is damaged: the next run that can have it to itself deletes it and starts an empty one.');
     expect(markedDamaged(storeFileIn(cacheRoot))).toBe(true);
   });
 

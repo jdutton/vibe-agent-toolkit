@@ -81,16 +81,20 @@ describe('a store that fails', () => {
   });
 
   it.each([
-    ['damaged', 'The file is damaged: the next run that can have it to itself starts it again.'],
-    ['suspect', 'The file may be damaged: the next run that can have it to itself starts it again.'],
-    ['lock', 'or delete the lock file while no vat command is running.'],
+    ['damaged', 'The file is damaged: the next run that can have it to itself deletes it and starts an empty one.'],
+    ['suspect', 'The file may be damaged: the next run that can have it to itself checks it, and if it is, deletes it and starts an empty one.'],
+    ['readOnly', 'Make the file and its directory writable, or point VAT_CACHE_DIR at a directory that is.'],
+    ['full', 'Free some space, or point VAT_CACHE_DIR at a directory that has some.'],
+    ['defect', 'This is a defect in VAT, not in the file: please report it.'],
+    ['lock', 'Make the lock file and its directory writable, or delete the lock file while no vat command is running.'],
   ] as const)('tells the backend of the failure, and the operator what happens to the file (%s)', async (fault, told) => {
     const lost: unknown[] = [];
     const file: StoreFile = { ...FILE, faultOf: () => fault, lost: (error) => lost.push(error) };
 
     await forgivingStore(failing(FAILED).store, new StoreLoss(), file).readExtent({} as never, ALL_EXTENT_REQUEST);
     expect(lost).toEqual([FAILED]);
-    expect(stderr.written).toEqual([expect.stringContaining(told)]);
+    expect(stderr.written).toEqual([expect.stringMatching(/, so the rest of this run does without it: the answer is the same, only slower\. /u)]);
+    expect(stderr.written[0]?.endsWith(` ${told}\n`), stderr.written[0]).toBe(true);
   });
 
   it.each([

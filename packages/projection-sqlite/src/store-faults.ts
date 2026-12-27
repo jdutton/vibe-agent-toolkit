@@ -4,10 +4,11 @@
  */
 
 import type { StoreFault } from '@vibe-agent-toolkit/resources';
-import { VatError, fsFaultOf, isVatError } from '@vibe-agent-toolkit/utils';
+import { VatError, fsFaultOf, isReadOnlyFilesystemError, isRetryableShortageError, isVatError } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
-/** The code of {@link storeMarkedDamagedError}. */
-const PROJECTION_STORE_MARKED_DAMAGED_CODE = 'PROJECTION_STORE_MARKED_DAMAGED';
+/** The code {@link StoreMarkedError} carries. */
+const PROJECTION_STORE_MARKED_CODE = 'PROJECTION_STORE_MARKED';
 
 /** The code {@link StoreLockError} carries. */
 const PROJECTION_STORE_LOCK_CODE = 'PROJECTION_STORE_LOCK';
@@ -48,28 +49,64 @@ const CONTENDED_RESULT_CODES: ReadonlySet<number> = new Set([5, 6]);
  */
 const NOT_WRITABLE_HERE_RESULT_CODES: ReadonlySet<number> = new Set([8, 14]);
 
-/**
- * The machine out of memory (7), failing to read or write (10), or out of disk (13), or a race with
- * another connection that outlasted SQLite's own retries (15 `SQLITE_PROTOCOL`, 17 `SQLITE_SCHEMA`):
- * not the file.
- */
-const MACHINE_RESULT_CODES: ReadonlySet<number> = new Set([7, 10, 13, 15, 17]);
+/** `SQLITE_FULL`: the disk, or the user's quota, has no room. */
+const FULL_RESULT_CODE = 13;
 
 /**
- * The error of a store a run has marked damaged and another still has open.
- *
- * @returns The error to throw
+ * The machine out of memory (7) or failing to read or write (10), or a race with another connection
+ * that outlasted SQLite's own retries (15 `SQLITE_PROTOCOL`, 17 `SQLITE_SCHEMA`): not the file.
  */
-export function storeMarkedDamagedError(): VatError {
-  return new VatError(PROJECTION_STORE_MARKED_DAMAGED_CODE, 'a run found it damaged, and another run still has it open');
+const MACHINE_RESULT_CODES: ReadonlySet<number> = new Set([7, 10, 15, 17]);
+
+/** `SQLITE_MISUSE` (21) and `SQLITE_RANGE` (25): SQLite called wrongly, whatever is in the file. */
+const VAT_DEFECT_RESULT_CODES: ReadonlySet<number> = new Set([21, 25]);
+
+/** What a run leaves beside a store it lost to a failure that speaks against the file. */
+export interface StoreMark {
+  /** `suspect` when the failure may be VAT's own, so the file is checked before it is deleted. */
+  readonly fault: 'damaged' | 'suspect';
+  /** The failure's message. */
+  readonly reason: string;
 }
 
-/** The lock file beside the store cannot be used, which says nothing against the store itself. */
-class StoreLockError extends VatError {
-  /** @param cause - SQLite's error, over the lock file */
-  constructor(cause: unknown) {
-    super(PROJECTION_STORE_LOCK_CODE, cause instanceof Error ? cause.message : String(cause), { cause });
+/** A store a run marked, which cannot be checked or replaced while anything has it open. */
+export class StoreMarkedError extends VatError {
+  /** Whether the store is damaged, or may be. */
+  readonly fault: StoreMark['fault'];
+
+  /** @param mark - What the run left beside the store */
+  constructor(mark: StoreMark) {
+    super(PROJECTION_STORE_MARKED_CODE, `a run marked it after "${mark.reason}", and it is still in use`);
+    this.fault = mark.fault;
   }
+}
+
+/** The lock file beside the store cannot be used. */
+class StoreLockError extends VatError {
+  /**
+   * @param cause - SQLite's error, over the lock file
+   * @param consequence - What cannot be done without the lock, when it is more than sharing the store
+   */
+  constructor(cause: unknown, consequence = '') {
+    super(PROJECTION_STORE_LOCK_CODE, `${messageOf(cause)}${consequence}`, { cause });
+  }
+}
+
+/**
+ * What a failure to take the lock alone says of a store waiting for it.
+ *
+ * @param error - What taking it threw
+ * @param mark - What a run left beside the store
+ * @returns A {@link StoreLockError} that names the store's mark too, or any other error as it is
+ */
+export function lockFaultOverMarked(error: unknown, mark: StoreMark): unknown {
+  if (!(error instanceof StoreLockError)) return error;
+  return new StoreLockError(error.cause, `; the store was marked after "${mark.reason}", and no run can check or replace it without this lock`);
+}
+
+/** The message of anything thrown. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -81,7 +118,7 @@ class StoreLockError extends VatError {
  */
 export function lockFaultOf(error: unknown): unknown {
   const primary = sqlitePrimaryResultCode(error);
-  if (primary === undefined || CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary)) return error;
+  if (primary === undefined || CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary) || primary === FULL_RESULT_CODE) return error;
   return new StoreLockError(error);
 }
 
@@ -89,7 +126,7 @@ export function lockFaultOf(error: unknown): unknown {
 export class StoredRowUndecodableError extends VatError {
   /** @param cause - What decoding it threw */
   constructor(cause: unknown) {
-    super(PROJECTION_STORE_ROW_UNDECODABLE_CODE, `a stored row does not decode: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    super(PROJECTION_STORE_ROW_UNDECODABLE_CODE, `a stored row does not decode: ${messageOf(cause)}`, { cause });
   }
 }
 
@@ -147,24 +184,51 @@ export function isStoreUnavailableNow(error: unknown): boolean {
  * the store raised: a caller's own SQL raises the same codes from the run database.
  *
  * @param error - What was thrown
+ * @param databasePath - The store's database file, looked at only when SQLite calls it read-only
  * @returns How the store failed, or nothing when the error is not the store's (a defect in VAT)
  */
-export function storeFaultOf(error: unknown): StoreFault | undefined {
+export function storeFaultOf(error: unknown, databasePath: string): StoreFault | undefined {
   for (let current = error; current instanceof Error; current = current.cause) {
     if (current instanceof StoreLockError) return 'lock';
+    if (current instanceof StoreMarkedError) return current.fault;
     if (isVatError(current, PROJECTION_STORE_NOT_WAL_CODE)) return 'moment';
-    if (isVatError(current, PROJECTION_STORE_MARKED_DAMAGED_CODE)) return 'damaged';
     // Node refuses to read a stored integer no JavaScript number holds, and VAT stores none.
     if (current instanceof StoredRowUndecodableError || (current as { code?: unknown }).code === 'ERR_OUT_OF_RANGE') return 'damaged';
+    if (isReadOnlyByItsBytes(current, databasePath)) return 'suspect';
     const primary = sqlitePrimaryResultCode(current);
     if (primary !== undefined) return faultOfResultCode(primary);
   }
-  // The directory could not be made, or a damaged file not deleted.
-  return fsFaultOf(error) === undefined ? undefined : 'moment';
+  return faultOfFileSystem(error);
+}
+
+/**
+ * Whether SQLite refuses to write a file the file system lets this user write: the file's header
+ * then names a format newer than SQLite writes. Only the plain code says so; the extended ones
+ * name a directory, a lock or a recovery.
+ */
+function isReadOnlyByItsBytes(error: Error, databasePath: string): boolean {
+  if (sqlitePrimaryResultCode(error) === undefined || (error as { errcode?: unknown }).errcode !== 8) return false;
+  try {
+    outside.accessSync('vatState', databasePath, ['write']);
+    return true;
+  } catch (refusal) {
+    if (fsFaultOf(refusal) === undefined) throw refusal;
+    return false;
+  }
+}
+
+/** The directory could not be made, or a damaged file not deleted. */
+function faultOfFileSystem(error: unknown): StoreFault | undefined {
+  const fault = fsFaultOf(error);
+  if (fault === undefined) return undefined;
+  if (fault.faultClass === 'refused' || isReadOnlyFilesystemError(error)) return 'readOnly';
+  return fault.faultClass === 'exhausted' && !isRetryableShortageError(error) ? 'full' : 'moment';
 }
 
 function faultOfResultCode(primary: number): StoreFault {
   if (DAMAGED_DATABASE_RESULT_CODES.has(primary)) return 'damaged';
-  const moment = [CONTENDED_RESULT_CODES, NOT_WRITABLE_HERE_RESULT_CODES, MACHINE_RESULT_CODES].some((codes) => codes.has(primary));
-  return moment ? 'moment' : 'suspect';
+  if (NOT_WRITABLE_HERE_RESULT_CODES.has(primary)) return 'readOnly';
+  if (primary === FULL_RESULT_CODE) return 'full';
+  if (VAT_DEFECT_RESULT_CODES.has(primary)) return 'defect';
+  return CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary) ? 'moment' : 'suspect';
 }

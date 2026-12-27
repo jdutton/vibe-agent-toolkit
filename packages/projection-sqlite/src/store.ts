@@ -134,7 +134,6 @@ import {
   type RowSetWrite,
   type StoredReduceSpec,
   type StoreAttachTarget,
-  type StoreFault,
   STORE_BOOKKEEPING_TABLES,
   StoredRowsEvictedError,
   compareRowSetIds,
@@ -193,8 +192,8 @@ import {
   tierPastBudgetSql,
 } from './schema-sql.js';
 import { readOnlyDatabaseUri } from './sqlite-uri.js';
-import { isContended, notInWalError, sqlitePrimaryResultCode, storeFaultOf, storeMarkedDamagedError } from './store-faults.js';
-import { NO_BUSY_WAIT_SQL, deleteMarkedStore, holdLockShared, isMarkedDamaged, markStoreDamaged, storeDatabasePath, storeFilePresent } from './store-file.js';
+import { StoreMarkedError, isContended, notInWalError, sqlitePrimaryResultCode, storeFaultOf } from './store-faults.js';
+import { NO_BUSY_WAIT_SQL, holdLockShared, markStoreAfter, settleMarkedStore, storeDatabasePath, storeFilePresent, storeMarkOf } from './store-file.js';
 import { decodeStoredRows, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
 
 /**
@@ -314,10 +313,7 @@ export const DEFAULT_REDUCE_TIER_BUDGET_BYTES = 256_000_000;
 /** The code of the error {@link openSqliteFactStore} throws for a budget that is not a positive finite number. */
 export const PROJECTION_STORE_BUDGET_INVALID_CODE = 'PROJECTION_STORE_BUDGET_INVALID';
 
-/** Retries for the WAL switch, which the busy handler does not cover — see {@link enableWal}. */
-const WAL_SWITCH_ATTEMPTS = 50;
-
-/** Pause between those attempts. 50 × 20 ms is a second of patience on a cold, contended store. */
+/** Pause between two tries of the WAL switch, see {@link enableWal}. */
 const WAL_SWITCH_BACKOFF_MS = 20;
 
 /** Where a store lives and how it behaves. */
@@ -337,6 +333,8 @@ export interface SqliteStoreOptions {
   readonly busyTimeoutMs?: number;
   /** Told why, when the open deleted a damaged store and started an empty one in its place. */
   readonly onDiscard?: (reason: string) => void;
+  /** Told why a run marked the store, when the open checked it, found it sound and kept it. */
+  readonly onSound?: (reason: string) => void;
   /**
    * How many of a root's most recently used (written or served) trees survive a write.
    *
@@ -455,57 +453,81 @@ interface TablePlan {
  */
 export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
   const databasePath = prepareStoreFile(options);
-  const first = openUnlessDamaged(databasePath, options);
+  const first = openUnlessMarked(databasePath, options);
   if ('store' in first) return first.store;
-  const discarded = deleteMarkedStore(databasePath, Math.min(busyTimeoutOf(options), REPLACE_WAIT_MS));
-  const second = openUnlessDamaged(databasePath, options);
-  if (!('store' in second)) throw second.damage;
-  if (discarded) options.onDiscard?.(first.damage instanceof Error ? first.damage.message : String(first.damage));
+  const settled = settleMarkedStore(databasePath, Math.min(busyTimeoutOf(options), REPLACE_WAIT_MS), () => isSound(databasePath, options));
+  const second = openUnlessMarked(databasePath, options);
+  if (!('store' in second)) throw second.failure;
+  if (settled !== undefined) (settled.sound ? options.onSound : options.onDiscard)?.(settled.reason);
   return second.store;
 }
 
 /**
- * How long an open waits to have a damaged store to itself: enough for another open to look at the
+ * How long an open waits to have a marked store to itself: enough for another open to look at the
  * marker and go, and no more, since a run that is using the store holds it to its end.
  */
 const REPLACE_WAIT_MS = 250;
 
 /**
- * Open the store, holding its lock from before the open until the store has closed. A store found
- * damaged is marked, for {@link deleteMarkedStore}, before the lock is let go.
+ * Open the store, holding its lock from before the open until the store has closed. A store whose
+ * open fails in a way that speaks against its file is marked, for {@link settleMarkedStore}, before
+ * the lock is let go.
  *
  * @param databasePath - The database file
  * @param options - The caller's options
- * @returns The open store, or what says it is damaged
- * @throws Any failure that is not the file's damage
+ * @returns The open store, or why it is marked
+ * @throws Any failure that does not speak against the file
  */
-function openUnlessDamaged(databasePath: string, options: SqliteStoreOptions): { readonly store: FactStore } | { readonly damage: unknown } {
+function openUnlessMarked(databasePath: string, options: SqliteStoreOptions): { readonly store: FactStore } | { readonly failure: unknown } {
   const lock = holdLockShared(databasePath, busyTimeoutOf(options));
   let store: FactStore | undefined;
   try {
-    if (isMarkedDamaged(databasePath)) return { damage: storeMarkedDamagedError() };
+    const mark = storeMarkOf(databasePath);
+    if (mark !== undefined) return { failure: new StoreMarkedError(mark) };
     // Asked before the open, which creates the file: only one that was already there can be damaged.
     const existed = storeFilePresent(databasePath);
     try {
       store = openStoreAt(databasePath, options, lock);
       return { store };
     } catch (error) {
-      if (!existed || !isFileFault(storeFaultOf(error)) || !markStoreDamaged(databasePath)) throw error;
-      return { damage: error };
+      if (!existed || !markStoreAfter(databasePath, error)) throw error;
+      return { failure: error };
     }
   } finally {
     if (store === undefined) lock.close();
   }
 }
 
-/** Whether a failure speaks against the store's file, for certain or perhaps. */
-function isFileFault(fault: StoreFault | undefined): boolean {
-  return fault === 'damaged' || fault === 'suspect';
+/**
+ * Whether nothing is wrong with a store's file: it opens as every run opens it, SQLite finds every
+ * page and index whole, and it takes a write, which is rolled back.
+ *
+ * `integrity_check` reads the whole file, and `quick_check` does not see a damaged index.
+ *
+ * @param databasePath - The database file, which the caller has to itself
+ * @param options - The caller's options
+ * @returns False when something in the file is at fault
+ * @throws Any failure that says nothing of the file
+ */
+function isSound(databasePath: string, options: SqliteStoreOptions): boolean {
+  const database = openDatabase('vatState', databasePath);
+  try {
+    tablesOf(database, options);
+    if (database.prepare('PRAGMA integrity_check(1)').get()?.['integrity_check'] !== 'ok') return false;
+    database.exec('BEGIN IMMEDIATE; CREATE TABLE trial_write (n INTEGER); ROLLBACK');
+    return true;
+  } catch (error) {
+    const fault = storeFaultOf(error, databasePath);
+    if (fault === 'damaged' || fault === 'suspect') return false;
+    throw error;
+  } finally {
+    database.close();
+  }
 }
 
 /**
  * Mark a store a run lost to a failure, when the failure speaks against its file, so that the next
- * open that can have it to itself starts it again. Nothing is deleted here.
+ * open that can have it to itself settles it. Nothing is deleted here.
  *
  * @param store - The open store the failure came from
  * @param failure - What it threw
@@ -513,7 +535,7 @@ function isFileFault(fault: StoreFault | undefined): boolean {
  */
 export function markLostStore(store: FactStore, failure: unknown): void {
   if (!(store instanceof SqliteFactStore)) throw new TypeError('markLostStore marks a SQLite fact store only');
-  if (isFileFault(storeFaultOf(failure))) store.markDamaged();
+  store.markAfter(failure);
 }
 
 /** How long this open's connection waits for a contended lock. */
@@ -573,21 +595,25 @@ function openStoreAt(databasePath: string, options: SqliteStoreOptions, lock: Da
   // first statement, so everything after the open releases the connection on
   // the way out; an unclosed handle keeps the file locked on Windows.
   try {
-    const busyTimeoutMs = busyTimeoutOf(options);
-    configure(database, busyTimeoutMs);
-    createSchema(database);
-    const tables = prepareStoreTables(database, {
-      extentsPerRoot: Math.max(1, Math.trunc(options.retainedExtentsPerRoot ?? DEFAULT_RETAINED_EXTENTS_PER_ROOT)),
-      roots: Math.max(1, Math.trunc(options.retainedRoots ?? DEFAULT_RETAINED_ROOTS)),
-      blobTierBudgetBytes: options.blobTierBudgetBytes,
-      rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
-      reduceTierBudgetBytes: options.reduceTierBudgetBytes,
-    });
-    return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs, lock });
+    const tables = tablesOf(database, options);
+    return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs: busyTimeoutOf(options), lock });
   } catch (error) {
     database.close();
     throw error;
   }
+}
+
+/** Configure a new connection to the store, create what the file lacks, and prepare its statements. */
+function tablesOf(database: DatabaseSync, options: SqliteStoreOptions): StoreTables {
+  configure(database, busyTimeoutOf(options));
+  createSchema(database);
+  return prepareStoreTables(database, {
+    extentsPerRoot: Math.max(1, Math.trunc(options.retainedExtentsPerRoot ?? DEFAULT_RETAINED_EXTENTS_PER_ROOT)),
+    roots: Math.max(1, Math.trunc(options.retainedRoots ?? DEFAULT_RETAINED_ROOTS)),
+    blobTierBudgetBytes: options.blobTierBudgetBytes,
+    rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
+    reduceTierBudgetBytes: options.reduceTierBudgetBytes,
+  });
 }
 
 /**
@@ -784,7 +810,7 @@ function configure(database: DatabaseSync, busyTimeoutMs: number): void {
   // Only when it is not already set: the statement takes the write lock even to
   // set what the file already holds, so a warm open would wait on any writer.
   if (autoVacuumMode(database) !== AUTO_VACUUM_INCREMENTAL) database.exec('PRAGMA auto_vacuum = INCREMENTAL');
-  enableWal(database);
+  enableWal(database, busyTimeoutMs);
   // NORMAL rather than FULL: a cache that loses its most recent commit to a
   // power cut is repopulated by the next run, and FULL costs an fsync per
   // transaction to protect data whose recovery procedure is "rescan".
@@ -795,14 +821,12 @@ function configure(database: DatabaseSync, busyTimeoutMs: number): void {
  * Put the database into WAL, tolerating another process doing the same thing at
  * the same moment.
  *
- * 🪤 **The busy handler does not cover this statement**, which is sharper than
- * "set `busy_timeout` first" and was measured rather than assumed: four
- * processes opening a fresh store simultaneously produced
- * `ERR_SQLITE_ERROR: database is locked` from `PRAGMA journal_mode = WAL` with a
- * 5,000 ms timeout already installed. Changing the journal mode takes an
- * exclusive lock that SQLite does not retry through the busy handler, so a
- * caller that treats one attempt as definitive fails on a cold cache exactly
- * when several `vat` invocations start together — the common case.
+ * 🪤 **The busy handler covers only some of this statement's waits.** It waits out a writer, up to
+ * the whole timeout, but where two connections would wait for each other SQLite answers
+ * `database is locked` at once: four processes opening a fresh store together did, with a 5,000 ms
+ * timeout installed. So a caller that takes one refusal as final fails on a cold cache exactly when
+ * several `vat` invocations start together, and one that retries with the full timeout each time
+ * waits a multiple of it. The tries share one timeout here.
  *
  * What makes retrying correct rather than hopeful is that **WAL is a persistent
  * property of the file**, not of the connection: whichever process wins writes
@@ -811,23 +835,29 @@ function configure(database: DatabaseSync, busyTimeoutMs: number): void {
  * losing racer usually finds the mode already switched.
  *
  * @param database - A connection with its busy timeout already set
- * @throws Error When the database is still not in WAL after every attempt
+ * @param busyTimeoutMs - How long all the tries may take together
+ * @throws Error When another connection held the database all that time
+ * @throws The error of {@link notInWalError} when SQLite leaves the mode as it was without a
+ *   refusal, which is its answer where WAL cannot be used at all
  */
-function enableWal(database: DatabaseSync): void {
-  for (let attempt = 0; attempt <= WAL_SWITCH_ATTEMPTS; attempt += 1) {
-    if (journalMode(database) === 'wal') return;
-    try {
-      database.exec('PRAGMA journal_mode = WAL');
-      if (journalMode(database) === 'wal') return;
-    } catch (error) {
-      if (attempt === WAL_SWITCH_ATTEMPTS) {
-        throw new Error(`Could not put the projection store into WAL mode: ${String(error)}`, { cause: error });
+function enableWal(database: DatabaseSync, busyTimeoutMs: number): void {
+  const deadline = performance.now() + busyTimeoutMs;
+  const remaining = (): number => Math.max(0, Math.trunc(deadline - performance.now()));
+  try {
+    while (journalMode(database) !== 'wal') {
+      const left = remaining();
+      try {
+        database.exec(`PRAGMA busy_timeout = ${String(left)}`);
+        database.exec('PRAGMA journal_mode = WAL');
+        if (journalMode(database) !== 'wal') throw notInWalError();
+      } catch (error) {
+        if (left === 0 || !isContended(error)) throw error;
+        sleepBriefly(Math.min(WAL_SWITCH_BACKOFF_MS, remaining()));
       }
     }
-    // Only after a switch that did not take: a fresh store waits for nothing.
-    sleepBriefly(WAL_SWITCH_BACKOFF_MS);
+  } finally {
+    database.exec(`PRAGMA busy_timeout = ${String(Math.trunc(busyTimeoutMs))}`);
   }
-  throw notInWalError();
 }
 
 /** What `PRAGMA auto_vacuum` answers for a file that is already incremental. */
@@ -2496,6 +2526,9 @@ export class SqliteFactStore implements FactStore {
       releaseDecodeLedger(this.#ledger);
       try {
         checkpointBestEffort(this.#tables.database);
+      } catch (error) {
+        markStoreAfter(this.#file.path, error);
+        throw error;
       } finally {
         closeInOrder(this.#tables.database, this.#file.lock);
       }
@@ -2503,8 +2536,8 @@ export class SqliteFactStore implements FactStore {
   }
 
   /** {@link markLostStore}, while this connection still holds the lock. */
-  markDamaged(): void {
-    if (!this.#closed) markStoreDamaged(this.#file.path);
+  markAfter(failure: unknown): void {
+    if (!this.#closed) markStoreAfter(this.#file.path, failure);
   }
 
   /**

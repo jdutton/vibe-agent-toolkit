@@ -8,10 +8,11 @@
  * database that only SQLite's own locks are taken on, so a killed run leaves nothing held.
  *
  * A run that meets damage deletes nothing. It leaves `projection.db.damaged` beside the store while
- * it still holds the lock ({@link markStoreDamaged}): no run can have replaced the store meanwhile,
- * so the marker is about the file that run has open. The next open that gets the lock alone deletes
- * the store, and the marker last ({@link deleteMarkedStore}), so a run killed anywhere in between
- * leaves a marker, and the open after it starts over.
+ * it still holds the lock ({@link markStoreAfter}): no run can have replaced the store meanwhile,
+ * so the marker is about the file that run has open. The next open that gets the lock alone
+ * ({@link settleMarkedStore}) deletes the store, and the marker last, so a run killed anywhere in
+ * between leaves a marker, and the open after it starts over. A failure that a wrong statement of
+ * VAT's raises too deletes nothing until that open has found the file unsound.
  */
 
 import type { DatabaseSync } from 'node:sqlite';
@@ -20,7 +21,7 @@ import { classifyFsFault, everywhere, fsFaultOf, isPathAbsentError, safePath } f
 import { entryPresentAs, outside } from '@vibe-agent-toolkit/utils/io';
 import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
-import { isContended, lockFaultOf, storeFaultOf } from './store-faults.js';
+import { isContended, lockFaultOf, lockFaultOverMarked, messageOf, storeFaultOf, type StoreMark } from './store-faults.js';
 
 /** Fail a contended lock at once instead of waiting: what every best-effort or probing statement runs first. */
 export const NO_BUSY_WAIT_SQL = 'PRAGMA busy_timeout = 0';
@@ -108,8 +109,9 @@ function holdLockAlone(databasePath: string, busyTimeoutMs: number): DatabaseSyn
  * it would pull it from under that run (another worktree's, or another release's, under a shared
  * cache root).
  *
- * A lock file that cannot be taken alone for any other reason counts as in use: nothing shows that
- * the store is free. A store with no lock file was never opened, and asking creates none.
+ * A store with no lock file beside it is an older release's, so the database itself is asked. Any
+ * answer but a clear one counts as in use: a lock file, or such a database, that SQLite cannot read
+ * does not show that the store is free. Asking creates no file.
  *
  * 🪤 A point-in-time answer: a process can open the store right after it says "free". A caller that
  * deletes on that answer narrows the window to the delete itself; it cannot close it.
@@ -119,34 +121,78 @@ function holdLockAlone(databasePath: string, busyTimeoutMs: number): DatabaseSyn
  */
 export function isStoreInUse(directory: string): boolean {
   const databasePath = storeDatabasePath(directory);
-  if (!storeFilePresent(storeLockPath(databasePath))) return false;
+  const locked = storeFilePresent(storeLockPath(databasePath));
+  if (!locked && !storeFilePresent(databasePath)) return false;
   try {
-    holdLockAlone(databasePath, 0).close();
+    (locked ? holdLockAlone(databasePath, 0) : holdDatabaseAlone(databasePath)).close();
     return false;
   } catch (error) {
-    if (storeFaultOf(error) === undefined) throw error;
+    if (storeFaultOf(error, databasePath) === undefined) throw error;
     return true;
   }
 }
 
 /**
- * @param databasePath - The database file
- * @returns Whether a run found the store damaged and no run has replaced it since
+ * Take the database itself for one connection: a connection in exclusive locking mode cannot begin
+ * while any other that has read the file is open, idle or not.
  */
-export function isMarkedDamaged(databasePath: string): boolean {
-  return storeFilePresent(markerPath(databasePath));
+function holdDatabaseAlone(databasePath: string): DatabaseSync {
+  const probe = openDatabase('vatState', databasePath);
+  try {
+    probe.exec(NO_BUSY_WAIT_SQL);
+    probe.exec('PRAGMA locking_mode = EXCLUSIVE');
+    probe.exec('BEGIN EXCLUSIVE');
+    return probe;
+  } catch (error) {
+    probe.close();
+    throw error;
+  }
 }
 
 /**
- * Leave word that the store is damaged, for the next open that can replace it. Call it only while
+ * What a run left beside a store it lost, if any has since the store was last settled.
+ *
+ * @param databasePath - The database file
+ * @returns The mark; one that does not read, as a run killed while writing it leaves, says damaged
+ */
+export function storeMarkOf(databasePath: string): StoreMark | undefined {
+  const path = markerPath(databasePath);
+  if (!storeFilePresent(path)) return undefined;
+  let text = '';
+  try {
+    text = outside.readFileSync('vatState', path).toString('utf-8');
+  } catch (error) {
+    if (isPathAbsentError(error)) return undefined;
+    if (fsFaultOf(error) === undefined) throw error;
+  }
+  const [fault, ...reason] = text.split('\n');
+  return {
+    fault: fault === 'suspect' ? 'suspect' : 'damaged',
+    reason: reason.join('\n') || 'an error it did not record',
+  };
+}
+
+/**
+ * Leave word of a failure that speaks against the store's file, for the next open that can have the
+ * store to itself. The first word stands, but `damaged` replaces `suspect`. Call it only while
  * holding the lock ({@link holdLockShared}).
  *
  * @param databasePath - The database file
- * @returns False when the file system refuses the marker: the damage is then met again
+ * @param failure - What the store threw
+ * @returns Whether the store is marked: not when the failure says nothing against the file, nor when
+ *   the file system refuses the marker (the damage is then met again)
  */
-export function markStoreDamaged(databasePath: string): boolean {
+export function markStoreAfter(databasePath: string, failure: unknown): boolean {
+  const fault = storeFaultOf(failure, databasePath);
+  if (fault !== 'damaged' && fault !== 'suspect') return false;
+  const held = storeMarkOf(databasePath)?.fault;
+  return held === 'damaged' || held === fault || writeMark(databasePath, { fault, reason: messageOf(failure) });
+}
+
+/** Write the marker, unless the file system refuses it. */
+function writeMark(databasePath: string, { fault, reason }: StoreMark): boolean {
   try {
-    outside.writeFileSync('vatState', markerPath(databasePath), '');
+    outside.writeFileSync('vatState', markerPath(databasePath), `${fault}\n${reason}`);
     return true;
   } catch (error) {
     if (fsFaultOf(error) === undefined) throw error;
@@ -154,28 +200,47 @@ export function markStoreDamaged(databasePath: string): boolean {
   }
 }
 
+/** What became of a marked store. */
+interface SettledStore {
+  /** What the run that marked it failed with. */
+  readonly reason: string;
+  /** True when the store was checked and kept, false when it was deleted. */
+  readonly sound: boolean;
+}
+
 /**
- * Delete a store marked damaged, if no run has it open.
+ * Settle a marked store, if no run has it open: delete a damaged one, and keep a suspect one that
+ * proves sound.
  *
  * @param databasePath - The database file
  * @param busyTimeoutMs - How long to wait for the runs that have it open
- * @returns Whether it was deleted: false when a run has it open, or another has already replaced it
+ * @param isSound - Checks a suspect store; it must leave the store closed
+ * @returns What became of it, or `undefined` when a run has it open or another has settled it
  * @throws {FsFaultError} When the OS refuses to delete one of the files; the marker is then still there
- * @throws What {@link takeLock} throws, but for a lock another run holds
+ * @throws What {@link takeLock} throws, but for a lock another run holds, and what `isSound` throws
  */
-export function deleteMarkedStore(databasePath: string, busyTimeoutMs: number): boolean {
+export function settleMarkedStore(databasePath: string, busyTimeoutMs: number, isSound: () => boolean): SettledStore | undefined {
   let lock: DatabaseSync;
   try {
     lock = holdLockAlone(databasePath, busyTimeoutMs);
   } catch (error) {
-    if (isContended(error)) return false;
-    throw error;
+    if (isContended(error)) return undefined;
+    const waiting = storeMarkOf(databasePath);
+    throw waiting === undefined ? error : lockFaultOverMarked(error, waiting);
   }
   try {
-    // Another run may have replaced it before this one had the lock.
-    if (!isMarkedDamaged(databasePath)) return false;
-    deleteStoreFiles(databasePath);
-    return true;
+    // Another run may have settled it before this one had the lock.
+    const mark = storeMarkOf(databasePath);
+    if (mark === undefined) return undefined;
+    const sound = mark.fault === 'suspect' && isSound();
+    if (sound) {
+      discard(markerPath(databasePath));
+    } else {
+      // A run killed below leaves part of a store, which must not be checked for soundness.
+      if (mark.fault === 'suspect') writeMark(databasePath, { ...mark, fault: 'damaged' });
+      deleteStoreFiles(databasePath);
+    }
+    return { reason: mark.reason, sound };
   } finally {
     lock.close();
   }
@@ -189,12 +254,14 @@ export function deleteMarkedStore(databasePath: string, busyTimeoutMs: number): 
  * @throws {FsFaultError} When the OS refuses to delete one of the files
  */
 function deleteStoreFiles(databasePath: string): void {
-  for (const file of [`${databasePath}-wal`, `${databasePath}-shm`, databasePath, markerPath(databasePath)]) {
-    try {
-      outside.unlinkSync('vatState', file);
-    } catch (error) {
-      if (isPathAbsentError(error)) continue;
-      throw classifyFsFault(error, { side: 'destination', action: 'discard the damaged projection store', path: file });
-    }
+  for (const file of [`${databasePath}-wal`, `${databasePath}-shm`, databasePath, markerPath(databasePath)]) discard(file);
+}
+
+/** Delete one of the store's files, if it is there. */
+function discard(path: string): void {
+  try {
+    outside.unlinkSync('vatState', path);
+  } catch (error) {
+    if (!isPathAbsentError(error)) throw classifyFsFault(error, { side: 'destination', action: 'discard the damaged projection store', path });
   }
 }

@@ -142,6 +142,9 @@ export class FakeLockError extends Error {
 /** What each next open throws instead of opening, consumed in order; empty means open normally. */
 const openFailures: unknown[] = [];
 
+/** Why each next open that succeeds first checked a marked file and kept it, consumed in order. */
+const cleared: string[] = [];
+
 /** Why each next open that succeeds first deleted a damaged file, consumed in order; empty means it did not. */
 const discards: string[] = [];
 
@@ -159,19 +162,22 @@ export const backend = {
   closeFailures,
   callFailures,
   discards,
+  cleared,
   lostWith,
   /** The module namespace a `vi.mock('@vibe-agent-toolkit/projection-sqlite', …)` factory returns. */
   moduleExports: (): Record<string, unknown> => ({
     DEFAULT_BLOB_TIER_BUDGET_BYTES: FAKE_BLOB_TIER_BUDGET_BYTES,
     DEFAULT_ROW_SET_TIER_BUDGET_BYTES: FAKE_ROW_SET_TIER_BUDGET_BYTES,
     DEFAULT_REDUCE_TIER_BUDGET_BYTES: FAKE_REDUCE_TIER_BUDGET_BYTES,
-    openSqliteFactStore: (options: { readonly onDiscard: (reason: string) => void }) => {
+    openSqliteFactStore: (options: { readonly onDiscard: (reason: string) => void; readonly onSound: (reason: string) => void }) => {
       openCalls.count += 1;
       openCalls.options.push(options);
       const failure = openFailures.shift();
       if (failure !== undefined) throw failure;
       const discarded = discards.shift();
       if (discarded !== undefined) options.onDiscard(discarded);
+      const kept = cleared.shift();
+      if (kept !== undefined) options.onSound(kept);
       return makeStore();
     },
     isStoreUnavailableNow: (error: unknown) => error instanceof FakeUnavailableNowError,
@@ -243,6 +249,7 @@ export function isolateProjectionStoreTests(options: {
     closeFailures.length = 0;
     callFailures.length = 0;
     discards.length = 0;
+    cleared.length = 0;
     lostWith.length = 0;
     // The process's own "once" ledger: a notice printed outside every scope by an earlier test
     // would otherwise silence the same notice in every later scope of this worker.

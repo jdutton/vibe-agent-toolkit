@@ -98,6 +98,17 @@ describe.skipIf(CANNOT_DENY_READS)('a cache root that cannot be written', () => 
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
     expect(run.stderr.split(STORE_LOST)).toHaveLength(2);
     expect(run.stderr).toContain('EACCES: permission denied, mkdir');
+    expect(run.stderr).toContain('or point VAT_CACHE_DIR at a directory that is.');
+  });
+
+  // The skill is a pool skill, so a delegated phase enumerates the home. Nothing is built, which is
+  // the finding both runs report.
+  it('vat verify over a pool skill answers as it does with a store, saying so', async () => {
+    const healthy = await runOver(context, tree, ['verify'], context.createTempDir());
+    const run = await runOver(context, tree, ['verify'], cacheRoot, FAULT_PLANTED);
+
+    expect(run.stdout).toContain('phases:');
+    expectSameAnswerWithoutStore(run, healthy, 1);
   });
 
   // Every skill is plugin-local, so no delegated phase enumerates the home and only the in-process

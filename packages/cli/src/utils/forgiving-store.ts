@@ -13,30 +13,44 @@
 
 import { StoredRowsEvictedError, StoreQuestionUnavailableError, type FactStore, type StoreFault } from '@vibe-agent-toolkit/resources';
 import { VatError, isVatError } from '@vibe-agent-toolkit/utils';
-import { readEnv, TEST_STORE_FAULT_ENV, TEST_USER_STATE_UNDER } from '@vibe-agent-toolkit/utils/io';
+import { readEnv, TEST_STORE_FAULT_ENV, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 
 import { noticeToOperator } from './operator-notices.js';
 
 /** The code of {@link storeLostError}. */
 const PROJECTION_STORE_LOST_CODE = 'PROJECTION_STORE_LOST';
 
-const STARTED_AGAIN = ' the next run that can have it to itself starts it again.';
+const ELSEWHERE = `point ${VAT_CACHE_DIR_ENV} at a directory`;
 
-/** What the operator is told of the file, by how the store failed. */
-const WHAT_HAPPENS_TO_THE_FILE: Readonly<Record<Exclude<StoreFault, 'lock'>, string>> = {
+/** What becomes of the store after each kind of failure, and what the operator can do about it. */
+const WHAT_NEXT: Readonly<Record<StoreFault, string>> = {
   moment: '',
-  damaged: ` The file is damaged:${STARTED_AGAIN}`,
-  suspect: ` The file may be damaged:${STARTED_AGAIN}`,
+  readOnly: ` Make the file and its directory writable, or ${ELSEWHERE} that is.`,
+  full: ` Free some space, or ${ELSEWHERE} that has some.`,
+  defect: ' This is a defect in VAT, not in the file: please report it.',
+  damaged: ' The file is damaged: the next run that can have it to itself deletes it and starts an empty one.',
+  suspect: ' The file may be damaged: the next run that can have it to itself checks it, and if it is, deletes it and starts an empty one.',
+  lock: ' Make the lock file and its directory writable, or delete the lock file while no vat command is running.',
 };
 
 /** The notice of a store lost to `reason`. */
 function storeLostNotice(store: StoreFile, fault: StoreFault, reason: string): string {
-  if (fault !== 'lock') {
-    return `The projection store at ${store.path} failed (${reason}), so the rest of this run does without it: the answer is the same, only slower.`
-      + WHAT_HAPPENS_TO_THE_FILE[fault];
-  }
-  return `The projection store cannot be shared between runs: its lock file ${store.lockPath} failed (${reason}), so the rest of this run does without it:`
-    + ' the answer is the same, only slower. Nothing is wrong with the store: make the lock file and its directory writable, or delete the lock file while no vat command is running.';
+  const failed = fault === 'lock' ? `cannot be used: its lock file ${store.lockPath} failed` : 'failed';
+  return `The projection store at ${store.path} ${failed} (${reason}), so the rest of this run does without it: the answer is the same, only slower.${WHAT_NEXT[fault]}`;
+}
+
+/**
+ * The notice of a store whose close failed.
+ *
+ * @param reason - The close's own error
+ * @param fault - How the store failed, or nothing when the error is not the store's
+ * @param workFailed - Whether the run had already failed
+ * @returns The notice
+ */
+export function storeCloseNotice(reason: string, fault: StoreFault | undefined, workFailed: boolean): string {
+  const next = fault === undefined ? '' : WHAT_NEXT[fault];
+  const outcome = workFailed ? "Reporting the run's own failure instead." : "The run's result stands.";
+  return `The projection store did not close cleanly (${reason}). ${outcome}${next}`;
 }
 
 /** The store a run lost, or has not lost: one for every connection the run opens. */

@@ -157,7 +157,6 @@ export const TEST_TIER_BUDGET_ALLOWLIST: readonly TestTierBudgetEntry[] = [
   { file: 'packages/resources/test/parse-pool.test.ts', measuredMs: 21903, mechanisms: [MECHANISM.tempTree, MECHANISM.workerPool] },
   { file: 'packages/dev-tools/test/eslint-allowlist-ratchets.test.ts', measuredMs: 7089, mechanisms: [MECHANISM.eslint] },
   { file: 'packages/claude-marketplace/test/permission-matcher.test.ts', measuredMs: 5586, mechanisms: [MECHANISM.tempTree, MECHANISM.git] },
-  { file: 'packages/projection-sqlite/test/store.test.ts', measuredMs: 5528, mechanisms: [MECHANISM.tempTree, MECHANISM.git] },
   { file: 'packages/lab/test/io-capture.test.ts', measuredMs: 4277, mechanisms: [MECHANISM.tempTree, MECHANISM.git] },
   { file: 'packages/lab/test/perf-capture.test.ts', measuredMs: 3430, mechanisms: [MECHANISM.unclassified], note: 'repeats real child-process runs to build the statistic under test' },
   { file: 'packages/resources/test/projection-blob-population-pool.test.ts', measuredMs: 3212, mechanisms: [MECHANISM.workerPool, MECHANISM.projection] },

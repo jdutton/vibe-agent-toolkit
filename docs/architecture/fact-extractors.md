@@ -399,7 +399,7 @@ adopter maps and code reduces.
   row-set tier (per-file map tables), and the extents; the blob and row-set tiers each have their own
   ledger, budget and eviction. Built, with a stored-reduce tier beside them (`reduce_keys`), immutable per key
   and evicted by its own ledger and budget (`DEFAULT_REDUCE_TIER_BUDGET_BYTES`, `projection-sqlite`), its shape covered by the store's shape digest;
-  a run that finds rows evicted, of any tier, before the copy retries once with the reduce tier off, never refused.
+  a run that finds rows evicted, of any tier, before the copy retries once with no store at all, never refused.
   The same tier holds each claimed data file's `dataSchema` verdict (reduce `dataSchemaVerdict`,
   `stored-data-verdicts.ts`): keyed by the row set's identity and the compiled schema's set digest, its
   document read back through a strict schema that joins the shape digest, so a warm `vat validate`
@@ -407,7 +407,7 @@ adopter maps and code reduces.
   a run holds every reduce key the run served or wrote, whichever reduce filed it, so within one
   process one reduce's write never evicts what another served. Across processes it can: a write
   holds nothing another process served, such as `vat validate`'s checks child, which reads the
-  store on its own; that child then finds the rows gone and retries once with the reduce tier off
+  store on its own; that child then finds the rows gone and retries once with no store at all
   (the hazard register's row). Planned: once adopter maps land, a verdict moves out of
   this tier to its own [row-set identity](#row-set-identity), the schema set as a parameter in its
   key, like any map's rows.

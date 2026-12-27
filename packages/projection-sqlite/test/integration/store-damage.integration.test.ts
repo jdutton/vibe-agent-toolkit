@@ -61,7 +61,7 @@ it('never calls a store it could not open at all (SQLITE_CANTOPEN) damaged: that
   } catch (thrown) {
     error = thrown;
   }
-  expect(storeFaultOf(error)).toBe('moment');
+  expect(storeFaultOf(error, databaseFile())).toBe('readOnly');
   expect(new Set(readdirSync(directory))).toEqual(new Set(['projection.db', 'projection.db.lock']));
 });
 
@@ -154,6 +154,21 @@ describe('whether another connection has a store open', () => {
       run.close();
     }
     expect(isStoreInUse(directory)).toBe(false);
+  });
+
+  // A release that kept no lock file.
+  it('asks the database itself when no lock file is beside it: in use unless clearly free', () => {
+    const run = new DatabaseSync(databaseFile());
+    try {
+      run.exec('PRAGMA journal_mode = WAL; CREATE TABLE kept (n)');
+      expect(isStoreInUse(directory)).toBe(true);
+    } finally {
+      run.close();
+    }
+    expect(isStoreInUse(directory)).toBe(false);
+    writeFileSync(databaseFile(), Buffer.alloc(4096, 0x5a));
+    expect(isStoreInUse(directory), 'a file SQLite cannot read says nothing of who holds it').toBe(true);
+    expect(readdirSync(directory)).toEqual(['projection.db']);
   });
 
   it('counts as in use when its lock file says nothing', async () => {

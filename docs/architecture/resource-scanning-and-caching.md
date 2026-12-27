@@ -773,7 +773,7 @@ miss is a cold scan, never a wrong answer. The store itself is held to the same 
 
 **Trouble with the store slows a run and never fails it.** The first time the store fails (it is
 locked past its 5 s busy timeout, damaged, read-only, or the disk is full), the run says so once on
-stderr, naming the path and SQLite's error, and goes on with the store off: every read misses and
+stderr, naming the path, SQLite's error and what the operator can do, and goes on with the store off: every read misses and
 every write does nothing, so the answer and the exit code are a store-off run's, with one exception:
 files keep the content keys the run started with, so the `blob` column matches a healthy run with the
 store on (a git object name), not a store-off run's (a checksum of the bytes). Every use of the
@@ -798,17 +798,23 @@ twice: its checks run in a process of their own.
   SQLite's locks are taken on, so a killed run leaves nothing held.
 - **A run that meets damage deletes nothing.** While it still holds the lock it leaves
   `projection.db.damaged` beside the store, for a corrupt file, a row that does not decode, and an error
-  that a damaged file and a wrong statement both raise (a missing table, a broken constraint).
-- **A damaged store is replaced in one place, at open.** An open that finds the marker, or finds the
-  damage itself and marks it, takes the lock alone, looks for the marker again (another run may have
-  replaced the store while it waited), deletes the store with its `-wal` and `-shm`, and the marker
-  last. A run killed anywhere in between leaves the marker, so the next open starts over. When another
-  run holds the lock, or the system refuses the delete, the run goes without the store and says so. A
-  marker that cannot be written is only a miss: the damage is met again. A lock, a read-only store and a
-  full disk never delete anything.
+  that a damaged file and a wrong statement both raise (a missing table, a broken constraint). SQLite
+  calling a file read-only that the file system lets this user write is such an error too. Damage first
+  met by the close's checkpoint is marked as well. The marker holds the kind of failure and its message.
+  A call SQLite says was made wrongly (`SQLITE_MISUSE`, `SQLITE_RANGE`) can only be VAT's own: it leaves
+  no marker, and the notice says so.
+- **A marked store is settled in one place, at open.** An open that finds the marker, or finds the
+  damage itself and marks it, takes the lock alone and looks for the marker again (another run may have
+  settled it while it waited). When the failure may have been VAT's own, it first checks the file: it
+  opens it as any run does, runs `integrity_check`, and rolls back a trial write. A sound store is kept,
+  only the marker goes, and the notice asks for VAT's defect to be reported: without this check one such
+  defect would empty a store that every project shares, on every run. Any other marked store is deleted
+  with its `-wal` and `-shm`, and the marker last. A run killed anywhere in between leaves the marker, so
+  the next open starts over. When another run holds the lock, or the system refuses the delete, the run
+  goes without the store and says so. A marker that cannot be written is only a miss: the damage is met
+  again. A lock, a read-only store and a full disk never delete anything.
 - **A lock file that cannot be used is its own fault** (garbage in it, or read-only when a store has to
-  be replaced). The notice names `projection.db.lock` and how to put it right, and says nothing against
-  the store. VAT does not repair it: replacing it would let two runs each hold a lock of their own.
+  be checked or replaced). The notice names `projection.db.lock` and how to put it right. VAT does not repair it: replacing it would let two runs each hold a lock of their own.
 - **Opening a store that is already set up writes nothing**, so it waits for no other run's write.
 
 Damage SQLite and the decoder cannot see is outside all of this
@@ -843,8 +849,10 @@ projection store but this shape's (`projectionStoreDirectoryName()`, the one own
 which the store also uses). The lab does not import it: it judges another build's namespace, so it
 reads the `projection-` layout itself, as it asks the build only for its parse directory. An entry
 it does not recognise is never touched, and an entry holding a store a running VAT has open
-(`isStoreInUse`, which asks for `projection.db.lock` alone and waits for nothing; a lock file that
-cannot be used counts as in use) is left and
+(`isStoreInUse`, which asks for `projection.db.lock` alone and waits for nothing; for a store with no
+lock file, an older release's, it asks the database itself; any answer that is not clearly free, a
+lock file or such a database that cannot be read included, counts as in use, so `vat cache clear` is
+what removes that one) is left and
 listed under `inUse`; the answer is point-in-time, so a store opened during the delete itself is not
 caught. `--dry-run` reports the same removal without deleting. Run it before a CI cache is saved, so
 the saved cache does not grow with every release.

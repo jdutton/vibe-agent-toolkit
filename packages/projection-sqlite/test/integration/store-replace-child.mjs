@@ -32,7 +32,7 @@ try {
     },
   }).close();
 } catch (error) {
-  fault = storeFaultOf(error);
+  fault = storeFaultOf(error, `${directory}/projection.db`);
   if (fault === undefined) throw error;
 }
 process.stdout.write(`${JSON.stringify({ discards, fault })}\n`);

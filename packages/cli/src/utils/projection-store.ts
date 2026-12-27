@@ -73,6 +73,7 @@ import {
   type QueryProjection,
   type QueryReferenceSource,
   type RealizedContentKeys,
+  type StoreFault,
   type RowSetId,
   type RowSetSource,
   type RowSetTableName,
@@ -91,7 +92,7 @@ import {
 import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 
-import { StoreLoss, forgivingStore, plantedFaultPatienceMs, storeBehindForTest, type StoreFile } from './forgiving-store.js';
+import { StoreLoss, forgivingStore, plantedFaultPatienceMs, storeBehindForTest, storeCloseNotice, type StoreFile } from './forgiving-store.js';
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
 import type { HydrationPlan } from './projection-lenses.js';
@@ -200,6 +201,8 @@ export interface OpenedPopulationCache {
    * unfinalized read statement pins a connection to a stale snapshot.
    */
   close(): Promise<void>;
+  /** How the store failed, for an error its close threw; nothing for one that is not the store's. */
+  readonly faultOf: (error: unknown) => StoreFault | undefined;
 }
 
 /**
@@ -410,7 +413,7 @@ async function openCacheWith(
   const backend = await loadBackend();
   const coded = coding?.(backend);
   const path = backend.storeDatabasePath(backend.defaultStoreDirectory());
-  const file: StoreFile = { path, lockPath: backend.storeLockPath(path), faultOf: backend.storeFaultOf };
+  const file: StoreFile = { path, lockPath: backend.storeLockPath(path), faultOf: (error) => backend.storeFaultOf(error, path) };
   let store: FactStore;
   try {
     store = open(backend);
@@ -434,6 +437,7 @@ async function openCacheWith(
         if (loss.failure === undefined || file.faultOf(error) === undefined) throw error;
       });
     },
+    faultOf: file.faultOf,
   };
 }
 
@@ -569,7 +573,7 @@ type StorePatience = Pick<ProjectionSqlite.SqliteStoreOptions, 'busyTimeoutMs'>;
  *
  * With `VAT_CACHE_DIR` the store is a file CI saves and restores, so a truncated, corrupt or
  * not-a-database `projection.db` is a real input. The backend replaces it, and one an earlier run
- * marked damaged, unless another run has it open; the operator is told of a file that was deleted.
+ * marked, unless another run has it open or the file proves sound; the operator is told either way.
  *
  * @param backend - The loaded backend
  * @param patience - How long the connection waits on a lock: `undefined` for
@@ -588,6 +592,9 @@ function loadStore(backend: Backend, patience: StorePatience | undefined): FactS
     reduceTierBudgetBytes: backend.DEFAULT_REDUCE_TIER_BUDGET_BYTES,
     onDiscard: (reason) => {
       noticeToOperator('store', `The projection store at ${path} was damaged (${reason}). Discarded it and started an empty one; this run populates without a warm cache.`, path);
+    },
+    onSound: (reason) => {
+      noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run went without it after "${reason}", which is probably a defect in VAT: please report it.`, path);
     },
   });
 }
@@ -1016,12 +1023,7 @@ async function closeTellingOperator(opened: OpenedPopulationCache | undefined, o
   } catch (error) {
     const raisedBySystem = error instanceof Error && typeof (error as { code?: unknown }).code === 'string';
     if (!raisedBySystem && !outcome.workFailed) throw error;
-    const reason = error instanceof Error ? error.message : String(error);
-    noticeToOperator(
-      'store',
-      `The projection store did not close cleanly (${reason}). `
-      + (outcome.workFailed ? 'Reporting the run\'s own failure instead.' : 'The run\'s result stands; the next run reads the cache as it was left.'),
-    );
+    noticeToOperator('store', storeCloseNotice(error instanceof Error ? error.message : String(error), opened?.faultOf(error), outcome.workFailed));
   }
 }
 
