@@ -48,10 +48,8 @@ describe('TEST_TIER_BUDGET_ALLOWLIST', () => {
     }
   });
 
-  it('gives every OVER-BUDGET entry a real mechanism or a note — "unclassified" is only tolerated for a hover entry', () => {
+  it('gives every entry a real mechanism or a note — "unclassified" alone does not say why the file is slow', () => {
     const unexplained = TEST_TIER_BUDGET_ALLOWLIST.filter((entry) => {
-      const tier = tierOf(entry.file);
-      if (tier === undefined || entry.measuredMs <= TIER_BUDGET_MS[tier]) return false;
       const classified = entry.mechanisms.some((m) => m !== MECHANISM.unclassified);
       return !classified && entry.note === undefined;
     });
@@ -63,7 +61,7 @@ describe('TEST_TIER_BUDGET_ALLOWLIST', () => {
     expect(zero.map((e) => e.file)).toEqual([]);
   });
 
-  it('records a measurement whose headroom exceeds the ceiling an unlisted file has — below that the entry bounds nothing an unlisted file is not already bound to', () => {
+  it('gives every entry a ceiling over an unlisted file\'s — an entry that does not raise it does nothing', () => {
     const pointless = TEST_TIER_BUDGET_ALLOWLIST.filter((entry) => {
       const tier = tierOf(entry.file);
       return tier !== undefined && entry.measuredMs * LISTED_HEADROOM_FACTOR <= unlistedCeilingMs(TIER_BUDGET_MS[tier]);

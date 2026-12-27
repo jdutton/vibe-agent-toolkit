@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { loadLocalRule, RULE_TESTER_CASES, type RuleCases, ruleTester } from '../rule-tester.js';
-import { expectTypedRulePasses, typedCaseFile } from '../typed-rule-tester.js';
+import { expectTypedRulePasses, typedCaseFile, typedRuleReports } from '../typed-rule-tester.js';
 
 const RULE = 'content-key-opaque';
 const FILE = typedCaseFile('packages/cli/src/consumer.ts');
@@ -49,6 +49,21 @@ function inOneFile(cases: RuleCases['invalid']): RuleCases['invalid'][number] {
   const first = PRELUDE.split('\n').length;
   const errors = cases.flatMap(({ errors: expected }, index) => (expected as { messageId: string }[]).map((error) => ({ ...error, line: first + index })));
   return { ...at(lines.join('\n')), errors };
+}
+
+/**
+ * Hold each line of the shared file to its own case, before RuleTester judges the file as a whole:
+ * RuleTester names a wrong count or line, and this names the case's code.
+ */
+function expectEachCaseReports(cases: RuleCases['invalid'], file: { code: string }): void {
+  const first = PRELUDE.split('\n').length;
+  const reports = typedRuleReports(RULE, { code: file.code, filename: FILE });
+  const wrong = cases.map((each, index) => ({
+    case: each.code.slice(PRELUDE.length),
+    expected: (each.errors as { messageId: string }[]).map(({ messageId }) => messageId),
+    reported: reports.filter(({ line }) => line === first + index).map(({ messageId, message }) => messageId ?? message),
+  })).filter(({ expected, reported }) => expected.join(',') !== reported.join(','));
+  expect(wrong).toEqual([]);
 }
 
 const CASES: RuleCases = {
@@ -162,7 +177,9 @@ describe(RULE, () => {
     const valid = CASES.valid as { code: string }[];
     const shared = [...valid.map((each) => ({ ...each, errors: [] })), ...CASES.invalid].filter((each) => !alone(each));
     expect(shared.length).toBeGreaterThan(70);
-    expectTypedRulePasses(RULE, { valid: valid.filter(alone), invalid: [inOneFile(shared), ...CASES.invalid.filter(alone)] });
+    const together = inOneFile(shared);
+    expectEachCaseReports(shared, together);
+    expectTypedRulePasses(RULE, { valid: valid.filter(alone), invalid: [together, ...CASES.invalid.filter(alone)] });
   });
 
   it('refuses to run without type information rather than report nothing', () => {

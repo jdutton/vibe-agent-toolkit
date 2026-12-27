@@ -5,15 +5,20 @@
  * `integration/openai-embedding-request.integration.test.ts`.
  */
 
+import { randomInt } from 'node:crypto';
 import { inspect } from 'node:util';
 
 import { fetch, NetError, type NetResponse } from '@vibe-agent-toolkit/utils/net';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 import { type OpenAIEmbeddingConfig, OpenAIEmbeddingProvider } from '../../src/embedding-providers/openai-embedding-provider.js';
 import { clearOpenAIEnvironment, embedFailure, encoded, recordedWaits } from '../helpers/openai-answers.js';
 
 vi.mock('@vibe-agent-toolkit/utils/net', async (original) => ({ ...(await original<Record<string, unknown>>()), fetch: vi.fn() }));
+vi.mock('node:crypto', async (original) => {
+  const crypto = await original<{ randomInt: (max: number) => number }>();
+  return { ...crypto, randomInt: vi.fn(crypto.randomInt) };
+});
 vi.mock('node:timers/promises', async () => (await import('../helpers/openai-answers.js')).recordingTimers());
 
 const KEY = 'sk-a/secret+key';
@@ -58,6 +63,7 @@ describe('what is not sent at all', () => {
     ['a key of characters past Latin-1', { apiKey: 'sk-\u4E2D' }, {}, '\u4E2D'],
     ['an empty key', { apiKey: ' ' }, {}, undefined],
     ['a base URL with a login', {}, { OPENAI_BASE_URL: 'https://someone:hidden@example.test/v1' }, 'hidden'],
+    ['a base URL with only a password', {}, { OPENAI_BASE_URL: 'https://:hidden@example.test/v1' }, 'hidden'],
     ['a base that is no URL', {}, { OPENAI_BASE_URL: 'hidden.example.test' }, 'hidden'],
     ['a base of another protocol', {}, { OPENAI_BASE_URL: 'ftp://hidden.example.test' }, 'hidden'],
     ['an organization that no header can hold', {}, { OPENAI_ORG_ID: 'org\nhidden' }, 'hidden'],
@@ -114,12 +120,19 @@ describe('asking again', () => {
     serve(answered(500));
     expect((await failure()).message).toContain('500');
     expect(asked).toHaveBeenCalledTimes(3);
-    const [first = 0, second = 0] = recordedWaits;
     expect(recordedWaits).toHaveLength(2);
-    expect(first).toBeGreaterThanOrEqual(375);
-    expect(first).toBeLessThanOrEqual(500);
-    expect(second).toBeGreaterThanOrEqual(750);
-    expect(second).toBeLessThanOrEqual(1000);
+    // `randomInt` gives less than its bound: 0 to 125, and 0 to 250.
+    expect(vi.mocked(randomInt).mock.calls).toEqual([[126], [251]]);
+  });
+
+  it.each([
+    ['nothing', 0, 0, [500, 1000]],
+    ['the most it may', 125, 250, [375, 750]],
+  ])('waits less by what chance gives: %s', async (_label, first, second, waits) => {
+    (vi.mocked(randomInt) as unknown as Mock<(max: number) => number>).mockReturnValueOnce(first).mockReturnValueOnce(second);
+    serve(answered(500));
+    await failure();
+    expect(recordedWaits).toEqual(waits);
   });
 
   it.each([

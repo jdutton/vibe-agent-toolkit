@@ -122,10 +122,10 @@ export default defineConfig({
       // justified file by file. Never lower one by hand: a drop is a coverage
       // regression to fix, or an exclusion to justify in place.
       thresholds: {
-        statements: 86,
-        branches: 80,
+        statements: 87,
+        branches: 81,
         functions: 88,
-        lines: 87,
+        lines: 88,
         autoUpdate: process.env['COVERAGE_RATCHET'] === 'write' ? (measured: number) => Math.floor(measured) : false,
       },
     },

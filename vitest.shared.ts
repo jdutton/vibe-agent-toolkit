@@ -63,7 +63,7 @@ type ReporterEntry = Extract<NonNullable<TestUserConfig['reporters']>, readonly 
  *
  * ⚠️ NOT wired on win32. The allowlist is measured on Linux (and on macOS
  * locally), and this repo's own gate measurements put Windows CI at 6–9×
- * slower, past the 8× headroom a listed file has. A budget never measured on a
+ * slower, past the 3× headroom a listed file has. A budget never measured on a
  * platform is a coin flip there, not a ratchet.
  */
 export function rootSerialReporters(base: readonly ReporterEntry[]): ReporterEntry[] {

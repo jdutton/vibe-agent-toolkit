@@ -162,12 +162,12 @@ function describeVerdict(v: BudgetVerdict): string {
   }
   if (v.kind === 'listed-over-headroom') {
     return `  OVER HEADROOM  ${v.file}\n`
-      + `               ${Math.round(v.durationMs)} ms against this entry's ${Math.round(v.budgetMs)} ms ceiling (${LISTED_HEADROOM_FACTOR}× what it measured when listed, never under an unlisted ${v.tier} file's).\n`
+      + `               ${Math.round(v.durationMs)} ms against this entry's ${Math.round(v.budgetMs)} ms ceiling (${LISTED_HEADROOM_FACTOR}× its measuredMs, never under an unlisted ${v.tier} file's).\n`
       + `               The file regressed past the noise an entry covers: fix it, or re-measure and update its measuredMs in\n`
       + `               ${ALLOWLIST_FILE} with the reason the new number is right.`;
   }
   return `  STALE ENTRY  ${v.file}\n`
-    + `               ${Math.round(v.durationMs)} ms is under this entry's ${Math.round(v.staleBelowMs)} ms stale line (a tenth of what it measured when listed) — the file is fast now.\n`
+    + `               ${Math.round(v.durationMs)} ms is under this entry's ${Math.round(v.staleBelowMs)} ms stale line (${STALE_FRACTION}× its measuredMs) — the file is fast now.\n`
     + `               Delete its entry from ${ALLOWLIST_FILE}.`;
 }
 
@@ -175,12 +175,28 @@ function failsTheRun(verdict: BudgetVerdict): boolean {
   return verdict.kind !== WITHIN_NOISE;
 }
 
-/** The verdict block the reporter prints, one paragraph per finding: the warnings, then what fails the run. */
+/** How many files the closing summary names. */
+const SUMMARY_FILES = 3;
+
+/** One line that closes a passing job's output, where the warnings above it scroll past; empty without a warning. */
+function summarizeWarnings(warnings: readonly BudgetVerdict[]): string {
+  if (warnings.length === 0) return '';
+  const timesBudget = (v: BudgetVerdict): number => v.durationMs / v.budgetMs;
+  const furthest = warnings
+    .toSorted((a, b) => timesBudget(b) - timesBudget(a))
+    .slice(0, SUMMARY_FILES)
+    .map((v) => `${v.file} (${timesBudget(v).toFixed(2)}x)`);
+  return `\ntest-tier-budget: ${warnings.length} warning(s); furthest over budget: ${furthest.join(', ')}\n`;
+}
+
+/** What the reporter prints: a paragraph per warning, a paragraph per finding that fails the run, then one summary line. */
 export function formatVerdicts(verdicts: readonly BudgetVerdict[]): string {
   const block = (found: readonly BudgetVerdict[], what: string): string =>
     found.length === 0 ? '' : `\ntest-tier-budget: ${found.length} spec file(s) ${what}\n${found.map((v) => describeVerdict(v)).join('\n')}\n`;
-  return block(verdicts.filter((v) => !failsTheRun(v)), 'over budget within the noise allowance')
-    + block(verdicts.filter((v) => failsTheRun(v)), 'violate the per-file duration ratchet');
+  const warnings = verdicts.filter((v) => !failsTheRun(v));
+  return block(warnings, 'over budget within the noise allowance')
+    + block(verdicts.filter((v) => failsTheRun(v)), 'violate the per-file duration ratchet')
+    + summarizeWarnings(warnings);
 }
 
 export interface TestTierBudgetReporterOptions {

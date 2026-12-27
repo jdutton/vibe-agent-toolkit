@@ -113,6 +113,7 @@ describe('a blob git-lfs reads as a pointer', () => {
     ],
     ['the pre-release hawser version', `version https://hawser.github.com/spec/v1\noid sha256:${HEX_C}\nsize 3000\n`, CANONICAL, false],
     ['the alpha git-media version', `version http://git-media.io/v/2\noid sha256:${HEX_C}\nsize 3000\n`, CANONICAL, false],
+    ['an ext- key that only starts as one', EXTENDED.replace('ext-0-foo', 'ext-0-foo.bar'), EXTENDED.replace('ext-0-foo', 'ext-0-foo.bar'), true],
     ['a trailing NEL, which Go\'s TrimSpace drops', `${CANONICAL}\u0085`, CANONICAL, false],
   ] as const;
 
@@ -124,9 +125,25 @@ describe('a blob git-lfs reads as a pointer', () => {
     expect(pointerOf({ blob, disk: blob.replace(HEX_C, HEX_A) }), 'a pointer naming other content').toMatchObject({ pulled: true });
   });
 
-  it('is pulled without a read when its file is too large to be a pointer', () => {
-    expect(pointerOf({ blob: CANONICAL, disk: 'z'.repeat(3000) })).toMatchObject({ pulled: true });
-    expect(readFileSync).not.toHaveBeenCalled();
+  it.each([
+    ['a signed size', 'size +3000'],
+    ['a negative zero', 'size -0'],
+  ])('%s, as ParseInt takes it', (_what, size) => {
+    expect(pointerOf({ blob: CANONICAL.replace('size 3000', size) })).toMatchObject({ lfsOid: HEX_C, pulled: false });
+  });
+
+  it('is up to 1,023 bytes; at 1,024 it is an ordinary file whose bytes are never asked for', () => {
+    expect(pointerOf({ blob: CANONICAL.padEnd(1023, '\n') })).toMatchObject({ lfsOid: HEX_C });
+    commands = [];
+    expect(pointerOf({ blob: CANONICAL.padEnd(1024, '\n') })).toBeUndefined();
+    expect(commands).toEqual(['check-attr --stdin', 'cat-file --batch-check']);
+  });
+
+  it('has its file read up to 2,047 bytes; at 2,048 the file is pulled without a read', () => {
+    expect(pointerOf({ blob: CANONICAL, disk: CANONICAL.padEnd(2047, '\n') })).toMatchObject({ pulled: false });
+    expect(readFileSync).toHaveBeenCalledTimes(1);
+    expect(pointerOf({ blob: CANONICAL, disk: CANONICAL.padEnd(2048, '\n') })).toMatchObject({ pulled: true });
+    expect(readFileSync).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -137,6 +154,9 @@ describe('a blob git-lfs does not read as a pointer is an ordinary file', () => 
     ['no size', `${V1}\noid sha256:${HEX_C}\n`],
     ['a negative size', `${V1}\noid sha256:${HEX_C}\nsize -1\n`],
     ['a size that is no number', `${V1}\noid sha256:${HEX_C}\nsize 3e3\n`],
+    ['a size past 2^53, which git-lfs would read', `${V1}\noid sha256:${HEX_C}\nsize 9007199254740993\n`],
+    ['an extension key with no name', EXTENDED.replace('ext-0-foo', 'ext-0-')],
+    ['an extension key that does not start as one', EXTENDED.replace('ext-0-foo', 'x-ext-0-foo')],
     ['an unknown version', `version https://git-lfs.example.test/v9\noid sha256:${HEX_C}\nsize 3000\n`],
     ['its lines out of order', `${V1}\nsize 3000\noid sha256:${HEX_C}\n`],
     ['two extensions of one priority', `${V1}\next-0-a sha256:${HEX_A}\next-0-b sha256:${HEX_B}\noid sha256:${HEX_C}\nsize 3000\n`],
@@ -147,10 +167,6 @@ describe('a blob git-lfs does not read as a pointer is an ordinary file', () => 
     expect(pointerOf({ blob })).toBeUndefined();
   });
 
-  it('a large one, whose bytes are never asked for', () => {
-    expect(pointerOf({ blob: `${CANONICAL}${'\n'.repeat(1024)}` })).toBeUndefined();
-    expect(commands).toEqual(['check-attr --stdin', 'cat-file --batch-check']);
-  });
 });
 
 describe('what is asked of git', () => {

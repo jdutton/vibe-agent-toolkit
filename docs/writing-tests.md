@@ -56,14 +56,16 @@ The per-test numbers are aspirations. What is **enforced** is a per-FILE budget:
 reporter (`packages/dev-tools/src/test-tier-budget-reporter.ts`) fails the run when a spec file's
 duration exceeds its tier's budget by more than runner noise explains — unless the file is on the ratchet allowlist in
 `packages/dev-tools/src/test-tier-budget-allowlist.ts`, which names the integration-shaped work
-each listed file does and what it measured when listed (`measuredMs`). The allowlist may only
+each listed file does and its lowest CI time (`measuredMs`; that module's header states the basis). The allowlist may only
 shrink, and an entry buys headroom, never exemption:
 
 - a file **not listed** that runs over its tier budget is printed as a `WARNING`, and over 2 × the
-  budget fails the run (`OVER BUDGET`): the same files take up to 1.8 times as long on a slow runner;
-- a file **listed** that runs over `max(2 × tier budget, 8 × measuredMs)` fails the run
+  budget fails the run (`OVER BUDGET`): on a slow runner the median file
+  takes 1.6 to 1.7 times as long, and nine in ten take under 1.82 times. A run with warnings ends
+  with one line that counts them and names the three files furthest over their budget;
+- a file **listed** that runs over `max(2 × tier budget, 3 × measuredMs)` fails the run
   (`OVER HEADROOM`) — fix the regression, or re-measure and update `measuredMs` with the reason;
-- a file **listed** that runs under 10 % of its own `measuredMs` fails the run (`STALE ENTRY`)
+- a file **listed** that runs under 20 % of its own `measuredMs` fails the run (`STALE ENTRY`)
   until its entry is deleted.
 
 **Where it is judged — and only there:** the three root configs (`vitest.config.ts`,
@@ -74,9 +76,9 @@ seeded from that job's log. The per-package turbo lanes — `bun run test:<tier>
 validate.yml — carry **no** budget reporter: beside every other package's workers a 200 ms file
 reads as 1–3 s depending on what else is running that second, and six CI runs each crossed a
 different handful of files. A turbo-lane duration is load, not a measurement, and a ratchet fed
-one either churns or silently widens. An entry whose `8 × measuredMs` is within 2 × the tier budget
-bounds nothing an unlisted file is not already bound to; the allowlist test refuses such an entry
-and the seed script prints `DELIST` for one that has become so.
+one either churns or silently widens. A file that every CI run measures within 2 × its
+tier budget passes unlisted, so an entry could only widen its ceiling: the seed script prints
+`DELIST` for a listed file that a log measured so; check a slow run's log before deleting it.
 
 **When the reporter fails your new or changed file:** first ask whether the file is in the right
 tier, per the [classification table](#test-classification-rules) below. The same question is asked at the desk by `local/no-io-in-unit-tier`, which flags
@@ -87,8 +89,7 @@ list should be checked against the other. If the work is legitimate for its tier
 reason. To re-seed a tier: save the serial root run's output — the coverage job's log
 (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`), or locally
 `bun run test:<tier>:serial > <log>` — then
-`bun run seed:test-tier-budget <tier> <log>` prints an entry for every file over 2 × its budget and a
-refreshed one for every file already listed, with reasons classified from each file's source —
+`bun run seed:test-tier-budget <tier> <log>` prints an entry for every file over 2 × its budget, with reasons classified from each file's source —
 never an entry for a file within that (listing one can only widen its ceiling). Prefer the CI
 log: the floor's numbers are the ones judged. Review before pasting.
 

@@ -2882,6 +2882,7 @@ describe('ParsePool.parseIntoCache', () => {
   });
   afterAll(async () => {
     await pool.shutdown();
+    await __closeParkedParseWorkersForTest();
     await removeScratchDir(root);
   });
 

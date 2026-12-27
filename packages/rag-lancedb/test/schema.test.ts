@@ -245,6 +245,51 @@ describe('deserializeMetadata', () => {
   });
 });
 
+describe('a value and its column', () => {
+  it.each([
+    ['an array of objects', z.array(z.object({ id: z.number() })), [{ id: 1 }, { id: 2 }], '[{"id":1},{"id":2}]'],
+    ['an array of text that starts like JSON', z.array(z.string()), ['[draft', 'final'], '[draft,final'],
+    ['an enum', z.enum(['draft', 'final']), 'final', 'final'],
+    ['a false boolean', z.boolean(), false, 0],
+    ['a union, which has no column type of its own', z.union([z.string(), z.number()]), 'text', '"text"'],
+    ['a record, which has none either', z.record(z.string(), z.number()), { a: 1 }, '{"a":1}'],
+  ])('%s is stored and read back', (_what, field, value, stored) => {
+    const schema = z.object({ field });
+    expect(serializeMetadata({ field: value }, schema)).toEqual({ field: stored });
+    expect(deserializeMetadata({ field: stored }, schema)).toEqual({ field: value });
+  });
+
+  it.each([
+    ['text that is not JSON', 'plain text'],
+    ['a number', 7],
+  ])('a column of no modelled type gives back %s as it is', (_what, stored) => {
+    expect(deserializeMetadata({ field: stored }, z.object({ field: z.union([z.string(), z.number()]) }))).toEqual({ field: stored });
+  });
+
+  // A value of another type than the schema's: the column gets what "absent" is stored as.
+  it.each([
+    ['text', z.string(), 5, ''],
+    ['a number', z.number(), 'five', -1],
+    ['a date', z.date(), '2025-01-01', -1],
+    ['an array', z.array(z.string()), 'a,b', ''],
+    ['a boolean', z.boolean(), 'true', 0],
+  ])('a value that is not %s is stored as absent', (_what, field, value, stored) => {
+    expect(serializeMetadata({ field: value }, z.object({ field }))).toEqual({ field: stored });
+  });
+
+  // A column of another type than the schema's: a required field gets its type's empty value, an optional one is left out.
+  it.each([
+    ['text', z.string(), 5, ''],
+    ['a number', z.number(), 'five', 0],
+    ['a date', z.date(), 'today', new Date(0)],
+    ['an array', z.array(z.string()), 5, []],
+    ['an object', z.object({}), 5, {}],
+  ])('a column that does not hold %s', (_what, field, stored, empty) => {
+    expect(deserializeMetadata({ field: stored }, z.object({ field }))).toEqual({ field: empty });
+    expect(deserializeMetadata({ field: stored }, z.object({ field: field.optional() }))).toEqual({});
+  });
+});
+
 describe('chunkToLanceRow (generic)', () => {
   it('should convert chunk with default metadata to LanceDB row', () => {
     const chunk: CoreRAGChunk & { filePath: string; tags?: string[]; type?: string; title?: string } = {
@@ -347,6 +392,16 @@ describe('lanceRowToChunk (generic)', () => {
     expect(chunk['headingLevel']).toBeUndefined();
     expect(chunk['startLine']).toBeUndefined();
     expect(chunk['endLine']).toBeUndefined();
+  });
+
+  it.each([
+    [0, 1],
+    [1, 0.5],
+    [3, 0.25],
+  ])('scores a search result at distance %d as %d', (distance, score) => {
+    const chunk = lanceRowToChunk({ ...createTestRowWithDefaultMetadata(), _distance: distance }, DefaultRAGMetadataSchema);
+    expect(chunk).toMatchObject({ _distance: distance, score });
+    expect(lanceRowToChunk(createTestRowWithDefaultMetadata(), DefaultRAGMetadataSchema)).not.toHaveProperty('score');
   });
 
   it('should deserialize custom metadata types', () => {
