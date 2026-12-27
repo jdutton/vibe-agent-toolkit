@@ -1,6 +1,6 @@
 /**
- * A chain of random edits over one store: after each, the query lane answers every relation as a
- * store-off run of the same tree does, row by row and by content, and the next run of that tree is
+ * A chain of random edits over one store: after each, the query lane answers every relation a store
+ * can reach as a store-off run of the same tree does, row by row and by content, and the next run of that tree is
  * a hit that answers the same. One store across the whole chain, so what each rebuild files, and
  * what it reuses of the trees before it, is what the next is judged on. Every fourth tree is
  * rebuilt by the lane `vat validate` admits its files through, whose registry is held to a
@@ -17,12 +17,12 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, readdirSync, readFileSy
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
+import { DERIVED_TABLES, isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { compareCodeUnits, readWorkCounters, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { createSymlink, PROJECTION_STORE_ENV, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, createTempDir, removeTempDir, seededRandom, tmpdirFoldsCase } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { resetGitTrackerCache } from '../../src/commands/audit/distributed-tree.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
@@ -53,11 +53,18 @@ const TREE: Readonly<Record<string, string>> = {
 /** A file one ignore rule hides and no step touches. */
 const HIDEABLE = 'docs/draft.tmp.md';
 
-/** Every relation, each row as its JSON text. */
-const DUMP = dumpSqlOf(DUMPED_RELATIONS);
+/**
+ * Every relation a store can reach. `changed_files` is none: its lens is handed the root and the base
+ * and asks git, never the store, so its rows here would hold two answers of git against each other, at
+ * ten git processes a dump. The gate (`cache-differential-gate.system.test.ts`) holds its rows, store on and off.
+ */
+const CHAIN_RELATIONS = DUMPED_RELATIONS.filter(({ name }) => name !== DERIVED_TABLES.changedFiles.name);
+
+/** Every one of them, each row as its JSON text. */
+const DUMP = dumpSqlOf(CHAIN_RELATIONS);
 
 /** The relations a hit answers without its per-file rows. */
-const PATH_RELATIONS = DUMPED_RELATIONS.filter(({ name }) => storedRelationSpecs().filter(isProjectionTable).some((spec) => spec.scope === 'extent' && spec.name === name));
+const PATH_RELATIONS = CHAIN_RELATIONS.filter(({ name }) => storedRelationSpecs().filter(isProjectionTable).some((spec) => spec.scope === 'extent' && spec.name === name));
 const PATH_DUMP = dumpSqlOf(PATH_RELATIONS);
 
 /** The relations the tree must fill, so an edit that leaves one short is seen. */
@@ -100,7 +107,7 @@ async function dump(root: string, store: 'sqlite' | 'off', statement = DUMP): Pr
   asOwnProcess(store);
   let answer: { rows: { relation: string; row: string }[]; population: string } | undefined;
   await withQueriedProjection(
-    { root, verb: 'resources query', perFileRows: 'as-named', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: 'HEAD' },
+    { root, verb: 'resources query', perFileRows: 'as-named', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: undefined },
     (query, provenance) => {
       answer = { rows: query(statement) as { relation: string; row: string }[], population: provenance.population };
     },
@@ -338,20 +345,40 @@ const KEPT_TREES = 3;
 describe('a store kept across a chain of random edits', () => {
   // One order: a second would take the file past half its time budget. This one evicts trees that
   // share rows, and is held below to an edit that takes bytes still in the tree out of the harness's reach.
-  it('answers every relation as a store-off run does, after each edit', async () => {
-    const cache = scratch('vat-edit-chain-cache-');
+  // One test a step, in order over one store, so a slow machine spends its time limit on a step and
+  // not on the chain. A step means nothing without the ones before it: run the file, never one step.
+  const order = chainOf(seededRandom(SEED));
+  const kept: string[] = [];
+  const done: string[] = [];
+  let cache = '';
+  let root = '';
+  // The trees run so far, the last used first.
+  let used: string[] = [];
+  let last: Record<string, string[]> = {};
+  let left = false;
+  let rebuiltByRegistry = false;
+
+  beforeAll(async () => {
+    cache = scratch('vat-edit-chain-cache-');
+    root = plantRepository('vat-edit-chain-tree-');
+    // The chain's own, so the end of a step does not take them.
+    kept.push(...made.splice(0));
     vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
-    const root = plantRepository('vat-edit-chain-tree-');
     const primed = await dump(root, 'sqlite');
+    vi.unstubAllEnvs();
     for (const relation of CHAINED) expect(primed.rows[relation], `the tree fills ${relation}`).toBeDefined();
-    const done: string[] = [];
-    // The trees run so far, the last used first.
-    let used = [treeOf(root)];
-    let last = primed.rows;
-    let left = false;
-    let rebuiltByRegistry = false;
-    for (const [ordinal, name] of chainOf(seededRandom(SEED)).entries()) {
-      if (PLATFORM_STEPS[name] === false) continue;
+    used = [treeOf(root)];
+    last = primed.rows;
+  });
+
+  afterAll(() => {
+    for (const dir of kept) removeTempDir(dir);
+  });
+
+  for (const [ordinal, name] of order.entries()) {
+    // A step this platform cannot take shows as skipped.
+    it.skipIf(PLATFORM_STEPS[name] === false)(`step ${String(ordinal + 1)}, ${name}: answers every relation as a store-off run does`, async () => {
+      vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
       // Each step draws for itself, so a skipped one moves no other's draw.
       const random = seededRandom(SEED * 1000 + ordinal);
       STEPS[name]?.({ root, cache, below: (limit) => Math.floor(random() * limit), ordinal });
@@ -359,18 +386,18 @@ describe('a store kept across a chain of random edits', () => {
       const label = `chain ${String(SEED)}, after ${done.join(', ')}`;
       const tree = treeOf(root);
       expect(tree !== used[0], `${label}: the step moved git's tree`).toBe(name in EDITS);
-      const kept = name !== 'loseStoredRow' && used.slice(0, KEPT_TREES).includes(tree);
+      const stillKept = name !== 'loseStoredRow' && used.slice(0, KEPT_TREES).includes(tree);
       used = [tree, ...used.filter((other) => other !== tree)];
       const admittedFirst = ordinal % 4 === 1;
       if (admittedFirst) {
         __resetWorkCountersForTest();
         const resources = await admitted(root, 'sqlite');
-        expect(readWorkCounters()['extent.derived'], `${label}: the registry's run derives a tree not kept`).toBe(kept ? 0 : 1);
-        rebuiltByRegistry ||= !kept;
+        expect(readWorkCounters()['extent.derived'], `${label}: the registry's run derives a tree not kept`).toBe(stillKept ? 0 : 1);
+        rebuiltByRegistry ||= !stillKept;
         expect(resources, `${label}: the registry`).toEqual(await admitted(root, 'off'));
       }
       const rebuilt = await dump(root, 'sqlite');
-      expect(rebuilt.population, `${label}: a kept tree is served and any other derived`).toBe(kept || admittedFirst ? 'store' : 'derived');
+      expect(rebuilt.population, `${label}: a kept tree is served and any other derived`).toBe(stillKept || admittedFirst ? 'store' : 'derived');
       __resetWorkCountersForTest();
       const next = await dump(root, 'sqlite');
       expect(readWorkCounters()['extent.derived'], `${label}: the next run derives nothing`).toBe(0);
@@ -378,27 +405,23 @@ describe('a store kept across a chain of random edits', () => {
       const reference = await dump(root, 'off');
       expect(paths.population, `${label}: paths alone are served`).toBe('store');
       expect(paths.rows, `${label}: paths alone`)
-        .toEqual(Object.fromEntries(Object.entries(reference.rows).filter(([relation]) => PATH_RELATIONS.some(({ name }) => name === relation))));
+        .toEqual(Object.fromEntries(Object.entries(reference.rows).filter(([relation]) => PATH_RELATIONS.some((spec) => spec.name === relation))));
       expect(reference.population).toBe('derived');
       expect(rebuilt.rows, `${label}: the rebuild`).toEqual(reference.rows);
       expect(next.rows, `${label}: the next run`).toEqual(reference.rows);
       left ||= leftReach(last, reference.rows);
       last = reference.rows;
-    }
+    });
+  }
+
+  it('took every kind of step the store has an answer for', () => {
     expect(rebuiltByRegistry, 'the registry\'s run rebuilt a tree').toBe(true);
     expect(left, 'an edit took bytes the tree still holds out of the harness\'s reach').toBe(true);
   });
 
   it('names only steps the chain has as a platform\'s', () => {
-    expect(Object.keys(STEPS)).toEqual(expect.arrayContaining(Object.keys(PLATFORM_STEPS)));
+    expect(order).toEqual(expect.arrayContaining(Object.keys(PLATFORM_STEPS)));
   });
-
-  // A step this platform cannot take shows as skipped.
-  for (const [name, available] of Object.entries(PLATFORM_STEPS)) {
-    it.skipIf(!available)(`has the step ${name} in its order`, () => {
-      expect(chainOf(seededRandom(SEED))).toContain(name);
-    });
-  }
 
   // Known defect "An edit to a declared gitignored file is served stale": git's tree cannot see it.
   // Sharing rows must widen it neither way: not into the rebuild of another tree, and not past the

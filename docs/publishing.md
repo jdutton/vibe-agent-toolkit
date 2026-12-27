@@ -265,6 +265,8 @@ never depends on what is missing.
 - **Never re-run a superseded release.** Once a newer one is out, finish that one instead. If any
   package's dist-tag (`latest` for a stable release, `next` for an RC) is already past this version,
   `publish-packages` publishes nothing and fails, because it would move the tag back.
+  One case is not refused: a stable re-run after a newer RC, which would put the older tree back on
+  `claude-marketplace-next`.
 - **If the fix needs a commit,** that is a new version: bump, tag and release again. A version already on
   npm can never be reused.
 - **A registry read that fails stops the publish** before anything goes out (after 3 tries); it is never taken for "not published".
