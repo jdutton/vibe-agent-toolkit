@@ -113,7 +113,7 @@ beforeEach(() => {
 afterEach(async () => {
   await store.close();
   // What a test left open would only fail on Windows, at the removal. The lock shows a store; with
-  // the lock gone the database itself is asked, which shows a bare connection.
+  // the lock gone the database itself is asked, which shows a bare connection that has read the file.
   const storeOpen = isStoreInUse(directory);
   rmSync(storeLockPath(storeDatabasePath(directory)), { force: true });
   const connectionOpen = isStoreInUse(directory);
