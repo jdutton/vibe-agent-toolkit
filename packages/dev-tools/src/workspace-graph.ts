@@ -2,19 +2,15 @@
  * The workspace dependency graph, read from the one place it is declared:
  * every `packages/*\/package.json`. A dependency whose name is a workspace
  * package is an edge, whatever its specifier says: `resolve-workspace-deps`
- * replaces every `workspace:*` before the publish order is read. That a
- * specifier uses the protocol is the `workspace-protocol` check's business
- * (`vibe-agent-toolkit.config.yaml`).
+ * replaces every `workspace:*` before the publish order is read.
  *
  * 🔑 **`package.json` is the only owner of "what depends on what".** Everything
  * that needs the graph derives it from here: `generate-tsconfig-refs.ts` writes the references,
  * {@link publishedPackagesInDependencyOrder} replaces the hand list, and
  * `validate-repo-structure.ts` fails when a derived artifact is stale.
  *
- * Reading is deliberately strict. A manifest that exists but cannot be parsed
- * throws rather than dropping the package from the graph: a graph that is
- * silently one node short publishes, links and references everything except
- * the package that is broken.
+ * A manifest that exists but cannot be parsed throws: a graph silently one node
+ * short would publish everything except the broken package.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -24,10 +20,7 @@ import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DEPENDENCY_FIELDS } from './resolve-workspace-deps.js';
 
-/**
- * A dependency field's kind: `runtime` is what compiled `src/` may import, `dev`
- * is `devDependencies`.
- */
+/** A dependency field's kind: `runtime` is what compiled `src/` may import. */
 export type DependencyKind = 'runtime' | 'dev';
 
 /** One workspace package, as the graph sees it. */
@@ -226,9 +219,6 @@ export function topologicalOrder(
  * dependency to an exact version before `npm publish`, so a package published
  * before one of its dependencies is uninstallable until that dependency lands —
  * which is why the order is derived from the runtime edges and never typed in.
- *
- * @param repoRoot - Absolute path of the monorepo root
- * @returns The packages, in the order to publish them
  */
 export function publishedPackagesInDependencyOrder(repoRoot: string): WorkspacePackage[] {
   const graph = readWorkspaceGraph(repoRoot);
