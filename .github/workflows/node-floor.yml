@@ -13,8 +13,8 @@
 # Kept out of the generated validation matrix on purpose. Adding a second
 # nodeVersions entry there would multiply the matrix by the Windows leg, whose
 # full validate has been measured at over an hour. Instead this job runs the full
-# gate on ubuntu at the floor (its last step), because publish.yml gates every
-# release on that same gate: a test it would fail fails here first, on the PR.
+# gate on ubuntu at the floor (its last step). publish.yml gates a release on the
+# CI matrix's Node, so a failure only the floor shows is caught here or not at all.
 #
 # The floor itself is derived inside `.github/actions/setup` from root
 # `package.json` `engines.node` — this file asks for no version, so it gets the
@@ -89,12 +89,10 @@ jobs:
       - name: Embedding model
         uses: ./.github/actions/embedding-model
 
-      # The full gate, at the floor: publish.yml's `pre-publish` runs the same
-      # `bun run validate` on this Node, with no contraband list. Without this
-      # step the tag push was the first place the floor met the integration and
-      # system tiers. rc.15's publish failed on two tests that hard-coded Node 24
-      # behaviour (a worker's young generation, and terminating a worker mid
-      # top-level await), both green on every PR.
+      # The full gate, at the floor: the PR matrix and publish.yml both run it on the
+      # CI matrix's Node. rc.15's publish, then run at the floor, failed on two tests
+      # that hard-coded Node 24 behaviour (a worker's young generation, and terminating
+      # a worker mid top-level await), both green on every PR before this step existed.
       # Ubuntu only: it runs beside the Windows leg, which is the longer one, so a
       # PR's wall clock does not move.
       # NET_AVAILABLE as in validate.yml, where publish sets none: the suites that

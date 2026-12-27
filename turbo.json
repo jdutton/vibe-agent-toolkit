@@ -347,11 +347,15 @@
     // the support file, manifests and ignore file that one reads, and asks whether each path it names
     // exists. Deleting or renaming a named file changes this hash because every such path is under a
     // package's `src/`, `test/` or manifest here, or in `utils`, whose build is upstream. The root
-    // configs themselves are in `globalDependencies`.
+    // configs themselves are in `globalDependencies`. `node-floor-workflow.integration.test.ts` runs
+    // steps out of the `.github` files named here.
     "@vibe-agent-toolkit/dev-tools#test:integration": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.github/actions/setup/action.yml",
+        "$TURBO_ROOT$/.github/workflows/node-floor.yml",
+        "$TURBO_ROOT$/.github/workflows/publish.yml",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/docs/contributing/debt.md",
         "$TURBO_ROOT$/eslint-config-support.js",

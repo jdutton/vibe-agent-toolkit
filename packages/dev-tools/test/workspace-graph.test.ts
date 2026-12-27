@@ -193,7 +193,7 @@ describe('topologicalOrder', () => {
 });
 
 describe('publishedPackagesInDependencyOrder on the real tree', () => {
-  const order = publishedPackagesInDependencyOrder(PROJECT_ROOT);
+  const order = publishedPackagesInDependencyOrder(PROJECT_ROOT).map((pkg) => pkg.dir);
   const graph = readWorkspaceGraph(PROJECT_ROOT);
 
   it('lists exactly the non-private packages', () => {

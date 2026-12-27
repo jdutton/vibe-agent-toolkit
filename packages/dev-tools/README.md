@@ -14,18 +14,18 @@ Every top-level script under `src/`, by basename (generated from the directory; 
 `audit-quality-gate`, `built-output-edges`, `built-output-paths`, `built-output-scan`,
 `bump-version`, `changelog-fragments`, `check-test-heap-budget`, `clean-build`,
 `comment-density-ceilings`, `comment-density`, `common`, `contraband-scan`, `copy-yaml-assets`,
-`derived-artifact-rules`, `determine-publish-tags`, `duplication-check`, `eslint-rules-table`,
-`extract-changelog`, `fix-workspace-deps`, `generate-claude-md`, `generate-lint-config`,
-`generate-python-stdlib`, `generate-resources-json-schemas`, `generate-tsconfig-refs`,
-`generate-workflow`, `import-marketplace`, `index`, `jscpd-check-new`, `jscpd-update-baseline`,
-`known-defects-gate`, `link-all`, `link-workspace-packages`, `markdown-it-parser`,
-`npm-registry-guard`, `osv-ignore-register`, `osv-ignore-scan`, `override-register`,
-`package-sources`, `parser-bakeoff`, `pin-barrel-exports`, `pin-emitted-schemas`,
-`pre-publish-check`, `prepare-bin`, `print-failed-step-output`, `publish-with-rollback`,
-`resolve-workspace-deps`, `run-vat`, `structure-finding`, `test-tier-budget-allowlist`,
-`test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `unlink-all`,
-`unused-exports-allowlist`, `unused-exports`, `validate-repo-structure`, `validate-version`,
-`vendor-typescript`, `work-counter-register`, `workspace-graph`
+`derived-artifact-rules`, `duplication-check`, `eslint-rules-table`, `extract-changelog`,
+`fix-workspace-deps`, `generate-claude-md`, `generate-lint-config`, `generate-python-stdlib`,
+`generate-resources-json-schemas`, `generate-tsconfig-refs`, `generate-workflow`,
+`import-marketplace`, `index`, `jscpd-check-new`, `jscpd-update-baseline`, `known-defects-gate`,
+`link-all`, `link-workspace-packages`, `markdown-it-parser`, `npm-registry-guard`,
+`osv-ignore-register`, `osv-ignore-scan`, `override-register`, `package-sources`, `parser-bakeoff`,
+`pin-barrel-exports`, `pin-emitted-schemas`, `pre-publish-check`, `prepare-bin`,
+`print-failed-step-output`, `publish-packages`, `resolve-workspace-deps`, `run-vat`,
+`structure-finding`, `test-tier-budget-allowlist`, `test-tier-budget-reporter`,
+`test-tier-budget-seed`, `tsc-clean-build`, `unlink-all`, `unused-exports-allowlist`,
+`unused-exports`, `validate-repo-structure`, `validate-version`, `vendor-typescript`,
+`work-counter-register`, `workspace-graph`
 <!-- /gen:dev-tools-scripts -->
 
 ## The I/O boundary

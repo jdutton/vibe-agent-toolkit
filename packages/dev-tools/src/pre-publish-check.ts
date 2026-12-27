@@ -23,8 +23,8 @@
  * 15. CHANGELOG section non-empty (stable versions only)
  * 16. No known defect marked as blocking the stable tag (stable versions only)
  * 17. The npm registry guard (`npm-registry-guard.ts`): a package on npm that is no longer a
- *     workspace package must be deprecated; on a prerelease, a prerelease or absent `latest`
- *     is reported as a warning
+ *     workspace package must be deprecated, and a package to publish must be on npm already;
+ *     on a prerelease, a prerelease `latest` is reported as a warning
  *
  * Usage:
  *   tsx packages/dev-tools/src/pre-publish-check.ts --root DIR [--allow-branch BRANCH] [--skip-git-checks] [--release-readiness] [--tag VERSION] [--registry URL]
@@ -709,7 +709,8 @@ if (releaseReadiness) {
     log('✓ No known defect blocks this version', 'green');
   }
 
-  // Check 17: the npm registry guard. Removed packages must be deprecated; on a
+  // Check 17: the npm registry guard. Removed packages must be deprecated, and
+  // every package to publish must exist, or CI cannot publish it. On a
   // prerelease, a package whose `latest` the RC cannot move is reported. It
   // reads the registry and never writes it: the fixes need the owner's OTP.
   console.log('');
@@ -722,7 +723,7 @@ if (releaseReadiness) {
     });
     printFindings(findings);
     if (findingsExitCode(findings) !== ExitCode.OK) process.exit(ExitCode.FINDINGS);
-    log('✓ No removed package is left undeprecated on npm', 'green');
+    log('✓ Every package to publish is on npm, and no removed package is left undeprecated', 'green');
   } catch (error) {
     log('✗ Could not read the npm registry', 'red');
     console.error(`  ${error instanceof Error ? error.message : String(error)}`);
