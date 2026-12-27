@@ -88,8 +88,7 @@ export type QueryReferenceSource =
 /**
  * What a query-lane population with a store reads of the per-file rows on a hit: `'copy'` reads
  * every table, and of `blob_references` the AST forms, every form being copied from the store
- * inside SQLite, as every first population does; `'rows'` reads every form and hands them, as the
- * one repopulation after a copy found a key evicted does; `'unread'` reads none of the per-file
+ * inside SQLite; `'unread'` reads none of the per-file
  * relations, for a run in which nothing reads one (`populateForQuery`). Required, so a caller
  * states it.
  */
@@ -155,8 +154,7 @@ function evictionSize(eviction: StoredRowsEviction): readonly [count: number, un
  * A row the run was served left the store before it was used: an eviction landed between the run's
  * read and its copy (or, for row sets, a stage's later read). Rows leave the store only with their
  * ledger row, so a held ledger row is proof its rows are the ones the read saw. The query lane
- * catches it with {@link isStoredRowsEvicted} and retries once; the retry misses on what was evicted
- * and derives it.
+ * catches it with {@link isStoredRowsEvicted} and asks again without the store.
  */
 export class StoredRowsEvictedError extends VatError {
   /** What was evicted, by tier. */
@@ -207,7 +205,6 @@ export interface PathPopulateResult {
 /** What a population hands back for each {@link QueryBlobRows}: only `'unread'` can lack a per-file table. */
 export interface QueryPopulateResults {
   readonly copy: QueryPopulateResult;
-  readonly rows: QueryPopulateResult;
   readonly unread: QueryPopulateResult | PathPopulateResult;
 }
 

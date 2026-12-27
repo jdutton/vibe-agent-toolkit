@@ -799,10 +799,9 @@ and the config of both are in
   over the routes and the nodes' source, and hydration joins them inside SQLite, from the store or
   from the run's own rows, so no node row is decoded for it and there is no second definition.
 - **Eviction retry.** A row set evicted before the copy refuses that attempt
-  (`StoredRowsEvictedError`, tier `rowSet`, naming the ids); the reader forgets those ids, and the
-  query lane's one retry re-runs the data stage, which misses on exactly them, extracts and writes
-  them, and copies again. A second eviction refuses the run with `PROJECTION_STORE_ROWS_EVICTED`,
-  naming the row-set budget and a concurrent run as the cause. The blob tier's retry is unchanged.
+  (`StoredRowsEvictedError`, tier `rowSet`, naming the ids); the
+  query lane then populates once more with no store at all, so the second attempt cannot meet another
+  eviction. The blob tier's eviction, and a store that fails, take the same retry.
 - **Positions.** Every instance's `line` and `column` come from one line index
   (`projection/line-index.ts`, `lineStarts` and `positionOf`): 1-based lines over the decoded text
   (BOM stripped) with CR, LF and CRLF each one break, and 1-based columns in UTF-16 code units. So a

@@ -264,7 +264,6 @@ export {
 // reader of those rows.
 export {
   isStoredRowsEvicted,
-  PROJECTION_STORE_ROWS_EVICTED_CODE,
   StoredRowsEvictedError,
   type StoredRowsEviction,
   wholeQueryProjection,
@@ -463,6 +462,7 @@ export {
   type BlobFactsRead,
   type BlobFactsWrite,
   type FactStore,
+  type StoreFault,
   type StoreAttachTarget,
   type HarnessPair,
   type ProjectionTableNamesOfScope,

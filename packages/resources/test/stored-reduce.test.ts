@@ -96,7 +96,6 @@ interface Run {
 interface RunOptions {
   store?: FakeFactStore;
   demand?: RowSetDemand;
-  reduceTier?: 'on' | 'off';
   parse?: (job: TsconfigJobInput) => never;
   inputBytes?: number;
   routing?: ReturnType<typeof dataRoutingFor>;
@@ -119,7 +118,6 @@ async function run(files: readonly Realized[], options: RunOptions = {}): Promis
     seams: options.seams ?? { afterWrite: () => undefined, beforeDeclaredRead: () => { declaredReads += 1; }, beforeReducedRead: () => undefined, beforeReducedWrite: () => undefined },
     ...(options.routing === undefined ? {} : { routing: options.routing }),
     ...(options.store === undefined ? {} : { store: options.store }),
-    ...(options.reduceTier === undefined ? {} : { reduceTier: options.reduceTier }),
     tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => options.declaredConfigs ?? [], parse },
   }));
   const after = readWorkCounters();
@@ -326,15 +324,11 @@ describe('why a subject was computed', () => {
     expect(second.moved['reduce.tsResolve.recomputed.rootDependent']).toBeUndefined();
   });
 
-  it('names storeOff with no store, or with the tier off, and touches no reduce method then', async () => {
+  it('names storeOff with no store', async () => {
     const none = await run(project());
     expect(outcomeOf(none.result, 'tsconfig', 'tsconfig.json')).toBe('storeOff');
     expect(outcomeOf(none.result, 'tsResolve', 'tsconfig.json')).toBe('storeOff');
     expect(none.moved['reduce.tsconfig.recomputed.storeOff']).toBe(1);
-    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
-    const off = await run(project(), { store, reduceTier: 'off' });
-    expect(outcomeOf(off.result, 'tsconfig', 'tsconfig.json')).toBe('storeOff');
-    expect([store.readReducesCalls, store.writeReducesCalls]).toStrictEqual([0, 0]);
   });
 });
 

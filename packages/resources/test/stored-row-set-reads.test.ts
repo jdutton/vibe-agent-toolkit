@@ -270,8 +270,8 @@ describe('a row set evicted between a head read and a later read', () => {
     expect(heads.dataFiles.some((row) => row.blob === a.id.contentKey)).toBe(false);
   });
 
-  it('stays absent for the run, reading nothing more, until it is forgotten', async () => {
-    const { a, b, store, reads } = twoRowSets();
+  it('stays absent for the run, reading nothing more', async () => {
+    const { a, store, reads } = twoRowSets();
     await reads.rowSets([a.id], { tables: ['dataFiles'] });
     store.evict(a.id);
     await reads.rowSets([a.id], { tables: ['dataNodes'] });
@@ -281,8 +281,6 @@ describe('a row set evicted between a head read and a later read', () => {
 
     expect(await coveredBy(reads, [a.id]), 'absent for the run').toEqual([]);
     expect(store.asked.length, 'and read no more').toBe(asked);
-    reads.forgetRowSets([a.id, b.id]);
-    expect(await coveredBy(reads, [a.id]), 'forgotten, it is read again').toEqual([rowSetIdText(a.id)]);
   });
 });
 
@@ -300,16 +298,6 @@ describe('a row-set write through the reader', () => {
 
     expect(store.readsOf(a.id, 'dataFiles'), 'a covered id is not read again').toBe(1);
     expect(store.readsOf(b.id, 'dataFiles'), 'a moved id is').toBe(2);
-  });
-
-  it('forgetting ids makes the next coverage read read their head rows again', async () => {
-    const { a, store, reads } = twoRowSets();
-    await coveredBy(reads, [a.id]);
-
-    reads.forgetRowSets([a.id]);
-    await coveredBy(reads, [a.id]);
-
-    expect(store.readsOf(a.id, 'dataFiles')).toBe(2);
   });
 });
 

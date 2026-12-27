@@ -1210,17 +1210,24 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`crawl-source.ts`](../../packages/resources/src/projection/crawl-source.ts)
 - **Fix:** none designed. A directory's `mtime` is no fact of a git tree, so null for both is the likely one.
 
-### A store that cannot be written refuses `query` and `check`, which need none
+### Changed bytes inside a stored value are served as the answer
 
-- **Severity:** Minor · **Effort:** M · **User-visible:** yes (exit 2, `attempt to write a readonly database` or `database is locked`)
-- **Mechanism:** opening the store sets it up with a write, so a read-only store, or one another
-  process holds locked for longer than the busy timeout, ends the run. With the store off the same
-  command answers.
-- **Reproduce:** run `vat resources query 'SELECT path FROM resource_realizations'`, `chmod 444`
-  the store's `projection.db` and `chmod 555` the directory holding it, and run it again, then with
-  `VAT_PROJECTION_STORE=off`.
-- **Where:** `configure` in [`store.ts`](../../packages/projection-sqlite/src/store.ts)
-- **Fix:** none designed.
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (a wrong answer, exit 0)
+- **Mechanism:** SQLite keeps no checksum of its pages. Damage that breaks a page's structure, or that
+  VAT cannot decode, is found and the run does without the store. A byte changed inside a stored
+  string leaves both sound, so VAT reads the changed string as the fact. With one random bit of the store
+  flipped before each run, 2 of 120 runs answered wrongly: a stored `https://example.com/...` came back
+  as `https://dxample.com/...`. Traced in code, not reproduced: a stored timestamp that no longer reads
+  as one is served as an invalid date, and a changed JSON text copied into the run database is reported
+  as an error in the caller's SQL.
+- **Reproduce:** run `vat resources query 'SELECT rawRef FROM blob_references'` on a committed tree with
+  an external link, change one letter of that link in the store's `projection.db` with a byte editor,
+  and run it again, then with `VAT_PROJECTION_STORE=off`.
+- **Where:** `decodeStoredRows` in [`values.ts`](../../packages/projection-sqlite/src/values.ts), and the
+  copies made through `attachedTo` in [`store.ts`](../../packages/projection-sqlite/src/store.ts)
+- **Fix:** a digest per row group (a content key's rows, a row set, an extent group, a stored reduce),
+  written with the rows and checked when they are read or copied; one that does not match is damage, and
+  takes the path damage takes today. Measure what checking it adds to a warm run first.
 
 ### A store-off query in a long-lived process can list a directory git emptied
 

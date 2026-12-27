@@ -40,18 +40,18 @@
   architecture, Node version, lockfile hash and commit, and restore only from the same toolchain
   and lockfile. Save from default-branch runs and only restore on pull requests. The
   `vat-adoption-and-configuration` skill carries a GitHub Actions example. A run warns when the cache root is inside the scanned tree.
-- **Library exports.** `@vibe-agent-toolkit/projection-sqlite`: `discardStoreDatabase`,
-  `isStoreInUse`, `isStoreUnopenableError` and the `StoreUnopenableError` type.
+- **Library exports.** `@vibe-agent-toolkit/projection-sqlite`: `replaceDamagedStore`,
+  `closeLostStore`, `storeFaultOf` (with the `StoreFault` type), `storeDatabasePath`, `isStoreInUse`,
+  `isStoreUnopenableError` and the `StoreUnopenableError` type.
   `@vibe-agent-toolkit/utils/io`: `vatLinkCacheDirectory`, `recogniseVatCacheRoot`, `markVatCacheRoot`.
   `@vibe-agent-toolkit/resources`: `isVatCacheRootEntryName`, `projectionStoreDirectoryName`,
   `isProjectionStoreDirectoryName`.
 
 ### Fixed
 
-- **A corrupt, truncated or not-a-database projection store no longer fails the run.** When SQLite
-  rejects the file at open, VAT warns once on stderr, naming the file and SQLite's error, discards
-  it, and continues on a fresh store, or with none if that also fails. A store that fails mid-run,
-  or one SQLite cannot open for a machine reason (a permission, a path, a full disk), still fails
-  the run.
+- **A projection store that is locked, damaged, read-only or out of disk never fails a run or changes
+  its answer.** VAT says so once on stderr, naming the file and SQLite's error, and does without the
+  store for the rest of the run, which is slower. A damaged file is deleted once no other run has it
+  open.
 - **Closing the projection store checkpoints its write-ahead log**, so a cache saved right after a
   run is a self-contained `projection.db`.

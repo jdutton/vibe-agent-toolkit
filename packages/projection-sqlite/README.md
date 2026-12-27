@@ -159,7 +159,11 @@ shares little with them.
 
 The store is created with `auto_vacuum = INCREMENTAL` and runs
 `PRAGMA incremental_vacuum` after a prune that freed anything, so the file
-shrinks rather than merely stopping its growth. A store created before that
+shrinks rather than merely stopping its growth. The vacuum runs after the write has
+committed, so when another connection's lock refuses it the write throws although
+its rows are filed. The mode is set only on a file that does not have it: setting
+it takes the write lock, and an open must not wait for another run's write. A
+store created before that
 pragma shipped keeps `auto_vacuum = NONE` — its freed pages go to the freelist
 and are reused, so it stops growing but never shrinks.
 
@@ -193,6 +197,21 @@ The file is therefore bounded by **two** byte budgets plus the extent tier's
 retention, not by one. The 265 MB figure is the blob tier's alone; the row-set
 tier's page-to-ledger ratio has not been measured, so the file can hold up to a
 further 190,000,000 ledger bytes of row sets, plus their page overhead, beyond it.
+
+## When the store fails
+
+`storeFaultOf(error)` reads what a store call threw: `moment` (a lock, a full
+disk, a read-only file), `damaged` (the file's bytes), `suspect` (a lost table or
+a broken constraint, which a wrong statement raises too), or nothing for an error
+that is not the store's. This package throws; going on without the store is the
+caller's decision, and `vat` always takes it.
+
+`replaceDamagedStore` (at open) and `closeLostStore` (after a failure mid-run)
+delete a damaged file, and only when no other connection has it open. SQLite's
+exclusive lock says no other connection has READ it; a run between opening and
+reading is caught by `projection.db.lock`, an empty file beside the store that
+every open locks for that moment. Deleting a damaged store leaves the lock file
+where it is.
 
 ## Traps this package exists to have already solved
 

@@ -28,6 +28,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/cli/src/commands/resources/check-progress.ts',
     'packages/cli/src/commands/resources/check-supervisor.ts',
     'packages/cli/src/utils/staging-dir.ts',
+    'packages/projection-sqlite/src/store-file.ts',
     'packages/projection-sqlite/src/store.ts',
     'packages/rag/src/embedding-providers/model-files.ts',
     'packages/resources/src/external-link-cache.ts',

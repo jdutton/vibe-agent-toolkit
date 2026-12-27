@@ -84,7 +84,6 @@ import {
   type PopulationCache,
   type PopulationRun,
   type PopulationOutcome,
-  PROJECTION_STORE_ROWS_EVICTED_CODE,
   type PathProjection,
   type QueryBlobRows,
   type QueryProjection,
@@ -92,7 +91,6 @@ import {
   type RowSetDemand,
   type RowSetSource,
   type RowSetTableName,
-  type StoredRowsEvictedError,
   type TsconfigAnswer,
   type TsResolveAnswer,
   type WorkspaceAnswer,
@@ -103,6 +101,7 @@ import { GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/util
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from './command-refusal.js';
 import { configPathFor, getConfigDir, loadConfigCached } from './config-loader.js';
+import { isStoreLost } from './forgiving-store.js';
 import type { LensPopulation } from './lens-population.js';
 import type { Logger } from './logger.js';
 import { populateAndReport } from './population-wiring.js';
@@ -598,77 +597,28 @@ export async function withQueriedProjection<T>(
     const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart };
     // A hit copies `blob_references` inside SQLite. A lens that populates after it reads, through
     // the run's one reader, only the reference forms the query population left out.
-    const warned = new Set<string>();
-    const remembering: Logger = { ...logger, warn: (message) => { warned.add(message); logger.warn(message); } };
+    const unrepeated = sayingOnce(logger);
     try {
-      return await populateThenAsk({ ...run, logger: remembering, blobRows, attempt: 1 }, work);
+      return await populateThenAsk({ ...run, logger: unrepeated, blobRows }, work);
     } catch (error) {
-      // Rows the first attempt was served were evicted before hydration copied them. Once:
-      // hydration runs before `work`, so nothing of the caller's ran, and the second attempt
-      // repeats none of the first's warnings.
-      if (!isStoredRowsEvicted(error)) throw error;
-      const unrepeated: Logger = { ...logger, warn: (message) => { if (!warned.has(message)) logger.warn(message); } };
-      const blobRowsAgain = blobRowsAfterEviction(error, cache, populationRun);
-      // Every retry runs with the reduce tier off, whichever tier the first eviction was: a row-set or blob
-      // eviction followed by a reduce eviction would otherwise refuse a run the store-off path answers.
-      // With the tier off every config is computed, and the answer is the store-off run's.
-      try {
-        return await populateThenAsk({ ...run, logger: unrepeated, blobRows: blobRowsAgain, attempt: 2, reduceTier: 'off' }, work);
-      } catch (error_) {
-        throw isStoredRowsEvicted(error_) ? evictedTwice(error_) : error_;
-      }
+      // Rows the run counted on left the store, or the store failed, before hydration had copied
+      // them. Hydration runs before `work`, so nothing of the caller's ran. The run again with no
+      // store is a store-off run, which reads nothing that can leave, so once is enough.
+      if (!isStoredRowsEvicted(error) && !isStoreLost(error)) throw error;
+      return populateThenAsk({ ...run, cache: undefined, logger: unrepeated, blobRows }, work);
     }
   }));
 }
 
-/**
- * Where the second attempt's `blob_references` come from, after the first attempt's copy found rows
- * evicted. A blob key: populate again, which misses on that key and derives it, the store's ordinary
- * miss, handing its own rows (`'rows'`), so it reads no copy and cannot fail where a store-off run
- * succeeds. A row set: the run's reader forgets the evicted ids, so the data stage misses on exactly
- * them, extracts and writes them again, and the copies run as before (`'copy'`).
- * Whatever the tier, the retry runs with the reduce tier off, so it reads no reduce answer; a reduce key leaves
- * nothing to forget (the run's reader never holds one) and the row sets copy as before (`'copy'`).
- *
- * @param error - The first attempt's eviction
- * @param cache - The run's store; a row-set eviction happens only with one
- * @param populationRun - The run, whose reader of the store forgets the evicted row sets
- * @returns What the second attempt's population reads of the per-file rows
- */
-function blobRowsAfterEviction(error: StoredRowsEvictedError, cache: PopulationCache | undefined, populationRun: PopulationRun): QueryBlobRows {
-  const { eviction } = error;
-  if (eviction.tier === 'blob') return 'rows';
-  if (cache === undefined) throw new Error(`A ${eviction.tier === 'rowSet' ? 'row-set' : 'reduce-tier'} eviction reached a run with no store: the store-off data stage reads no stored rows.`, { cause: error });
-  // A reduce-tier eviction forgets nothing: the reader never holds a reduce answer, and the retry reads none.
-  if (eviction.tier === 'rowSet') populationRun.stored.of(cache.store).forgetRowSets(eviction.ids);
-  return 'copy';
-}
-
-/**
- * The run's refusal when its one retry found rows evicted again.
- *
- * A write's eviction never selects what that write holds (`evictPastBudget` in projection-sqlite's
- * store), so what this query read and lost is another run's write to the same store; the budgets are fixed
- * in the build, so the remedies are what a user controls: when the runs happen, which store each
- * uses (`VAT_CACHE_DIR`), and, for the row-set tier, how many row sets this tree holds.
- *
- * @param error - The second attempt's eviction
- * @returns The refusal
- */
-function evictedTwice(error: StoredRowsEvictedError): VatError {
-  const rowSetRemedy = error.eviction.tier === 'rowSet'
-    ? ' If it keeps happening while other runs share the store, this tree\'s row sets are a large share of the'
-      + ' store\'s fixed row-set budget: route files the query does not need away with resources.extractors.data.exclude'
-    + ' or resources.extractors.ts.exclude.'
-    : '';
-  return new VatError(
-    PROJECTION_STORE_ROWS_EVICTED_CODE,
-    `${error.message} It happened again on the run's one retry, so the run is refused. Another run wrote to the`
-    + ' projection store while this query read it, and the store evicted rows this query held to keep within its'
-    + ' fixed budget. Run again once the other run has finished, or give concurrent runs separate stores with'
-    + ` VAT_CACHE_DIR.${rowSetRemedy}`,
-    { cause: error },
-  );
+/** `logger`, printing each warning and information line once however often it is given. */
+function sayingOnce(logger: Logger): Logger {
+  const said = new Set<string>();
+  const once = (say: (message: string) => void) => (message: string): void => {
+    if (said.has(message)) return;
+    said.add(message);
+    say(message);
+  };
+  return { ...logger, warn: once((message) => { logger.warn(message); }), info: once((message) => { logger.info(message); }) };
 }
 
 /** What one query run holds before it populates: see {@link askPopulatedProjection} for each field. */
@@ -680,10 +630,6 @@ interface QueryRun {
   readonly cache: PopulationCache | undefined;
   readonly populationRun: PopulationRun;
   readonly populationStart: number;
-  /** Which attempt of the query this is, from 1: the lane retries once after an eviction. */
-  readonly attempt: number;
-  /** Whether the data stage reads and writes the reduce tier. Every retry turns it `off`, whatever evicted, so a retried run is a plain compute; the first attempt defaults to `on`. */
-  readonly reduceTier?: 'on' | 'off';
 }
 
 /**
@@ -979,7 +925,7 @@ const NOTHING_STAGED: StagedData = { sources: new Map(), derived: {}, findings: 
  *   not allow that, before any statement runs
  */
 async function stageData(
-  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'attempt' | 'reduceTier'> & { readonly projection: PathProjection },
+  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun'> & { readonly projection: PathProjection },
   demand: RowSetDemand | undefined,
   gitContent: QueryGitContent,
 ): Promise<StagedData> {
@@ -993,8 +939,7 @@ async function stageData(
     content: dataStageContentOf(populationRun.content),
     extractor: populationRun.dispatcher,
     store: cache === undefined ? undefined : { store: cache.store, reads: populationRun.stored.of(cache.store) },
-    ...(run.reduceTier === undefined ? {} : { reduceTier: run.reduceTier }),
-    seams: await dataStageSeamsFor(cache?.store, run.attempt),
+    seams: await dataStageSeamsFor(cache?.store),
     // The tsconfig step's parse runs on the run's dispatcher, in a parse worker: never this thread.
     tsconfig: {
       gitContent,

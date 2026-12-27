@@ -132,6 +132,13 @@ export class FakeUnavailableNowError extends Error {
   }
 }
 
+/** The fake's stand-in for a read that found the store's file damaged. */
+export class FakeDamagedError extends Error {
+  constructor() {
+    super('database disk image is malformed');
+  }
+}
+
 /**
  * What each next open throws instead of opening, consumed in order; empty
  * means open normally. Lets a test script "the file is damaged" and "the
@@ -139,8 +146,17 @@ export class FakeUnavailableNowError extends Error {
  */
 const openFailures: unknown[] = [];
 
-/** Every database path the subject asked the backend to discard. */
-const discarded: string[] = [];
+/**
+ * What each next replacement of a damaged file does, consumed in order: whether it deleted the file
+ * (`true` when empty, `false` when another run already had), or the error it throws.
+ */
+const replacements: unknown[] = [];
+
+/** What the subject closed each lost store with. */
+const lostWith: unknown[] = [];
+
+/** The fake backend's database file, under its default store directory. */
+export const FAKE_DATABASE_PATH = '/fake-cache/projection.db';
 
 /** The mock backend, and the state the tests inspect it through. */
 export const backend = {
@@ -149,7 +165,8 @@ export const backend = {
   openFailures,
   closeFailures,
   callFailures,
-  discarded,
+  replacements,
+  lostWith,
   /** The module namespace a `vi.mock('@vibe-agent-toolkit/projection-sqlite', …)` factory returns. */
   moduleExports: (): Record<string, unknown> => ({
     DEFAULT_BLOB_TIER_BUDGET_BYTES: FAKE_BLOB_TIER_BUDGET_BYTES,
@@ -164,8 +181,21 @@ export const backend = {
     },
     isStoreUnopenableError: (error: unknown) => error instanceof FakeUnopenableError,
     isStoreUnavailableNow: (error: unknown) => error instanceof FakeUnavailableNowError,
-    discardStoreDatabase: (databasePath: string) => {
-      discarded.push(databasePath);
+    storeFaultOf: (error: unknown) => {
+      if (error instanceof FakeUnavailableNowError) return 'moment';
+      return error instanceof FakeDamagedError || error instanceof FakeUnopenableError ? 'damaged' : undefined;
+    },
+    defaultStoreDirectory: () => '/fake-cache',
+    storeDatabasePath: (directory: string) => `${directory}/projection.db`,
+    replaceDamagedStore: () => {
+      const outcome = replacements.shift() ?? true;
+      if (typeof outcome !== 'boolean') throw outcome;
+      return { store: makeStore(), discarded: outcome };
+    },
+    closeLostStore: async (store: { close: () => Promise<void> }, failure: unknown) => {
+      lostWith.push(failure);
+      await store.close();
+      return false;
     },
   }),
 };
@@ -223,7 +253,8 @@ export function isolateProjectionStoreTests(options: {
     openFailures.length = 0;
     closeFailures.length = 0;
     callFailures.length = 0;
-    discarded.length = 0;
+    replacements.length = 0;
+    lostWith.length = 0;
     // The process's own "once" ledger: a notice printed outside every scope by an earlier test
     // would otherwise silence the same notice in every later scope of this worker.
     options.resetUnscopedNoticeLedger();

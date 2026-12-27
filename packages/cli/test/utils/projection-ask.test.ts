@@ -45,7 +45,6 @@ function askEmpty<T>(statements: readonly string[], work: Parameters<typeof askP
       cache: undefined,
       populationRun,
       populationStart: performance.now(),
-      attempt: 1,
     },
     work,
   ));

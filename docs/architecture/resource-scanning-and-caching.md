@@ -769,14 +769,40 @@ VAT version never reads it (builds of one version share it by decision; see `cac
 store's blob tier are keyed by file content and hit on any machine holding the same bytes; the
 store's extent is keyed by the scanned root's identity and path, so it misses when the checkout
 moves or line endings change the bytes. That is by design (line endings are not semantic), and a
-miss is a cold scan, never a wrong answer. A `projection.db` that SQLite reports at open as corrupt
-(`SQLITE_CORRUPT`) or not a database (`SQLITE_NOTADB`) is discarded — the database and its
-`-wal`/`-shm` sidecars — with one stderr notice naming the path and SQLite's error, and the run
-continues on a fresh store, or with none if that also fails (`replaceUnopenableStore` in
-`packages/cli/src/utils/projection-store.ts`). Only a file that existed before the open is
-discarded. `SQLITE_CANTOPEN`, `SQLITE_IOERR`, `SQLITE_FULL` and `SQLITE_READONLY` are the machine's
-state, not the file's, and surface as themselves: discarding would not fix them. A store that
-throws mid-run still surfaces.
+miss is a cold scan, never a wrong answer. The store itself is held to the same rule, below.
+
+**Trouble with the store slows a run and never fails it.** The first time the store fails (it is
+locked past its 5 s busy timeout, damaged, read-only, or the disk is full), the run says so once on
+stderr, naming the path and SQLite's error, and goes on with the store off: every read misses and
+every write does nothing, so the answer and the exit code are a store-off run's. Every use of the
+store goes through one wrapper (`forgivingStore` in
+[`forgiving-store.ts`](../../packages/cli/src/utils/forgiving-store.ts)), put on where the store is
+opened (`openCacheWith` in [`projection-store.ts`](../../packages/cli/src/utils/projection-store.ts)).
+`resources query` and `resources check` may have copied half their tables when it happens, so they
+populate once more with no store, before any of the caller's SQL has run. `vat validate` can say it
+twice: its checks run in a process of their own.
+
+- **What counts as the store failing** is decided by `storeFaultOf`
+  ([`store-faults.ts`](../../packages/projection-sqlite/src/store-faults.ts)): any SQLite error a store
+  call raises, a stored row that does not decode, and a refusal by the file system. Any other error is
+  a defect in VAT and surfaces. An error in the caller's own SQL comes from the run database, never
+  from the store, and is reported as theirs.
+- **A broken statement of VAT's own is also a SQLite error**, and would ship as a cache that is lost on
+  every run. So under VAT's own tests (`TEST_USER_STATE_UNDER`) the wrapper throws the failure on,
+  unless the test says it planted one (`VAT_TEST_STORE_FAULT_MS`).
+- **A damaged file is deleted only by a run that has it alone.** At open, when SQLite reports it corrupt
+  or not a database, `replaceDamagedStore` opens it once more just before deleting it, since another
+  run may have replaced it already. Damage met later is dealt with as the run closes: `closeLostStore`
+  checks the file and deletes it only if it is damaged. Both need SQLite's exclusive lock, which no
+  other connection that has read the file allows, and `projection.db.lock`, which every run holds from
+  before it opens the file until it has read it
+  ([`store-file.ts`](../../packages/projection-sqlite/src/store-file.ts)). A run that cannot have the
+  file alone, or that Windows refuses the delete, leaves it for the next one. A lock, a read-only
+  store and a full disk never delete anything.
+- **Opening a store that is already set up writes nothing**, so it waits for no other run's write.
+
+Damage SQLite and the decoder cannot see is served
+([known defects](../contributing/known-defects.md#changed-bytes-inside-a-stored-value-are-served-as-the-answer)).
 
 **Close checkpoints the WAL.** `FactStore.close()` runs `PRAGMA wal_checkpoint(TRUNCATE)` with
 `busy_timeout = 0` before closing, so a cache saved right after a run is one self-contained

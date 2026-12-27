@@ -50,8 +50,8 @@
  * never built here: the stage hands over the routes and the nodes' source ({@link DataValuesSource})
  * and the backend joins them, so no node row is decoded for it. `ts_imports` reads the routed pairs'
  * imports through the reader, an extending read. A row set the reader or a copy finds gone is a
- * {@link StoredRowsEvictedError} of the row-set tier: the lane forgets it and runs the stage once
- * more, which misses on exactly it. Store off, every relation comes from the rows in hand, never
+ * {@link StoredRowsEvictedError} of the row-set tier: the lane runs the stage once
+ * more, without the store. Store off, every relation comes from the rows in hand, never
  * mixed with stored rows in one attempt.
  */
 
@@ -474,11 +474,6 @@ interface DataStageInput {
   readonly content: DataStageContent;
   /** The run's parse dispatcher: extraction runs on its pool, under its limits. */
   readonly extractor: RowSetExtractor & Partial<Pick<ParseDispatcher, 'limits'>>;
-  /**
-   * Whether the reduce tier is read and written: `off` computes every config and touches no
-   * `reduce_*` table. Defaults to `on`, which still computes every config when there is no store.
-   */
-  readonly reduceTier?: 'on' | 'off';
   /** The run's store and its one reader of it, or `undefined` with the store off. */
   readonly store: { readonly store: FactStore; readonly reads: StoreReads } | undefined;
   readonly seams: DataStageSeams;
@@ -731,7 +726,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
   // The recorded case rule, probed once per root: both steps read it, so an undecided probe can cost a recompute, never a wrong answer.
   const caseRule = tsconfigRuns ? caseRuleOf(input) : new Map<string, boolean>();
   const reduce = reduceStageOf({
-    reads: input.reduceTier === 'off' ? undefined : reduceReadsOf(input.store?.reads, input.seams),
+    reads: reduceReadsOf(input.store?.reads, input.seams),
     scanFor: writeScanFactory(),
   });
   const { tsconfig, tsResolve } = await filingReduces(reduce, async () => {

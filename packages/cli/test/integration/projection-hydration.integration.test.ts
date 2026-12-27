@@ -104,7 +104,6 @@ describe('a run holding two roots', () => {
         cache: undefined,
         populationRun,
         populationStart: performance.now(),
-        attempt: 1,
       },
       (ask) => ({ blobs: ask(NAMES_BLOBS), refused: thrownBy(() => ask(NAMES_REALIZATIONS)) }),
     ));
@@ -132,7 +131,6 @@ async function issuesOf(checks: Readonly<Record<string, { description: string; s
       cache: undefined,
       populationRun,
       populationStart: performance.now(),
-      attempt: 1,
     },
     (ask, _provenance, _extent, _projection, columnsOf) => runProjectChecks({
       builtins: [],

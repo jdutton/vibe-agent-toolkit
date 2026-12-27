@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isStoreUnavailableNow } from '../src/store.js';
+import { isStoreUnavailableNow } from '../src/index.js';
 
 /** A SQLite refusal as `node:sqlite` raises one. */
 function sqliteError(errcode: number): Error {

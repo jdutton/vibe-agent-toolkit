@@ -101,13 +101,11 @@ function markReduceReadFailure(error: unknown): unknown {
 }
 
 /**
- * Whether `error` refuses the whole run rather than the phase it surfaced in: the
- * run's projection store would not open (a read-only `VAT_CACHE_DIR`, say), or
- * opened and then could not read its blob tier, its row-set tier or its reduce tier back. The store
- * opens on the run's first enumeration and every later enumeration is answered by
- * that same refusal; a stored tier that cannot be read fails every later read of
- * it the same way, and is never an absence the run could derive around. So it is the run's, said once (`orchestrate`),
- * never once per phase that meets it. A phase runner rethrows it.
+ * Whether `error` refuses the whole run rather than the phase it surfaced in: opening the run's
+ * projection store, or reading a tier of it back, threw. A store that is locked, damaged or cannot
+ * be written never does (the run goes on without it: `forgiving-store.ts`), so this is a defect in
+ * VAT's own store code, which every later enumeration would meet again. So it is the run's, said
+ * once (`orchestrate`), never once per phase that meets it. A phase runner rethrows it.
  *
  * An error that carries the run's refusal as its `cause` is the run's refusal
  * too: the run's reader codes a stored tier's read failure in its own error
@@ -216,9 +214,8 @@ function questionStoreOf(root: string, holdsStore: boolean): {
  * therefore opens the store for it, and on a cold store
  * derives the whole home population to answer one skill. The questions open
  * their own connection, one that never waits on a lock ({@link questionStoreOf}). A git refusal is the refusal of
- * the phase that enumerated; a store that will not open, or whose blob tier
- * cannot be read, is the run's refusal ({@link isRunRefusal}), said once, and no
- * later phase runs.
+ * the phase that enumerated; a store that fails is
+ * done without for the rest of the run, said once (`forgiving-store.ts`).
  * What can still fail here is the parse dispatcher's shutdown when the run ends.
  *
  * @param options - The run's home root, what it does to its tree ({@link RunTree}:

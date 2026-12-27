@@ -1,6 +1,6 @@
 /**
- * A store file that cannot be opened is recognisable as such, and can be
- * discarded; a store that closes leaves one complete database file behind.
+ * A store file that cannot be opened is recognisable as such (`store-lost.integration.test.ts`
+ * discards it); a store that closes leaves one complete database file behind.
  *
  * Both exist for a cache directory that CI saves and restores
  * (`VAT_CACHE_DIR`): a restored file can be damaged, and a saved directory must
@@ -16,15 +16,14 @@ import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-  PROJECTION_STORE_UNOPENABLE_CODE,
-  discardStoreDatabase,
-  isStoreInUse,
-  isStoreUnopenableError,
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+  isStoreInUse,
+  isStoreUnopenableError,
   openSqliteFactStore,
-} from '../../src/store.js';
+} from '../../src/index.js';
+import { PROJECTION_STORE_UNOPENABLE_CODE } from '../../src/store-faults.js';
 import { sampleExtentRows } from '../fixtures.js';
 
 const KEY: ExtentKey = { rootId: 'root-1', treeHash: 'tree-aaa' };
@@ -89,24 +88,6 @@ describe('a damaged store file is reported as unopenable', () => {
     const error = await openFailure();
     expect(error).toBeInstanceOf(Error);
     expect(isStoreUnopenableError(error)).toBe(false);
-  });
-
-  it('is discarded whole, and a fresh store opens in its place', async () => {
-    writeFileSync(databaseFile(), Buffer.alloc(4096, 0x5a));
-    writeFileSync(`${databaseFile()}-wal`, 'stale');
-    writeFileSync(`${databaseFile()}-shm`, 'stale');
-    const error = await openFailure();
-    if (!isStoreUnopenableError(error)) throw new Error('expected an unopenable store');
-
-    discardStoreDatabase(error.databasePath);
-    expect(readdirSync(directory)).toEqual([]);
-
-    const store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
-    try {
-      expect(await store.readExtent(KEY, ALL_EXTENT_REQUEST)).toBeUndefined();
-    } finally {
-      await store.close();
-    }
   });
 });
 

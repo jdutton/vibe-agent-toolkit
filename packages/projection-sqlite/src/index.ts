@@ -66,7 +66,7 @@ export {
 } from './schema-sql.js';
 
 // Row values as SQLite binds and returns them. Rows are encoded and decoded
-// inside this package only (`encodeRow`/`decodeRow` in `values.ts`).
+// inside this package only (`encodeRow`/`decodeStoredRows` in `values.ts`).
 export {
   type SqliteResultValue,
   type SqliteValue,
@@ -81,14 +81,18 @@ export {
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   type SqliteStoreOptions,
-  type StoreUnopenableError,
+  closeLostStore,
   defaultStoreDirectory,
-  discardStoreDatabase,
-  isStoreInUse,
+  openSqliteFactStore,
+  replaceDamagedStore,
+} from './store.js';
+export {
+  type StoreUnopenableError,
   isStoreUnavailableNow,
   isStoreUnopenableError,
-  openSqliteFactStore,
-} from './store.js';
+  storeFaultOf,
+} from './store-faults.js';
+export { isStoreInUse, storeDatabasePath } from './store-file.js';
 
 // The one handle SQL runs on, opened only by hydrating the relations a run's
 // statements name, and the compile probe: the one place every queryable

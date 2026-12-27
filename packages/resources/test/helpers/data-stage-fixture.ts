@@ -162,8 +162,6 @@ export interface StageOptions {
   readonly rowBytesHeld?: number;
   /** The tsconfig step's inputs, for a demand that names the family. */
   readonly tsconfig?: DataStageInput['tsconfig'];
-  /** Whether the stored-reduce tier is used; the stage's default (on) unless given. */
-  readonly reduceTier?: DataStageInput['reduceTier'];
 }
 
 /** The stage's inputs over `files`. */
@@ -180,7 +178,6 @@ export function stageInput(files: readonly Realized[], options: StageOptions): D
     seams: options.seams ?? NO_DATA_STAGE_SEAMS,
     repositoryTop: options.repositoryTop ?? (() => null),
     ...(options.tsconfig === undefined ? {} : { tsconfig: options.tsconfig }),
-    ...(options.reduceTier === undefined ? {} : { reduceTier: options.reduceTier }),
     ...(options.rowBytesHeld === undefined ? {} : { rowBytesHeld: options.rowBytesHeld }),
   };
 }

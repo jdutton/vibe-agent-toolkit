@@ -1,0 +1,120 @@
+/**
+ * The store a run is handed (`forgivingStore`): its first failure ends its use for the run, said
+ * once, and every call after it answers as an empty store without reaching the real one. An error
+ * that is not the store's is thrown on, and in a test process that planted no fault so is one that
+ * is: that is what keeps a broken statement of VAT's own from shipping as a cache that never works.
+ */
+
+import { ALL_BLOB_REQUEST, ALL_EXTENT_REQUEST, isStoredRowsEvicted, StoreQuestionUnavailableError, type FactStore } from '@vibe-agent-toolkit/resources';
+import { TEST_STORE_FAULT_ENV } from '@vibe-agent-toolkit/utils/io';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { forgivingStore, isStoreLost, StoreLoss, type StoreFile } from '../../src/utils/forgiving-store.js';
+import { resetUnscopedNoticeLedger } from '../../src/utils/operator-notices.js';
+import { captureStderr } from '../projection-store-test-doubles.js';
+
+/** An error of the store's, and one of VAT's. */
+const FAILED = new Error('database is locked');
+const DEFECT = new TypeError('x is not a function');
+
+const FILE: StoreFile = { path: '/cache/projection.db', faultOf: (error) => (error === FAILED ? 'moment' : undefined) };
+
+/** Every port call but `close`, and what an empty store answers it. */
+const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'attachedTo' | 'readReducedRows'>, call: (store: FactStore) => Promise<unknown>, empty: unknown]> = [
+  ['writeBlobFacts', (store) => store.writeBlobFacts({} as never), undefined],
+  ['readBlobFacts', (store) => store.readBlobFacts([], { ...ALL_BLOB_REQUEST, tables: ['blobs'] }), { rows: { blobs: [] }, present: new Set() }],
+  ['writeExtent', (store) => store.writeExtent({} as never, {} as never), undefined],
+  ['readExtent', (store) => store.readExtent({} as never, ALL_EXTENT_REQUEST), undefined],
+  ['writeRowSets', (store) => store.writeRowSets({} as never), undefined],
+  ['readRowSets', (store) => store.readRowSets([], { tables: ['dataFiles'] }), { rows: { dataFiles: [] }, present: new Set() }],
+  ['readReduces', (store) => store.readReduces([], 1), new Map()],
+  ['writeReduces', (store) => store.writeReduces([], []), false],
+];
+
+/** A store whose every call throws `error`, counting the calls that reached it. */
+function failing(error: unknown): { readonly store: FactStore; readonly reached: string[] } {
+  const reached: string[] = [];
+  const fail = (name: string) => () => {
+    reached.push(name);
+    if (name === 'attachedTo') throw error;
+    return Promise.reject(error as Error);
+  };
+  const names = [...CALLS.map(([name]) => name), 'readReducedRows', 'attachedTo', 'close'];
+  return { store: Object.fromEntries(names.map((name) => [name, fail(name)])) as unknown as FactStore, reached };
+}
+
+let stderr: ReturnType<typeof captureStderr>;
+beforeEach(() => {
+  vi.stubEnv(TEST_STORE_FAULT_ENV, '0');
+  resetUnscopedNoticeLedger();
+  stderr = captureStderr();
+});
+afterEach(() => {
+  stderr.restore();
+  vi.unstubAllEnvs();
+});
+
+/** What `work` threw or rejected with. */
+async function thrownBy(work: () => unknown): Promise<unknown> {
+  try {
+    await work();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('expected a failure');
+}
+
+describe('a store that fails', () => {
+  it.each(CALLS)('%s answers as an empty store, then every call does and none reaches it', async (name, call, empty) => {
+    const { store, reached } = failing(FAILED);
+    const loss = new StoreLoss();
+    const forgiving = forgivingStore(store, loss, FILE);
+
+    expect(await call(forgiving)).toEqual(empty);
+    for (const [, later, nothing] of CALLS) expect(await later(forgiving)).toEqual(nothing);
+    expect(reached).toEqual([name]);
+    expect(loss.failure).toEqual({ error: FAILED });
+    expect(stderr.written).toEqual([
+      'The projection store at /cache/projection.db failed (database is locked), so the rest of this run does without it:'
+      + ' the answer is the same, only slower. The file is left as it is.\n',
+    ]);
+  });
+
+  it.each([
+    ['lost before the copy', true],
+    ['lost by the copy itself', false],
+  ])('has no empty answer for rows the run already counts on: it asks the query lane to run again (%s)', async (_case, lostBefore) => {
+    const forgiving = forgivingStore(failing(FAILED).store, new StoreLoss(), FILE);
+
+    if (lostBefore) expect(isStoredRowsEvicted(await thrownBy(() => forgiving.readReducedRows(['k'], 'ts_import_targets')))).toBe(true);
+    expect(isStoreLost(await thrownBy(() => forgiving.attachedTo({} as never, 'store', () => undefined)))).toBe(true);
+    expect(stderr.written).toHaveLength(1);
+  });
+});
+
+describe('an error that does not end the store\'s use', () => {
+  it.each([
+    ['a defect in VAT', DEFECT],
+    ['an optional question that found the store busy', new StoreQuestionUnavailableError(FAILED)],
+  ])('is thrown on by every call, with no notice: %s', async (_case, error) => {
+    const { store } = failing(error);
+    const loss = new StoreLoss();
+    const forgiving = forgivingStore(store, loss, FILE);
+
+    for (const [, call] of CALLS) expect(await thrownBy(() => call(forgiving))).toBe(error);
+    expect(await thrownBy(() => forgiving.readReducedRows([], 'r'))).toBe(error);
+    expect(await thrownBy(() => forgiving.attachedTo({} as never, 'store', () => undefined))).toBe(error);
+    expect(loss.failure).toBeUndefined();
+    expect(stderr.written).toEqual([]);
+  });
+});
+
+describe('a store failure in a test that planted none', () => {
+  it('is thrown on, so a statement of VAT\'s own that no longer runs fails the suite', async () => {
+    vi.stubEnv(TEST_STORE_FAULT_ENV, undefined);
+    const loss = new StoreLoss();
+
+    expect(await thrownBy(() => forgivingStore(failing(FAILED).store, loss, FILE).readExtent({} as never, ALL_EXTENT_REQUEST))).toBe(FAILED);
+    expect(loss.failure).toBeUndefined();
+  });
+});

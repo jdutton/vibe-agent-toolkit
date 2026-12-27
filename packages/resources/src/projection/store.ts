@@ -473,6 +473,13 @@ export interface StoreAttachTarget {
 }
 
 /**
+ * How a store failed: `moment`, the moment or the machine, over a file nothing is known against;
+ * `damaged`, the file's own bytes; `suspect`, what a damaged file and a wrong statement of VAT's
+ * both raise (a lost table, a broken constraint), so only the file can say which.
+ */
+export type StoreFault = 'moment' | 'damaged' | 'suspect';
+
+/**
  * The storage port: what a backend for the resource projection implements,
  * and all that a caller holding one may do — read and write blob facts, read an
  * extent, write one additively, and close. It carries no SQL: see "No query"

@@ -53,14 +53,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrateRunDatabase } from '../src/run-database.js';
 import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
+import { deleteStoreFiles, isStoreInUse } from '../src/store-file.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
-  discardStoreDatabase,
   evictRowSetForTest,
-  isStoreInUse,
   openSqliteFactStore,
 } from '../src/store.js';
 import { encodeRow, type SqliteResultValue } from '../src/values.js';
@@ -2015,7 +2014,8 @@ describe('an open that fails after the connection opened releases it', () => {
       const closes = vi.spyOn(DatabaseSync.prototype, 'close');
 
       expect(() => openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: corrupt, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/not a database/u);
-      expect(closes).toHaveBeenCalledTimes(1);
+      // The store's own connection, and the lock its open holds.
+      expect(closes).toHaveBeenCalledTimes(2);
     } finally {
       rmSync(corrupt, { recursive: true, force: true });
     }
@@ -2064,7 +2064,7 @@ describe('the store states its purpose for every file it touches', () => {
     writeFileSync(`${file}-shm`, 'stale');
 
     const io = await ioBesideProject(scratch, () => {
-      discardStoreDatabase(file);
+      deleteStoreFiles(file);
     });
 
     expect([file, `${file}-shm`].filter((path) => existsSync(path))).toEqual([]);
@@ -2076,12 +2076,12 @@ describe('the store states its purpose for every file it touches', () => {
     mkdirSyncReal(file);
     let refusal: unknown;
     try {
-      discardStoreDatabase(file);
+      deleteStoreFiles(file);
     } catch (error) {
       refusal = error;
     }
 
-    expect(refusal).toMatchObject({ code: 'FS_FAULT', side: 'destination', action: 'discard the unopenable projection store', path: file });
+    expect(refusal).toMatchObject({ code: 'FS_FAULT', side: 'destination', action: 'discard the damaged projection store', path: file });
     // Unlinking a directory is EISDIR on Linux and EPERM elsewhere, never a recursive removal's ERR_FS_EISDIR.
     expect(['EISDIR', 'EPERM']).toContain((refusal as { errno?: unknown }).errno);
     expect(existsSync(file)).toBe(true);
