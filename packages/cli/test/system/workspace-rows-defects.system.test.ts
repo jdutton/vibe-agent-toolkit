@@ -20,7 +20,8 @@
  *
  * Every defect is one of its repository's root, so each has a tree of its own and none can share.
  * The lane is asked in process: the population, the store, the workspace step and the checks'
- * runner are the CLI's own. `workspace-rows-defects-cli` takes two through the CLI itself.
+ * runner are the CLI's own. `workspace-rows-defects-cli` takes two through the CLI itself. The parse
+ * cache is shared by the process, so an arm may be handed a parse an earlier one made.
  */
 
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
@@ -32,6 +33,7 @@ import { runProjectChecks } from '../../src/commands/resources/check.js';
 import { loadConfigCached } from '../../src/utils/config-loader.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { evictHalfTheBlobTier } from '../helpers/cache-differential.js';
+import { storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { queryLaneDirs } from '../helpers/query-lane-asks.js';
 import { defectFiles, expectCheckReports, expectValuesHeld, WORKSPACE_DEFECTS, type Finding, type WorkspaceDefect } from '../helpers/workspace-rows.js';
 
@@ -77,12 +79,12 @@ async function answer(root: string): Promise<ArmAnswer> {
 
 /** Every arm's answer over one tree, store off first. */
 async function everyArm(root: string, freshCache: () => string): Promise<Record<string, ArmAnswer>> {
-  const store = freshCache();
+  const unused = freshCache();
   vi.stubEnv(PROJECTION_STORE_ENV, 'off');
   const storeOff = await answer(root);
+  expect(storeFilesUnder(unused), 'the store-off run opened a store').toEqual([]);
   vi.unstubAllEnvs();
   const primed = freshCache();
-  expect(primed).not.toBe(store);
   const cold = await answer(root);
   const warm = await answer(root);
   expect(evictHalfTheBlobTier({ store: primed }).length, 'keys evicted').toBeGreaterThan(0);

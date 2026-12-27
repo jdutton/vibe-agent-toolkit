@@ -20,13 +20,15 @@
  *
  * Every verb runs in a cell of its own: fresh arm directories, the fixture
  * rewritten at the one corpus path, the seed's state A, the arm's `prepare`
- * (a warm arm primes here, under A), the seed's `toB`, then the one measured
+ * (a warm arm is primed here, under A), the seed's `toB`, then the one measured
  * run. A cold arm that ran every verb in one directory would be cold for the
- * first only, and no cell inherits another's state.
+ * first only.
  *
- * Every warm cell of one differential primes over the same bytes at the same path and commit, so
- * the prime runs once and each later cell starts from a copy of the store it left ({@link PrimedStore}).
- * So do the seeds of one suite that prime over its unplanted fixture.
+ * What a cell may take from another is a prime, and nothing a measured run left after an edit: every
+ * warm cell of one differential primes over the same bytes at the same path and commit, so the prime
+ * runs once and each later cell starts from a byte copy of the store it left ({@link PrimedStore}). A
+ * cold query over an unedited state A is that prime. So do the seeds of one suite share one, when
+ * they prime over its unplanted fixture.
  *
  * ## The census reads the one enumeration
  *
@@ -3273,8 +3275,7 @@ export function sharedSeed(suite: SeedSuite, seed: I0Seed): SharedSeed {
     return recorded;
   };
   const expectWhole = (): void => {
-    const [failedTell] = failedTells;
-    if (failedTell !== undefined) throw failedTell;
+    expect(failedTells.map(({ message }) => message), 'cells whose arm\'s tell failed').toEqual([]);
     expectSeed(seed, result());
   };
   return { expectWhole, runs: () => consumedRuns(seed, result()) };

@@ -11,8 +11,9 @@
  *   declines (`GIT_SNAPSHOT_INDEX_HIDES`) on every store-on run, which answers as store-off does.
  *
  * Over the gate fixture, `vat validate`: its checks phase is the child `vat resources check`
- * supervises, keying the tree again, and its report carries that child's own. No cold arm: the warm
- * arm's prime is a cold run over state A, and what it filed is what the warm run answers with.
+ * supervises, keying the tree again, and its report carries that child's own. No cold arm: a warm run
+ * that misses derives the edited tree itself, and `cache-differential-index-flags` still runs a cold
+ * arm over an edit to a skip-worktree file.
  */
 
 import { writeFileSync } from 'node:fs';

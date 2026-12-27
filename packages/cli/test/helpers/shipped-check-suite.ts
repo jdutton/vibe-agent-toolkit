@@ -142,27 +142,47 @@ interface CheckEntry {
 
 const EXAMINED_NOTHING = 'RESOURCE_CHECK_EXAMINED_NOTHING';
 
-/** How one run of the command ended, and the document it published. */
+/** How one run of the command ended, what it wrote, and the document it published. */
 interface CheckRun {
   readonly status: number | null | undefined;
   readonly stdout: string;
+  /** Parsed; `null` when the run published nothing. */
+  readonly document: unknown;
 }
 
 /** `vat resources check` over a tree, in a process of its own. */
 function checkThroughCli(dir: string): Promise<CheckRun> {
-  return Promise.resolve(executeCli(binPath, ['resources', 'check'], { cwd: dir }));
+  const { status, stdout } = executeCli(binPath, ['resources', 'check'], { cwd: dir });
+  // Strict: a second document, or one that does not parse, throws.
+  return Promise.resolve({ status, stdout, document: yaml.parse(stdout) });
 }
 
 /** The same command over a tree in this process, its unsupervised form. */
 async function checkInProcess(dir: string): Promise<CheckRun> {
   const { exited, stdout } = await captureCommand(() => checkCommand(dir, { budget: '0' }));
-  return { status: exited, stdout };
+  // The first document is the command's: the stubbed exit throws into its `catch`, which writes another.
+  const documents = yaml.parseAllDocuments(stdout);
+  expect(documents.flatMap(({ errors }) => errors.map(({ message }) => message)), stdout).toStrictEqual([]);
+  return { status: exited, stdout, document: documents[0]?.toJS() };
+}
+
+/** Whether a case expects the run to pass: no finding of the suite's, none of another's, and no check that examined nothing. */
+function expectsPass({ expected, examined, runFailsOn }: ShippedCheckCase): boolean {
+  return Array.isArray(expected) && expected.length === 0 && runFailsOn === undefined && !Object.values(examined ?? {}).includes(0);
+}
+
+/** Whether a case expects a finding of the suite's own checks. */
+function expectsFinding({ expected }: ShippedCheckCase): boolean {
+  return Array.isArray(expected) && expected.length > 0;
 }
 
 /** The cases a suite runs through the CLI: its first that passes, and its first that reports a finding. */
-function casesThroughCli({ cases }: ShippedCheckSuite): ReadonlySet<ShippedCheckCase | undefined> {
-  const reports = ({ expected }: ShippedCheckCase): boolean => Array.isArray(expected) && expected.length > 0;
-  return new Set([cases[0], cases.find((checkCase) => reports(checkCase))]);
+function casesThroughCli({ cases, prefix }: ShippedCheckSuite): ReadonlySet<ShippedCheckCase> {
+  return new Set([expectsPass, expectsFinding].map((kind) => {
+    const first = cases.find((checkCase) => kind(checkCase));
+    if (first === undefined) throw new Error(`${prefix}: no case for the CLI to run (${kind.name})`);
+    return first;
+  }));
 }
 
 /** Write the case's tree under a fresh git repository and run `vat resources check` over it. */
@@ -180,9 +200,8 @@ async function runCase(
   writeFileTree(dir, tree);
   spawnSync(gitExecutable(), ['init', '--quiet'], { cwd: dir });
   const result = await check(dir);
-  // The first document is the command's: in process, the stubbed exit throws into its `catch`, which writes another.
-  const doc = (yaml.parseAllDocuments(result.stdout)[0]?.toJS() ?? {}) as { findings?: Finding[]; data?: { checks?: CheckEntry[] } };
-  return { status: result.status, findings: doc.findings ?? [], checks: doc.data?.checks ?? [], stdout: result.stdout };
+  const doc = (result.document ?? {}) as { findings?: Finding[]; data?: { checks?: CheckEntry[] } };
+  return { ...result, findings: doc.findings ?? [], checks: doc.data?.checks ?? [] };
 }
 
 /**
@@ -215,7 +234,7 @@ export function shippedCheckTest(suite: ShippedCheckSuite): (checkCase: ShippedC
         expect(counted, stdout).toStrictEqual(examined);
         expect(findings.filter((f) => f.code === EXAMINED_NOTHING).map((f) => f.check), stdout).toStrictEqual(empty);
       }
-      expect(status, stdout).toBe(expected.length === 0 && empty.length === 0 && runFailsOn === undefined ? 0 : 1);
+      expect(status, stdout).toBe(expectsPass(checkCase) ? 0 : 1);
       return;
     }
     const { broken } = expected as { broken: string };

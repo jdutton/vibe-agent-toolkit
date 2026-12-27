@@ -619,7 +619,7 @@ export function expectCleanDataCensus(runs: RecordedRuns): Record<string, readon
 // ── Defect seeds ────────────────────────────────────────────────────────────
 
 /** One defective file planted into the clean corpus, and the one finding it must produce. */
-export interface DataDefect {
+interface DataDefect {
   readonly name: string;
   /** What the one finding shows besides the refusal, where a defect is planted for more. */
   readonly shows?: string;
