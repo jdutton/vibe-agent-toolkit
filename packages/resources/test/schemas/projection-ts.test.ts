@@ -21,7 +21,7 @@ const blob = computeContentKey(new TextEncoder().encode('export {};\n'), 'none')
 
 /** One valid row of each `ts` relation, the stored four and the derived two. */
 const VALID_ROWS = {
-  ts__files: [TsFileRowSchema, { blob, variant: 'ts', moduleSyntax: true, hasJsx: false }],
+  ts__files: [TsFileRowSchema, { blob, variant: 'ts', moduleSyntax: true, hasJsx: false, globalAugmentation: false }],
   ts__imports: [TsImportRowSchema, {
     blob, variant: 'ts', ordinal: 0, kind: 'import', specifier: 'node:fs', specifierForm: 'string', argumentCount: null,
     typeOnly: false, hasClause: true, hasDefault: false, hasNamespace: false, namedBindings: 1, typeOnlyNamed: 0,
@@ -31,7 +31,7 @@ const VALID_ROWS = {
     blob, variant: 'ts', import: 0, seq: 0, imported: 'readFile', local: 'readFile', typeOnly: false, line: 1, column: 10,
   }],
   ts__exports: [TsExportRowSchema, {
-    blob, variant: 'ts', seq: 0, name: null, kind: 'star', local: null, imported: null, import: 0, typeOnly: false, line: 1, column: 15,
+    blob, variant: 'ts', seq: 0, name: null, kind: 'star', local: null, imported: null, import: 0, typeOnly: false, space: null, line: 1, column: 15,
   }],
   ts__routes: [TsRouteRowSchema, { root: 'r0', path: 'src/a.ts', blob, variant: 'ts', state: 'facts', code: null }],
   ts_imports: [TsImportsRowSchema, {
@@ -66,11 +66,18 @@ describe('the ts row schemas', () => {
     ]);
   });
 
+  it('closes ts__exports.space over type, value and both, and null for what one file does not say', () => {
+    expect(TsExportRowSchema.shape.space.unwrap().options).toStrictEqual(['type', 'value', 'both']);
+    const [, row] = VALID_ROWS.ts__exports;
+    expect(TsExportRowSchema.safeParse(row).success).toBe(true);
+    expect(TsExportRowSchema.safeParse({ ...row, space: undefined }).success).toBe(false);
+  });
+
   it('shares the route-state enum and its meaning with data__routes, one source', () => {
     expect(TsRouteRowSchema.shape.state).toBe(DataRouteRowSchema.shape.state);
   });
 
   it('refuses a data variant in a ts row', () => {
-    expect(TsFileRowSchema.safeParse({ blob, variant: 'json', moduleSyntax: false, hasJsx: false }).success).toBe(false);
+    expect(TsFileRowSchema.safeParse({ blob, variant: 'json', moduleSyntax: false, hasJsx: false, globalAugmentation: false }).success).toBe(false);
   });
 });

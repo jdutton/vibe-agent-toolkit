@@ -552,16 +552,18 @@ two derived relations are computed for the run:
 
 | Relation | Key | Columns |
 |---|---|---|
-| `ts__files` | `blob`, `variant` | `moduleSyntax`, `hasJsx` |
+| `ts__files` | `blob`, `variant` | `moduleSyntax`, `hasJsx`, `globalAugmentation` |
 | `ts__imports` | `blob`, `variant`, `ordinal` | `kind`, `specifier`, `specifierForm`, `argumentCount`, `typeOnly`, `hasClause`, `hasDefault`, `hasNamespace`, `namedBindings`, `typeOnlyNamed`, `resolutionMode`, `attributeType`, `scope`, `line`, `column`, `nodeLine`, `nodeColumn` |
 | `ts__import_names` | `blob`, `variant`, `import`, `seq` | `imported`, `local`, `typeOnly`, `line`, `column` |
-| `ts__exports` | `blob`, `variant`, `seq` | `name`, `kind`, `local`, `imported`, `import`, `typeOnly`, `line`, `column` |
+| `ts__exports` | `blob`, `variant`, `seq` | `name`, `kind`, `local`, `imported`, `import`, `typeOnly`, `space`, `line`, `column` |
 | `ts__routes` | `root`, `path` | `blob`, `variant`, `state` (`facts`, `defective`, `refused`), `code` |
 | `ts_imports` | `root`, `path`, `ordinal` | every other `ts__imports` column but `blob`, then `package`, `builtin`, `lexicalTarget` |
 
 - `ts__files.moduleSyntax` is whether the file has `import`, `export` or `import.meta` syntax
   (TypeScript's own test); `hasJsx` whether it holds a JSX element, self-closing element or
   fragment. They are the two syntax facts TypeScript's module detection reads.
+  `globalAugmentation` is whether it holds a `declare global` block at top level or directly inside
+  a `declare module 'm'` body, the two places TypeScript reads one.
 - `ts__imports` has one row per module reference, in source order, of a closed list of `kind`s:
   `import`, `export` (with a module specifier), `importEquals` (`import x = require('m')`),
   `dynamic` (`import(...)`), `importType` (a type-position `import('m')`), `require` (a call whose
@@ -589,6 +591,22 @@ two derived relations are computed for the run:
   only), `globalNamespace` or `importAlias`. Rows are one per exported form, not one per name:
   the overload signatures of a function and each repeated CommonJS assignment (`exports.x = 1;
   exports.x = 2;`) repeat a `name` across rows.
+- `ts__exports.space` is whether the row exports a type, a value or both, as this file's syntax
+  states it:
+
+  | `space` | Exports |
+  |---|---|
+  | `type` | an interface, a type alias, a namespace holding only types, any type-only export (`export type { x }`, `export type *`) |
+  | `value` | a variable, a function, an expression that is not a name (`export default 1 + 2`, `exports.x = 1`) |
+  | `both` | a class, an enum (`const enum` included), a namespace holding a value, a class expression (`export =`, `exports.x =`) |
+  | null | the file does not say: `export { x }`, a re-export, `export *`, `import x =`, `export as namespace`, a bare or dotted name after `export default`, `export =` or a CommonJS `=`, and `module.exports = { a, b }` |
+
+  **Null means "follow it", never `value`.** A check that needs a value must resolve a null row (by
+  `local` in this file, or `imported` through `import`) or report it, so write `space IS NULL` as its
+  own case: `space <> 'type'` silently drops null rows. A name exported by two declarations
+  (`export const A` beside `export type A`) has a row for each, so read a name's rows together. In a
+  `js` file, a type declared only in a JSDoc comment (`@typedef`, `@callback`, `@enum`) has no row
+  and changes no other row's `space`.
 - **Positions.** `line` and `column` mean what they mean in `data__nodes`: 1-based, CR, LF and CRLF
   each one break (a lone CR included; U+2028 and U+2029 are not breaks, where TypeScript's own
   messages count them), columns in UTF-16 code units. An import row is placed at its specifier's

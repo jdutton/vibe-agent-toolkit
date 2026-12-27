@@ -25,6 +25,11 @@
  * `module.exports`, or a member of `exports` or `module.exports`, by spelling; `local` is the
  * assigned value when it is a bare identifier. Names and positions are always the name node's own
  * start (`getStart`), never the statement's.
+ *
+ * `space` is what a row's own syntax says it exports. It is null for a star, a UMD global and
+ * wherever TypeScript's binder declares an alias it would have to follow (a specifier, a bare or
+ * dotted name), unless the syntax already settles it (type-only, or a class expression):
+ * `ts-export-space.test.ts` holds each form that names a symbol to the binder. A type declared only in a JSDoc comment has no row, so nothing here says it.
  */
 
 import type { TsExportRow, TsImportNameRow } from '../schemas/projection-ts.js';
@@ -33,6 +38,15 @@ import type { VendoredTypeScript } from '../vendored-typescript.js';
 
 import { positionOf } from './line-index.js';
 import { type CollectedImports, estree, type ImportScope } from './ts-import-rows.js';
+
+/** The TypeScript internals the export rows read, outside the public typings. */
+export interface TsExportInternals {
+  /** TypeScript's `ModuleInstanceState` of a namespace: {@link NON_INSTANTIATED} when it holds only types. */
+  getModuleInstanceState(node: ts.ModuleDeclaration): number;
+}
+
+/** `ModuleInstanceState.NonInstantiated`: the namespace declares no value. */
+const NON_INSTANTIATED = 0;
 
 /** `ts__import_names` minus `blob` and `variant`. */
 type NameRow = Omit<TsImportNameRow, 'blob' | 'variant'>;
@@ -76,14 +90,14 @@ interface CollectedNamesAndExports {
 
 /** Collects `ts__import_names` and `ts__exports` rows as the extractor's walk visits each node. */
 export class TsExportCollector {
-  readonly #typescript: VendoredTypeScript;
+  readonly #typescript: VendoredTypeScript & TsExportInternals;
   readonly #sourceFile: ts.SourceFile;
   readonly #starts: readonly number[];
   readonly #names: PendingBindings[] = [];
   readonly #exports: PendingExport[] = [];
   #scanner: ts.Scanner | undefined;
 
-  constructor(typescript: VendoredTypeScript, sourceFile: ts.SourceFile, starts: readonly number[]) {
+  constructor(typescript: VendoredTypeScript & TsExportInternals, sourceFile: ts.SourceFile, starts: readonly number[]) {
     this.#typescript = typescript;
     this.#sourceFile = sourceFile;
     this.#starts = starts;
@@ -143,7 +157,7 @@ export class TsExportCollector {
       this.#names.push({ host: node, requireOnly: false, bindings: [this.#binding('*', node.name, node.isTypeOnly)] });
     }
     if (scope === 'module' && this.#exportModifiers(node) !== undefined) {
-      this.#export({ name: node.name.text, kind: 'importAlias', local: node.name.text, typeOnly: node.isTypeOnly }, node.name);
+      this.#export({ name: node.name.text, kind: 'importAlias', space: null, local: node.name.text, typeOnly: node.isTypeOnly }, node.name);
     }
   }
 
@@ -177,7 +191,7 @@ export class TsExportCollector {
     const typescript = this.#typescript;
     if (typescript.isExportDeclaration(node)) this.#exportDeclaration(node);
     else if (typescript.isExportAssignment(node)) this.#exportAssignment(node);
-    else if (typescript.isNamespaceExportDeclaration(node)) this.#export({ name: node.name.text, kind: 'globalNamespace' }, node.name);
+    else if (typescript.isNamespaceExportDeclaration(node)) this.#export({ name: node.name.text, kind: 'globalNamespace', space: null }, node.name);
     else if (typescript.isExpressionStatement(node)) this.#commonJs(node.expression);
     else this.#declaration(node);
   }
@@ -187,29 +201,30 @@ export class TsExportCollector {
     const clause = node.exportClause;
     const typeOnly = node.isTypeOnly;
     if (clause === undefined) {
-      if (node.moduleSpecifier !== undefined) this.#export({ name: null, kind: 'star', typeOnly }, node.moduleSpecifier, node);
+      if (node.moduleSpecifier !== undefined) this.#export({ name: null, kind: 'star', space: null, typeOnly }, node.moduleSpecifier, node);
       return;
     }
     if (typescript.isNamespaceExport(clause)) {
-      this.#export({ name: clause.name.text, kind: 'namespace', typeOnly }, clause.name, node);
+      this.#export({ name: clause.name.text, kind: 'namespace', space: null, typeOnly }, clause.name, node);
       return;
     }
     const from = node.moduleSpecifier !== undefined;
     for (const element of clause.elements) {
       const source = (element.propertyName ?? element.name).text;
       const columns = from ? { kind: 'reexport' as const, imported: source } : { kind: 'local' as const, local: source };
-      this.#export({ name: element.name.text, ...columns, typeOnly: typeOnly || element.isTypeOnly }, element.name, from ? node : undefined);
+      this.#export({ name: element.name.text, ...columns, space: null, typeOnly: typeOnly || element.isTypeOnly }, element.name, from ? node : undefined);
     }
   }
 
   #exportAssignment(node: ts.ExportAssignment): void {
     const expression = node.expression;
     const local = this.#typescript.isIdentifier(expression) ? expression.text : null;
+    const space = this.#expressionSpace(expression);
     if (node.isExportEquals === true) {
-      this.#export({ name: null, kind: 'assignment', local }, expression);
+      this.#export({ name: null, kind: 'assignment', space, local }, expression);
       return;
     }
-    this.#exportAt({ name: 'default', kind: local === null ? 'expression' : 'local', local }, this.#defaultKeywordStart(node));
+    this.#exportAt({ name: 'default', kind: local === null ? 'expression' : 'local', space, local }, this.#defaultKeywordStart(node));
   }
 
   /** A declaration carrying an `export` modifier: one row per name it declares. */
@@ -219,16 +234,17 @@ export class TsExportCollector {
     if (modifiers === undefined) return;
     if (typescript.isVariableStatement(node)) {
       for (const declaration of node.declarationList.declarations) {
-        for (const name of this.#boundNames(declaration.name)) this.#export({ name: name.text, kind: 'declaration', local: name.text }, name);
+        for (const name of this.#boundNames(declaration.name)) this.#export({ name: name.text, kind: 'declaration', space: 'value', local: name.text }, name);
       }
       return;
     }
     const name = this.#declaredName(node);
     if (name === undefined) return;
     const local = name === null ? null : name.text;
+    const space = this.#declarationSpace(node);
     const defaultKeyword = modifiers.find((modifier) => modifier.kind === typescript.SyntaxKind.DefaultKeyword);
-    if (defaultKeyword !== undefined) this.#export({ name: 'default', kind: 'declaration', local }, defaultKeyword);
-    else if (name !== null) this.#export({ name: name.text, kind: 'declaration', local }, name);
+    if (defaultKeyword !== undefined) this.#export({ name: 'default', kind: 'declaration', space, local }, defaultKeyword);
+    else if (name !== null) this.#export({ name: name.text, kind: 'declaration', space, local }, name);
   }
 
   /**
@@ -246,6 +262,37 @@ export class TsExportCollector {
       || typescript.isTypeAliasDeclaration(node) || typescript.isEnumDeclaration(node);
     if (!named) return undefined;
     return node.name ?? null;
+  }
+
+  /** What a declaration {@link #declaredName} names is: a type, a value or both. */
+  #declarationSpace(node: ts.Node): ExportRow['space'] {
+    const typescript = this.#typescript;
+    if (typescript.isInterfaceDeclaration(node) || typescript.isTypeAliasDeclaration(node)) return 'type';
+    if (typescript.isFunctionDeclaration(node)) return 'value';
+    if (!typescript.isModuleDeclaration(node)) return 'both';
+    // An export list inside the namespace is resolved outwards by parent links. TypeScript sets the
+    // ones below the namespace itself; the parse sets none, so the step to the file is set here.
+    (node as { parent: ts.Node }).parent = this.#sourceFile;
+    return typescript.getModuleInstanceState(node) === NON_INSTANTIATED ? 'type' : 'both';
+  }
+
+  /** What an exported expression is: null for a bare or dotted name (TypeScript makes it an alias), which can be a type. */
+  #expressionSpace(expression: ts.Expression): ExportRow['space'] {
+    const typescript = this.#typescript;
+    if (typescript.isClassExpression(expression)) return 'both';
+    let root = expression;
+    while (typescript.isPropertyAccessExpression(root) && typescript.isIdentifier(root.name)) root = root.expression;
+    return typescript.isIdentifier(root) ? null : 'value';
+  }
+
+  /** What `module.exports =` assigns: as any expression, but null for an object of shorthand names, each an alias. */
+  #moduleExportsSpace(value: ts.Expression): ExportRow['space'] {
+    const typescript = this.#typescript;
+    let assigned = value;
+    while (typescript.isBinaryExpression(assigned) && assigned.operatorToken.kind === typescript.SyntaxKind.EqualsToken) assigned = assigned.right;
+    const names = typescript.isObjectLiteralExpression(assigned) ? assigned.properties : [];
+    if (names.length > 0 && names.every((property) => typescript.isShorthandPropertyAssignment(property))) return null;
+    return this.#expressionSpace(value);
   }
 
   /** The identifiers a binding name declares, in source order, by an explicit stack. */
@@ -275,8 +322,8 @@ export class TsExportCollector {
       const value = current.right;
       const local = typescript.isIdentifier(value) ? value.text : null;
       const target = this.#memberOf(current.left);
-      if (target !== undefined && this.#isModuleExports(target)) this.#export({ name: null, kind: 'assignment', local }, value);
-      else if (target !== undefined && this.#isExportsObject(target.object)) this.#export({ name: target.name, kind: 'cjs', local }, target.at);
+      if (target !== undefined && this.#isModuleExports(target)) this.#export({ name: null, kind: 'assignment', space: this.#moduleExportsSpace(value), local }, value);
+      else if (target !== undefined && this.#isExportsObject(target.object)) this.#export({ name: target.name, kind: 'cjs', space: this.#expressionSpace(value), local }, target.at);
       current = value;
     }
   }
@@ -332,10 +379,12 @@ export class TsExportCollector {
   }
 
   #exportAt(columns: ExportColumns, offset: number, host?: ts.Node): void {
-    const row = { local: null, imported: null, typeOnly: false, ...columns, ...positionOf(offset, this.#starts) };
+    const typeOnly = columns.typeOnly ?? false;
+    const space = typeOnly ? 'type' : columns.space;
+    const row = { local: null, imported: null, ...columns, typeOnly, space, ...positionOf(offset, this.#starts) };
     this.#exports.push({ row, host });
   }
 }
 
-/** The columns an export states: its name and kind, and any of the rest it sets. */
-type ExportColumns = Pick<ExportRow, 'name' | 'kind'> & Partial<Pick<ExportRow, 'local' | 'imported' | 'typeOnly'>>;
+/** The columns an export states: its name, kind and space (`type` whatever it states when the export is type-only), and any of the rest it sets. */
+type ExportColumns = Pick<ExportRow, 'name' | 'kind' | 'space'> & Partial<Pick<ExportRow, 'local' | 'imported' | 'typeOnly'>>;

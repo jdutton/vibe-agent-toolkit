@@ -130,14 +130,14 @@ function contractTsRowSet(id: RowSetIdOf<'ts'>): RowSetRows {
   const at = { line: 1, column: 1 } as const;
   return {
     ...emptyRowSets(),
-    tsFiles: [{ blob, variant, moduleSyntax: true, hasJsx: false }],
+    tsFiles: [{ blob, variant, moduleSyntax: true, hasJsx: false, globalAugmentation: false }],
     tsImports: [{
       blob, variant, ordinal: 0, kind: 'import', specifier: './a.js', specifierForm: 'string', argumentCount: null,
       typeOnly: false, hasClause: true, hasDefault: false, hasNamespace: false, namedBindings: 1, typeOnlyNamed: 0,
       resolutionMode: null, attributeType: null, scope: 'module', ...at, nodeLine: 1, nodeColumn: 1,
     }],
     tsImportNames: [{ blob, variant, import: 0, seq: 0, imported: 'a', local: 'a', typeOnly: false, ...at }],
-    tsExports: [{ blob, variant, seq: 0, name: 'a', kind: 'local', local: 'a', imported: null, import: null, typeOnly: false, ...at }],
+    tsExports: [{ blob, variant, seq: 0, name: 'a', kind: 'local', local: 'a', imported: null, import: null, typeOnly: false, space: null, ...at }],
   };
 }
 

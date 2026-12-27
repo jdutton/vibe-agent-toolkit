@@ -32,11 +32,12 @@ interface ExportColumns {
   readonly imported?: string | null;
   readonly import?: number | null;
   readonly typeOnly?: boolean;
+  readonly space?: ExtractedTsExport['space'];
 }
 
-/** An export row of `kind` exporting `name`, positioned at `needle` in `text`. */
+/** An export row of `kind` exporting `name`, positioned at `needle` in `text`; its `space` is null, or `type` when type-only, unless stated. */
 function exported(text: string, seq: number, kind: ExtractedTsExport['kind'], name: string | null, needle: string, columns: ExportColumns = {}): ExtractedTsExport {
-  return { seq, name, kind, local: null, imported: null, import: null, typeOnly: false, ...columns, ...at(text, needle) };
+  return { seq, name, kind, local: null, imported: null, import: null, typeOnly: false, space: columns.typeOnly === true ? 'type' : null, ...columns, ...at(text, needle) };
 }
 
 describe('ts__import_names: import declarations', () => {
@@ -123,8 +124,8 @@ describe('ts__exports: declarations', () => {
   it('positions `export const x` at `x`, not at the statement', () => {
     const text = 'export const x = 1, y = 2;\n';
     expect(exportsOf(text)).toEqual([
-      exported(text, 0, 'declaration', 'x', 'x =', { local: 'x' }),
-      exported(text, 1, 'declaration', 'y', 'y =', { local: 'y' }),
+      exported(text, 0, 'declaration', 'x', 'x =', { local: 'x', space: 'value' }),
+      exported(text, 1, 'declaration', 'y', 'y =', { local: 'y', space: 'value' }),
     ]);
   });
 
@@ -152,9 +153,9 @@ describe('ts__exports: declarations', () => {
 
   it('rows a default declaration at `default`, with its local name when it has one', () => {
     const text = 'export default function f() {}\n';
-    expect(exportsOf(text)).toEqual([exported(text, 0, 'declaration', 'default', 'default', { local: 'f' })]);
+    expect(exportsOf(text)).toEqual([exported(text, 0, 'declaration', 'default', 'default', { local: 'f', space: 'value' })]);
     const anonymous = 'export   default class {}\n';
-    expect(exportsOf(anonymous)).toEqual([exported(anonymous, 0, 'declaration', 'default', 'default')]);
+    expect(exportsOf(anonymous)).toEqual([exported(anonymous, 0, 'declaration', 'default', 'default', { space: 'both' })]);
   });
 
   it('rows nothing for a declaration without `export`, nor for exports inside a namespace or a `declare module`', () => {
@@ -179,7 +180,7 @@ describe('ts__exports: local, expression and module forms', () => {
     const text = 'const a = 1;\nexport /* c */ default a;\n';
     expect(exportsOf(text)).toEqual([exported(text, 0, 'local', 'default', 'default', { local: 'a' })]);
     const expression = 'export default 1 + 2;\n';
-    expect(exportsOf(expression)).toEqual([exported(expression, 0, 'expression', 'default', 'default')]);
+    expect(exportsOf(expression)).toEqual([exported(expression, 0, 'expression', 'default', 'default', { space: 'value' })]);
   });
 
   it('rows a re-export by exported and imported name, at its `ts__imports` ordinal', () => {
@@ -218,9 +219,9 @@ describe('ts__exports: assignment, CommonJS, global namespace and import alias',
     const text = "module.exports = f;\nexports.x = 1;\nmodule.exports.y = z;\nexports['w'] = 2;\nmodule.exports = { a };\n";
     expect(exportsOf(text, 'js')).toEqual([
       exported(text, 0, 'assignment', null, 'f;', { local: 'f' }),
-      exported(text, 1, 'cjs', 'x', 'x =', {}),
+      exported(text, 1, 'cjs', 'x', 'x =', { space: 'value' }),
       exported(text, 2, 'cjs', 'y', 'y =', { local: 'z' }),
-      exported(text, 3, 'cjs', 'w', "'w'", {}),
+      exported(text, 3, 'cjs', 'w', "'w'", { space: 'value' }),
       exported(text, 4, 'assignment', null, '{ a }', {}),
     ]);
   });
@@ -228,7 +229,7 @@ describe('ts__exports: assignment, CommonJS, global namespace and import alias',
   it('rows each target of a chained assignment, and no compound, foreign or nested one', () => {
     const text = 'exports.a = exports.b = c;\n';
     expect(exportsOf(text, 'js')).toEqual([
-      exported(text, 0, 'cjs', 'a', 'a =', {}),
+      exported(text, 0, 'cjs', 'a', 'a =', { space: 'value' }),
       exported(text, 1, 'cjs', 'b', 'b =', { local: 'c' }),
     ]);
     expect(exportsOf('exports.a += 1;\nfoo.exports = 1;\nfoo.exports.b = 1;\nif (c) { exports.d = 1; }\nfunction f() { module.exports = 1; }\n', 'js')).toEqual([]);

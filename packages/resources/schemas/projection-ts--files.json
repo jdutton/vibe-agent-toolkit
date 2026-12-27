@@ -26,13 +26,18 @@
         "hasJsx": {
           "type": "boolean",
           "description": "Whether the tree holds a JSX element, self-closing element or fragment (what TypeScript's module detection reads under `jsx` `react-jsx` or `react-jsxdev`)"
+        },
+        "globalAugmentation": {
+          "type": "boolean",
+          "description": "Whether the file holds a `declare global` block where TypeScript reads one: at top level, or directly inside a `declare module 'm'` body (where, as in a declaration file, `declare` may be left out)"
         }
       },
       "required": [
         "blob",
         "variant",
         "moduleSyntax",
-        "hasJsx"
+        "hasJsx",
+        "globalAugmentation"
       ],
       "additionalProperties": false,
       "description": "A row of the `ts__files` table"

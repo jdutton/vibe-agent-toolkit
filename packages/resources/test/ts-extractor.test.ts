@@ -50,7 +50,7 @@ function extract(text: string, variant: TsVariant, module: VendoredTypeScript = 
 }
 
 /** The `ts__files` row of an extraction that must be rows. */
-function fileRowOf(extraction: TsExtraction): { moduleSyntax: boolean; hasJsx: boolean } {
+function fileRowOf(extraction: TsExtraction): { moduleSyntax: boolean; hasJsx: boolean; globalAugmentation: boolean } {
   if (extraction.outcome !== 'rows') throw new Error(`expected rows, got ${JSON.stringify(extraction)}`);
   return extraction.rows.files[0];
 }
@@ -84,7 +84,7 @@ describe('synthetic names (path independence)', () => {
     // so a bare `await;` misses its operand; a declaration file is never reparsed.
     const text = 'export {};\nawait;\n';
     expectParseError(extract(text, 'ts'), 1109, 2);
-    expect(fileRowOf(extract(text, 'dts'))).toEqual({ moduleSyntax: true, hasJsx: false });
+    expect(fileRowOf(extract(text, 'dts'))).toEqual({ moduleSyntax: true, hasJsx: false, globalAugmentation: false });
   });
 });
 
@@ -92,17 +92,17 @@ describe('parse errors are defects', () => {
   it('refuses JSX in a `ts` file and reads the same bytes as `tsx`', () => {
     const text = 'const a = 1;\nconst b = <div/>;\n';
     expectParseError(extract(text, 'ts'), 1005, 2);
-    expect(fileRowOf(extract(text, 'tsx'))).toEqual({ moduleSyntax: false, hasJsx: true });
+    expect(fileRowOf(extract(text, 'tsx'))).toEqual({ moduleSyntax: false, hasJsx: true, globalAugmentation: false });
   });
 
   it('reads TypeScript-only syntax in a `js` file as rows: the parser reports none of it', () => {
     const text = 'import type { A } from "a";\nconst b: number = 1;\ninterface C { d: string }\n';
-    expect(fileRowOf(extract(text, 'js'))).toEqual({ moduleSyntax: true, hasJsx: false });
+    expect(fileRowOf(extract(text, 'js'))).toEqual({ moduleSyntax: true, hasJsx: false, globalAugmentation: false });
   });
 
   it('reads the grammar-only legacy literals of sloppy JavaScript as rows under `js`', () => {
     for (const text of ['fs.chmodSync(p, 0755);\n', "var s = '\\07';\n", 'var n = 08;\n']) {
-      expect(fileRowOf(extract(text, 'js'))).toEqual({ moduleSyntax: false, hasJsx: false });
+      expect(fileRowOf(extract(text, 'js'))).toEqual({ moduleSyntax: false, hasJsx: false, globalAugmentation: false });
     }
   });
 
@@ -213,7 +213,7 @@ describe('ts__files', () => {
   ];
   for (const { variant, text, moduleSyntax, hasJsx } of cases) {
     it(`${variant}: ${text}`, () => {
-      expect(fileRowOf(extract(text, variant))).toEqual({ moduleSyntax, hasJsx });
+      expect(fileRowOf(extract(text, variant))).toEqual({ moduleSyntax, hasJsx, globalAugmentation: false });
     });
   }
 
@@ -255,6 +255,6 @@ describe('ts__files', () => {
 describe('loadTsExtract', () => {
   it('binds the vendored TypeScript', async () => {
     const run = await loadTsExtract();
-    expect(fileRowOf(run({ text: 'export {};', variant: 'ts' }, DEFAULT_PARSE_LIMITS))).toEqual({ moduleSyntax: true, hasJsx: false });
+    expect(fileRowOf(run({ text: 'export {};', variant: 'ts' }, DEFAULT_PARSE_LIMITS))).toEqual({ moduleSyntax: true, hasJsx: false, globalAugmentation: false });
   });
 });

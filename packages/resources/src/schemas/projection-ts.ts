@@ -48,12 +48,16 @@ const TsExportKindSchema = z.enum([
   'declaration', 'local', 'expression', 'reexport', 'star', 'namespace', 'assignment', 'cjs', 'globalNamespace', 'importAlias',
 ]).describe('The export form: `declaration` an `export` modifier (`export default function f` included); `local` `export { a as b }` or `export default ident`; `expression` `export default <other>`; `reexport` `export { a as b } from`; `star` `export * from`; `namespace` `export * as ns from`; `assignment` `export =` or `module.exports =`; `cjs` `exports.x =` or `module.exports.x =`; `globalNamespace` `export as namespace X`; `importAlias` `export import a = N.b`');
 
+/** Whether an export is a type, a value or both, as its own syntax states it. */
+const TsExportSpaceSchema = z.enum(['type', 'value', 'both']);
+
 /** A row of the `ts__files` table, the instance's head: one per stored row set. */
 export const TsFileRowSchema = z.object({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: TsVariantSchema,
   moduleSyntax: z.boolean().describe('Whether the file has `import`, `export` or `import.meta` syntax (TypeScript\'s isFileProbablyExternalModule)'),
   hasJsx: z.boolean().describe('Whether the tree holds a JSX element, self-closing element or fragment (what TypeScript\'s module detection reads under `jsx` `react-jsx` or `react-jsxdev`)'),
+  globalAugmentation: z.boolean().describe('Whether the file holds a `declare global` block where TypeScript reads one: at top level, or directly inside a `declare module \'m\'` body (where, as in a declaration file, `declare` may be left out)'),
 }).strict().describe('A row of the `ts__files` table');
 
 export type TsFileRow = z.infer<typeof TsFileRowSchema>;
@@ -119,6 +123,7 @@ export const TsExportRowSchema = z.object({
   imported: z.string().nullable().describe('The source module\'s name for `reexport`, else null'),
   import: count().nullable().describe('The `ts__imports` ordinal of the module reference for `reexport`, `star` and `namespace`, else null'),
   typeOnly: z.boolean().describe('Whether the export is type-only, at statement level or by an inline `type`'),
+  space: TsExportSpaceSchema.nullable().describe('What this row exports: `type` (an interface, a type alias, a namespace holding only types, any type-only export); `value` (a variable, a function, an expression that is not a name); `both` (a class, a class expression assigned whole, an enum, `const enum` included, a namespace holding a value); or null when this file\'s syntax does not say, because the export names something to follow (`export { x }`, a re-export, `export *`, `import x =`, a bare or dotted name after `export default`, `export =` or a CommonJS `=`, `module.exports = { a, b }` of shorthand names, `export as namespace`). Null never means `value`. A name exported by two declarations has a row for each, so it is what its rows are together'),
   line: position().describe(`${LINE_DESC}; at the exported name token (the module specifier for \`star\`, the expression for \`assignment\`)`),
   column: position().describe(COLUMN_DESC),
 }).strict().describe('A row of the `ts__exports` table');

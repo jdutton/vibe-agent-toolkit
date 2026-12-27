@@ -60,7 +60,7 @@ beforeAll(() => {
 afterAll(() => context.cleanup());
 
 /** Each `ts` row set's head row: a copy from the store. */
-const TS_FILES_SQL = 'SELECT blob, variant, moduleSyntax, hasJsx FROM ts__files ORDER BY blob, variant';
+const TS_FILES_SQL = 'SELECT blob, variant, moduleSyntax, hasJsx, globalAugmentation FROM ts__files ORDER BY blob, variant';
 
 /** Both instances' head rows in one statement, so one run demands both. */
 const BOTH_SQL = "SELECT 'data' AS instance, blob, variant FROM data__files UNION ALL SELECT 'ts', blob, variant FROM ts__files ORDER BY 1, 2, 3";

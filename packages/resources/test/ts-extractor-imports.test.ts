@@ -370,8 +370,8 @@ function withProperty(name: string, value: unknown): VendoredTypeScript {
   return Object.create(vendoredTypeScript(), { [name]: { value } }) as VendoredTypeScript;
 }
 
-describe('the internals the import rows read', () => {
-  for (const name of ['getResolutionModeOverride', 'isExclusivelyTypeOnlyImportOrExport']) {
+describe('the internals the import and export rows read', () => {
+  for (const name of ['getResolutionModeOverride', 'isExclusivelyTypeOnlyImportOrExport', 'getModuleInstanceState']) {
     it(`refuses a TypeScript lacking ${name}`, () => {
       expect(() => extractTsRows(withProperty(name, undefined), { text: "import a from 'm';", variant: 'ts' }, DEFAULT_PARSE_LIMITS)).toThrow(name);
     });
