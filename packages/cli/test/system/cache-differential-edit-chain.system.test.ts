@@ -289,8 +289,8 @@ function loseStoredRow({ cache }: Step): void {
  * Every step once, in a seeded order: a commit straight after an edit, so it commits something, and
  * the return to it one or two edits later, while the store still keeps its tree. The rename in case
  * comes last: git does not see it, so a kept tree is served as it was spelled (`known-defects.md`).
- * The attributes come just before it, outside the draw, which leaves the drawn order as it was: one
- * that commits a new directory meets the `mtime` a stored tree keeps (`known-defects.md`).
+ * The attributes come just before it, outside the draw: an order that commits a new directory meets
+ * the `mtime` a stored tree keeps (`known-defects.md`).
  * The order is of every step, so a platform that skips one keeps the others where they are.
  */
 function chainOf(random: () => number): string[] {
