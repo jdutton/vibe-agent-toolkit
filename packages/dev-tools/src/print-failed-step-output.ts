@@ -1,7 +1,7 @@
 /**
  * Print every stdout/stderr capture vibe-validate wrote for the newest run.
  *
- * `bun run validate` captures a FAILED step's stdout and stderr to files under
+ * `bun run validate` (and `validate:part`) captures a FAILED step's stdout and stderr to files under
  * `<temp>/vibe-validate/steps/<date>/<run>/<Step>/` (a passing step leaves no
  * directory) and summarises them through an extractor that keeps only lines
  * carrying an error keyword. A verdict without one — `NEW unused export: …`,
@@ -34,10 +34,13 @@ export function newestOf(names: readonly string[]): string | undefined {
   return names.length === 0 ? undefined : [...names].sort((a, b) => a.localeCompare(b)).at(-1);
 }
 
-/** stdout first, then stderr; anything else (the JSONL merge) ranks out. */
+/**
+ * stdout first, then stderr; anything else (the JSONL merge) ranks out. vibe-validate names a
+ * serial phase's captures `.txt` and a parallel phase's `.log`.
+ */
 function captureRank(name: string): number {
-  if (name.endsWith('-stdout.txt')) return 0;
-  if (name.endsWith('-stderr.txt')) return 1;
+  if (/-stdout\.(?:txt|log)$/u.test(name)) return 0;
+  if (/-stderr\.(?:txt|log)$/u.test(name)) return 1;
   return 2;
 }
 

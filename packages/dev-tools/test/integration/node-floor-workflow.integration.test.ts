@@ -64,6 +64,7 @@ const CHOOSE_STEP = 'Choose the Node version';
 
 interface WorkflowStep {
   name?: string;
+  if?: string;
   run?: string;
   env?: Record<string, string>;
   with?: Record<string, string>;
@@ -233,8 +234,9 @@ describe.skipIf(process.platform === 'win32')('node-floor.yml + actions/setup', 
 
   describe('no run: script is assembled from `${{ }}` interpolation', () => {
     it('holds for every step, so no PR-controlled value is ever shell source text', () => {
+      // `matrix.part` is a literal of the workflow file itself, held to the known parts by `validate-structure`.
       const offenders = loadSteps()
-        .filter((step) => step.run?.includes('${{') === true)
+        .filter((step) => step.run?.replaceAll('${{ matrix.part }}', '').includes('${{') === true)
         .map((step) => step.name ?? '<unnamed>');
 
       // A value reaching a script through `env:` is a shell VARIABLE, quoted at
@@ -252,6 +254,13 @@ describe.skipIf(process.platform === 'win32')('node-floor.yml + actions/setup', 
   });
 
   describe('the runner assertion', () => {
+    it('runs in every part, before anything else that uses Node', () => {
+      const steps = workflowSteps(WORKFLOW_PATH);
+      const assertion = stepNamed(ASSERT_STEP, steps);
+      expect(assertion.if).toBeUndefined();
+      expect(steps.findIndex((step) => step.run !== undefined)).toBe(steps.indexOf(assertion));
+    });
+
     it('does NOT execute a shell payload smuggled in through the floor value', () => {
       const assertion = runStep(stepNamed(ASSERT_STEP), {
         cwd: tempDir,

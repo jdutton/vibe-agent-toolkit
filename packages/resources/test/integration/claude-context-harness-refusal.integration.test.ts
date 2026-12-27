@@ -11,13 +11,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveParseLimits } from '../../src/parse-limits.js';
 import { RULE_SCOPE_TAG } from '../../src/projection/agentic-tags.js';
 import { BLOB_PARSE_LIMIT_EXCEEDED } from '../../src/projection/blob-condition-codes.js';
 import { storableBlobFacts } from '../../src/projection/blob-population.js';
 import { describeBlobRefusals, notAdmittedRealizations } from '../../src/projection/blob-refusals.js';
 import { whatLoadsAt, type LoadedContext } from '../../src/projection/claude-context-query.js';
 import type { Projection } from '../../src/projection/projection.js';
+import { IMPORTS_PAST_THE_ROW_CAP } from '../helpers/past-default-caps.js';
 
 import { setupClaudeContextTree } from './claude-context-tree.js';
 
@@ -26,10 +26,6 @@ const REFUSED = 'deep.ts';
 
 /** A path-scoped rule the worker refuses: its `paths:` are never read. */
 const REFUSED_RULE = '.claude/rules/scoped.md';
-
-/** One import more than the default cap allows a single read to produce. */
-const PAST_THE_CAP = Array.from({ length: resolveParseLimits(undefined).outputRows + 1 }, (_, index) => `@a${index}.md`)
-  .join('\n');
 
 /** The two trees differ ONLY in `deep.ts`. */
 function treeWith(deep: string): Record<string, string> {
@@ -42,10 +38,10 @@ function treeWith(deep: string): Record<string, string> {
   };
 }
 
-const refusedTree = setupClaudeContextTree(treeWith(`${PAST_THE_CAP}\n`));
+const refusedTree = setupClaudeContextTree(treeWith(IMPORTS_PAST_THE_ROW_CAP));
 const refusedRuleTree = setupClaudeContextTree({
   'CLAUDE.md': '# Root\n',
-  [REFUSED_RULE]: `---\npaths: ['src/**/*.ts']\n---\n\n${PAST_THE_CAP}\n`,
+  [REFUSED_RULE]: `---\npaths: ['src/**/*.ts']\n---\n\n${IMPORTS_PAST_THE_ROW_CAP}`,
   'src/index.ts': 'export {};\n',
   'docs/readme.md': '# Readme\n',
 });

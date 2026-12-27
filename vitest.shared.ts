@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { CoverageReporter, TestUserConfig } from 'vitest/node';
 
+import { SYSTEM_TEST_GLOBS } from './packages/dev-tools/src/test-tier-budget-allowlist.js';
 import { TestTierBudgetReporter } from './packages/dev-tools/src/test-tier-budget-reporter.js';
 
 /** A mutable array: vitest's `coverage.reporter` rejects a readonly tuple. */
@@ -437,13 +438,14 @@ export interface SystemTestConfigOverrides {
 
 /** Builds the `test` block for a package's own vitest.system.config.ts. */
 export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}) {
+  const shard = process.env['VAT_TEST_SHARD'];
   const timeouts = tierTimeouts(systemTestTimeout, systemHookTimeout);
   return {
     globals: true,
     environment: 'node' as const,
     // The per-fork RSS detector on every system fork — see the memory note at `maxWorkers`.
     setupFiles: [setupFilePath, forkRssBudgetSetupPath],
-    include: ['test/**/*.system.test.ts', 'src/**/*.system.test.ts'],
+    include: [...SYSTEM_TEST_GLOBS],
     exclude: ['**/node_modules/**', '**/dist/**', ...(overrides.exclude ?? [])],
     // Hooks run expensive setup (vat build, git init, fixture hydration), so
     // vitest's 10s default is far too short. Both scale with the platform, as
@@ -481,6 +483,10 @@ export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}
     // system file loads no bigger model, and spawns no more than one
     // model-loading `vat` at a time, is an assumption (not enforced).
     maxWorkers: overrides.maxWorkers ?? maxTestWorkers,
+    // One CI job's share of the files (`TEST_SHARD_ENV` in packages/dev-tools/src/gate-parts.ts);
+    // unset, every file. No `passWithNoTests` in this tier: vitest then fails a package with fewer
+    // files than there are shards, where it would run one of them on nothing.
+    ...(shard === undefined || shard === '' ? {} : { shard }),
     // Same V8 old-space cap as `integrationExecArgv` — see its comment.
     // Heaviest measured system-test file: cli/inventory-parity.system.test.ts, ~196MB.
     execArgv: integrationExecArgv,

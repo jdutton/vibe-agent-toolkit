@@ -47,7 +47,8 @@ that was 1× the Unix default was 1/15 of the Windows one) — and never a multi
 default: `inject(...) * 60` turned a 1-hour Unix budget into 15 hours on Windows, so a hang
 burned the CI job's allowance and named no test. The system tier's own defaults are floors the
 same way: `max(120 s, platform)` per test, `max(300 s, platform)` per hook. The CI `validate`
-job carries `timeout-minutes` sized from measured runs, so a hang still ends the job.
+job's `timeout-minutes` is set by the longest hook budget (60 minutes) with room above it, so a
+hang ends the job after the hook that hung has been named.
 (enforced by: `local/no-literal-test-timeout`, which accepts a number only as the helper's budget)
 
 ### The per-file duration budget
@@ -95,6 +96,10 @@ log: the floor's numbers are the ones judged. Review before pasting.
 
 The reporter is **not wired on Windows**: the allowlist is measured on Linux, and this repo's own
 Windows CI runs 6–9× slower, past the headroom. A Windows seed would enable it there.
+
+**CI splits the system tier in two by file** ([how](build-system.md#the-gate-in-ci)), so a package
+with a system tier needs at least two system files (enforced by: `validate-structure`, `checkGateParts`).
+Files of one package can land on different runners, so none may rely on another having run.
 
 **Goldens (`UPDATE_DRIFT_GOLDEN=1`).** The two byte-golden suites — `packaged-output-drift`
 (system, `vat-development-agents`) and `pipeline-oracles` (integration, `cli`) — compare BUILT

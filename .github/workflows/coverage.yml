@@ -8,6 +8,12 @@ on:
     branches:
       - main
 
+# A newer push to a pull request cancels its older run. A push to main has no number, so its run
+# id is its group and nothing cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   coverage:
     name: Upload Coverage to Codecov
@@ -20,7 +26,7 @@ jobs:
       # No `node-version`, so the setup action installs the exact Node floor it
       # derives from root package.json `engines.node`. Coverage is read on the
       # floor (validate.yml's matrix runs Node 24; node-floor.yml runs the full
-      # `bun run validate` gate at the floor, so a floor-only unit red shows up
+      # gate at the floor, in parts, so a floor-only unit red shows up
       # there too; test-heap-guard.yml runs two packages' integration/system
       # tiers on the floor but reads only heap lines).
       - name: Setup toolchain

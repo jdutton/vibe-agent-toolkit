@@ -23,8 +23,7 @@ import type { BlobScopedRows } from '../../src/projection/store.js';
 import type { SkillTextFacts } from '../../src/schemas/skill-text-facts.js';
 import { SKILL_TEXT_DECLARATION } from '../../src/skill-text/declaration.js';
 import { testContentKey } from '../../src/testing.js';
-
-import { PAST_BOUND_MATCHES } from './past-bound.js';
+import { PAST_BOUND_MATCHES } from '../helpers/past-default-caps.js';
 
 const KEY = testContentKey('markdown', 'b');
 
