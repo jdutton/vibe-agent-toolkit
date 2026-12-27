@@ -61,7 +61,7 @@ shrink, and an entry buys headroom, never exemption:
 
 - a file **not listed** that runs over its tier budget is printed as a `WARNING`, and over 2 × the
   budget fails the run (`OVER BUDGET`): on a slow runner the median file
-  takes 1.6 to 1.7 times as long, and nine in ten take under 1.82 times. A run with warnings ends
+  takes 1.6 to 1.7 times as long, and nine in ten take under 1.85 times. A run with warnings follows them
   with one line that counts them and names the three files furthest over their budget;
 - a file **listed** that runs over `max(2 × tier budget, 3 × measuredMs)` fails the run
   (`OVER HEADROOM`) — fix the regression, or re-measure and update `measuredMs` with the reason;

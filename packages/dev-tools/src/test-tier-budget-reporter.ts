@@ -178,7 +178,7 @@ function failsTheRun(verdict: BudgetVerdict): boolean {
 /** How many files the closing summary names. */
 const SUMMARY_FILES = 3;
 
-/** One line that closes a passing job's output, where the warnings above it scroll past; empty without a warning. */
+/** One line after the warnings, which scroll past in a passing job; empty without a warning. */
 function summarizeWarnings(warnings: readonly BudgetVerdict[]): string {
   if (warnings.length === 0) return '';
   const timesBudget = (v: BudgetVerdict): number => v.durationMs / v.budgetMs;
