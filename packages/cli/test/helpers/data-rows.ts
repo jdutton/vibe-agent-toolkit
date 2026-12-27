@@ -20,13 +20,13 @@ import { evictRowSetForTest } from '@vibe-agent-toolkit/projection-sqlite/testin
 import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
 import { DATA_OUTPUT_CAPS, pastDataBytes } from '@vibe-agent-toolkit/resources/testing';
 import { safePath, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
-import { afterAll, beforeAll, expect } from 'vitest';
+import { expect } from 'vitest';
 
 import { executeCli } from '../system/test-common.js';
 import { writeCorpus } from '../test-helpers.js';
 
 import { dataPairCauseOf, type DataPairCause } from './absence-causes.js';
-import { DUMPED_RELATIONS, relationRows, rowByContent, treeSeedSuite, type FixtureTree, type I0Seed, type RecordedRuns } from './cache-differential.js';
+import { DUMPED_RELATIONS, relationRows, rowByContent, type FixtureTree, type I0Seed, type RecordedRuns } from './cache-differential.js';
 import { storeFilesUnder } from './projection-store-probe.js';
 import { cliDumps, countedStoreEnv } from './work-counter-run.js';
 
@@ -537,27 +537,29 @@ interface CensusRoute {
 
 /**
  * The data census, judged before any comparison: every measured dump holds rows for every
- * `data__*` relation, its routes are exactly the routed paths and all `facts` but the one defect's
- * (when a defect is planted), whose route names its cause, and every arm's rows of every data
- * relation equal store-off's. A dump with no row of a relation is a lost relation, and comparing
- * two of them would agree on nothing. With a defect planted, the census over the healthy files is
- * the clean corpus's: the defect's route row is the only row that names it.
+ * `data__*` relation, its routes are exactly the routed paths and all `facts` but the planted
+ * defects', whose routes name their causes, and every arm's rows of every data relation equal
+ * store-off's. A dump with no row of a relation is a lost relation, and comparing two of them would
+ * agree on nothing. With defects planted, the census over the healthy files is the clean corpus's: a
+ * defect's route row is the only row that names it.
  *
  * @param runs - The consumed runs; must hold `storeOff:measured`
- * @param defect - The one defective file planted, or undefined for the clean corpus
- * @returns The rows per relation of the store-off dump, the defect's route aside, for the caller to assert on
+ * @param defects - The defective files planted; none for the clean corpus
+ * @returns The rows per relation of the store-off dump, the defects' routes aside, for the caller to assert on
  */
-function expectDataCensus(runs: RecordedRuns, defect: DataDefect | undefined): Record<string, readonly string[]> {
-  // Every row naming the defect's path, kept apart so the rest is the clean corpus's census.
-  const isDefect = (row: string): boolean => defect !== undefined && (JSON.parse(row) as { path?: unknown }).path === defect.path;
-  const healthyRows = (run: RecordedRun, relation: string): readonly string[] => relationRows(run.document, relation).filter((row) => !isDefect(row));
+function expectDataCensus(runs: RecordedRuns, defects: readonly DataDefect[]): Record<string, readonly string[]> {
+  // Every row naming a defect's path, kept apart so the rest is the clean corpus's census.
+  const planted = new Set(defects.map((defect) => defect.path));
+  const pathOf = (row: string): string => String((JSON.parse(row) as { path?: unknown }).path);
+  const healthyRows = (run: RecordedRun, relation: string): readonly string[] => relationRows(run.document, relation).filter((row) => !planted.has(pathOf(row)));
+  const expected = defects.map((defect) => `${defect.path}: ${defect.cause}`);
   const census = expectArmsCensus(runs, DATA_RELATIONS, healthyRows, (label, run) => {
     const routes = healthyRows(run, 'data__routes').map((row) => JSON.parse(row) as CensusRoute);
     expect(sortedPaths(routes.map((route) => route.path)), `${label}: routed paths`).toEqual(TREE_ROUTED_PATHS);
     expect(routes.filter((route) => route.state !== 'facts').map((route) => dataPairCauseOf(route)), `${label}: routes holding no rows`).toEqual([]);
-    const named = DATA_RELATIONS.flatMap((relation) => relationRows(run.document, relation).filter((row) => isDefect(row)).map((row) => [relation, row] as const));
-    expect(named.map(([relation, row]) => (relation === 'data__routes' ? dataPairCauseOf(JSON.parse(row) as CensusRoute) : relation)), `${label}: the rows naming the defect`)
-      .toEqual(defect === undefined ? [] : [defect.cause]);
+    const named = DATA_RELATIONS.flatMap((relation) => relationRows(run.document, relation).filter((row) => planted.has(pathOf(row))).map((row) => [relation, row] as const));
+    expect(sortedPaths(named.map(([relation, row]) => `${pathOf(row)}: ${relation === 'data__routes' ? dataPairCauseOf(JSON.parse(row) as CensusRoute) : relation}`)), `${label}: the rows naming a defect`)
+      .toEqual(sortedPaths(expected));
   });
   expectYamlCorpusAnswers(census);
   return census;
@@ -611,7 +613,7 @@ export function expectArmsCensus(
  * @returns The rows per relation of the store-off dump, for the caller to assert on
  */
 export function expectCleanDataCensus(runs: RecordedRuns): Record<string, readonly string[]> {
-  return expectDataCensus(runs, undefined);
+  return expectDataCensus(runs, []);
 }
 
 // ── Defect seeds ────────────────────────────────────────────────────────────
@@ -619,16 +621,18 @@ export function expectCleanDataCensus(runs: RecordedRuns): Record<string, readon
 /** One defective file planted into the clean corpus, and the one finding it must produce. */
 interface DataDefect {
   readonly name: string;
+  /** What the one finding shows besides the refusal, where a defect is planted for more. */
+  readonly shows?: string;
   readonly path: string;
   readonly bytes: () => string;
   readonly cause: DataPairCause;
 }
 
-/** Where every JSON defect lands: a strict JSON route. */
-const DEFECT_PATH = 'bad/package.json';
+/** Where a JSON defect lands, in a directory of its own: a strict JSON route. */
+const jsonDefect = (name: string): { name: string; path: string } => ({ name, path: `bad/${name}/package.json` });
 
-/** Where every YAML defect lands: the YAML default route. */
-const YAML_DEFECT_PATH = 'bad/pnpm-workspace.yaml';
+/** Where a YAML defect lands, in a directory of its own: the YAML default route. */
+const yamlDefect = (name: string): { name: string; path: string } => ({ name, path: `bad/${name}/pnpm-workspace.yaml` });
 
 /**
  * A byte bomb: a 100,000-character anchored string aliased 6,000 times, 600 MB of rows from a
@@ -662,23 +666,23 @@ function aliasBomb(): string {
  * default. Built on demand: the cap files are megabytes.
  */
 export const DATA_DEFECTS: readonly DataDefect[] = [
-  { name: 'nulByte', path: DEFECT_PATH, bytes: () => `{"a": "x${NUL}y"}\n`, cause: 'defective:BLOB_NOT_TEXT' },
-  { name: 'malformed', path: DEFECT_PATH, bytes: () => '{"a": }\n', cause: 'defective:DATA_PARSE_ERROR' },
-  { name: 'commentInStrict', path: DEFECT_PATH, bytes: () => '{\n  // no comments in strict JSON\n  "a": 1\n}\n', cause: 'defective:DATA_PARSE_ERROR' },
-  { name: 'mismatchedCloser', path: DEFECT_PATH, bytes: () => `${'[},'.repeat(100_000)}\n`, cause: 'defective:DATA_PARSE_ERROR' },
-  { name: 'loneSurrogateKeys', path: DEFECT_PATH, bytes: () => String.raw`{"name": "a", "\uD800": 1, "\uD801": 2}` + '\n', cause: 'defective:DATA_LONE_SURROGATE' },
-  { name: 'pastInputBytes', path: DEFECT_PATH, bytes: () => `["${'a'.repeat(DEFAULT_PARSE_LIMITS.inputBytes)}"]\n`, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
-  { name: 'pastOutputRows', path: DEFECT_PATH, bytes: () => `[${Array.from({ length: DATA_OUTPUT_CAPS.outputRows + 1 }, () => '0').join(',')}]\n`, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
-  { name: 'pastOutputDepth', path: DEFECT_PATH, bytes: () => `${'['.repeat(DEFAULT_PARSE_LIMITS.outputDepth + 1)}${']'.repeat(DEFAULT_PARSE_LIMITS.outputDepth + 1)}\n`, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
-  { name: 'pastOutputBytes', path: DEFECT_PATH, bytes: () => pastDataBytes(), cause: 'defective:PARSE_LIMIT_EXCEEDED' },
-  { name: 'yamlVersion11', path: YAML_DEFECT_PATH, bytes: () => '%YAML 1.1\n---\na: 1\n', cause: 'defective:DATA_YAML_VERSION' },
-  { name: 'yamlMalformed', path: YAML_DEFECT_PATH, bytes: () => 'a: [1, 2\nb: 3\n', cause: 'defective:DATA_PARSE_ERROR' },
-  { name: 'yamlUnresolvedAlias', path: YAML_DEFECT_PATH, bytes: () => 'a: *missing\n', cause: 'defective:DATA_PARSE_ERROR' },
-  { name: 'yamlAliasBomb', path: YAML_DEFECT_PATH, bytes: aliasBomb, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
-  { name: 'yamlByteBomb', path: YAML_DEFECT_PATH, bytes: byteBomb, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
+  { ...jsonDefect('nulByte'), bytes: () => `{"a": "x${NUL}y"}\n`, cause: 'defective:BLOB_NOT_TEXT' },
+  { ...jsonDefect('malformed'), bytes: () => '{"a": }\n', cause: 'defective:DATA_PARSE_ERROR' },
+  { ...jsonDefect('commentInStrict'), bytes: () => '{\n  // no comments in strict JSON\n  "a": 1\n}\n', cause: 'defective:DATA_PARSE_ERROR' },
+  { ...jsonDefect('mismatchedCloser'), shows: 'without recursing into the parse', bytes: () => `${'[},'.repeat(100_000)}\n`, cause: 'defective:DATA_PARSE_ERROR' },
+  { ...jsonDefect('loneSurrogateKeys'), shows: 'rather than two keys colliding as text', bytes: () => String.raw`{"name": "a", "\uD800": 1, "\uD801": 2}` + '\n', cause: 'defective:DATA_LONE_SURROGATE' },
+  { ...jsonDefect('pastInputBytes'), bytes: () => `["${'a'.repeat(DEFAULT_PARSE_LIMITS.inputBytes)}"]\n`, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
+  { ...jsonDefect('pastOutputRows'), bytes: () => `[${Array.from({ length: DATA_OUTPUT_CAPS.outputRows + 1 }, () => '0').join(',')}]\n`, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
+  { ...jsonDefect('pastOutputDepth'), bytes: () => `${'['.repeat(DEFAULT_PARSE_LIMITS.outputDepth + 1)}${']'.repeat(DEFAULT_PARSE_LIMITS.outputDepth + 1)}\n`, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
+  { ...jsonDefect('pastOutputBytes'), bytes: () => pastDataBytes(), cause: 'defective:PARSE_LIMIT_EXCEEDED' },
+  { ...yamlDefect('yamlVersion11'), shows: 'rather than reading YAML 1.1 under 1.2', bytes: () => '%YAML 1.1\n---\na: 1\n', cause: 'defective:DATA_YAML_VERSION' },
+  { ...yamlDefect('yamlMalformed'), bytes: () => 'a: [1, 2\nb: 3\n', cause: 'defective:DATA_PARSE_ERROR' },
+  { ...yamlDefect('yamlUnresolvedAlias'), bytes: () => 'a: *missing\n', cause: 'defective:DATA_PARSE_ERROR' },
+  { ...yamlDefect('yamlAliasBomb'), shows: 'before its expansion is allocated', bytes: aliasBomb, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
+  { ...yamlDefect('yamlByteBomb'), shows: 'before its expansion is written out', bytes: byteBomb, cause: 'defective:PARSE_LIMIT_EXCEEDED' },
 ];
 
-/** The arms every defect seed runs: each must report it alike. */
+/** The arms a defect seed runs: each must report it alike. */
 export const EVERY_ARM = ['storeOff', 'cold', 'warmSameHistory', 'partialEviction'] as const;
 
 /** A finding, the fields the defect judgment reads. */
@@ -692,118 +696,89 @@ interface DefectFinding {
   readonly fix?: string;
 }
 
-/**
- * The defect's one `DATA_FILE_NO_ROWS` error, in a run's findings: at its path, naming its state
- * and code, its remedy the fix. Nothing else is refused or broken.
- *
- * @param label - The run's label
- * @param findings - The run's findings
- * @param defect - The defect
- */
-function expectOneDefectFinding(label: string, findings: readonly DefectFinding[], defect: DataDefect): void {
+/** What a finding or route says of one pair: where, and the state and code it holds no rows under. */
+const pairOf = (path: string | undefined, state: string | undefined, code: string | undefined): string => `${path ?? ''}: ${state ?? ''} ${code ?? ''}`;
+
+/** The pair a defect's finding and route must name. */
+function defectPair(defect: DataDefect): string {
   const [state, code] = defect.cause.split(':');
-  const noRows = findings.filter((finding) => finding.code === 'DATA_FILE_NO_ROWS');
-  expect(noRows.map((finding) => ({ location: finding.location, severity: finding.severity })), `${label}: the defect's own finding`)
-    .toEqual([{ location: defect.path, severity: 'error' }]);
-  expect(noRows[0]?.message, `${label}: the finding names the pair`).toContain(`${state ?? ''} ${code ?? ''}`);
-  expect(noRows[0]?.fix, `${label}: the finding carries the pair's remedy`).toMatch(/exclude/u);
-  expect(findings.filter((finding) => finding.code === 'RESOURCE_CHECK_BROKEN'), `${label}: broken checks`).toEqual([]);
+  return pairOf(defect.path, state, code);
+}
+
+/** One arm's `data-routes` findings: the routes holding no rows, as a check reads them. */
+function emptyRoutes(check: RecordedRun): DefectFinding[] {
+  return (check.document['findings'] as readonly DefectFinding[]).filter((finding) => finding.code === 'CUSTOM:data-routes');
 }
 
 /**
- * The defect on one measured check run: its one finding; the routes check names the path with its
- * state and code, which classify as the defect's cause; and the check over the root `package.json`'s
- * rows still reports its one finding.
+ * One defect in every arm, under `vat resources check` and the dump alike: exactly one
+ * `DATA_FILE_NO_ROWS` error at its path, naming its state and code, its remedy the fix; and one
+ * route naming the same pair, which classifies as the defect's cause.
  *
- * @param label - The run's label
- * @param run - A measured `vat resources check` run
+ * @param runs - A {@link dataDefectsSeed}'s runs
  * @param defect - The defect
  */
-function expectCheckReportsDefect(label: string, run: RecordedRun, defect: DataDefect): void {
-  const findings = run.document['findings'] as readonly DefectFinding[];
-  expectOneDefectFinding(label, findings, defect);
-  const routes = findings.filter((finding) => finding.code === 'CUSTOM:data-routes');
-  expect(routes.map((finding) => ({ path: finding.location, state: finding.evidence?.state, code: finding.evidence?.code })), `${label}: routes holding no rows`)
-    .toEqual([{ path: defect.path, state: defect.cause.split(':')[0], code: defect.cause.split(':')[1] }]);
-  const [route] = routes;
-  expect(dataPairCauseOf({ state: route?.evidence?.state ?? '', code: route?.evidence?.code ?? null }), `${label}: the registered cause`).toBe(defect.cause);
-  const named = findings.filter((finding) => finding.code === 'CUSTOM:data-package-name');
+export function expectDefectReported(runs: RecordedRuns, defect: DataDefect): void {
+  const [state, code] = defect.cause.split(':');
+  forEachCheckAndQuery(runs, (label, check, query) => {
+    for (const run of [check, query]) {
+      const own = (run.document['findings'] as readonly DefectFinding[]).filter((finding) => finding.code === 'DATA_FILE_NO_ROWS' && finding.location === defect.path);
+      expect(own.map((finding) => finding.severity), `${label} ${run.verb}: ${defect.name}'s own finding`).toEqual(['error']);
+      expect(own[0]?.message, `${label} ${run.verb}: ${defect.name}'s finding names the pair`).toContain(`${state ?? ''} ${code ?? ''}`);
+      expect(own[0]?.fix, `${label} ${run.verb}: ${defect.name}'s finding carries the pair's remedy`).toMatch(/exclude/u);
+    }
+    const routes = emptyRoutes(check).filter((finding) => finding.location === defect.path);
+    expect(routes.map((route) => dataPairCauseOf({ state: route.evidence?.state ?? '', code: route.evidence?.code ?? null })), `${label}: ${defect.name}'s route`).toEqual([defect.cause]);
+  });
+}
+
+/**
+ * What no defect may cost, in one arm: no finding or empty route beyond the planted ones, no broken
+ * check, and the check over the root `package.json`'s rows still reports its one finding.
+ */
+function expectNothingElseLost(label: string, check: RecordedRun, query: RecordedRun): void {
+  for (const run of [check, query]) {
+    const findings = run.document['findings'] as readonly DefectFinding[];
+    expect(sortedPaths(findings.filter((finding) => finding.code === 'DATA_FILE_NO_ROWS').map((finding) => finding.location ?? '')), `${label} ${run.verb}: files holding no rows`)
+      .toEqual(sortedPaths(DATA_DEFECTS.map((defect) => defect.path)));
+    expect(findings.filter((finding) => finding.code === 'RESOURCE_CHECK_BROKEN'), `${label} ${run.verb}: broken checks`).toEqual([]);
+  }
+  expect(sortedPaths(emptyRoutes(check).map((route) => pairOf(route.location, route.evidence?.state, route.evidence?.code))), `${label}: routes holding no rows`)
+    .toEqual(sortedPaths(DATA_DEFECTS.map((defect) => defectPair(defect))));
+  const named = (check.document['findings'] as readonly DefectFinding[]).filter((finding) => finding.code === 'CUSTOM:data-package-name');
   expect(named.map((finding) => ({ location: finding.location, name: finding.evidence?.name })), `${label}: the package.json check's own finding`)
     .toEqual([{ location: 'package.json', name: PACKAGE_NAME }]);
 }
 
 /**
- * A defect seed: the clean corpus plus one defective file, committed. In every arm `vat resources
- * check` reports the defect's one finding and every check's own, and `vat resources query`'s dump
- * reports the same finding beside a census over the healthy files that is the clean corpus's.
+ * The defect seed: the clean corpus plus every {@link DATA_DEFECTS} file, committed. Each file is
+ * extracted alone, under caps that are per file, so one tree and one set of runs holds them all. In
+ * every arm `vat resources check` and the dump report the planted files and no other, beside a
+ * census over the healthy files that is the clean corpus's; each defect's own finding is
+ * {@link expectDefectReported}'s to judge.
  *
- * Reds, each seeded once and reverted: `rowSetDefectIssues` returning no finding, so the defect is only a
- * route row: `pastInputBytes` failed on store-off, "the defect's own finding", 1 failure. Before the
- * one-finding ruling, against the refusal judgment it replaced: the malformed seed's bytes made valid
- * (`{"a": 1}`), so nothing was defective; `yamlVersion11` naming `%YAML 1.2`; and `yamlAliasBomb` built
- * at one level (ten rows): each failed on store-off, "routes holding no rows", 1 failure. `yamlByteBomb`
- * run against an extractor with no byte floor in its walk: the whole run failed on
- * `RangeError: Invalid string length` (the row set's JSON, stringified to measure it), so no arm
- * answered, 1 failure.
- *
- * @param defect - The defect
  * @returns The seed
  */
-function dataDefectSeed(defect: DataDefect): I0Seed {
+export function dataDefectsSeed(): I0Seed {
   return {
-    name: defect.name,
+    name: 'every data defect',
     needs: null,
     arms: EVERY_ARM,
     verbs: ['check', 'query'],
     stateA: (corpus, git) => {
-      writeCorpus(corpus, { [defect.path]: defect.bytes() });
-      git(['add', '--', defect.path]);
-      git(['commit', '-q', '-m', `a defective data file: ${defect.name}`]);
+      writeCorpus(corpus, Object.fromEntries(DATA_DEFECTS.map((defect) => [defect.path, defect.bytes()])));
+      git(['add', '-A']);
+      git(['commit', '-q', '-m', 'defective data files']);
       return Promise.resolve();
     },
-    expect: { agrees: { because: `the ${defect.name} file is one finding alike in every arm, and every other file answers`, storeDeclines: null } },
+    expect: { agrees: { because: 'each defective file is one finding alike in every arm, and every other file answers', storeDeclines: null } },
     consumed: {
       runs: EVERY_ARM.map((arm) => `${arm}:measured` as const),
       check: (runs) => {
-        forEachCheckAndQuery(runs, (label, check, query) => {
-          expectCheckReportsDefect(label, check, defect);
-          expectOneDefectFinding(`${label} query`, query.document['findings'] as readonly DefectFinding[], defect);
-        });
-        expectDataCensus(runs, defect);
+        forEachCheckAndQuery(runs, expectNothingElseLost);
+        expectDataCensus(runs, DATA_DEFECTS);
       },
     },
-  };
-}
-
-/**
- * The defect seeds named, in {@link DATA_DEFECTS} order.
- *
- * @param names - The seeds' names
- * @returns The seeds
- */
-function dataDefectSeeds(names: readonly string[]): I0Seed[] {
-  const seeds = DATA_DEFECTS.filter((defect) => names.includes(defect.name)).map((defect) => dataDefectSeed(defect));
-  expect(seeds.map((seed) => seed.name), 'every named defect exists').toEqual(names);
-  return seeds;
-}
-
-/**
- * A system file's defect runner over {@link DATA_TREE}: registers the suite's setup and cleanup, and
- * returns what runs one named defect seed and answers the arms it ran, each of which reported its
- * one defect alike ({@link EVERY_ARM}, or the run throws naming the arm that did not). The
- * seeds are split across files by the caps' cost, so each file stays inside its budget.
- *
- * @param testFileUrl - The calling file's `import.meta.url`
- * @returns Run one defect seed by name, answering the arms it ran
- */
-export function dataDefectRunner(testFileUrl: string): (name: string) => Promise<readonly string[]> {
-  const suite = treeSeedSuite(DATA_TREE, testFileUrl);
-  beforeAll(suite.setup);
-  afterAll(suite.cleanup);
-  return (name) => {
-    const [seed] = dataDefectSeeds([name]);
-    if (seed === undefined) throw new Error(`no defect seed ${name}`);
-    return suite.run(seed);
   };
 }
 

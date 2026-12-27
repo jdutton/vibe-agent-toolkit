@@ -7,8 +7,8 @@
  * store-off run's the same way: the query lane then answers from what that lane filed.
  *
  * The chain moves the working tree every way git can see: a file edited, added, deleted, renamed,
- * copied or made executable, a directory replaced by a file or a link, an ignore rule, the config,
- * a directory renamed in case alone, and a return to an earlier tree. Two steps leave git's tree as
+ * copied or made executable, a directory replaced by a file or a link, an ignore rule, an
+ * attributes file, the config, a directory renamed in case alone, and a return to an earlier tree. Two steps leave git's tree as
  * it is: a commit, and a stored row lost, which must cost a rebuild and never an answer. Git itself
  * says after each step whether the tree moved, and so whether the store must have answered.
  */
@@ -147,13 +147,13 @@ interface Step {
   readonly ordinal: number;
 }
 
-/** Every regular file a step may touch: the ones git sees whatever the ignore rule, the config aside, sorted. */
+/** Every regular file a step may touch: the ones git sees whatever the ignore rule, the config and the attributes aside, sorted. */
 function filesOf(root: string): string[] {
   return readdirSync(root, { recursive: true, withFileTypes: true })
     // A link is no file to edit: a step plants one and another takes it away.
     .filter((entry) => !entry.isSymbolicLink() && entry.isFile())
     .map((entry) => toForwardSlash(safePath.relative(root, safePath.join(entry.parentPath, entry.name))))
-    .filter((path) => ['.git', 'dist', CONFIG, '.gitignore', HIDEABLE].every((kept) => relativeEscapesRoot(safePath.relative(kept, path.toLowerCase()))))
+    .filter((path) => ['.git', 'dist', CONFIG, '.gitignore', '.gitattributes', HIDEABLE].every((kept) => relativeEscapesRoot(safePath.relative(kept, path.toLowerCase()))))
     .toSorted((a, b) => (a < b ? -1 : 1));
 }
 
@@ -229,6 +229,10 @@ const EDITS: Readonly<Record<string, (step: Step) => void>> = {
     writeCorpus(root, { [`${REPLACED}/two.md`]: `# Two again ${String(ordinal)}\n\n[one](../one.md)\n` });
   },
   ignore: (step) => redraw(step, '.gitignore', IGNORE_RULES),
+  // No other file's bytes move, so a key that left the attributes out would serve the tree before.
+  attributes: ({ root, ordinal }) => {
+    writeCorpus(root, { '.gitattributes': `*.md diff=step${String(ordinal)}\n` });
+  },
   config: (step) => redraw(step, CONFIG, CONFIGS),
   back,
   // On a volume that folds case git keeps the spelling it has, and the disk shows the new one. A file
@@ -285,10 +289,12 @@ function loseStoredRow({ cache }: Step): void {
  * Every step once, in a seeded order: a commit straight after an edit, so it commits something, and
  * the return to it one or two edits later, while the store still keeps its tree. The rename in case
  * comes last: git does not see it, so a kept tree is served as it was spelled (`known-defects.md`).
+ * The attributes come just before it, outside the draw: an order that commits a new directory meets
+ * the `mtime` a stored tree keeps (`known-defects.md`).
  * The order is of every step, so a platform that skips one keeps the others where they are.
  */
 function chainOf(random: () => number): string[] {
-  const names = Object.keys(STEPS).filter((name) => !['commit', 'back', 'renameCase'].includes(name));
+  const names = Object.keys(STEPS).filter((name) => !['commit', 'back', 'attributes', 'renameCase'].includes(name));
   for (let at = names.length - 1; at > 0; at -= 1) {
     const other = Math.floor(random() * (at + 1));
     [names[at], names[other]] = [names[other] ?? '', names[at] ?? ''];
@@ -299,7 +305,7 @@ function chainOf(random: () => number): string[] {
   const returned = editAt(committed + 1 + Math.floor(random() * 2));
   names.splice(returned + 1, 0, 'back');
   names.splice(editAt(committed) + 1, 0, 'commit');
-  return [...names, 'renameCase'];
+  return [...names, 'attributes', 'renameCase'];
 }
 
 /** The tree git would commit of what is on the disk, asked through a copy of its index. */
@@ -377,7 +383,7 @@ describe('a store kept across a chain of random edits', () => {
 
   for (const [ordinal, name] of order.entries()) {
     // A step this platform cannot take shows as skipped.
-    it.skipIf(PLATFORM_STEPS[name] === false)(`step ${String(ordinal + 1)}, ${name}: answers every relation as a store-off run does`, async () => {
+    it.skipIf(PLATFORM_STEPS[name] === false)(`step ${String(ordinal + 1)}, ${name}: answers every relation a store can reach as a store-off run does`, async () => {
       vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
       // Each step draws for itself, so a skipped one moves no other's draw.
       const random = seededRandom(SEED * 1000 + ordinal);

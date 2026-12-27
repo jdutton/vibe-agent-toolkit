@@ -10,8 +10,10 @@
  *   entry while a file inside it is on disk. The temp index never expands it, so the tree key
  *   declines (`GIT_SNAPSHOT_INDEX_HIDES`) on every store-on run, which answers as store-off does.
  *
- * Over the gate fixture: `vat resources check` and `vat validate`, whose checks phase is a child
- * process that keys the tree again.
+ * Over the gate fixture, `vat validate`: its checks phase is the child `vat resources check`
+ * supervises, keying the tree again, and its report carries that child's own. No cold arm: a warm run
+ * that misses derives the edited tree itself, and `cache-differential-index-flags` still runs a cold
+ * arm over an edit to a skip-worktree file.
  */
 
 import { writeFileSync } from 'node:fs';
@@ -53,8 +55,8 @@ const sparseSeeds: readonly I0Seed[] = [
   {
     name: 'a sparse checkout',
     needs: null,
-    arms: ['storeOff', 'cold', 'warmSameHistory'],
-    verbs: ['check', 'vatValidate'],
+    arms: ['storeOff', 'warmSameHistory'],
+    verbs: ['vatValidate'],
     stateA: (_corpus, git) => sparseWithout(git),
     // `null`: no run declines, so the warm arm is held to its own tell, served by the store.
     expect: { agrees: { because: 'an absent skip-worktree file hides no bytes, so the tree keys and the store serves it', storeDeclines: null } },
@@ -69,7 +71,7 @@ const sparseSeeds: readonly I0Seed[] = [
     name: 'a sparse checkout disabled after the prime',
     needs: null,
     arms: ['storeOff', 'warmSameHistory'],
-    verbs: ['check', 'vatValidate'],
+    verbs: ['vatValidate'],
     stateA: (_corpus, git) => sparseWithout(git),
     toB: (_arm, _dirs, _corpus, git) => {
       git(['sparse-checkout', 'disable']);
@@ -119,8 +121,8 @@ const coneSeeds: readonly I0Seed[] = [
   {
     name: 'an out-of-cone file written back after the prime, files expected outside the patterns',
     needs: null,
-    arms: ['storeOff', 'cold', 'warmSameHistory'],
-    verbs: ['check', 'vatValidate'],
+    arms: ['storeOff', 'warmSameHistory'],
+    verbs: ['vatValidate'],
     stateA: (_corpus, git) => {
       coneWithoutDocs(git, false);
       return Promise.resolve();
@@ -140,8 +142,8 @@ const coneSeeds: readonly I0Seed[] = [
   {
     name: 'an edit inside a directory a sparse index holds collapsed',
     needs: null,
-    arms: ['storeOff', 'cold', 'warmSameHistory'],
-    verbs: ['check', 'vatValidate'],
+    arms: ['storeOff', 'warmSameHistory'],
+    verbs: ['vatValidate'],
     stateA: (corpus, git) => {
       coneWithoutDocs(git, true);
       writeEditOutOfCone(corpus, git);
