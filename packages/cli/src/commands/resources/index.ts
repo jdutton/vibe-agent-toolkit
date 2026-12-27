@@ -381,8 +381,7 @@ Examples:
     .option(
       '--check <name>',
       'Run only this check, by its built-in name or its key in resources.checks.'
-      + ' The run still evaluates every lens and data relation every declared check names, so it costs'
-      + ' what a full run costs and reports the same DATA_FILE_NO_ROWS and TS_FILE_NO_ROWS findings',
+      + ' It answers as in a full run; broken inputs it does not read are not reported',
     )
     .addOption(baseOption())
     .option('-v, --verbose', 'Print warning and info findings on stderr too, not only the errors')
@@ -402,9 +401,10 @@ Description:
   under \`resources.checks\` in vibe-agent-toolkit.config.yaml, against the
   same projection \`vat resources query\` reads -- and fails the run when any
   error-severity check is violated. --check <name> runs only that one
-  check; every declared check's statements still decide which
-  lenses and data relations the run evaluates, so it costs what a full run
-  costs and carries the same DATA_FILE_NO_ROWS and TS_FILE_NO_ROWS findings.
+  check, and evaluates only the lenses and relations its statements name.
+  DATA_FILE_NO_ROWS, TS_FILE_NO_ROWS and the data routing warnings are then
+  reported only for an instance it reads, so a passing --check run does not
+  say a full run passes.
 
   A query answers a question once. This runs the questions a project decided
   were worth asking every time.
@@ -705,7 +705,7 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
              population completed
   data.lensesEvaluated:
              Which lenses lensSecs covers -- those whose relations some check
-             names. Empty means no check read a derived relation
+             the run runs names. Empty means no check read a derived relation
   data.lensPopulation:
              'none', 'derived' or 'store' -- where a populating lens's own rows
              came from; 'none' when no evaluated lens populated anything. Null
@@ -715,11 +715,11 @@ Exit Codes:
   0 - No error-severity findings
   1 - At least one (a violation, a broken check, an empty corpus, a check
       whose declared examined statement counted 0, a routed data file with
-      no rows (every one when any declared check names a data__* relation;
-      only the files the workspace step reads when every declared check
-      names only workspace_* relations; --check filters neither), no check
-      having run at all, or a run killed by --budget, DEAD, or contradicted
-      by its own exit once its population was in)
+      no rows (every one when any check the run runs names a data__*
+      relation; only the files the workspace step reads when those checks
+      name only workspace_* relations; under --check, the one check
+      decides), no check having run at all, or a run killed by --budget,
+      DEAD, or contradicted by its own exit once its population was in)
   2 - System error, an unknown --check name, a [path] that names no directory,
       an unusable --budget (an empty one, or one that means zero without being
       written 0), or a run killed, dead or contradicted before its population

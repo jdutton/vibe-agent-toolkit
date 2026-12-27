@@ -1,8 +1,9 @@
 /**
  * What a routed file with no rows is told to do, and which runs are told at all: a root input of the
- * workspace step (the root `package.json`, `pnpm-workspace.yaml`) is never told to route itself away,
- * since that only trades its `DATA_FILE_NO_ROWS` for the root's `DATA_REQUEST_UNROUTED`; its finding
- * and the root's `WORKSPACE_ROOT_NO_ROWS` refusal give one remedy, and the refusal is retryable only
+ * workspace or tsconfig step (the root `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`) is
+ * never told to route itself away, whatever the run demanded, since that only trades its
+ * `DATA_FILE_NO_ROWS` for a `DATA_REQUEST_UNROUTED` refusal in a run of that step; its finding and
+ * the root's `WORKSPACE_ROOT_NO_ROWS` refusal give one remedy, and the refusal is retryable only
  * where a rerun can pass. A run whose statements name only `workspace_*` relations reports only the
  * files the workspace step declared.
  */
@@ -78,9 +79,13 @@ describe('a root input of the workspace step with no rows', () => {
     expect(result.defects[0]?.remedy).toContain(EXCLUDE);
   });
 
-  it('with no workspace relation named, the root package.json is an ordinary routed file', async () => {
-    const result = staged(await stage([{ path: ROOT_PKG, text: '{' }], { demand: { ...WORKSPACE_AND_NODES, workspace: false } }));
-    expect(result.defects[0]?.remedy).toContain(EXCLUDE);
+  it.each([
+    [ROOT_PKG, '{'],
+    ['pnpm-workspace.yaml', 'packages: [\n'],
+    ['tsconfig.json', '{'],
+  ])('%s is told the same with no step demanded, so a run that reads less never says to route it away', async (path, text) => {
+    const result = staged(await stage([{ path, text }], { demand: { ...WORKSPACE_AND_NODES, workspace: false } }));
+    expect(result.defects.map((entry) => [entry.path, entry.remedy])).toStrictEqual([[path, 'fix the file']]);
   });
 });
 

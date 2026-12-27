@@ -31,10 +31,11 @@ describe('resources query and check --help', () => {
     expect(exitCodes).toMatch(/WORKSPACE_\*.*RUN_INCOMPLETE.*INPUT_UNREADABLE/u);
   });
 
-  it('check never claims --check skips a lens: every declared check drives the run', () => {
+  it('check says --check evaluates only what the named check names, and that its pass is not a full run\'s', () => {
     const help = helpOf('check');
-    expect(help).not.toContain('skips the cost of lenses');
-    expect(help).toContain('every declared check');
+    expect(help).not.toContain('costs what a full run costs');
+    expect(help).toContain('evaluates only the lenses and relations its statements name');
+    expect(help).toContain('a passing --check run does not say a full run passes');
     expect(help).not.toContain('when a check names a data__* or workspace_* relation');
   });
 });

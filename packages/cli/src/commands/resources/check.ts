@@ -1611,6 +1611,23 @@ function warnWhenNoOwnChecks(checks: Readonly<Record<string, ResourceCheck>> | u
 }
 
 /**
+ * Say on stderr that `--check` left something out, so a clean document beside a broken file the check
+ * does not read is not taken for a clean project.
+ *
+ * Printed as {@link warnWhenNoOwnChecks} is, only by the process the operator ran, and only beside a
+ * document whose check ran: a refused `--check` name ran none.
+ *
+ * @param only - The `--check` name, or undefined for a full run
+ * @param ending - What the run is about to publish
+ * @param logger - Where the notice goes
+ */
+function noteNarrowedRun(only: string | undefined, ending: SupervisedEnding<CheckReport>, logger: Logger): void {
+  const { status } = 'forward' in ending ? ending.forward.report : ending.payload;
+  if (only === undefined || status === 'error') return;
+  logger.warn(`This run was asked for one check, ${only}. A full run (without --check) also judges inputs this check does not read.`);
+}
+
+/**
  * Run the project's declared checks against its projection.
  *
  * ## 🚨 Why this verb spawns a child by default and `vat resources query` only under `--budget`
@@ -1687,6 +1704,7 @@ export async function checkCommand(
     // a RUN_INTEGRITY finding (exit 1) or the error branch (exit 2), and the
     // writer derives the code from it, as everywhere else. A supervised child
     // says no finding: its supervisor reports them all.
+    if (child === undefined) noteNarrowedRun(options.check, ending, logger);
     return publishSupervisedEnding(CHECK_VERB, {
       ending,
       format,
@@ -1821,6 +1839,26 @@ async function runChecksHere(
 }
 
 /**
+ * What a run asks the query lane to prepare: for the checks it will run, and no other. What that
+ * leaves out of a run narrowed by `--check` is the contract in `docs/architecture/cli.md`, "A
+ * narrowed run answers its check whole and says less about inputs".
+ *
+ * - Every `examined` statement is included, or a relation only it names is absent and it fails.
+ * - A built-in plans no statement: it reads the in-memory rows every population hands over.
+ *
+ * @param checks - The declared checks
+ * @param only - The one check to run, declared or built in, or undefined for all
+ * @returns The statements to plan from, and which per-file rows a store hit reads
+ */
+function plannedFor(checks: Readonly<Record<string, ResourceCheck>>, only: string | undefined): Pick<Parameters<typeof withQueriedProjection>[0], 'statements' | 'perFileRows'> {
+  const selected = Object.entries(checks).filter(([name]) => only === undefined || name === only);
+  return {
+    statements: selected.flatMap(([, check]) => checkStatements(check)),
+    perFileRows: only === undefined ? 'all' : 'as-named',
+  };
+}
+
+/**
  * Populate once, run the checks, resolve their severities.
  *
  * @param options - The run
@@ -1854,18 +1892,10 @@ function runOutcome(options: {
   // bare throw, and the finding exists precisely so a renamed column cannot end a
   // gate quietly. The population is the price of an honest report, and it is
   // charged once for every check rather than per broken one.
-  // 🔑 `statements` IS passed, and it is a different question from `preflight`:
-  // it decides which projection tables the run hydrates and which lenses it
-  // evaluates. Every declared statement goes in, including one `--check` narrows
-  // away — hydration is per RUN, and narrowing it would make `--check foo` and a
-  // full run disagree about which relations exist. A statement still reads only
-  // the relations it names itself; the SQL gate refuses any other.
-  // 🪤 `examined` statements included, or a relation only they name is absent, so the statement
-  // fails with "no such table".
-  const statements = Object.values(checks).flatMap((check) => checkStatements(check));
-  // `check` reads every per-file table, so it notices a lost row even when no check names that table.
-  // The exceptions are a lexical reference and a harness import, which no run notices.
-  return withQueriedProjection({ root, verb: 'resources check', perFileRows: 'all', logger, statements, base }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
+  // 🔑 `statements` IS passed, and it is a different question from `preflight`: it decides which
+  // relations the run hydrates, which row sets it extracts and which lenses it evaluates.
+  const planned = plannedFor(checks, only);
+  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
     // 🔑 Emitted HERE, inside the callback, because this is the one place where
     // the provenance and the extent are both exactly in hand — and emitted the
     // INSTANT population completes, because its arrival is what tells a
@@ -1880,11 +1910,12 @@ function runOutcome(options: {
     // `data__*` relation: every such check answers without it, so this finding is
     // what fails the run on it.
     // 🔑 A `data` include glob that routes nothing, and a credentials file the built-in rule refuses, ride the same line: like a file the population did
-    // not admit, it is a statement about inputs the checks cannot see, decided before any check runs.
+    // not admit, it is a statement about inputs the checks cannot see, decided before any check runs. A run
+    // narrowed to a check that reads no data file says neither.
     const notAdmitted = [
       ...notAdmittedPopulationFindings(projection, root, validation),
       ...rowSetFindings,
-      ...dataRoutingFindings(root, projection),
+      ...dataRoutingFindings(root, projection, only === undefined ? undefined : planned.statements),
     ];
     onProgress?.({ kind: 'not-admitted', findings: notAdmitted });
     onProgress?.(populationEntry(provenance, extent));
@@ -1944,5 +1975,5 @@ function notAdmittedPopulationFindings(
   );
 }
 
-/** The test-facing seam: helpers the unit tests reach that are not part of this module's API. */
-export const __internal = { noticeAudienceOf };
+/** The test-facing seam: what tests reach that is not part of this module's API. */
+export const __internal = { noticeAudienceOf, runOutcome };

@@ -475,10 +475,9 @@ export function repositoryCacheDir(): string {
 
 /**
  * Each check's answer over this repository, in the checkout's own cache, from ONE `vat resources
- * check` run: a run evaluates every declared check whichever `--check` it names, so one run without
- * it answers them all and populates the store once. Each check's population, and its further
- * statements, are then read by one `vat resources query` per check (each check's own `with`, which
- * may name the same CTE as another's), over that warm store.
+ * check` run: a run without `--check` answers every declared check and populates the store once. Each
+ * check's population, and its further statements, are then read by one `vat resources query` per check
+ * (each check's own `with`, which may name the same CTE as another's), over that warm store.
  *
  * @param checks - Each check, with the further statements to answer beside its population, by tag (see {@link runCheck})
  * @returns Each check's answer, in the order given

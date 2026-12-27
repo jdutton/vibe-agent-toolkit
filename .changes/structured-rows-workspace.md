@@ -30,9 +30,9 @@
   condition; the family refuses only when no root answers: `RUN_INCOMPLETE` when a rerun may answer
   (a broken check's `reason.refusal` can carry it), `INPUT_UNREADABLE` otherwise. See
   `docs/validation-codes.md` for every condition and refusal code.
-- **A root input with no rows is never told to route itself away.** The root `package.json` or
-  `pnpm-workspace.yaml` gets one remedy in its `DATA_FILE_NO_ROWS` finding and in its root's
-  `WORKSPACE_ROOT_NO_ROWS` refusal: fix it, make it smaller or simpler for a cap its bytes, heap or
+- **A root input with no rows is never told to route itself away.** The root `package.json`,
+  `pnpm-workspace.yaml` or `tsconfig.json` gets one remedy in its `DATA_FILE_NO_ROWS` finding and in the
+  refusal of the relations that need it: fix it, make it smaller or simpler for a cap its bytes, heap or
   stack reach, or run again for a time cap, a file that changed under the run, a parse worker that
   died, or a busy or exhausted machine. Only those run-again causes are `RUN_INCOMPLETE`.
 - **A query naming only `workspace_*` relations reports `DATA_FILE_NO_ROWS`** for each broken file

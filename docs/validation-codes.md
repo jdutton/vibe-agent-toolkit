@@ -1613,9 +1613,8 @@ every routed file with no rows. A run whose statements name only `workspace_*` o
 relations reports only the files those steps read (for the workspace step each `package.json` and
 `pnpm-workspace.yaml`; for the tsconfig step the data files it declares to read): `vat resources query "SELECT * FROM workspace_packages"` or
 `... FROM tsconfig_files` does not exit 1 on an unrelated malformed `config/x.json`, although the stage
-still extracts every routed file. In `check`, every declared
-check's statement drives the one staging, so `vat resources check --check foo` reports a broken data
-file that only another check's statement would read.
+still extracts every routed file. In `check`, a full run reports a broken data file when any declared
+check reads the instance, and `vat resources check --check foo` only when `foo` does.
 
 `TS_FILE_NO_ROWS` is the same finding for the `ts` instance: a run whose statements name a `ts__*`
 relation or `ts_imports` reports every file that instance routed with no rows, under the same rules
