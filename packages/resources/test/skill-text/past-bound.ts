@@ -2,7 +2,7 @@
  * A markdown document whose skill-text record is one match past the bound the
  * caches hold (`SKILL_TEXT_HELD_LIMITS.matches`), and nothing else near any
  * parse cap: frontmatter (the imperative family scans the body after it), one
- * heading, one link and one second-person opener per body line.
+ * heading, one link and one second-person opener per body paragraph.
  */
 
 import { LINES_PAST_THE_HELD_BOUND } from '../helpers/past-default-caps.js';

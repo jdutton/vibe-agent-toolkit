@@ -1846,7 +1846,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   element at a time and records each: about 20 times slower. Which one a parse gets depends on when
   the collections fall, so the same file on the same machine takes one time or about ten times it.
 - **Reproduce:** time `parseMarkdownContent` over 16,385 lines of `@a<n>.md`, 25 times in one
-  process: most take about 0.3 s, a few 2 to 3 s. With a blank line between them none does.
+  process: some take 0.2 to 0.5 s, the others 1.6 to 3 s. With a blank line between them none is slow.
 - **Where:** [`remark-parser.ts`](../../packages/resources/src/remark-parser.ts) `openRemarkSession`
 - **Fix:** upstream, collect the merges and apply them in one pass, as 4.0.3 already does for line
   suffixes (`micromark-util-edit-map`); then raise the `micromark` range. A `patchedDependencies`
