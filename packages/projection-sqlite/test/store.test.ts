@@ -112,7 +112,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   await store.close();
+  // A test that left a second connection open would only fail on Windows, at the removal.
+  const inUse = isStoreInUse(directory);
   rmSync(directory, { recursive: true, force: true });
+  expect(inUse, 'a store or a connection to it was left open').toBe(false);
 });
 
 /**
@@ -1869,8 +1872,7 @@ describe('the stored tables', () => {
       reduce: storedReduceSpecs(),
     }[tier];
     expect(specs).not.toEqual([]);
-    openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
-    const database = openStoreFile(directory);
+    const database = openStoreFile();
     try {
       for (const spec of specs) {
         const own = (columns: readonly string[]): string[] => columns.filter((column) => !Object.hasOwn(layout.inLedger, column));

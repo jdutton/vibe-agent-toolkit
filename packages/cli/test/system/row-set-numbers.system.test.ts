@@ -1,25 +1,27 @@
 /**
- * What a statement or a check answers does not depend on the order the store was filled in. The
+ * What `vat resources check` answers does not depend on the order the store was filled in. The
  * store numbers its row sets as they are written, so a cold run numbers them in nearly the order
  * their hashes sort in; the other arm holds the same store with every number reversed, as a store
- * filled the other way round. Statements here state no `ORDER BY` and one check keeps the first few
- * rows, so the scan order is in the answer.
+ * filled the other way round. The check states no `ORDER BY` and keeps the first few rows, so the
+ * scan order is in the answer. Every relation's rows, `rowid` included, are compared below the CLI,
+ * in projection-sqlite's `row-set-numbers.integration.test.ts`.
  *
- * Red with the copy into the run database ordered by the number: both cases fail.
+ * Red with the copy into the run database ordered by the number, and with the store off.
  */
 
 import { cpSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { isRowSetTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { safePath } from '@vibe-agent-toolkit/utils';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { safePath, type WorkCounter } from '@vibe-agent-toolkit/utils';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 
-import { countersOf, countedQuery, answeredRows, type DataArm, DATA_CONFIG, freshDataArm, ROUTED_PAIRS, writeCleanCorpus } from '../helpers/data-rows.js';
+import { countedQuery, answeredRows, type DataArm, DATA_CONFIG, freshDataArm, ROUTED_PAIRS, writeCleanCorpus } from '../helpers/data-rows.js';
 import { storeFileIn } from '../helpers/store-faults.js';
+import { runWithWorkCounters } from '../helpers/work-counter-run.js';
 import { commitTestFixture } from '../test-helpers.js';
 
-import { createSuiteContext, executeCli } from './test-common.js';
+import { createSuiteContext } from './test-common.js';
 
 const CHECK_CONFIG = [
   DATA_CONFIG.trimEnd(),
@@ -61,27 +63,17 @@ function reverseNumbers(file: string): void {
   }
 }
 
-describe('a store filled in another order', () => {
-  it.each([
-    'SELECT rowid AS physical, * FROM data__nodes',
-    'SELECT rowid AS physical, * FROM data__files',
-    'SELECT rowid AS physical, * FROM data__values',
-  ])('answers a query alike, rowids included: %s', async (sql) => {
-    const runs = [await countedQuery(context, cwd, filled, sql), await countedQuery(context, cwd, reversed, sql)] as const;
-    // Both served from their stores: an arm that extracted again would have proved nothing.
-    for (const run of runs) expect(countersOf(run.counters, ['rowSet.extracted', 'rowSet.storeServed'])).toEqual({ 'rowSet.extracted': 0, 'rowSet.storeServed': ROUTED_PAIRS });
-    expect(answeredRows(runs[1])).toEqual(answeredRows(runs[0]));
-    expect(answeredRows(runs[0]).length).toBeGreaterThan(1);
-  });
-
-  it('answers a check alike', async () => {
-    const findings = async (arm: DataArm): Promise<unknown> => {
-      const run = await executeCli(context.binPath, ['resources', 'check', '--format', 'json'], { cwd, env: { VAT_CACHE_DIR: arm.cacheDir } });
-      const document = JSON.parse(run.stdout) as Record<string, unknown>;
-      return JSON.parse(JSON.stringify(document, (key, value: unknown) => (/^duration|Secs$|^population$/u.test(key) ? undefined : value)));
-    };
-    const answer = await findings(filled);
-    expect(JSON.stringify(answer)).toContain('first-nodes');
-    expect(await findings(reversed)).toEqual(answer);
-  });
+it('a check answers alike from a store filled in another order', async () => {
+  const findings = async ({ cacheDir, tmpDir, storeOff }: DataArm): Promise<unknown> => {
+    const run = await runWithWorkCounters(context, cwd, ['resources', 'check', '--format', 'json'], { cacheDir, tmpDir, storeOff, probeRoot: null, cores: null });
+    expect(run.result.status, run.result.stderr).toBe(0);
+    // Served from the store, whichever of its processes read it: a run that extracted again never read the numbers.
+    const counted = (name: WorkCounter): number => run.dumps.reduce((sum, { counters }) => sum + counters[name], 0);
+    expect([counted('rowSet.extracted'), counted('rowSet.storeServed')]).toEqual([0, ROUTED_PAIRS]);
+    const document = JSON.parse(run.result.stdout) as Record<string, unknown>;
+    return JSON.parse(JSON.stringify(document, (key, value: unknown) => (/^duration|Secs$|^population$/u.test(key) ? undefined : value)));
+  };
+  const answer = await findings(filled);
+  expect(JSON.stringify(answer)).toContain('first-nodes');
+  expect(await findings(reversed)).toEqual(answer);
 });

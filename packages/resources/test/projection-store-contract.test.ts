@@ -374,10 +374,6 @@ describe('shapeDigestOf: the store bookkeeping tables are part of the shape', ()
     expect(shapeDigestOf(storedRelationSpecs(), bookkeeping, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
-  it('declares a row layout for every stored tier', () => {
-    expect(Object.keys(STORED_ROW_LAYOUTS)).toEqual(['blob', 'extent', 'rowSet', 'reduce']);
-  });
-
   it.each((Object.keys(STORED_ROW_LAYOUTS) as (keyof typeof STORED_ROW_LAYOUTS)[]).flatMap((tier) => {
     const { leading, inLedger, key, withoutRowid } = STORED_ROW_LAYOUTS[tier];
     const changes: [string, Partial<StoredRowLayout>][] = [

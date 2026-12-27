@@ -436,6 +436,31 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
     }),
   },
   {
+    name: 'an evicted ts row set leaves no row in any ts table, and one beside it keeps every row',
+    mutant: 'clear an evicted row set from the data instance\'s tables only',
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const { store, evict } = subject;
+      const [kept, evicted] = [contractTsRowSetId('ts-kept'), contractTsRowSetId('ts-evicted')];
+      await store.writeRowSets(uncoveredRowSetWrite(merged([contractTsRowSet(kept), contractTsRowSet(evicted)])));
+      await evict(evicted);
+      await assertRowsMatchLedger(subject, 'a ts row set was evicted');
+      deepStrictEqual(await heldRows(store, [kept, evicted]), contractTsRowSet(kept), 'an eviction beside a ts row set changed its rows');
+    }),
+  },
+  {
+    name: 'a replaced row set keeps no row in a table its new version leaves empty',
+    mutant: 'clear only the tables the write has rows for',
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const { store } = subject;
+      const id = contractTsRowSetId('emptied');
+      const emptied = { ...contractTsRowSet(id), tsImports: [], tsImportNames: [], tsExports: [] };
+      await store.writeRowSets(uncoveredRowSetWrite(contractTsRowSet(id)));
+      await store.writeRowSets(uncoveredRowSetWrite(emptied));
+      deepStrictEqual(await heldRows(store, [id]), emptied, 'a replaced row set kept rows its new version does not have');
+      await assertRowsMatchLedger(subject, 'a replace that emptied tables');
+    }),
+  },
+  {
     ...PRESENCE_CASE,
     run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
       const { store, evict } = subject;

@@ -518,8 +518,9 @@ export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SE
 /**
  * The ledger's rows `k` joined to one row-set table's stored rows `n` by number: the one way a
  * statement reaches stored rows and the columns the ledger holds for them. The caller narrows `k` to
- * the table's instance. The `CROSS JOIN` makes SQLite read the ledger first and look each row set up,
- * never scan the table.
+ * the table's instance. Both are searched, never scanned (the plans case of
+ * `row-set-numbers.integration.test.ts`). SQLite plans a plain join alike today; `CROSS JOIN`, which
+ * it never reorders, keeps the ledger first without resting on that.
  *
  * @param spec - The row-set table
  * @param schema - The schema the store is attached under
