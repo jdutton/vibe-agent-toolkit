@@ -40,9 +40,9 @@ export function tsBlockConfig(block: readonly string[]): string {
 
 /** The committed source files, one or more per variant. */
 const SOURCE_FILES: Readonly<Record<string, string>> = {
-  'src/index.ts': "import { b } from './b.js';\nimport type { Shape } from '@acme/types';\nexport { b };\nexport const a: Shape = { b };\n",
+  'src/index.ts': "import { b } from './b.js';\nimport type { Shape } from '@acme/types';\nexport { b };\nexport const a: Shape = { b };\nexport type Size = 1;\nexport class Box {}\n",
   'src/b.ts': "import fs from 'node:fs';\nexport const b = fs.existsSync('.');\n",
-  'types/env.d.ts': "declare module '@acme/env' {\n  export const region: string;\n}\n",
+  'types/env.d.ts': "declare module '@acme/env' {\n  export const region: string;\n  global {\n    const acmeRegion: string;\n  }\n}\n",
   'web/app.tsx': "import React from 'react';\nexport const App = () => <div>{React.version}</div>;\n",
   'lib/util.js': "const path = require('node:path');\nmodule.exports = { join: path.join };\n",
 };
@@ -90,10 +90,10 @@ type TsAnswer = Readonly<Record<string, readonly string[]>>;
 /** The columns each relation's answer keeps, after its path. */
 const ANSWER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ts__routes: ['variant', 'state', 'code'],
-  ts__files: ['variant', 'moduleSyntax', 'hasJsx'],
+  ts__files: ['variant', 'moduleSyntax', 'hasJsx', 'globalAugmentation'],
   ts__imports: ['ordinal', 'kind', 'specifier', 'typeOnly', 'line', 'column'],
   ts__import_names: ['import', 'imported', 'local', 'typeOnly'],
-  ts__exports: ['name', 'kind', 'local'],
+  ts__exports: ['name', 'kind', 'local', 'space'],
   ts_imports: ['ordinal', 'kind', 'specifier', 'package', 'builtin'],
 };
 
@@ -126,11 +126,11 @@ export const CLEAN_TS_ANSWER: TsAnswer = {
     'web/app.tsx|tsx|facts|null',
   ],
   ts__files: [
-    'lib/util.js|js|0|0',
-    'src/b.ts|ts|1|0',
-    'src/index.ts|ts|1|0',
-    'types/env.d.ts|dts|0|0',
-    'web/app.tsx|tsx|1|1',
+    'lib/util.js|js|0|0|0',
+    'src/b.ts|ts|1|0|0',
+    'src/index.ts|ts|1|0|0',
+    'types/env.d.ts|dts|0|0|1',
+    'web/app.tsx|tsx|1|1|0',
   ],
   ts__imports: [
     'lib/util.js|0|require|node:path|0|1|22',
@@ -148,11 +148,13 @@ export const CLEAN_TS_ANSWER: TsAnswer = {
     'web/app.tsx|0|default|React|0',
   ],
   ts__exports: [
-    'lib/util.js|null|assignment|null',
-    'src/b.ts|b|declaration|b',
-    'src/index.ts|a|declaration|a',
-    'src/index.ts|b|local|b',
-    'web/app.tsx|App|declaration|App',
+    'lib/util.js|null|assignment|null|value',
+    'src/b.ts|b|declaration|b|value',
+    'src/index.ts|a|declaration|a|value',
+    'src/index.ts|b|local|b|null',
+    'src/index.ts|Box|declaration|Box|both',
+    'src/index.ts|Size|declaration|Size|type',
+    'web/app.tsx|App|declaration|App|value',
   ],
   ts_imports: [
     'lib/util.js|0|require|node:path|null|1',

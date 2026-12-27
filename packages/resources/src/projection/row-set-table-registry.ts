@@ -129,7 +129,7 @@ export const ROW_SET_TABLES = {
     blob: OTHER, variant: OTHER, imported: OTHER, local: OTHER,
   }),
   tsExports: rowSetTable('tsExports', 'ts__exports', TS_INSTANCE, false, TsExportRowSchema, ['blob', 'variant', 'seq'], {
-    blob: OTHER, variant: OTHER, name: OTHER, kind: OTHER, local: OTHER, imported: OTHER,
+    blob: OTHER, variant: OTHER, name: OTHER, kind: OTHER, local: OTHER, imported: OTHER, space: OTHER,
   }),
 } as const satisfies { readonly [Name in RowSetTableName]: RowSetTableSpec<Name, RowSetRowTypes[Name]> };
 

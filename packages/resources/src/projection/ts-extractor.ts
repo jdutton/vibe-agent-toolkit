@@ -45,9 +45,12 @@
  *
  * ## Rows
  *
- * `ts__files`: `moduleSyntax` (TypeScript's `isFileProbablyExternalModule`) and `hasJsx` (a JSX
+ * `ts__files`: `moduleSyntax` (TypeScript's `isFileProbablyExternalModule`), `hasJsx` (a JSX
  * element, self-closing element or fragment anywhere in the tree; TypeScript's own
- * `walkTreeForJSXTags` is not exported, so VAT walks the tree itself). The walk is one iterative
+ * `walkTreeForJSXTags` is not exported, so VAT walks the tree itself) and `globalAugmentation` (a
+ * `global` augmentation block at top level or directly in a `declare module 'm'` body, by syntax:
+ * whether TypeScript accepts it there is a program-level check, which refuses one in a file that is
+ * not a module). The walk is one iterative
  * pass with an explicit stack, in source order, that the other tables' rows are collected on:
  * `ts__imports` by `ts-import-rows.ts`, `ts__import_names` and `ts__exports` by `ts-export-rows.ts`,
  * which point at an import by the ordinal the first assigns. The
@@ -280,7 +283,11 @@ export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractIn
   const imports = collector.imports.finish();
   const { importNames, exports } = collector.exports.finish(imports);
   const rows: ExtractedTsRows = {
-    files: [{ moduleSyntax: internals.isFileProbablyExternalModule(sourceFile) !== undefined, hasJsx: collector.hasJsx }],
+    files: [{
+      moduleSyntax: internals.isFileProbablyExternalModule(sourceFile) !== undefined,
+      hasJsx: collector.hasJsx,
+      globalAugmentation: collector.globalAugmentation,
+    }],
     imports: imports.rows,
     importNames,
     exports,
@@ -469,14 +476,18 @@ export function assertJsDocAttached(typescript: VendoredTypeScript): void {
 class TsRowCollector {
   /** Whether a JSX element, self-closing element or fragment has been visited. */
   hasJsx = false;
+  /** Whether a `global` augmentation block has been visited at top level or directly in a `declare module` body. */
+  globalAugmentation = false;
   /** The `ts__imports` rows. */
   readonly imports: TsImportCollector;
   /** The `ts__import_names` and `ts__exports` rows. */
   readonly exports: TsExportCollector;
   readonly #jsxKinds: ReadonlySet<ts.SyntaxKind>;
+  readonly #typescript: VendoredTypeScript;
 
   constructor(typescript: VendoredTypeScript, imports: TsImportCollector, exports: TsExportCollector) {
     const kinds = typescript.SyntaxKind;
+    this.#typescript = typescript;
     this.#jsxKinds = new Set([kinds.JsxElement, kinds.JsxSelfClosingElement, kinds.JsxFragment]);
     this.imports = imports;
     this.exports = exports;
@@ -489,7 +500,12 @@ class TsRowCollector {
    */
   visit(node: ts.Node, scope: ImportScope, inJsDoc: boolean): void {
     if (this.#jsxKinds.has(node.kind)) this.hasJsx = true;
+    if (scope !== 'nested' && this.#isGlobalAugmentation(node)) this.globalAugmentation = true;
     this.imports.visit(node, scope, inJsDoc);
     this.exports.visit(node, scope);
+  }
+
+  #isGlobalAugmentation(node: ts.Node): boolean {
+    return this.#typescript.isModuleDeclaration(node) && (node.flags & this.#typescript.NodeFlags.GlobalAugmentation) !== 0;
   }
 }

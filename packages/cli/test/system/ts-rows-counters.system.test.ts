@@ -60,7 +60,7 @@ function plant(): string {
 }
 
 /** Each `ts` row set's head row. */
-const TS_FILES_SQL = 'SELECT blob, variant, moduleSyntax, hasJsx FROM ts__files ORDER BY blob, variant';
+const TS_FILES_SQL = 'SELECT blob, variant, moduleSyntax, hasJsx, globalAugmentation FROM ts__files ORDER BY blob, variant';
 
 /** The derived `ts_imports`: the head rows, then every import row. */
 const TS_IMPORTS_SQL = 'SELECT path, ordinal, kind, specifier, package, builtin FROM ts_imports ORDER BY path, ordinal';

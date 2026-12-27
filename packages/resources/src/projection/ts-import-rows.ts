@@ -88,7 +88,7 @@ export interface CollectedImports {
 /**
  * The scope of a child node, from its parent's: a top-level statement is `module`; a statement in
  * a `declare module 'm'` body (and the body itself) is `ambientModule`; entering a function with a body, a class, a block, a nested
- * statement or any other module body makes it `nested`, and nothing undoes that.
+ * statement (a declaration included) or any other module body makes it `nested`, and only a `declare module 'm'` body undoes that.
  *
  * @param typescript - The loaded TypeScript
  * @param parent - The parent node
@@ -125,12 +125,11 @@ function opensRuntimeBody(typescript: VendoredTypeScript, node: ts.Node): boolea
 /**
  * @param typescript - The loaded TypeScript
  * @param node - A node
- * @returns Whether it is a statement or a body that holds statements
+ * @returns Whether it is a statement, a declaration included, or a body that holds statements
  */
 function isNestingStatement(typescript: VendoredTypeScript, node: ts.Node): boolean {
   const kinds = typescript.SyntaxKind;
-  if (node.kind >= kinds.FirstStatement && node.kind <= kinds.LastStatement) return true;
-  return node.kind === kinds.Block || node.kind === kinds.ModuleBlock || node.kind === kinds.CaseBlock || node.kind === kinds.ClassStaticBlockDeclaration;
+  return typescript.isStatement(node) || node.kind === kinds.Block || node.kind === kinds.ModuleBlock || node.kind === kinds.CaseBlock || node.kind === kinds.ClassStaticBlockDeclaration;
 }
 
 /** The ESTree view of an expression: parentheses dropped, and undefined where ESTree has a `ChainExpression`. */
