@@ -232,8 +232,9 @@ npm install -g vibe-agent-toolkit          # Everything
 
 Publish order is `publishedPackagesInDependencyOrder()` in
 `packages/dev-tools/src/workspace-graph.ts`: every `private: false` package, ordered by its runtime
-`workspace:` edges — dependencies first, the umbrella `vibe-agent-toolkit` package last. There is no
-hand list; make a package `private: true` to hold it back from publishing.
+dependencies on other workspace packages - dependencies first, the umbrella `vibe-agent-toolkit`
+package last. The order is the same before and after `resolve-workspace-deps`. There is no hand
+list; make a package `private: true` to hold it back from publishing.
 
 The publish workflow asserts that the pushed tag equals the root `package.json` version before it
 builds anything, then runs `bun run pre-publish -- --release-readiness --tag <version>` (in CI the
