@@ -64,7 +64,7 @@ Description:
   a page's content or a URL. It is never under VAT_CACHE_DIR: it describes
   the network and what one user may see, not the files a CI cache restores.
 
-  How large: the projection store is most of it. Its file holds several trees
+  How large: most of the cache root is the projection store. Its file holds several trees
   per repository plus a shared blob tier, so it grows with each project a
   machine scans; measure yours with du after a warm run.
 

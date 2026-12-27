@@ -217,7 +217,7 @@ const BUSY_TIMEOUT_MS = 5_000;
  * corpus can present tens of thousands of keys at once. 500 is small enough to
  * compile instantly and large enough that the per-statement overhead disappears.
  */
-const KEY_BATCH_SIZE = 500;
+export const KEY_BATCH_SIZE = 500;
 
 /**
  * Return the pages an eviction freed to the file: what each tier's writer runs after a write that

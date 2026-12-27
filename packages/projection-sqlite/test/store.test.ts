@@ -60,6 +60,7 @@ import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
+  KEY_BATCH_SIZE,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   evictBlobForTest,
   evictRowSetForTest,
@@ -1490,8 +1491,8 @@ describe('the blob tier is bounded', () => {
   });
 
   it('clears every stored row of more keys than one statement names, by a replace and by an eviction', async () => {
-    // One more key than `KEY_BATCH_SIZE`. A row left behind carries a number no key will have again.
-    const keys = Array.from({ length: 501 }, (_, index) => contentKey(`batch-${String(index)}`));
+    // A row left behind carries a number no key will have again.
+    const keys = Array.from({ length: KEY_BATCH_SIZE + 1 }, (_, index) => contentKey(`batch-${String(index)}`));
     const many = uncoveredBlobWrite({ ...declinedBlobRows(), blobConditions: keys.flatMap((key) => declinedBlobRows(key).blobConditions) });
     const evicting = openWithBlobBudget(1);
     const storedConditions = (): number => {

@@ -183,7 +183,7 @@ bytes changed; a stored whole tree is reused only when the repository's tree is 
 rerun of the same commit. VAT writes `CACHEDIR.TAG`, `<namespace>/parse/` and
 `<namespace>/projection-<shape>/projection.db` under the root; the external-link caches live in
 `<tmpdir>/.vat-link-cache` and never travel with it, since they are network verdicts and one user's
-credentialed content. Size: the projection store is most of it;
+credentialed content. Size: the projection store is most of the root;
 measure yours with `du` after a warm run. Internals: [where the caches live](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/architecture/resource-scanning-and-caching.md#37a--where-the-caches-live-and-persisting-them-between-ci-runs).
 
 - **Point `VAT_CACHE_DIR` at a directory used only by VAT, outside the checkout**
