@@ -617,7 +617,7 @@ two derived relations are computed for the run:
   Two bounds in a `js` file, where a `value` row can also be a type for an importer. What only a
   JSDoc comment types is not read: `@typedef`, `@callback` and `@enum` have no row and change no
   other row's `space`, and neither does a `@type` on `module.exports =`. An export the file uses as a
-  constructor is `value`: a function with `this.x =` in its body or `@constructor`, and any export,
+  constructor is `value`: a function with `this.x =` in its body or `@constructor`, and any function or variable export,
   whatever its initializer, when the file assigns to its `prototype` or to a member's
   (`export const C = make(); C.prototype.m = ...`, `export const C = {}; C.D.prototype.m = ...`).
 - **Positions.** `line` and `column` mean what they mean in `data__nodes`: 1-based, CR, LF and CRLF
