@@ -20,7 +20,7 @@ vat audit ./plugins/
 # Audit your entire Claude installation
 vat audit --user
 
-# Exclude noisy directories
+# Exclude noisy directories: nothing in them is examined or reported
 vat audit --exclude "dist/**" --exclude "node_modules/**"
 
 # Verbose: show all resources, not just those with issues
@@ -150,7 +150,7 @@ The three-way contract every `vat` report verb shares — the exit code is deriv
   `summary.errors > 0`), including a run that audited zero files (one non-overridable
   `RESOURCE_CHECK_BROKEN`). A path inside the tree the scan could not read is `SCAN_PATH_UNREADABLE`
   (warning) — the run degrades, and the refused path is `data.counts.pathsUnreadable`, not a file
-  read.
+  read. So is a link to a skill or a manifest that the scan did not follow: audit what it leads to by its own path.
 - `2` — the audit did not finish: `status: error`, the refusal in `error.code` — `USAGE_INVALID`
   (the root path does not exist or is a file no lane recognises, a git URL that does not parse),
   `INPUT_UNREADABLE` (a root the OS will not list, a URL that failed to clone), `INTERNAL_ERROR`.

@@ -48,7 +48,7 @@ resources:
 | `permissive` | Enforced | Allowed | Docs with project-specific extras |
 | `strict` | Enforced | Error | SKILL.md, API specs, tightly controlled schemas |
 
-**`strict` only rejects extras when the JSON Schema sets `"additionalProperties": false`.** `mode: strict` makes VAT *honor* that schema constraint; without it (or with `additionalProperties: true`), extra fields are still allowed even in strict mode. So a tight schema is two parts: `mode: strict` in the collection config **and** `"additionalProperties": false` in the schema file. `permissive` ignores `additionalProperties` and always allows extras. When `mode` is omitted, collection validation defaults to `permissive`.
+**`strict` only rejects extras when the JSON Schema sets `"additionalProperties": false`.** `mode: strict` makes VAT *honor* that schema constraint; without it (or with `additionalProperties: true`), extra fields are still allowed even in strict mode. So a tight schema is two parts: `mode: strict` in the collection config **and** `"additionalProperties": false` in the schema file. `permissive` gives every object schema at the root and under `properties`, `allOf`, `anyOf`, `oneOf` and `items` (in every `$ref`-ed file) `additionalProperties: true`; a schema-valued `additionalProperties` is kept as a constraint, and `$defs`, `not` and `if` are left as written. When `mode` is omitted, collection validation defaults to `permissive`.
 
 ## Running Validation
 
@@ -144,7 +144,10 @@ as text. They are **not** decoded, because decoding needs a table spec and arbit
 
 **The projection store is ON by default.** VAT writes a SQLite cache of each scanned tree under
 `<tmpdir>/.vat-cache/` — roughly 71 MB for a 12,600-file repository, bounded at three trees per
-repository, eight repositories and 50,000 content keys, and `vat cache clear` reclaims it.
+repository, eight repositories and two separate budgets for per-file facts: about 265 MB of pages
+for the most recent content keys whose facts fit, and 190 MB of stored row bytes for the most recent
+`data__*` row sets that fit (their size on disk is not measured, so add it on top). `vat cache clear`
+reclaims it.
 `VAT_PROJECTION_STORE=off` opts out of the store alone; `VAT_CACHE=0` vetoes every VAT cache. The store makes the POPULATION
 cheap and is never itself queried.
 
@@ -229,6 +232,175 @@ SELECT r.path, m.family, m.patternId, m.line
  WHERE m.family = 'nonPortableCommand'
 ```
 
+### `data__*`: JSON, JSONC, JSON Lines and YAML files and `.npmrc` as rows
+
+Every `**/package.json` (strict `json`), every `**/tsconfig*.json` and `**/jsconfig*.json`
+(`jsonc`: comments and trailing commas allowed), every `**/pnpm-workspace.yaml` (`yaml`: YAML
+1.2, core schema) and every `**/.npmrc` (`ini`) is read as rows, only when a statement names a
+`data__*` relation; `**/node_modules/**` never is. Route more files, or fewer, under
+`resources.extractors.data`:
+
+```yaml
+resources:
+  extractors:
+    data:
+      include: ['tools/waivers.json', '.github/workflows/*.yml'] # by extension: .json, .jsonc, .yaml/.yml, .jsonl/.ndjson
+      jsonc: ['**/turbo.json', '.vscode/*.json']  # JSONC whatever the extension
+      exclude: ['**/test/fixtures/**']           # never read, defaults included
+      # allowEmpty: true                         # excuses a block that routes nothing AND an include glob that matches nothing
+```
+
+One variant per path: `exclude`, then `.npmrc` as `ini`, then `jsonc`, then the defaults, then
+`include`, then a collection's `dataSchema` claim (by extension, as `include`). Ask
+`data__values` (`root`, `path`, `variant`, `pointer`, `key`, `depth`, `type`, `value`, `lexeme`,
+`line`) first: it is every node of every routed file, minus nodes a repeated key shadowed (the last
+occurrence wins).
+
+```sql
+SELECT path, value FROM data__values WHERE pointer = '/engines/node'
+```
+
+The stored tables are keyed by content (`blob`) and `variant`: `data__files` (one row per file),
+`data__documents`, `data__nodes` (every node in pre-order, `pointer` RFC 6901, `depth` 1 at the
+root, `shadowed`, and for YAML `tag` and `aliasOf`) and `data__conditions` (`DATA_DUPLICATE_KEY`,
+`DATA_LOSSY_NUMBER`, `DATA_NON_STRING_KEY`, `DATA_YAML_DUPLICATE_KEY`). Join them to a
+path through `data__routes` (`root`, `path`, `blob`, `variant`, `state`, `code`). `value` keeps the
+source type: `1` is an integer, `1.0` a real, `true` the integer 1, so read `type` to tell a
+boolean from a number.
+
+**YAML reads as YAML 1.2, nothing more.** Every document of a stream is rows (`doc` 0..n-1; an
+empty stream has `documents` 0 and no nodes). Aliases are expanded, each copied row carrying
+`aliasOf` (the ordinal it copies), and the copies count against the `outputRows` cap. `<<` is a
+plain key, never merged. `yes` and `on` are strings, and a `%YAML` directive other than 1.2 is
+`DATA_YAML_VERSION`. A non-string key (`1:`, `true:`) is keyed by its source text and raises
+`DATA_NON_STRING_KEY`. `lexeme` keeps a number as written, but only a plain integer lexeme is
+stored INTEGER: `0x1F` and `+1` are REAL, so filter on `type = 'number'`; `.inf` and `.nan` are
+`DATA_LOSSY_NUMBER`.
+
+**`.npmrc` stores only allowlisted keys, never secrets.** Only `link-workspace-packages` (the
+reviewed list `NPMRC_ALLOWED_KEYS`) becomes rows; every other key (`_authToken`, `//<registry>/:...`)
+and everything from the first `[section]` on is dropped before a row or message is built. `${VAR}`
+is stored literally, never expanded. No glob reaches the allowlist another way: `.npmrc` is always
+`ini`, `include` never routes a file as `ini`, and only `exclude` keeps one out.
+
+**A routed file with no rows fails the run, and blinds nothing else.** Every `data__*` relation
+answers from the files that have rows, and each file without is one `DATA_FILE_NO_ROWS` error at
+its path (exit 1), naming its state and code: `defective` (malformed, a comment in a strict `json`
+file, not text, a lone surrogate, a `%YAML` version other than 1.2, past a size or depth cap, or a
+read the filesystem refused or failed: fix it, route it as `jsonc`, or `exclude` it), or `refused`
+when this run could not decide (time or memory cap, changed or gone mid-run, out of file
+descriptors or busy: run again). `SELECT path, state, code FROM data__routes WHERE state <> 'facts'`
+lists them.
+
+**So a check takes its subjects from `data__routes WHERE state = 'facts'`.** A file with no rows
+has no values, so a check that takes every route as a subject reads it as "declares nothing" and
+adds a false finding to the file's `DATA_FILE_NO_ROWS`. Skip a `workspace_packages` member whose
+`package.json` route is not `facts` for the same reason. Only an existence question ("is this file
+routed at all?") reads every route, because a broken file still exists.
+
+### `workspace_*`: workspace members and which member each dependency names
+
+Computed per run from the data rows, never stored, only when a statement names one:
+`workspace_packages` (`root`, `path`, `dir`, `name`, `version`, `private`, `workspaceRoot`),
+`workspace_dependencies` (`root`, `path`, `field`, `name`, `range`, `targetPath`, `protocol`:
+`workspace`, `catalog`, `npm`, `link` or `file`) and `workspace_conditions` (`root`, `path`, `code`,
+`seq`, `message`). The root `package.json`'s `packageManager` picks `pnpm-workspace.yaml`
+(`packages`) or `package.json#workspaces` (npm, yarn, bun). With no `packageManager`, the manager
+is read from which lockfile exists, by path only (`WORKSPACE_MANAGER_INFERRED`), or is
+`WORKSPACE_MANAGER_UNKNOWN`. `targetPath` is the member's `package.json` a dependency **names**,
+never what an install links (that depends on registries, version checks, user-global settings and
+catalogs, none in the repository): a `workspace:` path, `file:`, `link:` or a bare path (`../b`,
+labelled `file`, or under pnpm `link` for a directory) by directory (null and
+`WORKSPACE_PATH_UNRESOLVED` when it holds no member, or for bun's `link:<package name>`), anything
+else by the dependency's name (`npm:<name>@` and pnpm's and bun's `workspace:<name>@` name
+`<name>`), with no version check. npm names a member with no `name` by its folder; under any other
+manager it is `WORKSPACE_MEMBER_NAMELESS`. A `package.json` routed as `jsonc` is
+`WORKSPACE_READ_AS_JSONC`. `range` is as written; judge policy over `protocol` in SQL.
+
+```sql
+-- a dependency that names a member but is not written workspace:
+SELECT path, name, range FROM workspace_dependencies WHERE targetPath IS NOT NULL AND protocol <> 'workspace'
+```
+
+A member `package.json` with no rows keeps its row with null `name`, `version` and `private` and a
+`WORKSPACE_MEMBER_NO_ROWS` condition (`WORKSPACE_MEMBER_EXCLUDED` when it is routed away), and its
+root one `WORKSPACE_TARGET_UNKNOWN` at the root `package.json`: every name match in that root is
+uncertain. Two members with one name are each
+`WORKSPACE_DUPLICATE_NAME`, and a dependency on that name has `targetPath` null; a malformed member
+list is `WORKSPACE_PACKAGES_MALFORMED`. A
+`workspace:` dependency under a root that declares no workspace is a condition at its manifest
+(`WORKSPACE_ROOT_OUTSIDE_ROOT`, or `WORKSPACE_NOT_DECLARED` under pnpm); excluding a fixture ends
+it. A root that cannot be answered (a `package.json` or `pnpm-workspace.yaml` with no rows or
+routed away, a repeated `packages` key or a `<<` that may supply it in `pnpm-workspace.yaml`) has no rows and one
+`WORKSPACE_ROOT_REFUSED` condition while another root answers; only when no root answers are the
+three relations **refused** (`RUN_INCOMPLETE` when a rerun may answer: a time cap, a file changed under the run, a dead parse
+worker, a busy file or no free descriptors; `INPUT_UNREADABLE` otherwise, the step's code leading the message). A root below its repository's
+top level that declares no workspace is `WORKSPACE_ROOT_MAY_BE_ABOVE`. A check over membership should read `workspace_conditions` for these
+gap codes. The `data__*` relations still answer.
+
+**A file no route covers has no rows, and zero rows is a check's pass.** Give a check about one file
+an `examined:` count over `data__routes` (`SELECT COUNT(*) FROM data__routes WHERE path = '...' AND
+state = 'facts'`), so a file that is not routed fails it as `RESOURCE_CHECK_EXAMINED_NOTHING`. An
+`include` glob that matches nothing is a `DATA_INCLUDE_GLOB_INERT` warning, not a refusal, unless
+the block routes nothing at all. A file of a named credentials kind (`.netrc`, `.env*`,
+`.git-credentials` and the like, a closed list matched by file name) is never routed, whatever glob
+matches it, and is a `DATA_CREDENTIAL_FILE_NOT_ROUTED` warning; an `.npmrc` routes as `ini` and a
+`.yarnrc.yml` as `yarnrc`, each through a key allowlist (keys outside it answer zero rows). Don't parse a digest out of `blob`: a tracked file's key is its git
+object ID. To compare a value with a recorded digest, `sha256(x)` hashes TEXT or a BLOB in SQL (a
+number answers NULL: hash `CAST(x AS TEXT)`); `text REGEXP pattern` (or `regexp(pattern, text,
+flags)`) matches a JavaScript RegExp. A CTE read from a correlated subquery can be inlined and
+re-run for every outer row: write `WITH x AS MATERIALIZED (...)`.
+
+### `git_content` and `tsconfig_*`: git's own content, and the TypeScript configs scripts compile
+
+Computed per run, never stored, only when a statement names one. `git_content` (`root`,
+`repository`, `path`) lists tracked files present in the worktree plus untracked files no ignore
+rule covers. The `tsconfig_*` relations are `tsconfig_invocations`, `tsconfig_references`,
+`tsconfig_closure`, `tsconfig_configs`, `tsconfig_extends`, `tsconfig_files`, `tsconfig_paths` and
+`tsconfig_conditions`: which configs the `package.json` scripts compile (compilers from
+`resources.typescript.compilers`, default `tsc`, `tsc-native`, `ngc`), plus the configs no script
+compiles that `resources.typescript.configs` lists (paths relative to the config file written with
+`/`, `./...`, `../...` or a file name, each read as a `tsc -p` argument; an absolute path, a package
+name or a backslash is `CONFIG_INVALID`), and what TypeScript's own
+config parser makes of them, over `git_content` only, so a gitignored or generated file is never a
+member. Under `node_modules` only a declared workspace member exists, linked as an isolated (pnpm)
+install links it and answered by its git-content path. One refusal refuses all eight (`TSCONFIG_*`);
+`git_content` still answers.
+
+The resolved import graph, `ts_import_targets`, `ts_program_files` and `ts_import_conditions`, is
+what TypeScript resolves each collected reference to under each demanded config (`targetKind`
+`file`, `member`, `memberUndeclared`, `external`, `builtin`, `lib`, `outputUnmapped`,
+`unresolved`), which files each config's program holds, and two conditions
+(`TS_OUTPUT_REDIRECT_AMBIGUOUS`, `TS_VERSION_SKEW`). It is the compiler's view, not a runtime's.
+It joins `ts_imports` on `(root, path, ordinal)`, and the `tsconfig_*` refusal refuses it too.
+
+### `ts__*` and `ts_imports`: TypeScript and JavaScript module syntax as rows
+
+Read only when a statement names one. Every git-content `.ts`, `.mts`, `.cts`, `.tsx`, `.js`,
+`.jsx`, `.mjs` and `.cjs` file outside `**/node_modules/**` is routed by extension (case-sensitive;
+declaration files as `dts`), and parsed by the TypeScript VAT ships, never a program and never the
+project's own. Route files away with `resources.extractors.ts.exclude`; there is no `include`.
+Stored, keyed by `blob` and `variant`: `ts__files` (`moduleSyntax`, `hasJsx`), `ts__imports` (one
+row per module reference: `ordinal`, `kind`, `specifier`, `scope`, `typeOnly`, `line`, `column`,
+`nodeLine`, `nodeColumn`, ...), `ts__import_names` (one row per local binding: `import`, `imported`,
+`local`) and `ts__exports` (top-level statements only: `name`, `kind`, `local`, ...). Computed per
+run: `ts__routes` (`root`, `path`, `blob`, `variant`, `state`, `code`) and **`ts_imports`, the one a
+check reads**: every `ts__imports` column per routed path, plus `package` (a bare specifier's package
+name), `builtin` (by the running Node) and `lexicalTarget` (a relative specifier folded against the
+file's directory, relative to the root):
+
+```sql
+SELECT path, line, specifier FROM ts_imports WHERE package = 'lodash' AND NOT typeOnly
+```
+
+`kind` is a closed list (`import`, `export`, `importEquals`, `dynamic`, `importType`, `require`,
+`createRequire`, `ambient`, the three `/// <reference>` forms, and in `.js` files two JSDoc forms),
+matched by spelling: any other way of loading a module is no row. Any TypeScript parse diagnostic
+makes the file `TS_PARSE_ERROR` with no rows (JSX in a `.ts` file is one), one `TS_FILE_NO_ROWS`
+error at its path that fails the run while every other file answers, as for `data__*`. So take a
+check's subjects from `ts__routes WHERE state = 'facts'`, or from `ts_imports`, which holds only
+those.
+
 ### Relations that are COMPUTED, not stored — and are skipped unless you name them
 
 Beside the materialised tables, `query` and `check` expose relations a lens computes for the run:
@@ -249,8 +421,11 @@ moved since. `status` is `added`, `modified`, `deleted`, `renamed` or `type-chan
 is `added`, and `git rm --cached` on an unchanged file is no row. A rename across the project root's
 boundary is seen from inside it (in = `added`, out = `deleted`); a nested repository or submodule is
 one row naming its directory. A conflicted file mid-merge is listed as it stands on disk, markers
-and all; a file on disk marked assume-unchanged or skip-worktree refuses (git would hide an edit
-to it — clear the flag with `git update-index --no-assume-unchanged` / `--no-skip-worktree`). A statement reading it is **refused** naming the fix, with a code naming the fault:
+and all. A file marked assume-unchanged, or skip-worktree and present on disk, is read as it
+stands, and an untracked file outside a sparse checkout's definition is listed. Two flagged states
+refuse: a skip-worktree file deleted from disk outside a sparse checkout, and a skip-worktree file
+on disk inside a directory a sparse index holds collapsed while
+`sparse.expectFilesOutsideOfPatterns` is true (git would hide the change). A statement reading it is **refused** naming the fix, with a code naming the fault:
 
 | Cause | Fault (`kind`) | Code |
 |---|---|---|
@@ -267,10 +442,10 @@ to it — clear the flag with `git update-index --no-assume-unchanged` / `--no-s
 | a shallow clone whose history may hide a nearer merge base (`fetch-depth: 0`, or `git fetch --deepen=<n>`) | `repository` | `INPUT_UNREADABLE` |
 | a partial clone missing blobs the diff needs (`git fetch --refetch`) | `repository` | `INPUT_UNREADABLE` |
 | a snapshot git refuses, its `fatal:`/`error:` quoted (a nested repository with no commit, an object it cannot write, a clean filter that fails) | `repository` | `INPUT_UNREADABLE` |
-| an untracked file outside a sparse checkout's definition (add it to the definition, remove it, or ignore it) | `repository` | `INPUT_UNREADABLE` |
 | a directory under the root git cannot list (fix its permissions, or ignore it) | `repository` | `INPUT_UNREADABLE` |
 | a file under the root git cannot read | `repository` | `INPUT_UNREADABLE` |
-| a file on disk marked assume-unchanged or skip-worktree (`git update-index --no-assume-unchanged` / `--no-skip-worktree`) | `repository` | `INPUT_UNREADABLE` |
+| a skip-worktree file deleted from disk outside a sparse checkout (`git update-index --no-skip-worktree`) | `repository` | `INPUT_UNREADABLE` |
+| a skip-worktree file on disk inside a directory a sparse index holds collapsed, files expected outside the patterns (`git config --unset sparse.expectFilesOutsideOfPatterns`) | `repository` | `INPUT_UNREADABLE` |
 | a filesystem that folds case whose `core.ignorecase` is not true (`git config core.ignorecase true`) | `repository` | `INPUT_UNREADABLE` |
 | on such a filesystem, a changed path, or a rename's old side wherever its new side lands, spelling the root in another case or Unicode normalisation | `repository` | `INPUT_UNREADABLE` |
 | a path under the root that is not UTF-8 | `repository` | `INPUT_UNREADABLE` |
@@ -465,6 +640,18 @@ skills-have-owners:
 - ⚠️ `examined` is OPTIONAL, so a check that declares none **can pass over an empty population** —
   nothing refuses it. Declare it on every check; a consumer that needs the guarantee can require
   an `examined` key on each `data.checks` entry that is neither `builtin` nor `broken`.
+- `examined` cannot see CTEs defined in `sql`. Write a shared population once in `with:` (CTE
+  definitions, no `WITH` keyword): VAT prepends `WITH <with>` to both statements, merging into a
+  statement's own leading `WITH` (`WITH RECURSIVE` when either side is).
+
+  ```yaml
+  with: pop AS (SELECT path FROM data__routes WHERE state = 'facts')
+  sql: SELECT path FROM pop WHERE …
+  examined: SELECT COUNT(*) FROM pop
+  ```
+
+  A CTE name defined in both `with:` and a statement's own `WITH`, or `with:` holding anything but
+  definitions, is `CONFIG_INVALID` at config load.
 
 ### A size ratchet is a check with its baseline inline
 
@@ -542,6 +729,49 @@ frontmatterSchema: "/absolute/path/schema.json"            # absolute
 frontmatterSchema: "@vibe-agent-toolkit/agent-skills/..."  # npm package export
 ```
 
+## Splitting a Schema Across Files (`$ref`) and `strictSchema`
+
+A schema may `$ref` other JSON or YAML schema files (`"$ref": "./common.json#/$defs/title"`). **A
+`$ref` to another file is found from the folder of the file that wrote it** (where it really is, so
+a package file finds its `$ref`s beside itself): as a relative path first, then as an npm package
+path. **An `$id` names a schema but never locates a file**: files with `https` or relative top-level
+`$id`s still find their neighbours. An `$id` that would send other JSON Schema tools to another
+folder (a nested `"$id": "sub/s.json"`) is refused, as are two files known by one name. Every
+`$ref` a loaded file holds is followed, used or not: one naming no file is refused even in an unused
+`$defs` entry. `$anchor` and `$dynamicRef` work. An absolute `$ref` resolves only
+to a schema already loaded under that name, or a meta-schema Ajv holds; VAT never fetches, and a
+network path (`//host/...`) is refused unopened. A `$ref` that does not load, or a closure that does
+not compile (a missing fragment, a duplicate `$id`, a file declaring another draft), is
+`FRONTMATTER_SCHEMA_ERROR` naming the ref and its file. `uri-reference` fields defined in a
+`$ref`-ed file are link-checked and rewritten like any other; `permissive` mode covers every file.
+
+`validation.strictSchema: true` sets Ajv's `strictSchema` option (only), so an unknown `format` or
+keyword is a `FRONTMATTER_SCHEMA_ERROR` instead of silently ignored. `vat doctor`
+loads and compiles each collection's whole closure. Details:
+`docs/guides/collection-validation.md`.
+
+## Checking Data Files (`dataSchema`)
+
+`validation.dataSchema` is the sibling of `frontmatterSchema` for JSON, JSONC, JSON Lines and YAML files. A collection claims a data file when the file has a data extension and the collection's own `include`/`exclude` globs match it. No `resources.include` entry is needed.
+
+```yaml
+resources:
+  collections:
+    configs:
+      include: ["config/**/*.json", "config/**/*.yaml"]
+      validation:
+        dataSchema: schemas/config.json
+        mode: strict
+```
+
+For the claim, an `include` or `exclude` entry is a path inside the project root (`config/*.json` is the root's `config/`, never `packages/x/config/`); one with no glob character names a directory (every data file under it) or a file; a bare `*.json` matches at any depth, so anchor it as `config/*.json`. A gitignored file in a git working tree is never claimed. Every YAML document in a file is checked, and every record (non-blank line) of a `.jsonl` or `.ndjson` file, each at its own line; YAML merge keys are not expanded. Same schema paths, `$ref` and `strictSchema` as `frontmatterSchema`. The default `permissive` mode opens object schemas (`additionalProperties: false` does not hold), so set `mode: strict` to keep data objects closed. Three codes:
+
+- `DATA_SCHEMA_ERROR`: a claimed file fails the schema, or the schema fails to load or compile.
+- `DATA_SCHEMA_UNVALIDATED`: a claimed file has no value to check (routed away, credentials, partial `.npmrc` or `.yarnrc.yml`, a symbolic link, a file the run could not read, a repeated YAML key or two keys VAT cannot tell apart, a parse error or limit, such as a JSON Lines record that is not one JSON value). Never a pass. Credentials and partial are properties of the file, so leave those files out of the collection; a routed-away file is checked once it leaves `resources.extractors.data.exclude`.
+- `DATA_SCHEMA_INERT` (warning): the collection claims no data file in a whole-project run (no path argument, or the project root).
+
+Details: `docs/guides/collection-validation.md` (Data files) and Data Schema Codes.
+
 ## Adding a New Doc Type
 
 1. Create `schemas/<type>.schema.json` with `required` fields
@@ -557,7 +787,7 @@ To require local committed files (no absolute URLs), add a `pattern` excluding s
 
 VAT walks four URI-family formats: `uri-reference`, `uri`, `iri-reference`, `iri`. `uri-template` (RFC 6570) is intentionally NOT walked — templated values contain placeholders.
 
-Absolute URLs in URI-reference fields feed into the existing external URL health-check pass when `checkUrlLinks: true` is set on the collection.
+Absolute `http(s)` URLs in URI-reference fields are checked with the other external links, only when you run `vat resources validate --check-external-urls`. No config setting turns that check on: `checkUrlLinks` and `externalUrls` under a collection's `validation` are accepted but have no effect.
 
 Opt-out: `checkFrontmatterLinks: false` per collection, or `--no-check-frontmatter-links` on the CLI.
 
