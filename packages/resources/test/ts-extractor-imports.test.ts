@@ -181,6 +181,15 @@ describe('require and scope', () => {
     expect(importsOf("if (a) require('m');\n{ require('n'); }\nconst b = c ? require('o') : null;\n").map((row) => row.scope)).toEqual(['nested', 'nested', 'module']);
   });
 
+  it('rows a reference in a declaration under a block, a control-flow body or a label as nested', () => {
+    const scopes = (text: string): readonly string[] => importsOf(text).map((row) => row.scope);
+    expect(scopes("{ type T = import('m').X; }\n{ interface I { a: import('n').X } }\n{ enum E { a = require('o') } }\n")).toEqual(['nested', 'nested', 'nested']);
+    expect(scopes("{ import 'm'; }\nif (a) type T = import('n').X;\nlabel: interface I { a: import('o').X }\n")).toEqual(['nested', 'nested', 'nested']);
+    expect(scopes("declare module 'a' {\n  { type T = import('m').X; }\n  type U = import('n').X;\n}\n")).toEqual(['module', 'nested', 'ambientModule']);
+    // What a statement evaluates itself still runs at the scope the statement stands in.
+    expect(scopes("if (require('m')) {}\nfor (const a of require('n')) {}\nswitch (require('o')) {}\n")).toEqual(['module', 'module', 'module']);
+  });
+
   it('rows `declare module` as ambient and the references in its body as ambientModule', () => {
     const text = "declare module 'm' {\n  import { A } from 'n';\n  export * from 'o';\n  export function f(): typeof import('p');\n}\n";
     expect(importsOf(text, 'dts')).toEqual([

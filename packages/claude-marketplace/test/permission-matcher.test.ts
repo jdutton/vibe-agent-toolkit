@@ -442,23 +442,22 @@ function perCallMs(run: () => void): number {
 /**
  * How much more one call of `large` costs than one call of `small`.
  *
- * The two are sampled INTERLEAVED and the best round wins, which is what keeps
- * this from going red under machine load rather than on a regression. Machine
- * interference can only ever make a sample slower, never faster, so a ratio is
- * only ever inflated — by a slow `large` round or a lucky-fast `small` one.
- * Interleaving makes a noisy slice hit both sides of the same round, and taking
- * the minimum ratio across rounds discards the rounds where it did not. The
- * first round doubles as JIT warm-up and is discarded the same way.
+ * Machine interference only ever makes a sample slower, so the fastest sample of
+ * each size, over all rounds, is the one nearest its real cost. The two may come
+ * from different rounds: a ratio taken within one round is inflated by a stall in
+ * `large` and deflated by one in `small`, and keeping the lowest of those let one
+ * stalled `small` pass a quadratic. Sampling the sizes alternately gives both a
+ * share of any quiet spell; a first round slowed by JIT warm-up is never kept.
  */
 function costRatio(small: () => void, large: () => void): number {
   const rounds = 7;
-  let best = Number.POSITIVE_INFINITY;
+  let smallMs = Number.POSITIVE_INFINITY;
+  let largeMs = Number.POSITIVE_INFINITY;
   for (let round = 0; round < rounds; round += 1) {
-    const smallMs = perCallMs(small);
-    const largeMs = perCallMs(large);
-    best = Math.min(best, largeMs / smallMs);
+    smallMs = Math.min(smallMs, perCallMs(small));
+    largeMs = Math.min(largeMs, perCallMs(large));
   }
-  return best;
+  return largeMs / smallMs;
 }
 
 /**
@@ -470,11 +469,13 @@ function costRatio(small: () => void, large: () => void): number {
  * between it and either side, and that pair went red once on Windows (8.49) with the matcher
  * linear, cause unknown. 4× is only for a case whose regression is EXPONENTIAL, where a
  * larger size would hang the run instead of failing it; a regex there is 300×–1,800× over.
+ * At 16× a regression goes red, but not quickly: at 4,000 and 64,000 a backtracking regex took
+ * 29 s and a JavaScript loop per segment 42 s, and Windows takes several times that.
  *
  * A linear matcher lands at the growth or below: a fixed cost per call, or a failing prefix or
  * suffix check that short-circuits, pulls it under. A quadratic regression lands under 256 for the
- * same reason: a cheap native scan per step (`text.includes`) is nearly free on a short text, so
- * keep the smaller size large enough for the growing part to dominate.
+ * same reason: a native scan per step whose start moves (`text.indexOf(x, position)`) is nearly free
+ * on a short text, so keep the smaller size large enough for the growing part to dominate.
  */
 function expectLinearCost(run: (n: number) => void, sizes: readonly [small: number, large: number]): void {
   const [small, large] = sizes;
@@ -554,15 +555,16 @@ describe('wildcard matching cost is linear in the input', () => {
   it('stays linear when the rule and the command grow together', () => {
     const rule = (n: number): string => `Bash(a${'*b'.repeat(n)}*z)`;
     const command = (n: number): string => 'a' + 'b'.repeat(n) + 'z';
-    // The blindness guard: every one of the n middle segments has to be found,
-    // and one character short of enough is still refused.
-    expect(matchesBashRule(command(1000), rule(1000), 'allow')).toBe(true);
-    expect(matchesBashRule(command(999), rule(1000), 'allow')).toBe(false);
     // Larger than the path lane's pair: parsing the rule and the command costs more per character
     // here, and at 1000 it still hides a native scan of the text per segment.
+    const sizes = [4000, 64_000] as const;
+    // The blindness guard, at the larger timed size: every one of the n middle
+    // segments has to be found, and one character short of enough is still refused.
+    expect(matchesBashRule(command(sizes[1]), rule(sizes[1]), 'allow')).toBe(true);
+    expect(matchesBashRule(command(sizes[1] - 1), rule(sizes[1]), 'allow')).toBe(false);
     expectLinearCost((n) => {
       matchesBashRule(command(n), rule(n), 'allow');
-    }, [4000, 64_000]);
+    }, sizes);
   });
 
   // 🚩 The blindness guard for the two above: a matcher that answered `false`
@@ -592,9 +594,12 @@ describe('wildcard matching cost is linear in the input', () => {
   it('does not blow up on deeply nested regions in the deny lane', () => {
     const command = (depth: number): string =>
       '('.repeat(depth) + 'echo x' + ')'.repeat(depth);
+    const sizes = [1000, 16_000] as const;
+    // Past the budget the lane FAILS CLOSED; the answer at a depth it covers is pinned below.
+    expect(matchesDenyRule(BASH, command(sizes[1]), RM_STAR, PLUGIN_DIR)).toBe(true);
     expectLinearCost((n) => {
       matchesDenyRule(BASH, command(n), RM_STAR, PLUGIN_DIR);
-    }, [1000, 16_000]);
+    }, sizes);
   });
 
   // 🚩 The blindness guard for the ratio above: a `nestedRegions` that returned
@@ -1687,11 +1692,13 @@ describe('path-lane matching cost is linear in the input', () => {
   it('stays linear when the pattern and the path grow together', () => {
     const pattern = (n: number): string => `${'a*'.repeat(n)}b`;
     const path = (n: number): string => 'a'.repeat(n) + 'c';
-    expect(matchesPathRule(path(1000), pattern(1000), PLUGIN_DIR)).toBe(false);
-    expect(matchesPathRule('a'.repeat(1000) + 'b', pattern(1000), PLUGIN_DIR)).toBe(true);
+    const sizes = [1000, 16_000] as const;
+    // At the larger timed size: the path timed is refused, and one the pattern does match is not.
+    expect(matchesPathRule(path(sizes[1]), pattern(sizes[1]), PLUGIN_DIR)).toBe(false);
+    expect(matchesPathRule('a'.repeat(sizes[1]) + 'b', pattern(sizes[1]), PLUGIN_DIR)).toBe(true);
     expectLinearCost((n) => {
       matchesPathRule(path(n), pattern(n), PLUGIN_DIR);
-    }, [1000, 16_000]);
+    }, sizes);
   });
 
   // The other direction has had the mirror exposure all along: the org RULE as

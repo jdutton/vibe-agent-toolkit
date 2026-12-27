@@ -32,8 +32,9 @@
  * is not said whole by the assignment (an importer has the types of a module handed on by a
  * `require`, a spread, a call or a name). `ts-export-space.test.ts` holds it to TypeScript's binder,
  * `ts-export-space-importer.test.ts` the CommonJS forms to its checker. A type only a JSDoc comment
- * declares has no row, and a JavaScript function used as a constructor is `value` though it is a
- * type too: neither is detected.
+ * declares has no row, and a JavaScript export is `value` though it is a type too, or holds one,
+ * when the file uses it or a member of it as a constructor (an assignment to its `prototype`, whatever
+ * its initializer; for a function, also `this.x =` or `@constructor`): neither is detected.
  */
 
 import type { TsExportRow, TsImportNameRow } from '../schemas/projection-ts.js';
@@ -321,16 +322,13 @@ export class TsExportCollector {
   }
 
   /**
-   * What `module.exports =` assigns: `both` for a class expression, `value` for an expression (at the
-   * end of an `=` chain, if any) that says its whole shape itself, else null, since an importer also has every type
-   * of a module the value hands on.
+   * What `module.exports = value` assigns: `both` for a class expression, `value` when `last` (the end
+   * of the `=` chain, `value` itself without one) says its whole shape itself, else null, since an
+   * importer also has every type of a module the value hands on.
    */
-  #moduleExportsSpace(value: ts.Expression): ExportRow['space'] {
-    const typescript = this.#typescript;
-    let assigned = value;
-    while (typescript.isBinaryExpression(assigned) && assigned.operatorToken.kind === typescript.SyntaxKind.EqualsToken) assigned = assigned.right;
-    if (typescript.isClassExpression(value)) return 'both';
-    return this.#isSelfContained(assigned) ? 'value' : null;
+  #moduleExportsSpace(value: ts.Expression, last: ts.Expression): ExportRow['space'] {
+    if (this.#typescript.isClassExpression(value)) return 'both';
+    return this.#isSelfContained(last) ? 'value' : null;
   }
 
   /** Whether an expression is a function, an array, a literal, or an object of members each written out: no spread, no shorthand name. */
@@ -367,14 +365,17 @@ export class TsExportCollector {
   /** Each target of an `=` chain that is `module.exports` or a member of `exports` or `module.exports`. */
   #commonJs(expression: ts.Expression): void {
     const typescript = this.#typescript;
-    let current = expression;
-    while (typescript.isBinaryExpression(current) && current.operatorToken.kind === typescript.SyntaxKind.EqualsToken) {
-      const value = current.right;
+    const chain: ts.BinaryExpression[] = [];
+    let last = expression;
+    while (typescript.isBinaryExpression(last) && last.operatorToken.kind === typescript.SyntaxKind.EqualsToken) {
+      chain.push(last);
+      last = last.right;
+    }
+    for (const { left, right: value } of chain) {
       const local = typescript.isIdentifier(value) ? value.text : null;
-      const target = this.#memberOf(current.left);
-      if (target !== undefined && this.#isModuleExports(target)) this.#export({ name: null, kind: 'assignment', space: this.#moduleExportsSpace(value), local }, value);
+      const target = this.#memberOf(left);
+      if (target !== undefined && this.#isModuleExports(target)) this.#export({ name: null, kind: 'assignment', space: this.#moduleExportsSpace(value, last), local }, value);
       else if (target !== undefined && this.#isExportsObject(target.object)) this.#export({ name: target.name, kind: 'cjs', space: this.#expressionSpace(value), local }, target.at);
-      current = value;
     }
   }
 

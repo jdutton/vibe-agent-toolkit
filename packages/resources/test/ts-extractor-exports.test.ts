@@ -151,6 +151,15 @@ describe('ts__exports: declarations', () => {
     expect(exportsOf(text).at(-1)).toMatchObject(at(text, 'c] }'));
   });
 
+  it.each([
+    'export class C {}', 'export function f() {}', 'export interface I {}', 'export type T = 1;', 'export enum E { a }', 'export namespace N { const a = 1; }',
+    'export { a };', "export * from 'm';", 'export default 1;', 'export = a;', 'export import a = M.x;', 'export const a = 1;', 'exports.a = 1;',
+  ])('rows nothing for an export in a block, a control-flow body or a label: %s', (statement) => {
+    for (const nested of [`{ ${statement} }`, `if (1) { ${statement} }`, `if (1) ${statement}`, `label: ${statement}`]) {
+      expect(exportsOf(`export {};\n${nested}\n`), nested).toEqual([]);
+    }
+  });
+
   it('rows a default declaration at `default`, with its local name when it has one', () => {
     const text = 'export default function f() {}\n';
     expect(exportsOf(text)).toEqual([exported(text, 0, 'declaration', 'default', 'default', { local: 'f', space: 'value' })]);

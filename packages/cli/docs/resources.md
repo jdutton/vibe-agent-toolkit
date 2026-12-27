@@ -609,14 +609,17 @@ two derived relations are computed for the run:
   (`export const A` beside `export type A`) has a row for each, so read a name's rows together.
 
   `module.exports =` is `both` for a class expression and `value` only for a function, an array, a
-  literal or an object with no spread and no shorthand name. Any other value is null
-  (`require('./b.js')`, a call, `{ ...b }`, `{ a, b }`): an importer can have another module's types
-  through it.
+  literal (a template included) or an object with no spread and no shorthand name, written with no
+  parentheses or operator around it. Any other value is null: `require('./b.js')`, a call, `{ ...b }`
+  and `{ a, b }`, through which an importer can have another module's types, and also `-1` and
+  `({ a: 1 })`, through which it has none.
 
   Two bounds in a `js` file, where a `value` row can also be a type for an importer. What only a
   JSDoc comment types is not read: `@typedef`, `@callback` and `@enum` have no row and change no
-  other row's `space`, and neither does a `@type` on `module.exports =`. A function used as a
-  constructor (`export function F() { this.x = 1; }`, `@constructor`, `F.prototype.m = ...`) is `value`.
+  other row's `space`, and neither does a `@type` on `module.exports =`. An export the file uses as a
+  constructor is `value`: a function with `this.x =` in its body or `@constructor`, and any export,
+  whatever its initializer, when the file assigns to its `prototype` or to a member's
+  (`export const C = make(); C.prototype.m = ...`, `export const C = {}; C.D.prototype.m = ...`).
 - **Positions.** `line` and `column` mean what they mean in `data__nodes`: 1-based, CR, LF and CRLF
   each one break (a lone CR included; U+2028 and U+2029 are not breaks, where TypeScript's own
   messages count them), columns in UTF-16 code units. An import row is placed at its specifier's

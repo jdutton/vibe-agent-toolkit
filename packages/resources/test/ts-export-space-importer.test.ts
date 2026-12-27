@@ -97,6 +97,8 @@ const UNKNOWN_WITHOUT_TYPE = [
   'module.exports = { ...{ a: 1 } };',
   'module.exports = f();',
   'module.exports = new F();',
+  'module.exports = -1;',
+  'module.exports = ({ a: 1 });',
   'module.exports = exports = class {};',
 ];
 
@@ -111,6 +113,8 @@ const VALUES = [
   "module.exports = [require('./b.js')];",
   'module.exports = `a${1}`;',
   'module.exports = null;',
+  'module.exports = true;',
+  'module.exports = false;',
   // One export's own value is not the module: its type does not go with it.
   "exports.C = require('./b.js');",
   "exports.C = require('./b.js').C;",
@@ -120,13 +124,16 @@ const VALUES = [
   'export function C() {}',
 ];
 
-/** `value` though the importer can also use a type: only a JSDoc comment or a function's use as a constructor says so, which no row reads. */
+/** `value` though the importer can also use a type: only a JSDoc comment or the export's use as a constructor says so, which no row reads. */
 const BOUNDS = [
   'export function C() { this.x = 1; }',
   '/** @constructor */\nexport function C() {}',
   'export function C() {}\nC.prototype.m = function () {};',
   'export default function C() { this.x = 1; }',
   'export const C = function () {};\nC.prototype.m = function () {};',
+  'function make() { return function () {}; }\nexport const C = make();\nC.prototype.m = function () {};',
+  'export const C = {};\nC.prototype = {};',
+  'export const C = {};\nC.C = function () {};\nC.C.prototype.m = function () {};',
   "/** @type {typeof import('./b.js')} */\nmodule.exports = { C: 1 };",
   '/** @typedef {number} C */\nmodule.exports = {};',
 ];

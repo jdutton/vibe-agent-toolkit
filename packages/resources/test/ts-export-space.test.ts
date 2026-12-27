@@ -213,10 +213,31 @@ describe('ts__exports.space', () => {
 
   it('reads a long chain of namespaces, each naming the next, without following it', () => {
     const count = 5000;
-    const text = Array.from({ length: count }, (_, index) => `export declare namespace N${String(index)} { export { N${String(index + 1)} }; }`).join('\n');
+    const links = Array.from({ length: count }, (_, index) => `export declare namespace N${String(index)} { export { N${String(index + 1)} }; }`);
+    // The chain ends in a class, so following it would answer `both`.
+    const text = [...links, `declare class N${String(count)} {}`].join('\n');
     const rows = tsRowsOf(text).exports;
     expect(rows).toHaveLength(count);
     expect(new Set(rows.map((row) => row.space))).toEqual(new Set([null]));
+  });
+
+  it('finds the value at the end of an `=` chain once, however many targets it has', () => {
+    const typescript = vendoredTypeScript();
+    const stepsOver = (targets: number): number => {
+      let steps = 0;
+      const counting: typeof typescript = {
+        ...typescript,
+        isBinaryExpression: (node): node is ts.BinaryExpression => {
+          steps += 1;
+          return typescript.isBinaryExpression(node);
+        },
+      };
+      const extraction = extractTsRows(counting, { text: `${'module.exports = '.repeat(targets)}{};`, variant: 'js' }, DEFAULT_PARSE_LIMITS);
+      expect(extraction.outcome === 'rows' && extraction.rows.exports.map((row) => row.space)).toEqual(Array.from({ length: targets }, () => 'value'));
+      return steps;
+    };
+    // Eight times the targets: about 8 times the steps, where a walk per target takes about 64.
+    expect(stepsOver(400) / stepsOver(50)).toBeLessThan(16);
   });
 
   it('sets no parent link on the tree the other rows are read from', () => {
@@ -277,6 +298,11 @@ describe('ts__files.globalAugmentation: a `global` block by syntax, accepted the
     // Inside a namespace is neither place, so it is not reported.
     { text: 'export {};\ndeclare namespace N { global { const a: 1; } }', held: false },
     { text: "declare module 'm' { namespace N { global { const a: 1; } } }", held: false },
+    // Nor is a block, a statement's body or a label.
+    { text: 'export {};\n{ declare global {} }', held: false },
+    { text: 'export {};\nif (1) declare global {}', held: false },
+    { text: 'export {};\nlabel: global {}', held: false },
+    { text: "declare module 'm' { { global {} } }", held: false },
   ])('$text ($variant): $held', ({ text, held, variant }) => {
     expect(tsRowsOf(text, variant).files[0].globalAugmentation).toBe(held);
   });
