@@ -384,9 +384,8 @@ type Backend = typeof ProjectionSqlite;
  * {@link openPopulationCache}'s body, opening the store with `open`.
  *
  * The one place a store is handed to a run, so the one place its failures are forgiven
- * ({@link forgivingStore}): the open here, every call after it, and at the close a damaged file is
- * deleted if this run can have it to itself. Once any connection of the run has lost the store, no
- * other is opened.
+ * ({@link forgivingStore}): the open here, every call after it, and the close. Once any connection
+ * of the run has lost the store, no other is opened.
  *
  * @param root - The absolute corpus root
  * @param open - Opens the store
@@ -410,7 +409,8 @@ async function openCacheWith(
   if (loss.failure !== undefined) return undefined;
   const backend = await loadBackend();
   const coded = coding?.(backend);
-  const file: StoreFile = { path: backend.storeDatabasePath(backend.defaultStoreDirectory()), faultOf: backend.storeFaultOf };
+  const path = backend.storeDatabasePath(backend.defaultStoreDirectory());
+  const file: StoreFile = { path, lockPath: backend.storeLockPath(path), faultOf: backend.storeFaultOf };
   let store: FactStore;
   try {
     store = open(backend);
@@ -421,13 +421,18 @@ async function openCacheWith(
   }
   return {
     cache: {
-      store: forgivingStore(coded === undefined ? store : codingFailures(store, coded), loss, file),
+      store: forgivingStore(coded === undefined ? store : codingFailures(store, coded), loss, {
+        ...file,
+        lost: (error) => backend.markLostStore(store, error),
+      }),
       treeHash: snapshot.hash,
       treeUnchanged: (realized) => treeStillKeyedBy(snapshot, root, realized),
     },
     close: async () => {
-      if (loss.failure === undefined) await store.close();
-      else await backend.closeLostStore(store, loss.failure.error);
+      await store.close().catch((error: unknown) => {
+        // The operator has been told of the store: its close can only fail the same way.
+        if (loss.failure === undefined || file.faultOf(error) === undefined) throw error;
+      });
     },
   };
 }
@@ -563,47 +568,28 @@ type StorePatience = Pick<ProjectionSqlite.SqliteStoreOptions, 'busyTimeoutMs'>;
  * Open the store, starting an empty one in place of a damaged file.
  *
  * With `VAT_CACHE_DIR` the store is a file CI saves and restores, so a truncated, corrupt or
- * not-a-database `projection.db` is a real input. The backend replaces it, unless another run has it
- * open or has replaced it already, and the operator is told of a file that was deleted.
+ * not-a-database `projection.db` is a real input. The backend replaces it, and one an earlier run
+ * marked damaged, unless another run has it open; the operator is told of a file that was deleted.
  *
  * @param backend - The loaded backend
  * @param patience - How long the connection waits on a lock: `undefined` for
  *   the store's own busy timeout (the run's connection), zero for its questions'
  * @returns The opened store: the engine-free port, which is all the backend's
  *   factory returns, so the population path has no query to grow
- * @throws The store's failure, SQLite's own when the file is damaged and was left in place
+ * @throws The store's failure
  */
 function loadStore(backend: Backend, patience: StorePatience | undefined): FactStore {
-  const options = budgetedStoreOptions(backend, patience);
-  try {
-    return backend.openSqliteFactStore(options);
-  } catch (error) {
-    if (!backend.isStoreUnopenableError(error)) throw error;
-    try {
-      const { store, discarded } = backend.replaceDamagedStore(options);
-      if (discarded) noticeToOperator('store', `${error.message}. Discarded it and started an empty projection store; this run populates without a warm cache.`, error.databasePath);
-      return store;
-    } catch (replaceError) {
-      throw backend.isStoreUnopenableError(replaceError) ? replaceError.cause : replaceError;
-    }
-  }
-}
-
-/**
- * The backend's store options under the CLI's byte budgets, one per stored tier: the one place the
- * CLI states the bounds, so the first open and the replacement of a damaged file open alike.
- *
- * @param backend - The loaded backend
- * @param patience - The connection's busy timeout, as {@link loadStore} was asked
- * @returns The options
- */
-function budgetedStoreOptions(backend: Backend, patience: StorePatience | undefined): ProjectionSqlite.SqliteStoreOptions {
-  return {
+  const path = backend.storeDatabasePath(backend.defaultStoreDirectory());
+  return backend.openSqliteFactStore({
     ...patience,
+    // The one place the CLI states the bounds, one per stored tier.
     blobTierBudgetBytes: backend.DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: backend.DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: backend.DEFAULT_REDUCE_TIER_BUDGET_BYTES,
-  };
+    onDiscard: (reason) => {
+      noticeToOperator('store', `The projection store at ${path} was damaged (${reason}). Discarded it and started an empty one; this run populates without a warm cache.`, path);
+    },
+  });
 }
 
 /**
@@ -1096,9 +1082,10 @@ function withPopulationScope<T>(
  * For a run that may finish without enumerating anything: a phase that refuses
  * at its own guards, or finds nothing to check, never opens the store or takes
  * the snapshot that keys it, so its refusal text and stderr are its own. A store
- * that will not open rejects its first asker, and every later asker with the same
- * error (`withRunContext` makes that the run's one refusal). Otherwise the same scope as {@link withPopulationCache}: one
- * snapshot memo, one notice ledger, and nested scopes join it.
+ * that fails to open leaves the run without one ({@link forgivingStore}); a defect in the open rejects
+ * its first asker, and every later one with the same error (`withRunContext` makes that the run's one
+ * refusal). Otherwise the same scope as {@link withPopulationCache}: one snapshot memo, one notice
+ * ledger, and nested scopes join it.
  *
  * @param options - Where the corpus is
  * @param options.root - The absolute corpus root

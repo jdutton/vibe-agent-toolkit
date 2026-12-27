@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { storeFaultOf } from '../src/index.js';
-import { StoredRowUndecodableError } from '../src/store-faults.js';
+import { lockFaultOf, StoredRowUndecodableError } from '../src/store-faults.js';
 
 /** A SQLite refusal as `node:sqlite` raises one. */
 function sqliteError(errcode: number): Error {
@@ -20,6 +20,8 @@ describe('storeFaultOf', () => {
     ['SQLITE_IOERR', 10, 'moment'],
     ['SQLITE_FULL', 13, 'moment'],
     ['SQLITE_CANTOPEN', 14, 'moment'],
+    ['SQLITE_PROTOCOL', 15, 'moment'],
+    ['SQLITE_SCHEMA', 17, 'moment'],
     ['SQLITE_CORRUPT', 11, 'damaged'],
     ['SQLITE_NOTADB', 26, 'damaged'],
     ['SQLITE_ERROR, as a lost table raises it', 1, 'suspect'],
@@ -36,6 +38,16 @@ describe('storeFaultOf', () => {
   it('reads a row that does not decode, and an integer no JavaScript number holds, as damage', () => {
     expect(storeFaultOf(new StoredRowUndecodableError(new SyntaxError('Unexpected token')))).toBe('damaged');
     expect(storeFaultOf(Object.assign(new RangeError('Value is too large'), { code: 'ERR_OUT_OF_RANGE' }))).toBe('damaged');
+  });
+
+  it.each([
+    ['a lock another run holds', 5, 'moment'],
+    ['a full disk', 13, 'moment'],
+    ['no lock file', 26, 'lock'],
+    ['a read-only one', 8, 'lock'],
+    ['one that cannot be made', 14, 'lock'],
+  ])('reads the lock file failing as %s apart from the store', (_name, errcode, kind) => {
+    expect(storeFaultOf(lockFaultOf(sqliteError(errcode)))).toBe(kind);
   });
 
   it.each([

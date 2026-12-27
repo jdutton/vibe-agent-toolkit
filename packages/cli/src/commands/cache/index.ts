@@ -54,8 +54,9 @@ Description:
   store's shared blob tier are keyed by file content, so they hit on any
   machine with the same bytes; a stored tree is keyed by the repository's
   identity and path, so it misses when the checkout moves or line endings
-  differ (a cold scan, never a wrong answer). A projection store SQLite finds
-  corrupt or not a database at open is discarded with a warning and rebuilt.
+  differ (a cold scan, never a wrong answer). A run whose projection store
+  fails says so and does without it; the next run that can have a damaged one
+  to itself starts it again.
 
   The link cache — <tmpdir>/.vat-link-cache — holds external-URL validation
   results: the status each link answered with and when, kept for 24 hours,

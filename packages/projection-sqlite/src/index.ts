@@ -81,18 +81,15 @@ export {
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   type SqliteStoreOptions,
-  closeLostStore,
   defaultStoreDirectory,
+  markLostStore,
   openSqliteFactStore,
-  replaceDamagedStore,
 } from './store.js';
 export {
-  type StoreUnopenableError,
   isStoreUnavailableNow,
-  isStoreUnopenableError,
   storeFaultOf,
 } from './store-faults.js';
-export { isStoreInUse, storeDatabasePath } from './store-file.js';
+export { isStoreInUse, storeDatabasePath, storeLockPath } from './store-file.js';
 
 // The one handle SQL runs on, opened only by hydrating the relations a run's
 // statements name, and the compile probe: the one place every queryable

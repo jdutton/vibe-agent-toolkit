@@ -20,12 +20,24 @@ import { noticeToOperator } from './operator-notices.js';
 /** The code of {@link storeLostError}. */
 const PROJECTION_STORE_LOST_CODE = 'PROJECTION_STORE_LOST';
 
+const STARTED_AGAIN = ' the next run that can have it to itself starts it again.';
+
 /** What the operator is told of the file, by how the store failed. */
-const WHAT_HAPPENS_TO_THE_FILE: Readonly<Record<StoreFault, string>> = {
-  moment: 'The file is left as it is.',
-  damaged: 'The file is damaged: it is deleted, and started again, once no other run has it open.',
-  suspect: 'If the file is damaged, it is deleted, and started again, once no other run has it open.',
+const WHAT_HAPPENS_TO_THE_FILE: Readonly<Record<Exclude<StoreFault, 'lock'>, string>> = {
+  moment: '',
+  damaged: ` The file is damaged:${STARTED_AGAIN}`,
+  suspect: ` The file may be damaged:${STARTED_AGAIN}`,
 };
+
+/** The notice of a store lost to `reason`. */
+function storeLostNotice(store: StoreFile, fault: StoreFault, reason: string): string {
+  if (fault !== 'lock') {
+    return `The projection store at ${store.path} failed (${reason}), so the rest of this run does without it: the answer is the same, only slower.`
+      + WHAT_HAPPENS_TO_THE_FILE[fault];
+  }
+  return `The projection store cannot be shared between runs: its lock file ${store.lockPath} failed (${reason}), so the rest of this run does without it:`
+    + ' the answer is the same, only slower. Nothing is wrong with the store: make the lock file and its directory writable, or delete the lock file while no vat command is running.';
+}
 
 /** The store a run lost, or has not lost: one for every connection the run opens. */
 export class StoreLoss {
@@ -49,14 +61,10 @@ export class StoreLoss {
     if (error instanceof StoreQuestionUnavailableError) return false;
     const fault = store.faultOf(error);
     if (fault === undefined || unplantedInTest()) return false;
+    store.lost?.(error);
     if (this.#failure !== undefined) return true;
     this.#failure = { error };
-    noticeToOperator(
-      'storeLost',
-      `The projection store at ${store.path} failed (${error instanceof Error ? error.message : String(error)}), so the rest of this run does without it:`
-      + ` the answer is the same, only slower. ${WHAT_HAPPENS_TO_THE_FILE[fault]}`,
-      store.path,
-    );
+    noticeToOperator('storeLost', storeLostNotice(store, fault, error instanceof Error ? error.message : String(error)), store.path);
     return true;
   }
 }
@@ -64,7 +72,11 @@ export class StoreLoss {
 /** A store's file, and what the backend makes of an error it raised. */
 export interface StoreFile {
   readonly path: string;
+  /** The file that says which runs have the store open. */
+  readonly lockPath: string;
   readonly faultOf: (error: unknown) => StoreFault | undefined;
+  /** Leaves word beside the file of a failure that speaks against it; for a store that is open. */
+  readonly lost?: (error: unknown) => void;
 }
 
 /**

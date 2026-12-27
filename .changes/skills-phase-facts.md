@@ -46,11 +46,10 @@
 - **`VAT_WORK_COUNTERS` dumps `skillText.storeUnopened`**: once per run, when the skills lane's
   optional stored-document question was what opened the projection store or built the home
   population, and that failed with an expected failure (a read-only `VAT_CACHE_DIR`, another
-  process holding the store's lock, git giving no answer for the root); any other failure refuses
-  the run. That question now answers nothing
-  and the lane reads each file itself, so a verb that never enumerates its home, such as
-  `vat verify` on a project whose skills are all plugin-local, no longer refuses with exit 2. A verb
-  that enumerates its home still refuses as before.
+  process holding the store's lock, git giving no answer for the root). That question then answers
+  nothing, with no notice, and the lane reads each file itself, so a verb that never enumerates its
+  home, such as `vat verify` on a project whose skills are all plugin-local, no longer refuses with
+  exit 2. A verb that enumerates its home says that it goes without the store, and does.
 - **`VAT_WORK_COUNTERS` dumps `skillText.outsideRoot`**: each file per run the skills lane asked the
   store about that lies outside the run's root, answered without opening the store.
 - **`skill_text_facts.frontmatterFence` (`none`, `unclosed`, `closed`)**, with the same
@@ -80,8 +79,8 @@
 
 - **The skills lane's store lookups never wait on another process**: when another `vat` holds the
   projection store's lock, the lookup answers nothing at once and the file is read instead, where it
-  used to wait up to the store's busy timeout. The lookup's connection discards a damaged
-  `projection.db` with the same notice as the run's own, and closes the same way. A skill outside the project the command runs in (a
+  used to wait up to the store's busy timeout. The lookup's connection replaces a damaged
+  `projection.db` with the same notice as the run's own. A skill outside the project the command runs in (a
   `vat skill review` of a directory elsewhere) is read directly, without crawling that project.
   Findings are unchanged.
 - **A frontmatter block whose lines end in a lone CR or CRLF decodes as the same block with LF

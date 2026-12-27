@@ -149,7 +149,7 @@ import {
   quoteIdentifier,
   vatCacheNamespaceRoot,
 } from '@vibe-agent-toolkit/resources';
-import { VatError, compareCodeUnits, countWork, fsFaultOf, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
+import { VatError, compareCodeUnits, countWork, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
 import { markVatCacheRoot, mkdirSyncRealAs } from '@vibe-agent-toolkit/utils/io';
 import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
@@ -193,8 +193,8 @@ import {
   tierPastBudgetSql,
 } from './schema-sql.js';
 import { readOnlyDatabaseUri } from './sqlite-uri.js';
-import { StoreUnopenableError, isContended, notInWalError, sqlitePrimaryResultCode, storeFaultOf } from './store-faults.js';
-import { NO_BUSY_WAIT_SQL, deleteStoreFiles, isHeldElsewhere, storeDatabasePath, storeFilePresent, takeExclusiveUse, whileAlone, whileOpening } from './store-file.js';
+import { isContended, notInWalError, sqlitePrimaryResultCode, storeFaultOf, storeMarkedDamagedError } from './store-faults.js';
+import { NO_BUSY_WAIT_SQL, deleteMarkedStore, holdLockShared, isMarkedDamaged, markStoreDamaged, storeDatabasePath, storeFilePresent } from './store-file.js';
 import { decodeStoredRows, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
 
 /**
@@ -335,6 +335,8 @@ export interface SqliteStoreOptions {
    * without waiting seconds for it, not because a caller should tune it.
    */
   readonly busyTimeoutMs?: number;
+  /** Told why, when the open deleted a damaged store and started an empty one in its place. */
+  readonly onDiscard?: (reason: string) => void;
   /**
    * How many of a root's most recently used (written or served) trees survive a write.
    *
@@ -453,55 +455,65 @@ interface TablePlan {
  */
 export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
   const databasePath = prepareStoreFile(options);
-  return whileOpening(databasePath, busyTimeoutOf(options), () => {
-    // Asked before the open, which creates the file: only a file that was already
-    // there can be damaged, and only one that was there may ever be discarded.
+  const first = openUnlessDamaged(databasePath, options);
+  if ('store' in first) return first.store;
+  const discarded = deleteMarkedStore(databasePath, Math.min(busyTimeoutOf(options), REPLACE_WAIT_MS));
+  const second = openUnlessDamaged(databasePath, options);
+  if (!('store' in second)) throw second.damage;
+  if (discarded) options.onDiscard?.(first.damage instanceof Error ? first.damage.message : String(first.damage));
+  return second.store;
+}
+
+/**
+ * How long an open waits to have a damaged store to itself: enough for another open to look at the
+ * marker and go, and no more, since a run that is using the store holds it to its end.
+ */
+const REPLACE_WAIT_MS = 250;
+
+/**
+ * Open the store, holding its lock from before the open until the store has closed. A store found
+ * damaged is marked, for {@link deleteMarkedStore}, before the lock is let go.
+ *
+ * @param databasePath - The database file
+ * @param options - The caller's options
+ * @returns The open store, or what says it is damaged
+ * @throws Any failure that is not the file's damage
+ */
+function openUnlessDamaged(databasePath: string, options: SqliteStoreOptions): { readonly store: FactStore } | { readonly damage: unknown } {
+  const lock = holdLockShared(databasePath, busyTimeoutOf(options));
+  let store: FactStore | undefined;
+  try {
+    if (isMarkedDamaged(databasePath)) return { damage: storeMarkedDamagedError() };
+    // Asked before the open, which creates the file: only one that was already there can be damaged.
     const existed = storeFilePresent(databasePath);
     try {
-      return openStoreAt(databasePath, options);
+      store = openStoreAt(databasePath, options, lock);
+      return { store };
     } catch (error) {
-      if (existed && storeFaultOf(error) === 'damaged') throw new StoreUnopenableError(databasePath, error);
-      throw error;
+      if (!existed || !isFileFault(storeFaultOf(error)) || !markStoreDamaged(databasePath)) throw error;
+      return { damage: error };
     }
-  });
+  } finally {
+    if (store === undefined) lock.close();
+  }
+}
+
+/** Whether a failure speaks against the store's file, for certain or perhaps. */
+function isFileFault(fault: StoreFault | undefined): boolean {
+  return fault === 'damaged' || fault === 'suspect';
 }
 
 /**
- * Open the store after {@link openSqliteFactStore} threw a {@link StoreUnopenableError}: what is
- * there now when it opens, because another run has replaced it since, else an empty store in the
- * damaged file's place. A file another run still has open is left, and its error thrown again.
+ * Mark a store a run lost to a failure, when the failure speaks against its file, so that the next
+ * open that can have it to itself starts it again. Nothing is deleted here.
  *
- * @param options - The options the failed open was given
- * @returns The open store, and whether a damaged file was deleted for it
- * @throws What {@link openSqliteFactStore} throws, or the file system's refusal to delete the file
- */
-export function replaceDamagedStore(options: SqliteStoreOptions): { readonly store: FactStore; readonly discarded: boolean } {
-  const databasePath = prepareStoreFile(options);
-  return whileAlone(databasePath, busyTimeoutOf(options), () => {
-    try {
-      return { store: openStoreAt(databasePath, options), discarded: false };
-    } catch (error) {
-      if (storeFaultOf(error) !== 'damaged') throw error;
-      if (isHeldElsewhere(databasePath)) throw new StoreUnopenableError(databasePath, error);
-    }
-    deleteStoreFiles(databasePath);
-    return { store: openStoreAt(databasePath, options), discarded: true };
-  });
-}
-
-/**
- * Close a store a run lost to a failure, deleting its file when the file is damaged and this
- * connection can have it to itself. Otherwise the file is left: for the run that still has it
- * open, or for the next open to judge.
- *
- * @param store - A store this module opened
- * @param failure - What the store threw
- * @returns Whether the file was deleted
+ * @param store - The open store the failure came from
+ * @param failure - What it threw
  * @throws TypeError When `store` is not a SQLite fact store
  */
-export function closeLostStore(store: FactStore, failure: unknown): Promise<boolean> {
-  if (!(store instanceof SqliteFactStore)) throw new TypeError('closeLostStore closes a SQLite fact store only');
-  return store.closeLost(storeFaultOf(failure));
+export function markLostStore(store: FactStore, failure: unknown): void {
+  if (!(store instanceof SqliteFactStore)) throw new TypeError('markLostStore marks a SQLite fact store only');
+  if (isFileFault(storeFaultOf(failure))) store.markDamaged();
 }
 
 /** How long this open's connection waits for a contended lock. */
@@ -552,9 +564,10 @@ function requireBudget(tier: string, budget: unknown): void {
  *
  * @param databasePath - The database file
  * @param options - The caller's retention and patience settings
+ * @param lock - The store's lock, held: the store lets it go once it has closed
  * @returns The open store
  */
-function openStoreAt(databasePath: string, options: SqliteStoreOptions): FactStore {
+function openStoreAt(databasePath: string, options: SqliteStoreOptions, lock: DatabaseSync): FactStore {
   const database = openDatabase('vatState', databasePath);
   // A file that is not a database opens without complaint and fails at the
   // first statement, so everything after the open releases the connection on
@@ -570,7 +583,7 @@ function openStoreAt(databasePath: string, options: SqliteStoreOptions): FactSto
       rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
       reduceTierBudgetBytes: options.reduceTierBudgetBytes,
     });
-    return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs });
+    return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs, lock });
   } catch (error) {
     database.close();
     throw error;
@@ -805,11 +818,13 @@ function enableWal(database: DatabaseSync): void {
     if (journalMode(database) === 'wal') return;
     try {
       database.exec('PRAGMA journal_mode = WAL');
+      if (journalMode(database) === 'wal') return;
     } catch (error) {
       if (attempt === WAL_SWITCH_ATTEMPTS) {
         throw new Error(`Could not put the projection store into WAL mode: ${String(error)}`, { cause: error });
       }
     }
+    // Only after a switch that did not take: a fresh store waits for nothing.
     sleepBriefly(WAL_SWITCH_BACKOFF_MS);
   }
   throw notInWalError();
@@ -2320,6 +2335,24 @@ export function writeReducesForTest(store: FactStore, writes: readonly ReduceWri
   writeReducesIn(tablesOfStore(store), writes, [], hooks);
 }
 
+/** Close a store's connection, then let its lock go, even when the close fails. */
+function closeInOrder(database: DatabaseSync, lock: DatabaseSync): void {
+  try {
+    database.close();
+  } finally {
+    lock.close();
+  }
+}
+
+/** The files behind one open store. */
+interface StoreFile {
+  readonly path: string;
+  /** How long the connection waits on another writer. */
+  readonly busyTimeoutMs: number;
+  /** The lock that says this run has the store open: closed last. */
+  readonly lock: DatabaseSync;
+}
+
 /**
  * The {@link FactStore} port over one file-backed SQLite connection.
  *
@@ -2331,15 +2364,15 @@ export function writeReducesForTest(store: FactStore, writes: readonly ReduceWri
 export class SqliteFactStore implements FactStore {
   readonly #tables: StoreTables;
   readonly #ledger: DecodeLedger;
-  readonly #file: { readonly path: string; readonly busyTimeoutMs: number };
+  readonly #file: StoreFile;
   #closed = false;
 
   /**
    * @param tables - The prepared statements of an open, configured connection
    * @param ledger - What this process has decoded from the connection's file
-   * @param file - The connection's database file, and how long it waits on another writer
+   * @param file - The connection's database file, and its lock
    */
-  constructor(tables: StoreTables, ledger: DecodeLedger, file: { readonly path: string; readonly busyTimeoutMs: number }) {
+  constructor(tables: StoreTables, ledger: DecodeLedger, file: StoreFile) {
     this.#tables = tables;
     this.#ledger = ledger;
     this.#file = file;
@@ -2464,40 +2497,14 @@ export class SqliteFactStore implements FactStore {
       try {
         checkpointBestEffort(this.#tables.database);
       } finally {
-        this.#tables.database.close();
+        closeInOrder(this.#tables.database, this.#file.lock);
       }
     });
   }
 
-  /**
-   * {@link closeLostStore}, over this connection.
-   *
-   * @param fault - How the store failed
-   * @returns Whether the file was deleted
-   */
-  closeLost(fault: StoreFault | undefined): Promise<boolean> {
-    return promised(() => {
-      if (this.#closed) return false;
-      this.#closed = true;
-      releaseDecodeLedger(this.#ledger);
-      const { database } = this.#tables;
-      try {
-        if (fault === undefined || fault === 'moment') return false;
-        return whileAlone(this.#file.path, 0, () => {
-          if (!holdsDamagedFileAlone(database, this.#file.path, fault)) return false;
-          // Windows deletes no open file; nothing can open this one before the lock is let go.
-          database.close();
-          deleteStoreFiles(this.#file.path);
-          return true;
-        });
-      } catch (error) {
-        // Not alone with it, or not allowed to delete it: the next open judges the file again.
-        if (sqlitePrimaryResultCode(error) === undefined && fsFaultOf(error) === undefined) throw error;
-        return false;
-      } finally {
-        if (database.isOpen) database.close();
-      }
-    });
+  /** {@link markLostStore}, while this connection still holds the lock. */
+  markDamaged(): void {
+    if (!this.#closed) markStoreDamaged(this.#file.path);
   }
 
   /**
@@ -2537,43 +2544,6 @@ export class SqliteFactStore implements FactStore {
     if (this.#closed) {
       throw new Error('This projection store is closed');
     }
-  }
-}
-
-/**
- * Take exclusive use of a lost store's file, and say whether it is this connection's own and damaged.
- *
- * @param database - The connection that failed
- * @param databasePath - The path it opened
- * @param fault - What its failure said: `suspect` is settled by asking SQLite
- * @returns Whether the file at the path may be deleted
- * @throws SQLite's error when another connection holds the file
- */
-function holdsDamagedFileAlone(database: DatabaseSync, databasePath: string, fault: 'damaged' | 'suspect'): boolean {
-  takeExclusiveUse(database);
-  if (!storeFilePresent(databasePath)) return false;
-  // Another file may be at the path by now (a cache cleared by hand): only this connection's own
-  // refuses a second one.
-  const second = openDatabase('vatState', databasePath);
-  try {
-    second.exec(NO_BUSY_WAIT_SQL);
-    second.prepare('SELECT count(*) FROM sqlite_schema').get();
-    return false;
-  } catch (error) {
-    if (!isContended(error)) return false;
-  } finally {
-    second.close();
-  }
-  return fault === 'damaged' || !isSound(database);
-}
-
-/** Whether SQLite finds nothing wrong in the whole file. Its cost is a read of the file, paid once by a failed run. */
-function isSound(database: DatabaseSync): boolean {
-  try {
-    return database.prepare('PRAGMA integrity_check(1)').get()?.['integrity_check'] === 'ok';
-  } catch (error) {
-    if (storeFaultOf(error) === 'damaged') return false;
-    throw error;
   }
 }
 

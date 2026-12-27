@@ -31,7 +31,7 @@ it('counts one open for each database file', async () => {
     };
     expect(await opensOf(() => openProjectionCompileProbe().close())).toBe(1);
     expect(await opensOf(() => hydrateEveryTable(sampleProjection()).close())).toBe(1);
-    // The store's file, and the lock file its open holds.
+    // The store's file, and the lock file it holds.
     expect(await opensOf(() => openSqliteFactStore(options).close())).toBe(2);
     expect(await opensOf(() => isStoreInUse(directory))).toBe(1);
   });

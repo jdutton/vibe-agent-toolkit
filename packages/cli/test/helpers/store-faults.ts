@@ -4,7 +4,7 @@
  * code are the ones it gives with a healthy store, and it says once, on stderr, that it did without.
  */
 
-import { closeSync, openSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, openSync, writeSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { TEST_STORE_FAULT_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -28,7 +28,7 @@ export const STORE_COMMANDS = {
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /** One finished command. */
-interface StoreRun {
+export interface StoreRun {
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
@@ -63,6 +63,11 @@ export function storeFileIn(cacheRoot: string): string {
   const [file, ...others] = storeFilesUnder(cacheRoot);
   if (file === undefined || others.length > 0) throw new Error(`expected one store under ${cacheRoot}`);
   return file;
+}
+
+/** Whether a run has marked the store at `file` for the next open to start again. */
+export function markedDamaged(file: string): boolean {
+  return existsSync(`${file}.damaged`);
 }
 
 /** Overwrite the first page of every table and index named by `isDamaged` with zeros; the file still opens. */

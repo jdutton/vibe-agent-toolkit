@@ -1210,24 +1210,45 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   [`crawl-source.ts`](../../packages/resources/src/projection/crawl-source.ts)
 - **Fix:** none designed. A directory's `mtime` is no fact of a git tree, so null for both is the likely one.
 
-### Changed bytes inside a stored value are served as the answer
+### Changed bytes that still read as valid give a wrong answer, or fail every run
 
-- **Severity:** Important · **Effort:** M · **User-visible:** yes (a wrong answer, exit 0)
+- **Severity:** Important · **Effort:** M · **User-visible:** yes (a wrong answer with exit 0, or exit 2 on
+  every run until `vat cache clear`)
 - **Mechanism:** SQLite keeps no checksum of its pages. Damage that breaks a page's structure, or that
-  VAT cannot decode, is found and the run does without the store. A byte changed inside a stored
-  string leaves both sound, so VAT reads the changed string as the fact. With one random bit of the store
-  flipped before each run, 2 of 120 runs answered wrongly: a stored `https://example.com/...` came back
-  as `https://dxample.com/...`. Traced in code, not reproduced: a stored timestamp that no longer reads
-  as one is served as an invalid date, and a changed JSON text copied into the run database is reported
-  as an error in the caller's SQL.
+  VAT cannot decode, is found and the run does without the store. A byte changed inside a stored value
+  leaves both sound, and `PRAGMA integrity_check` answers `ok`:
+  - a changed string is served as the fact: with one random bit of the store flipped before each run,
+    2 of 120 runs answered wrongly, a stored `https://example.com/...` coming back as
+    `https://dxample.com/...`;
+  - a changed id breaks a join between stored rows, which VAT raises as a defect of its own, so the store
+    is neither lost nor marked damaged: with one bit of `roots.id` flipped, `vat resources query`,
+    `vat resources check` and `vat validate` exit 2 on every run, "harnessReach received a projection
+    with realizations and no root".
+
+  Traced in code, not reproduced: a stored timestamp that no longer reads as one is served as an invalid
+  date, and a changed JSON text copied into the run database is reported as an error in the caller's SQL.
 - **Reproduce:** run `vat resources query 'SELECT rawRef FROM blob_references'` on a committed tree with
   an external link, change one letter of that link in the store's `projection.db` with a byte editor,
-  and run it again, then with `VAT_PROJECTION_STORE=off`.
+  and run it again, then with `VAT_PROJECTION_STORE=off`. For the second, change the last letter of the id
+  in the one row of the `roots` table, on that table's root page.
 - **Where:** `decodeStoredRows` in [`values.ts`](../../packages/projection-sqlite/src/values.ts), and the
   copies made through `attachedTo` in [`store.ts`](../../packages/projection-sqlite/src/store.ts)
 - **Fix:** a digest per row group (a content key's rows, a row set, an extent group, a stored reduce),
   written with the rows and checked when they are read or copied; one that does not match is damage, and
   takes the path damage takes today. Measure what checking it adds to a warm run first.
+
+### A cache root inside the scanned tree can make a store in use look free
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (a run can lose its store; the answer stands)
+- **Mechanism:** with `VAT_CACHE_DIR` inside the scanned tree and not ignored, the crawl opens, reads and
+  closes VAT's own `projection.db` and `projection.db.lock`. On POSIX, closing any descriptor on a file
+  drops every lock the process holds on that file, whichever descriptor took it. The run still has the
+  store open and no longer holds its lock, so another run may replace a damaged store under it, and
+  `vat cache prune` may remove it. VAT warns that the cache root is inside the tree.
+- **Reproduce:** traced from POSIX `fcntl` lock rules; not reproduced.
+- **Where:** `holdLockShared` in [`store-file.ts`](../../packages/projection-sqlite/src/store-file.ts), and
+  every crawl that reads what it lists
+- **Fix:** leave the cache root out of every crawl.
 
 ### A store-off query in a long-lived process can list a directory git emptied
 

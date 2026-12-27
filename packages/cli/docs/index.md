@@ -423,9 +423,24 @@ hashes. Save it from default-branch runs and only restore it on pull requests; t
 `vat cache prune` refuse a root without one (other than the default), so point it at a directory
 used only by VAT. Another VAT build never reads the cache; within a build the parse cache and the
 store's blob tier are keyed by file content and hit on any machine with the same bytes, while a
-stored tree is keyed by the repository's identity and path and misses when the checkout moves. A
-projection store SQLite finds corrupt or not a database at open is discarded with a warning and
-rebuilt.
+stored tree is keyed by the repository's identity and path and misses when the checkout moves.
+
+A projection store that fails never fails the run. VAT says so once on stderr, naming the file and the
+error, and the run goes on without the store: the same answer, only slower. (`vat validate` can say it
+twice, because its checks run in a process of their own.) What to do about it:
+
+| The notice says | What happens, and what to do |
+|---|---|
+| `database is locked` | Another `vat` kept the store busy for more than 5 seconds. Nothing: the next run uses it again. |
+| `attempt to write a readonly database`, `unable to open database file`, `EACCES` | The store or its directory cannot be written. Make `VAT_CACHE_DIR` writable, or point it elsewhere. |
+| `database or disk is full` | Free some space, or run `vat cache prune`. |
+| `The file is damaged`, or `may be damaged` | The next run that can have the file to itself deletes it and starts an empty one, and says `Discarded it`. To do it now, run `vat cache clear` while no `vat` command is running. |
+| `its lock file ... failed` | The store is not at fault. Make `projection.db.lock` and its directory writable, or delete that one file while no `vat` command is running. |
+
+After such a failure the `blob` column of `vat resources query` holds the values it has with the store on
+(git object names), not those of a run with `VAT_PROJECTION_STORE=off`. Changed bytes that SQLite and VAT
+still read as valid are not detected: if an answer looks wrong, compare it with
+`VAT_PROJECTION_STORE=off`, and run `vat cache clear`.
 
 ```bash
 VAT_CACHE_DIR="$RUNNER_TEMP/vat-cache" vat validate

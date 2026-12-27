@@ -6,8 +6,11 @@
 import type { StoreFault } from '@vibe-agent-toolkit/resources';
 import { VatError, fsFaultOf, isVatError } from '@vibe-agent-toolkit/utils';
 
-/** The code {@link StoreUnopenableError} carries. */
-export const PROJECTION_STORE_UNOPENABLE_CODE = 'PROJECTION_STORE_UNOPENABLE';
+/** The code of {@link storeMarkedDamagedError}. */
+const PROJECTION_STORE_MARKED_DAMAGED_CODE = 'PROJECTION_STORE_MARKED_DAMAGED';
+
+/** The code {@link StoreLockError} carries. */
+const PROJECTION_STORE_LOCK_CODE = 'PROJECTION_STORE_LOCK';
 
 /** The code {@link StoredRowUndecodableError} carries. */
 const PROJECTION_STORE_ROW_UNDECODABLE_CODE = 'PROJECTION_STORE_ROW_UNDECODABLE';
@@ -45,33 +48,41 @@ const CONTENDED_RESULT_CODES: ReadonlySet<number> = new Set([5, 6]);
  */
 const NOT_WRITABLE_HERE_RESULT_CODES: ReadonlySet<number> = new Set([8, 14]);
 
-/** The machine out of memory (7), failing to read or write (10), or out of disk (13): not the file. */
-const MACHINE_RESULT_CODES: ReadonlySet<number> = new Set([7, 10, 13]);
+/**
+ * The machine out of memory (7), failing to read or write (10), or out of disk (13), or a race with
+ * another connection that outlasted SQLite's own retries (15 `SQLITE_PROTOCOL`, 17 `SQLITE_SCHEMA`):
+ * not the file.
+ */
+const MACHINE_RESULT_CODES: ReadonlySet<number> = new Set([7, 10, 13, 15, 17]);
 
 /**
- * An existing store file SQLite could not open as a database: corrupt,
- * truncated, or not a database at all. A file SQLite cannot open for a
- * machine reason (a permission, a directory in its place, a full disk) is not
- * this error: it surfaces as itself, because discarding would not fix it.
+ * The error of a store a run has marked damaged and another still has open.
  *
- * Thrown only at open, and only for a file that was there before the open.
+ * @returns The error to throw
  */
-export class StoreUnopenableError extends VatError {
-  /** The database file that could not be opened. */
-  readonly databasePath: string;
+export function storeMarkedDamagedError(): VatError {
+  return new VatError(PROJECTION_STORE_MARKED_DAMAGED_CODE, 'a run found it damaged, and another run still has it open');
+}
 
-  /**
-   * @param databasePath - The database file
-   * @param cause - SQLite's error
-   */
-  constructor(databasePath: string, cause: unknown) {
-    super(
-      PROJECTION_STORE_UNOPENABLE_CODE,
-      `The projection store at ${databasePath} could not be opened: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-    this.databasePath = databasePath;
+/** The lock file beside the store cannot be used, which says nothing against the store itself. */
+class StoreLockError extends VatError {
+  /** @param cause - SQLite's error, over the lock file */
+  constructor(cause: unknown) {
+    super(PROJECTION_STORE_LOCK_CODE, cause instanceof Error ? cause.message : String(cause), { cause });
   }
+}
+
+/**
+ * What a failure to take the lock file says.
+ *
+ * @param error - What taking it threw
+ * @returns The same error for a lock another run holds, a failing machine or a defect in VAT, else a
+ *   {@link StoreLockError}
+ */
+export function lockFaultOf(error: unknown): unknown {
+  const primary = sqlitePrimaryResultCode(error);
+  if (primary === undefined || CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary)) return error;
+  return new StoreLockError(error);
 }
 
 /** A stored row whose bytes no longer read as the row that was written: a damaged file. */
@@ -112,16 +123,6 @@ export function isContended(error: unknown): boolean {
 }
 
 /**
- * Whether `error` is a {@link StoreUnopenableError}.
- *
- * @param error - Anything thrown
- * @returns True when it is one
- */
-export function isStoreUnopenableError(error: unknown): error is StoreUnopenableError {
-  return isVatError(error, PROJECTION_STORE_UNOPENABLE_CODE) && error instanceof StoreUnopenableError;
-}
-
-/**
  * Whether `error`, or any error in its `cause` chain, is a SQLite failure that
  * says the store cannot answer now: another connection holds it
  * (`SQLITE_BUSY`, `SQLITE_LOCKED`), this one may not write it
@@ -150,7 +151,9 @@ export function isStoreUnavailableNow(error: unknown): boolean {
  */
 export function storeFaultOf(error: unknown): StoreFault | undefined {
   for (let current = error; current instanceof Error; current = current.cause) {
+    if (current instanceof StoreLockError) return 'lock';
     if (isVatError(current, PROJECTION_STORE_NOT_WAL_CODE)) return 'moment';
+    if (isVatError(current, PROJECTION_STORE_MARKED_DAMAGED_CODE)) return 'damaged';
     // Node refuses to read a stored integer no JavaScript number holds, and VAT stores none.
     if (current instanceof StoredRowUndecodableError || (current as { code?: unknown }).code === 'ERR_OUT_OF_RANGE') return 'damaged';
     const primary = sqlitePrimaryResultCode(current);

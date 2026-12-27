@@ -8,7 +8,7 @@
  * fixture built the same wrong way.
  */
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -49,11 +49,11 @@ import {
 import { compareCodeUnits, isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, ioBesideProject } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrateRunDatabase } from '../src/run-database.js';
 import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
-import { deleteStoreFiles, isStoreInUse } from '../src/store-file.js';
+import { deleteMarkedStore, holdLockShared, isStoreInUse, markStoreDamaged } from '../src/store-file.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -82,8 +82,28 @@ const KEY: ExtentKey = { rootId: 'root-1', treeHash: 'tree-aaa' };
 let directory: string;
 let store: FactStore;
 
+/** An empty store's one file: each test starts from its bytes, for less than making the schema again. */
+let emptyStore: Buffer;
+
+beforeAll(async () => {
+  const at = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-empty-'));
+  await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+  emptyStore = readFileSync(safePath.join(at, 'projection.db'));
+  rmSync(at, { recursive: true, force: true });
+});
+
+/**
+ * @param prefix - Under which directory, and how it is named
+ * @returns A new directory holding an empty store
+ */
+function emptyStoreDirectory(prefix: string): string {
+  const at = mkdtempSync(prefix);
+  writeFileSync(safePath.join(at, 'projection.db'), emptyStore);
+  return at;
+}
+
 beforeEach(() => {
-  directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-'));
+  directory = emptyStoreDirectory(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-'));
   store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 });
 
@@ -1699,7 +1719,7 @@ describe('the blob tier is kept within a byte budget', () => {
  */
 const openForContract: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => {
   // A fresh directory per open: a case opens a probe store before its own.
-  const at = mkdtempSync(safePath.join(directory, 'contract-'));
+  const at = emptyStoreDirectory(safePath.join(directory, 'contract-'));
   return Promise.resolve({
     store: openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }),
     evict: (key) => evictByHand(at, key),
@@ -1746,7 +1766,7 @@ describe('the blob writer contract', () => {
  * from the file.
  */
 const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes }) => {
-  const at = mkdtempSync(safePath.join(directory, 'row-set-contract-'));
+  const at = emptyStoreDirectory(safePath.join(directory, 'row-set-contract-'));
   const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
   return Promise.resolve({
     store: opened,
@@ -1799,7 +1819,7 @@ function rowSetStoredBytes(at: string = directory): Record<string, number> {
 
 /** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
 const openForExtentContract: ExtentWriterContractFactory = () => {
-  const at = mkdtempSync(safePath.join(directory, 'extent-contract-'));
+  const at = emptyStoreDirectory(safePath.join(directory, 'extent-contract-'));
   const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   return Promise.resolve({
     store: opened,
@@ -1991,6 +2011,16 @@ describe('a lens write is not hydration', () => {
   });
 });
 
+it('a fresh store is opened without a pause', async () => {
+  const wait = vi.spyOn(Atomics, 'wait');
+  try {
+    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(directory, 'fresh'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+    expect(wait).not.toHaveBeenCalled();
+  } finally {
+    wait.mockRestore();
+  }
+});
+
 describe('an open that fails after the connection opened releases it', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -2008,15 +2038,19 @@ describe('an open that fails after the connection opened releases it', () => {
 
   it('closes the fact store when setting up its file throws', () => {
     const corrupt = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-corrupt-'));
+    const file = safePath.join(corrupt, 'projection.db');
+    // Another run holds it, so this one cannot start it again.
+    const holder = holdLockShared(file, 0);
     try {
       // Not a database: opening succeeds, and the first pragma fails.
-      writeFileSync(safePath.join(corrupt, 'projection.db'), Buffer.alloc(4096, 0x5a));
+      writeFileSync(file, Buffer.alloc(4096, 0x5a));
       const closes = vi.spyOn(DatabaseSync.prototype, 'close');
 
-      expect(() => openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: corrupt, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/not a database/u);
-      // The store's own connection, and the lock its open holds.
-      expect(closes).toHaveBeenCalledTimes(2);
+      expect(() => openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: corrupt, busyTimeoutMs: 0, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/found it damaged/u);
+      // The store's own connection and its lock, the lock asked for alone, and the lock of the second look.
+      expect(closes).toHaveBeenCalledTimes(4);
     } finally {
+      holder.close();
       rmSync(corrupt, { recursive: true, force: true });
     }
   });
@@ -2064,19 +2098,23 @@ describe('the store states its purpose for every file it touches', () => {
     writeFileSync(`${file}-shm`, 'stale');
 
     const io = await ioBesideProject(scratch, () => {
-      deleteStoreFiles(file);
+      markStoreDamaged(file);
+      expect(deleteMarkedStore(file, 0)).toBe(true);
     });
 
-    expect([file, `${file}-shm`].filter((path) => existsSync(path))).toEqual([]);
-    expect(io).toEqual({ 'io.fs.remove': 3, 'io.place.vatState': 3 });
+    expect(readdirSync(scratch).filter((name) => name.startsWith('projection'))).toEqual(['projection.db.lock']);
+    // The marker written, the lock opened, the marker looked for, and the four files removed.
+    expect(io).toMatchObject({ 'io.fs.remove': 4 });
+    for (const astray of ['io.place.unintended', 'io.place.purposeMismatch'] as const) expect(io[astray], astray).toBeUndefined();
   });
 
   it('classifies a discard the OS refuses, a directory in the file\'s place, on the destination', () => {
     const file = safePath.join(scratch, 'projection.db');
     mkdirSyncReal(file);
+    markStoreDamaged(file);
     let refusal: unknown;
     try {
-      deleteStoreFiles(file);
+      deleteMarkedStore(file, 0);
     } catch (error) {
       refusal = error;
     }

@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { resetUnscopedNoticeLedger } from '../../src/utils/operator-notices.js';
 import { storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { askAll, queryLaneDirs } from '../helpers/query-lane-asks.js';
-import { STORE_LOST, storeFileIn, zeroPages } from '../helpers/store-faults.js';
+import { markedDamaged, STORE_LOST, storeFileIn, zeroPages } from '../helpers/store-faults.js';
 import { captureStderr } from '../projection-store-test-doubles.js';
 
 const { plantTree, freshCache, removeAll } = queryLaneDirs();
@@ -84,7 +84,7 @@ describe('one damaged table', () => {
     ['data__nodes', 'a row set joined in the run database'],
     ['reduce_keys', 'which stored reduces are held'],
     ['stored_ts_import_targets', 'a stored reduce\'s rows'],
-  ])('%s (%s): the healthy answer, one notice, and the file is deleted', async (table) => {
+  ])('%s (%s): the healthy answer, one notice, and the file is marked', async (table) => {
     const cache = freshCache();
     cpSync(healthyCache, cache, { recursive: true });
     zeroPages(storeFileIn(cache), (name) => name === table);
@@ -93,7 +93,7 @@ describe('one damaged table', () => {
 
     expect(settled).toMatchObject({ rows: healthy.rows });
     expect(notices).toHaveLength(1);
-    expect(storeFilesUnder(cache)).toEqual([]);
+    expect(markedDamaged(storeFileIn(cache))).toBe(true);
   });
 });
 

@@ -23,7 +23,7 @@ import { gitTreeSnapshot } from '@vibe-agent-toolkit/utils/git';
 import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, TEST_STORE_FAULT_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { backend, captureStderr, FAKE_BLOB_TIER_BUDGET_BYTES, FAKE_DATABASE_PATH, FAKE_REDUCE_TIER_BUDGET_BYTES, FAKE_ROW_SET_TIER_BUDGET_BYTES, FakeDamagedError, FakeUnavailableNowError, FakeUnopenableError, isolateProjectionStoreTests, lastStore } from '../projection-store-test-doubles.js';
+import { backend, captureStderr, FAKE_BLOB_TIER_BUDGET_BYTES, FAKE_DATABASE_PATH, FAKE_REDUCE_TIER_BUDGET_BYTES, FAKE_ROW_SET_TIER_BUDGET_BYTES, FakeDamagedError, FakeUnavailableNowError, FakeLockError, isolateProjectionStoreTests, lastStore } from '../projection-store-test-doubles.js';
 import { createTempDirTracker } from '../system/test-common.js';
 import { gitAddAll, initTestGitRepo } from '../test-helpers.js';
 
@@ -151,7 +151,7 @@ describe('the directory the backend is opened with', () => {
     await opened?.close();
 
     expect(backend.openCalls.count).toBe(1);
-    expect(backend.openCalls.options).toStrictEqual([{ blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
+    expect(backend.openCalls.options).toStrictEqual([{ onDiscard: expect.any(Function), blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
   });
 });
 
@@ -168,49 +168,28 @@ async function openAfterFailures(...failures: Error[]): Promise<{ opened: Awaite
   }
 }
 
-describe('a store file the backend cannot open', () => {
-  const damagedPath = '/cache/0.0.0/projection-abc/projection.db';
-
-  it('is replaced by a fresh store, and the operator is told once', async () => {
-    const { opened, written } = await openAfterFailures(new FakeUnopenableError(damagedPath));
-
-    expect(opened).toBeDefined();
-    expect(written).toHaveLength(1);
-    expect(written[0]).toContain(damagedPath);
-    expect(written[0]).toContain('file is not a database');
-    expect(written[0]).toContain('Discarded it');
-    await opened?.close();
-  });
-
-  it('says nothing when another run has already replaced it', async () => {
-    backend.replacements.push(false);
-    const { opened, written } = await openAfterFailures(new FakeUnopenableError(damagedPath));
+describe('a damaged store file the open replaced', () => {
+  it('is told to the operator once, with its path and why', async () => {
+    backend.discards.push('file is not a database');
+    const { opened, written } = await openAfterFailures();
 
     expect(opened).toBeDefined();
-    expect(written).toEqual([]);
+    expect(written).toEqual([expect.stringContaining(`The projection store at ${FAKE_DATABASE_PATH} was damaged (file is not a database). Discarded it`)]);
     await opened?.close();
   });
 });
 
 describe('a store that fails', () => {
   it.each([
-    ['its open is refused', () => { backend.openFailures.push(new FakeUnavailableNowError()); }, /database is locked/u],
-    ['its damaged file cannot be replaced', () => {
-      backend.openFailures.push(new FakeUnopenableError(FAKE_DATABASE_PATH));
-      backend.replacements.push(new FakeUnavailableNowError());
-    }, /database is locked/u],
-    ['its damaged file is still held by another run', () => {
-      backend.openFailures.push(new FakeUnopenableError(FAKE_DATABASE_PATH));
-      backend.replacements.push(Object.assign(new FakeUnopenableError(FAKE_DATABASE_PATH), { cause: new FakeDamagedError() }));
-    }, /\(database disk image is malformed\)/u],
-  ])('leaves the run without a store, and tells the operator once: %s', async (_case, plant, reason) => {
-    plant();
-    const { opened, written } = await openAfterFailures();
+    ['its open is refused', new FakeUnavailableNowError(), /^The projection store at \S+projection\.db failed \(database is locked\).*only slower\.\n$/u],
+    ['its damaged file is still held by another run', new FakeDamagedError(), /^The projection store at \S+projection\.db failed \(database disk image is malformed\).*The file is damaged: the next run/u],
+    ['its lock file is none', new FakeLockError(), /its lock file \S+projection\.db\.lock failed \(file is not a database\).*Nothing is wrong with the store: .*delete the lock file/u],
+  ])('leaves the run without a store, and tells the operator once: %s', async (_case, failure, told) => {
+    const { opened, written } = await openAfterFailures(failure);
 
     expect(opened).toBeUndefined();
     expect(written).toHaveLength(1);
-    expect(written[0]).toContain(`The projection store at ${FAKE_DATABASE_PATH} failed (`);
-    expect(written[0]).toMatch(reason);
+    expect(written[0]).toMatch(told);
   });
 
   it('surfaces an open failure that is not the store\'s', async () => {
@@ -221,7 +200,7 @@ describe('a store that fails', () => {
     await expect(openPopulationCache({ root: repoRoot })).rejects.toBe(defect);
   });
 
-  it('ends its use for the whole run: no nested scope opens another, one notice, and its close is the lost store\'s', async () => {
+  it('ends its use for the whole run: no nested scope opens another, one notice, and the backend hears of it while the store is open', async () => {
     process.env[PROJECTION_STORE_ENV] = PROJECTION_STORE_SQLITE;
     process.env[TEST_STORE_FAULT_ENV] = '0';
     const damaged = new FakeDamagedError();
@@ -229,7 +208,11 @@ describe('a store that fails', () => {
     try {
       await withPopulationCache({ root: repoRoot }, async (cache) => {
         backend.callFailures.push(damaged);
+        // Its close fails as its read did, which the operator already knows.
+        backend.closeFailures.push(new FakeDamagedError());
         expect(await cache?.store.readExtent({ rootId: 'r', treeHash: 'h' }, ALL_EXTENT_REQUEST)).toBeUndefined();
+        expect(backend.lostWith).toEqual([damaged]);
+        expect(lastStore().isOpen()).toBe(true);
         await withPopulationCache({ root: secondRepoRoot }, async (nested) => {
           expect(nested).toBeUndefined();
         });
@@ -239,7 +222,6 @@ describe('a store that fails', () => {
       stderr.restore();
     }
     expect(backend.openCalls.count).toBe(1);
-    expect(backend.lostWith).toEqual([damaged]);
     expect(lastStore().closeCount()).toBe(1);
   });
 });

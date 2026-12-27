@@ -202,16 +202,17 @@ further 190,000,000 ledger bytes of row sets, plus their page overhead, beyond i
 
 `storeFaultOf(error)` reads what a store call threw: `moment` (a lock, a full
 disk, a read-only file), `damaged` (the file's bytes), `suspect` (a lost table or
-a broken constraint, which a wrong statement raises too), or nothing for an error
-that is not the store's. This package throws; going on without the store is the
-caller's decision, and `vat` always takes it.
+a broken constraint, which a wrong statement raises too), `lock` (the lock file
+beside the store, never the store), or nothing for an error that is not the
+store's. This package throws; going on without the store is the caller's decision,
+and `vat` always takes it.
 
-`replaceDamagedStore` (at open) and `closeLostStore` (after a failure mid-run)
-delete a damaged file, and only when no other connection has it open. SQLite's
-exclusive lock says no other connection has READ it; a run between opening and
-reading is caught by `projection.db.lock`, an empty file beside the store that
-every open locks for that moment. Deleting a damaged store leaves the lock file
-where it is.
+`projection.db.lock` says who has the store open: every connection holds it shared
+from before its open until after its close. `markLostStore` leaves
+`projection.db.damaged` beside a store that failed as `damaged` or `suspect`, and
+deletes nothing. `openSqliteFactStore` replaces a store that is marked, or that it
+finds damaged itself, once it holds the lock alone, and tells `onDiscard` why;
+while another run has the store open it throws instead.
 
 ## Traps this package exists to have already solved
 

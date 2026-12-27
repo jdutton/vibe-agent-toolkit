@@ -475,9 +475,10 @@ export interface StoreAttachTarget {
 /**
  * How a store failed: `moment`, the moment or the machine, over a file nothing is known against;
  * `damaged`, the file's own bytes; `suspect`, what a damaged file and a wrong statement of VAT's
- * both raise (a lost table, a broken constraint), so only the file can say which.
+ * both raise (a lost table, a broken constraint), so only the file can say which; `lock`, the file
+ * that says who has the store open, never the store.
  */
-export type StoreFault = 'moment' | 'damaged' | 'suspect';
+export type StoreFault = 'moment' | 'damaged' | 'suspect' | 'lock';
 
 /**
  * The storage port: what a backend for the resource projection implements,

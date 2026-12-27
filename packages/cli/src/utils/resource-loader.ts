@@ -158,8 +158,9 @@ function markingStoredReads(store: FactStore): FactStore {
 }
 
 /**
- * The run's population cache, as {@link withRunContext} hands it to the run: a
- * store that will not open, or whose stored tiers cannot be read, is the run's refusal.
+ * The run's population cache, as {@link withRunContext} hands it to the run. A store that fails is
+ * a run without one (`forgiving-store.ts`); what still throws, at the open or on a read of a stored
+ * tier, is a defect in VAT, and the run's refusal.
  *
  * @param cacheOf - Opens the run's population cache
  * @returns The cache, or `undefined` when the run has no store

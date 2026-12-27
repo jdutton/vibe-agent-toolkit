@@ -17,7 +17,7 @@ import { captureStderr } from '../projection-store-test-doubles.js';
 const FAILED = new Error('database is locked');
 const DEFECT = new TypeError('x is not a function');
 
-const FILE: StoreFile = { path: '/cache/projection.db', faultOf: (error) => (error === FAILED ? 'moment' : undefined) };
+const FILE: StoreFile = { path: '/cache/projection.db', lockPath: '/cache/projection.db.lock', faultOf: (error) => (error === FAILED ? 'moment' : undefined) };
 
 /** Every port call but `close`, and what an empty store answers it. */
 const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'attachedTo' | 'readReducedRows'>, call: (store: FactStore) => Promise<unknown>, empty: unknown]> = [
@@ -76,8 +76,21 @@ describe('a store that fails', () => {
     expect(loss.failure).toEqual({ error: FAILED });
     expect(stderr.written).toEqual([
       'The projection store at /cache/projection.db failed (database is locked), so the rest of this run does without it:'
-      + ' the answer is the same, only slower. The file is left as it is.\n',
+      + ' the answer is the same, only slower.\n',
     ]);
+  });
+
+  it.each([
+    ['damaged', 'The file is damaged: the next run that can have it to itself starts it again.'],
+    ['suspect', 'The file may be damaged: the next run that can have it to itself starts it again.'],
+    ['lock', 'or delete the lock file while no vat command is running.'],
+  ] as const)('tells the backend of the failure, and the operator what happens to the file (%s)', async (fault, told) => {
+    const lost: unknown[] = [];
+    const file: StoreFile = { ...FILE, faultOf: () => fault, lost: (error) => lost.push(error) };
+
+    await forgivingStore(failing(FAILED).store, new StoreLoss(), file).readExtent({} as never, ALL_EXTENT_REQUEST);
+    expect(lost).toEqual([FAILED]);
+    expect(stderr.written).toEqual([expect.stringContaining(told)]);
   });
 
   it.each([

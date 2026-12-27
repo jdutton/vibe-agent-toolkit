@@ -546,7 +546,9 @@ true.
 identical answers, or one of them refuses (naming the same refusal, and reporting defects at the same
 places), at any analysis root and on any machine sharing the
 store, within every bound the [hazard register](./fact-extractors-hazard-register.md) accepts,
-among them one VAT build (the cache namespace) and one runtime (the runtime-tuple row). *Fails:* the cache moves the answer, or a stored answer depends on where the
+among them one VAT build (the cache namespace) and one runtime (the runtime-tuple row). The `blob`
+column is a key, not a fact, and is outside this: it holds a git object name with the store on, also in
+a run whose store fails, and a checksum of the bytes with the store off. *Fails:* the cache moves the answer, or a stored answer depends on where the
 root sits. *Enforcer:* a differential run over a corpus, with seeded mutations; for stored answers,
 structural, per [Soundness](#soundness-a-served-answer-equals-a-cold-recompute) (built for the tsconfig and resolve subjects).
 

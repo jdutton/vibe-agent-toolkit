@@ -14,7 +14,7 @@ import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-import { commandTree, expectSameAnswerWithoutStore, FAULT_PLANTED, runOver, STORE_COMMANDS, STORE_LOST, storeFileIn } from '../helpers/store-faults.js';
+import { commandTree, expectSameAnswerWithoutStore, FAULT_PLANTED, markedDamaged, runOver, STORE_COMMANDS, STORE_LOST, storeFileIn } from '../helpers/store-faults.js';
 import { commitTestFixture } from '../test-helpers.js';
 
 import { createSkillMarkdown, createSuiteContext, join, writeFileTree } from './test-common.js';
@@ -52,11 +52,10 @@ describe('a store another run is writing', () => {
 
       expectSameAnswerWithoutStore(locked, healthy, notices);
       expect(locked.stderr).toContain('failed (database is locked)');
-      expect(locked.stderr).toContain('The file is left as it is.');
     } finally {
       other.close();
     }
-    expect(storeFileIn(cacheRoot), 'the file is still there').toBeTruthy();
+    expect(markedDamaged(storeFileIn(cacheRoot)), 'the file is still there, and nothing is held against it').toBe(false);
   });
 });
 
@@ -93,8 +92,8 @@ describe.skipIf(CANNOT_DENY_READS)('a cache root that cannot be written', () => 
     chmodSync(cacheRoot, 0o755);
   });
 
-  it('vat resources validate runs without a store, saying so once', async () => {
-    const run = await runOver(context, tree, ['resources', 'validate'], cacheRoot, FAULT_PLANTED);
+  it.each([[['resources', 'validate']], [['skills', 'validate']]])('vat %j runs without a store, saying so once', async (args) => {
+    const run = await runOver(context, tree, args, cacheRoot, FAULT_PLANTED);
 
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
     expect(run.stderr.split(STORE_LOST)).toHaveLength(2);

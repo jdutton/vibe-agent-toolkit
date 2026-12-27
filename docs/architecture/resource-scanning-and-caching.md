@@ -774,7 +774,9 @@ miss is a cold scan, never a wrong answer. The store itself is held to the same 
 **Trouble with the store slows a run and never fails it.** The first time the store fails (it is
 locked past its 5 s busy timeout, damaged, read-only, or the disk is full), the run says so once on
 stderr, naming the path and SQLite's error, and goes on with the store off: every read misses and
-every write does nothing, so the answer and the exit code are a store-off run's. Every use of the
+every write does nothing, so the answer and the exit code are a store-off run's, with one exception:
+files keep the content keys the run started with, so the `blob` column matches a healthy run with the
+store on (a git object name), not a store-off run's (a checksum of the bytes). Every use of the
 store goes through one wrapper (`forgivingStore` in
 [`forgiving-store.ts`](../../packages/cli/src/utils/forgiving-store.ts)), put on where the store is
 opened (`openCacheWith` in [`projection-store.ts`](../../packages/cli/src/utils/projection-store.ts)).
@@ -790,19 +792,27 @@ twice: its checks run in a process of their own.
 - **A broken statement of VAT's own is also a SQLite error**, and would ship as a cache that is lost on
   every run. So under VAT's own tests (`TEST_USER_STATE_UNDER`) the wrapper throws the failure on,
   unless the test says it planted one (`VAT_TEST_STORE_FAULT_MS`).
-- **A damaged file is deleted only by a run that has it alone.** At open, when SQLite reports it corrupt
-  or not a database, `replaceDamagedStore` opens it once more just before deleting it, since another
-  run may have replaced it already. Damage met later is dealt with as the run closes: `closeLostStore`
-  checks the file and deletes it only if it is damaged. Both need SQLite's exclusive lock, which no
-  other connection that has read the file allows, and `projection.db.lock`, which every run holds from
-  before it opens the file until it has read it
-  ([`store-file.ts`](../../packages/projection-sqlite/src/store-file.ts)). A run that cannot have the
-  file alone, or that Windows refuses the delete, leaves it for the next one. A lock, a read-only
-  store and a full disk never delete anything.
+- **`projection.db.lock` is the one authority on who has the store open**
+  ([`store-file.ts`](../../packages/projection-sqlite/src/store-file.ts)). Every connection holds it
+  shared from before it opens the store until after it has closed it. It is an empty database that only
+  SQLite's locks are taken on, so a killed run leaves nothing held.
+- **A run that meets damage deletes nothing.** While it still holds the lock it leaves
+  `projection.db.damaged` beside the store, for a corrupt file, a row that does not decode, and an error
+  that a damaged file and a wrong statement both raise (a missing table, a broken constraint).
+- **A damaged store is replaced in one place, at open.** An open that finds the marker, or finds the
+  damage itself and marks it, takes the lock alone, looks for the marker again (another run may have
+  replaced the store while it waited), deletes the store with its `-wal` and `-shm`, and the marker
+  last. A run killed anywhere in between leaves the marker, so the next open starts over. When another
+  run holds the lock, or the system refuses the delete, the run goes without the store and says so. A
+  marker that cannot be written is only a miss: the damage is met again. A lock, a read-only store and a
+  full disk never delete anything.
+- **A lock file that cannot be used is its own fault** (garbage in it, or read-only when a store has to
+  be replaced). The notice names `projection.db.lock` and how to put it right, and says nothing against
+  the store. VAT does not repair it: replacing it would let two runs each hold a lock of their own.
 - **Opening a store that is already set up writes nothing**, so it waits for no other run's write.
 
-Damage SQLite and the decoder cannot see is served
-([known defects](../contributing/known-defects.md#changed-bytes-inside-a-stored-value-are-served-as-the-answer)).
+Damage SQLite and the decoder cannot see is outside all of this
+([known defects](../contributing/known-defects.md#changed-bytes-that-still-read-as-valid-give-a-wrong-answer-or-fail-every-run)).
 
 **Close checkpoints the WAL.** `FactStore.close()` runs `PRAGMA wal_checkpoint(TRUNCATE)` with
 `busy_timeout = 0` before closing, so a cache saved right after a run is one self-contained
@@ -833,7 +843,8 @@ projection store but this shape's (`projectionStoreDirectoryName()`, the one own
 which the store also uses). The lab does not import it: it judges another build's namespace, so it
 reads the `projection-` layout itself, as it asks the build only for its parse directory. An entry
 it does not recognise is never touched, and an entry holding a store a running VAT has open
-(`isStoreInUse`, which asks SQLite for an exclusive lock with a zero busy timeout) is left and
+(`isStoreInUse`, which asks for `projection.db.lock` alone and waits for nothing; a lock file that
+cannot be used counts as in use) is left and
 listed under `inUse`; the answer is point-in-time, so a store opened during the delete itself is not
 caught. `--dry-run` reports the same removal without deleting. Run it before a CI cache is saved, so
 the saved cache does not grow with every release.
