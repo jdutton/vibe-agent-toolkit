@@ -347,17 +347,20 @@ const WORKSPACE_CHECKS_CONFIG = [
   '',
 ].join('\n');
 
-/** The base every defect seed plants into: the pnpm layout, with the checks. */
+/** The base every defect is planted into: the pnpm layout, with the checks. */
+const DEFECT_BASE: Readonly<Record<string, string>> = layoutFiles(PNPM, WORKSPACE_CHECKS_CONFIG);
+
+/** {@link DEFECT_BASE}, committed. */
 export const WORKSPACE_DEFECT_TREE: FixtureTree = {
-  committed: (corpus) => writeCorpus(corpus, layoutFiles(PNPM, WORKSPACE_CHECKS_CONFIG)),
+  committed: (corpus) => writeCorpus(corpus, DEFECT_BASE),
   untracked: () => undefined,
 };
 
 /** The dump a defect seed's query runs: every relation but the workspace family, which a refusal would refuse whole. */
 export const NON_WORKSPACE_QUERY: VerbRow = queryVerb(dumpSqlOf(DUMPED_RELATIONS.filter((relation) => !WORKSPACE_RELATIONS.includes(relation.name))));
 
-/** A finding, the fields a defect seed reads. */
-interface Finding {
+/** A finding, the fields a defect's judgment reads. */
+export interface Finding {
   readonly code: string;
   readonly check?: string;
   readonly location?: string;
@@ -366,7 +369,7 @@ interface Finding {
 }
 
 /** One planted defect and what every arm must report of it. */
-interface WorkspaceDefect {
+export interface WorkspaceDefect {
   readonly name: string;
   /** The files written over the base (or a deletion, as null), committed. */
   readonly plant: Readonly<Record<string, string | null>>;
@@ -486,7 +489,7 @@ export const WORKSPACE_DEFECTS: readonly WorkspaceDefect[] = [
  * @param findings - The check run's findings
  * @param defect - The defect
  */
-function expectCheckReports(label: string, findings: readonly Finding[], defect: WorkspaceDefect): void {
+export function expectCheckReports(label: string, findings: readonly Finding[], defect: WorkspaceDefect): void {
   const broken = findings.filter((finding) => finding.code === 'RESOURCE_CHECK_BROKEN');
   if (defect.refusal === null) {
     expect(broken, `${label}: broken checks`).toEqual([]);
@@ -511,6 +514,11 @@ function expectNoRowsFindings(label: string, findings: readonly Finding[], defec
     .toEqual(sorted(defect.noRows));
 }
 
+/** The defect's file still answers over `data__values`, every row the defect names among them. */
+export function expectValuesHeld(label: string, values: readonly string[], defect: WorkspaceDefect): void {
+  expect(values, `${label}: data__values over ${defect.values.path}`).toEqual(expect.arrayContaining([...defect.values.holds]));
+}
+
 /**
  * What the defect's file answers over the data relations in one arm's dump.
  *
@@ -520,8 +528,8 @@ function expectNoRowsFindings(label: string, findings: readonly Finding[], defec
  */
 function expectDataAnswers(label: string, run: RecordedRun, defect: WorkspaceDefect): void {
   const census = Object.fromEntries(['data__values', 'data__routes', 'data__conditions'].map((relation) => [relation, relationRows(run.document, relation)]));
-  const { path, holds } = defect.values;
-  expect(valuesAt(census, path), `${label}: data__values over ${path}`).toEqual(expect.arrayContaining([...holds]));
+  const { path } = defect.values;
+  expectValuesHeld(label, valuesAt(census, path), defect);
   if (defect.conditions === undefined) return;
   const route = recordsOf(census['data__routes'] ?? []).find((row) => row['path'] === path);
   const codes = recordsOf(census['data__conditions'] ?? []).filter((row) => row['blob'] === route?.['blob'] && row['variant'] === route?.['variant']).map((row) => row['code']);
@@ -529,9 +537,22 @@ function expectDataAnswers(label: string, run: RecordedRun, defect: WorkspaceDef
 }
 
 /**
- * A defect seed: the base plus one plant, committed. In every arm, `vat resources check` reports the
+ * A defect's whole tree: {@link DEFECT_BASE} with its plant.
+ *
+ * @param defect - The defect
+ * @returns Root-relative path to text
+ */
+export function defectFiles(defect: WorkspaceDefect): Record<string, string> {
+  return Object.fromEntries(Object.entries({ ...DEFECT_BASE, ...defect.plant }).flatMap(([path, text]) => (text === null ? [] : [[path, text]])));
+}
+
+/** The arms a defect's end-to-end seed runs: the reference, and a warm run over a store a cold one filled. */
+const WIRED_ARMS = ['storeOff', 'warmSameHistory'] as const;
+
+/**
+ * A defect seed: the base plus one plant, committed. In each arm `vat resources check` reports the
  * refusal (or the defective member's rows) and the run's `DATA_FILE_NO_ROWS` findings, and the dump
- * of every other relation answers over the defect's file; every arm alike.
+ * of every other relation answers over the defect's file; both arms alike.
  *
  * @param defect - The defect
  * @returns The seed
@@ -540,7 +561,7 @@ function workspaceDefectSeed(defect: WorkspaceDefect): I0Seed {
   return {
     name: defect.name,
     needs: null,
-    arms: EVERY_ARM,
+    arms: WIRED_ARMS,
     verbs: ['check', 'query'],
     stateA: (corpus, git) => {
       const paths = Object.keys(defect.plant);
@@ -552,9 +573,9 @@ function workspaceDefectSeed(defect: WorkspaceDefect): I0Seed {
       git(['commit', '-q', '-m', `a workspace defect: ${defect.name}`]);
       return Promise.resolve();
     },
-    expect: { agrees: { because: `the ${defect.name} defect reports alike in every arm`, storeDeclines: null } },
+    expect: { agrees: { because: `the ${defect.name} defect reports alike in both arms`, storeDeclines: null } },
     consumed: {
-      runs: EVERY_ARM.map((arm) => `${arm}:measured` as const),
+      runs: WIRED_ARMS.map((arm) => `${arm}:measured` as const),
       check: (runs) => {
         forEachCheckAndQuery(runs, (label, check, query) => {
           expectCheckReports(`${label} check`, check.document['findings'] as readonly Finding[], defect);

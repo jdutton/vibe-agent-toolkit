@@ -377,7 +377,7 @@ describe('a store kept across a chain of random edits', () => {
 
   for (const [ordinal, name] of order.entries()) {
     // A step this platform cannot take shows as skipped.
-    it.skipIf(PLATFORM_STEPS[name] === false)(`step ${String(ordinal + 1)}, ${name}: answers every relation as a store-off run does`, async () => {
+    it.skipIf(PLATFORM_STEPS[name] === false)(`step ${String(ordinal + 1)}, ${name}: answers every relation a store can reach as a store-off run does`, async () => {
       vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
       // Each step draws for itself, so a skipped one moves no other's draw.
       const random = seededRandom(SEED * 1000 + ordinal);

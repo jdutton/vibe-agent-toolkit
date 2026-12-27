@@ -11,7 +11,8 @@
  *   disk stay; a store-on population keys git's cleaned blob, so that file's key is new beside the
  *   attributes file's, while store-off keys the unchanged bytes on disk.
  *
- * Every change is uncommitted, and git's own config is the repository's: `HEAD` never moves.
+ * The first three share one tree, each keying files of its own; the filter has a tree to itself,
+ * since after it store-on and store-off read other bytes. Every change is uncommitted, and git's own config is the repository's: `HEAD` never moves.
  */
 
 import { utimesSync, writeFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { GATE_FIXTURE } from '../helpers/cache-differential.js';
-import { contentKeyAt, contentKeysAt, editSeed, editSeedCases, primeAndReference } from '../helpers/warm-edit-seeds.js';
+import { contentKeyAt, contentKeysAt, editSeed, editSeedCases, primeAndReference, sharedEditTests } from '../helpers/warm-edit-seeds.js';
 
 const CONFIG = 'vibe-agent-toolkit.config.yaml';
 
@@ -37,67 +38,14 @@ function overriddenConfig(): string {
   return config.replace('resources:\n', `resources:\n${collection}\n`);
 }
 
-const configOverride = editSeed({
-  name: 'config override of one file\'s parser kind',
-  toB: (_arm, _dirs, corpus) => {
-    writeFileSync(safePath.join(corpus, CONFIG), overriddenConfig());
-    return Promise.resolve();
-  },
-  uncovered: (_dirs, corpus) => [contentKeyAt(corpus, CONFIG), contentKeyAt(corpus, RETYPED, 'html')],
-  consumed: primeAndReference((keysAt) => {
-    // Same bytes, another kind: the kind alone separates the rows.
-    const [primed] = keysAt('warmSameHistory:prime', RETYPED);
-    const [measured] = keysAt('storeOff:measured', RETYPED);
-    expect(String(primed).startsWith('markdown.'), `${RETYPED}: primed as markdown`).toBe(true);
-    expect(String(measured).startsWith('html.'), `${RETYPED}: measured as HTML`).toBe(true);
-  }),
-});
-
 /** The fixture's untracked file, which the added `.gitignore` drops from the tree. */
 const IGNORED = 'docs/notes.md';
 
-const gitignoreEdit = editSeed({
-  name: '.gitignore edit',
-  toB: (_arm, _dirs, corpus, git) => {
-    writeFileSync(safePath.join(corpus, '.gitignore'), `${IGNORED}\n`);
-    expect(git(['check-ignore', '--', IGNORED]).trim(), `${IGNORED} is ignored`).toBe(IGNORED);
-    return Promise.resolve();
-  },
-  uncovered: (_dirs, corpus) => [contentKeyAt(corpus, '.gitignore')],
-  consumed: primeAndReference((keysAt) => {
-    expect(keysAt('warmSameHistory:prime', IGNORED), `${IGNORED}: a member of the prime`).toHaveLength(1);
-    expect(keysAt('storeOff:measured', IGNORED), `${IGNORED}: ignored`).toEqual([]);
-  }),
-});
-
 /** The tracked file an attribute names. */
-const ATTRIBUTED = 'docs/two.md';
+const ATTRIBUTED = 'docs/guide.md';
 
-/**
- * What an attribute seed shares: only the attributes file's key is new, and the attributed
- * file's key, from its bytes on disk, is the primed one.
- *
- * @param why - Why the attributed file's key stays
- * @returns The seed's `uncovered` and `consumed`
- */
-function attributeKeysStay(why: string): Pick<Parameters<typeof editSeed>[0], 'uncovered' | 'consumed'> {
-  return {
-    uncovered: (_dirs, corpus) => [contentKeyAt(corpus, '.gitattributes')],
-    consumed: primeAndReference((keysAt) => {
-      expect(keysAt('storeOff:measured', ATTRIBUTED), `${ATTRIBUTED}: ${why}`).toEqual(keysAt('warmSameHistory:prime', ATTRIBUTED));
-    }),
-  };
-}
-
-const gitattributesEdit = editSeed({
-  name: '.gitattributes edit',
-  toB: (_arm, _dirs, corpus, git) => {
-    writeFileSync(safePath.join(corpus, '.gitattributes'), `${ATTRIBUTED} diff=markdown\n`);
-    expect(git(['check-attr', 'diff', '--', ATTRIBUTED]).trim(), 'git reads the attribute').toBe(`${ATTRIBUTED}: diff: markdown`);
-    return Promise.resolve();
-  },
-  ...attributeKeysStay('its bytes, and so its key, unchanged'),
-});
+/** The tracked file a clean filter names. */
+const FILTERED = 'docs/two.md';
 
 /** A clean filter that prefixes a line: git's cleaned blob differs from the bytes on disk. */
 const PREFIX_FILTER_SCRIPT = String.raw`
@@ -117,23 +65,62 @@ const filterAttribute = editSeed({
     // A JSON string is a double-quoted shell word, which is how git runs the filter.
     const quoted = [process.execPath, script].map((path) => JSON.stringify(toForwardSlash(path))).join(' ');
     git(['config', 'filter.prefix.clean', quoted]);
-    writeFileSync(safePath.join(corpus, '.gitattributes'), `${ATTRIBUTED} filter=prefix\n`);
+    writeFileSync(safePath.join(corpus, '.gitattributes'), `${FILTERED} filter=prefix\n`);
     // A new mtime, the same bytes: git's index stat no longer vouches for the file, so git cleans it again.
-    utimesSync(safePath.join(corpus, ATTRIBUTED), FILTERED_MTIME, FILTERED_MTIME);
-    expect(git(['status', '--porcelain', '--', ATTRIBUTED]).trim(), `git sees ${ATTRIBUTED} through the filter`).toBe(`M ${ATTRIBUTED}`);
+    utimesSync(safePath.join(corpus, FILTERED), FILTERED_MTIME, FILTERED_MTIME);
+    expect(git(['status', '--porcelain', '--', FILTERED]).trim(), `git sees ${FILTERED} through the filter`).toBe(`M ${FILTERED}`);
     return Promise.resolve();
   },
   // A store-on run keys git's cleaned blob, which the filter moved: the attributed file is uncovered too.
   // Store-off keys the bytes on disk, which did not move.
-  uncovered: (_dirs, corpus) => contentKeysAt(corpus, ['.gitattributes', ATTRIBUTED]),
-  storeOffReadsOtherBytes: `git stores ${ATTRIBUTED} cleaned by the filter, the disk holds it uncleaned`,
+  uncovered: (_dirs, corpus) => contentKeysAt(corpus, ['.gitattributes', FILTERED]),
+  storeOffReadsOtherBytes: `git stores ${FILTERED} cleaned by the filter, the disk holds it uncleaned`,
   consumed: primeAndReference((keysAt) => {
-    expect(keysAt('storeOff:measured', ATTRIBUTED), `${ATTRIBUTED}: store-off keys its bytes on disk, unchanged`).toEqual(keysAt('warmSameHistory:prime', ATTRIBUTED));
+    expect(keysAt('storeOff:measured', FILTERED), `${FILTERED}: store-off keys its bytes on disk, unchanged`).toEqual(keysAt('warmSameHistory:prime', FILTERED));
   }),
 });
 
-describe('warm edit: configuration and attributes', () => {
-  for (const seed of editSeedCases([configOverride, gitignoreEdit, gitattributesEdit, filterAttribute], import.meta.url)) {
+describe('warm edit: configuration, ignore and attributes files', () => {
+  sharedEditTests({
+    seed: {
+      name: 'config override, .gitignore and .gitattributes',
+      toB: (_arm, _dirs, corpus, git) => {
+        writeFileSync(safePath.join(corpus, CONFIG), overriddenConfig());
+        writeFileSync(safePath.join(corpus, '.gitignore'), `${IGNORED}\n`);
+        expect(git(['check-ignore', '--', IGNORED]).trim(), `${IGNORED} is ignored`).toBe(IGNORED);
+        writeFileSync(safePath.join(corpus, '.gitattributes'), `${ATTRIBUTED} diff=markdown\n`);
+        expect(git(['check-attr', 'diff', '--', ATTRIBUTED]).trim(), 'git reads the attribute').toBe(`${ATTRIBUTED}: diff: markdown`);
+        return Promise.resolve();
+      },
+      uncovered: (_dirs, corpus) => [
+        // The override: the config itself, and the file it re-types.
+        contentKeyAt(corpus, CONFIG),
+        contentKeyAt(corpus, RETYPED, 'html'),
+        contentKeyAt(corpus, '.gitignore'),
+        contentKeyAt(corpus, '.gitattributes'),
+      ],
+    },
+    cases: {
+      'config override of one file\'s parser kind': (keysAt) => {
+        // Same bytes, another kind: the kind alone separates the rows.
+        const [primed] = keysAt('warmSameHistory:prime', RETYPED);
+        const [measured] = keysAt('storeOff:measured', RETYPED);
+        expect(String(primed).startsWith('markdown.'), `${RETYPED}: primed as markdown`).toBe(true);
+        expect(String(measured).startsWith('html.'), `${RETYPED}: measured as HTML`).toBe(true);
+      },
+      '.gitignore edit': (keysAt) => {
+        expect(keysAt('warmSameHistory:prime', IGNORED), `${IGNORED}: a member of the prime`).toHaveLength(1);
+        expect(keysAt('storeOff:measured', IGNORED), `${IGNORED}: ignored`).toEqual([]);
+      },
+      '.gitattributes edit': (keysAt) => {
+        expect(keysAt('storeOff:measured', ATTRIBUTED), `${ATTRIBUTED}: its bytes, and so its key, unchanged`).toEqual(keysAt('warmSameHistory:prime', ATTRIBUTED));
+      },
+    },
+  }, import.meta.url);
+});
+
+describe('warm edit: a filter attribute', () => {
+  for (const seed of editSeedCases([filterAttribute], import.meta.url)) {
     it.skipIf(seed.unplantable)(seed.title, seed.run);
   }
 });

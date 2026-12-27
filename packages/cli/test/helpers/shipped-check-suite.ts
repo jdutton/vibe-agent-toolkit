@@ -4,6 +4,10 @@
  *
  * Each case writes a small tree and a config whose checks block is READ FROM the repo's config at
  * run time, so a case exercises the shipped statement, never a copy of it that could drift.
+ *
+ * The command runs in this process (`--budget 0`): what a case claims is what the statement answers
+ * over its tree. Each suite's first passing and first failing case go through the CLI, supervised as
+ * an operator's run is, so its document and exit code are held there too.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -12,6 +16,7 @@ import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { expect, onTestFinished } from 'vitest';
 import yaml from 'yaml';
 
+import { checkCommand } from '../../src/commands/resources/check.js';
 import {
   cleanupTestTempDir,
   createTestTempDir,
@@ -24,6 +29,7 @@ import {
 import { executeCli } from '../system/test-helpers/index.js';
 
 import { useScratchTmpdir } from './scratch-tmpdir.js';
+import { captureCommand } from './stdout-capture.js';
 
 const CONFIG_FILE = 'vibe-agent-toolkit.config.yaml';
 const binPath = getBinPath(import.meta.url);
@@ -136,12 +142,36 @@ interface CheckEntry {
 
 const EXAMINED_NOTHING = 'RESOURCE_CHECK_EXAMINED_NOTHING';
 
+/** How one run of the command ended, and the document it published. */
+interface CheckRun {
+  readonly status: number | null | undefined;
+  readonly stdout: string;
+}
+
+/** `vat resources check` over a tree, in a process of its own. */
+function checkThroughCli(dir: string): Promise<CheckRun> {
+  return Promise.resolve(executeCli(binPath, ['resources', 'check'], { cwd: dir }));
+}
+
+/** The same command over a tree in this process, its unsupervised form. */
+async function checkInProcess(dir: string): Promise<CheckRun> {
+  const { exited, stdout } = await captureCommand(() => checkCommand(dir, { budget: '0' }));
+  return { status: exited, stdout };
+}
+
+/** The cases a suite runs through the CLI: its first that passes, and its first that reports a finding. */
+function casesThroughCli({ cases }: ShippedCheckSuite): ReadonlySet<ShippedCheckCase | undefined> {
+  const reports = ({ expected }: ShippedCheckCase): boolean => Array.isArray(expected) && expected.length > 0;
+  return new Set([cases[0], cases.find((checkCase) => reports(checkCase))]);
+}
+
 /** Write the case's tree under a fresh git repository and run `vat resources check` over it. */
-function runCase(
+async function runCase(
   dir: string,
   suite: ShippedCheckSuite,
   { files, data = suite.data }: ShippedCheckCase,
-): { status: number | null; findings: Finding[]; checks: CheckEntry[]; stdout: string } {
+  check: (dir: string) => Promise<CheckRun>,
+): Promise<CheckRun & { findings: Finding[]; checks: CheckEntry[] }> {
   const resources = { checks: shippedChecks(suite.checks), ...(data === undefined ? {} : { extractors: { data } }) };
   const tree: Record<string, string> = { [CONFIG_FILE]: yaml.stringify({ resources }) };
   for (const [path, content] of Object.entries({ ...suite.base, ...files })) {
@@ -149,8 +179,9 @@ function runCase(
   }
   writeFileTree(dir, tree);
   spawnSync(gitExecutable(), ['init', '--quiet'], { cwd: dir });
-  const result = executeCli(binPath, ['resources', 'check'], { cwd: dir });
-  const doc = (yaml.parse(result.stdout) ?? {}) as { findings?: Finding[]; data?: { checks?: CheckEntry[] } };
+  const result = await check(dir);
+  // The first document is the command's: in process, the stubbed exit throws into its `catch`, which writes another.
+  const doc = (yaml.parseAllDocuments(result.stdout)[0]?.toJS() ?? {}) as { findings?: Finding[]; data?: { checks?: CheckEntry[] } };
   return { status: result.status, findings: doc.findings ?? [], checks: doc.data?.checks ?? [], stdout: result.stdout };
 }
 
@@ -159,15 +190,16 @@ function runCase(
  * the suite's `describe`: it pins the checks' findings, or their refusal. Call it in the `describe`
  * callback, so the scratch temp directory it registers covers exactly the suite's tests.
  */
-export function shippedCheckTest(suite: ShippedCheckSuite): (checkCase: ShippedCheckCase) => void {
+export function shippedCheckTest(suite: ShippedCheckSuite): (checkCase: ShippedCheckCase) => Promise<void> {
   useScratchTmpdir(`vat-scratch-${suite.prefix}-`);
   const codes = new Set(suite.checks.map((name) => `CUSTOM:${name}`));
+  const throughCli = casesThroughCli(suite);
 
-  return (checkCase) => {
+  return async (checkCase) => {
     const { expected, examined } = checkCase;
     const dir = createTestTempDir(`vat-${suite.prefix}-`);
     onTestFinished(() => cleanupTestTempDir(dir));
-    const { status, findings, checks, stdout } = runCase(dir, suite, checkCase);
+    const { status, findings, checks, stdout } = await runCase(dir, suite, checkCase, throughCli.has(checkCase) ? checkThroughCli : checkInProcess);
     const ours = findings.filter((f) => codes.has(f.code));
 
     if (Array.isArray(expected)) {

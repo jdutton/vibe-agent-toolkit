@@ -25,7 +25,7 @@ import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { fidelitySuite, indexFlagSeeds, seedTitle, treeSeedSuite, type FixtureTree } from '../helpers/cache-differential.js';
+import { fidelitySuite, flaggedEditSeed, seedTitle, treeSeedSuite, type FixtureTree } from '../helpers/cache-differential.js';
 
 import { writeFileTree } from './test-common.js';
 
@@ -169,17 +169,15 @@ describe('vat validate answers every store-fidelity case alike whether or not th
 const FLAGGED = 'docs/f3-anchors.md';
 
 /**
- * The forward index-flag seeds (`indexFlagSeeds`) over this fixture: a flagged file edited after
+ * The forward index-flag seeds (`flaggedEditSeed`) over this fixture: a flagged file edited after
  * the warm prime. The snapshot sees the edit, so the warm run misses and cold and warm answer as
  * store-off does, with every fidelity case riding along. The reverse direction, `core.ignoreStat`
  * and the `check` verb run over the gate fixture (`cache-differential-index-flags`).
  */
-const flagSeeds = (['assume-unchanged', 'skip-worktree'] as const).map((flag) => indexFlagSeeds(flag, {
-  path: FLAGGED,
-  edited: '# F3\n\n<a id="custom-anchor"></a>\n\nNow [gone](./gone.md).\n',
-  arms: ['storeOff', 'cold', 'warmSameHistory'],
-  verbs: ['vatValidate'],
-})[0]);
+const flagSeeds = (['assume-unchanged', 'skip-worktree'] as const).map((flag) => flaggedEditSeed(
+  [{ flag, path: FLAGGED, edited: '# F3\n\n<a id="custom-anchor"></a>\n\nNow [gone](./gone.md).\n' }],
+  { arms: ['storeOff', 'cold', 'warmSameHistory'], verbs: ['vatValidate'] },
+));
 
 describe('vat validate answers alike after a file git is told not to look at is edited', () => {
   const suite = treeSeedSuite(FIDELITY_TREE, import.meta.url);

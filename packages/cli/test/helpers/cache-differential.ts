@@ -24,6 +24,10 @@
  * run. A cold arm that ran every verb in one directory would be cold for the
  * first only, and no cell inherits another's state.
  *
+ * Every warm cell of one differential primes over the same bytes at the same path and commit, so
+ * the prime runs once and each later cell starts from a copy of the store it left ({@link PrimedStore}).
+ * So do the seeds of one suite that prime over its unplanted fixture.
+ *
  * ## The census reads the one enumeration
  *
  * Every `blob_conditions` code, `contentState` and `realization_conditions` row
@@ -45,7 +49,7 @@
  * across arms and is dropped from that comparison.
  */
 
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { devNull } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -599,7 +603,7 @@ interface RunRecord {
   readonly objectContent: ReadonlyMap<string, string>;
 }
 
-/** What an arm's `prepare` may do besides touching the corpus: run the subject's query, recorded as this cell's prime. */
+/** What an arm's `prepare` may do besides touching the corpus: leave this cell's store as the subject's query leaves it, and answer that run's record. */
 type Prime = () => Promise<RunRecord>;
 
 /** A run's positive tell. */
@@ -905,7 +909,7 @@ function keyedContentKeys(database: DatabaseSync): string[] {
  * @param dirs - The primed cell
  * @param evicted - Keyed content keys of that cell to evict
  */
-function evictBlobKeys(dirs: ArmDirs, evicted: readonly string[]): void {
+function evictBlobKeys(dirs: Pick<ArmDirs, 'store'>, evicted: readonly string[]): void {
   withStore(dirs, (database) => {
     const keyed = keyedContentKeys(database);
     expect(evicted.filter((key) => !keyed.includes(key)), 'evicted keys the prime never keyed').toEqual([]);
@@ -1026,7 +1030,7 @@ function parseStoredKey(text: string): ContentKey {
  * @param dirs - The primed cell
  * @returns The evicted keys
  */
-function evictHalfTheBlobTier(dirs: ArmDirs): string[] {
+export function evictHalfTheBlobTier(dirs: Pick<ArmDirs, 'store'>): string[] {
   const keyed = withStore(dirs, keyedContentKeys);
   const evicted = keyed.filter((_key, index) => index % 2 === 0);
   expect(keyed.length - evicted.length, 'a partial eviction holds a key back').toBeGreaterThan(0);
@@ -1212,9 +1216,10 @@ export interface I0Seed {
    */
   readonly restore?: (corpus: string) => void;
   /**
-   * After `arm.prepare`: a step the cell then runs the measured verb over once, unmeasured
+   * After `arm.prepare`: a step the cell then runs the subject's query over once, as the prime does, unmeasured
    * (recorded as `<arm>:intermediate`), before `toB`. For an edit that must reach the store
    * before the measured edit does; a seed that uses it asserts its effect, so a dropped run reds.
+   * Store-off keeps no store for the run to reach, so it takes the step and not the run.
    */
   readonly intermediate?: (arm: ArmName, dirs: ArmDirs, corpus: string, git: Git) => Promise<void>;
   /** After `arm.prepare` (and any intermediate run), before the measured run. */
@@ -1416,8 +1421,12 @@ interface DifferentialOptions {
   readonly subject: Subject;
   /** The verb rows to run, when a subject needs its own (the VAT tree's query). */
   readonly verbRows?: Partial<Record<VerbName, VerbRow>>;
+  /** The primes a suite's seeds share: those that plant nothing before the prime. A differential's own when omitted. */
+  readonly primed?: Map<string, PrimedStore>;
   /** Stated only where a document is measured larger than the collector's default. */
   readonly maxBuffer?: number;
+  /** Takes a measured run's failed tell for the caller to judge, so the other cells still run; thrown at once when omitted. */
+  readonly failedTells?: Error[];
 }
 
 /**
@@ -1428,7 +1437,50 @@ interface DifferentialOptions {
  * @returns The handle
  */
 function cellGit(corpus: string, env: Record<string, string>): Git {
-  return (args) => runGitOrThrow(['-c', 'user.name=i0', '-c', 'user.email=i0@example.invalid', ...args], { cwd: corpus, env });
+  const dated = { ...env, GIT_AUTHOR_DATE: COMMIT_DATE, GIT_COMMITTER_DATE: COMMIT_DATE };
+  return (args) => runGitOrThrow(['-c', 'user.name=i0', '-c', 'user.email=i0@example.invalid', ...args], { cwd: corpus, env: dated });
+}
+
+/** Every fixture commit's date: fixed, so each cell of a differential commits the same `HEAD`. */
+const COMMIT_DATE = '2026-01-01T00:00:00Z';
+
+/** One differential's prime, once it has run: its record, and a copy of the store it left. */
+interface PrimedStore {
+  readonly record: RunRecord;
+  readonly store: string;
+}
+
+/**
+ * Prime a cell: run the subject's query in the first cell that asks, and keep a copy of its store;
+ * lay that copy in every later cell. A seed with an environment of its own primes per arm, since
+ * the environment is stated per arm.
+ *
+ * @param primed - The differential's primes so far, by arm (or `''` when every arm shares one)
+ * @param key - Which of them this cell takes
+ * @param cell - The cell, its label, and the run that primes it
+ * @returns The prime's record, under this cell's label
+ */
+async function primeCell(primed: Map<string, PrimedStore>, key: string, cell: { dirs: ArmDirs; label: RunLabel; run: Prime }): Promise<RunRecord> {
+  const held = primed.get(key);
+  if (held !== undefined) {
+    cpSync(held.store, cell.dirs.store, { recursive: true, preserveTimestamps: true });
+    return { ...held.record, label: cell.label };
+  }
+  const record = await cell.run();
+  keepPrime(primed, key, cell.dirs, record);
+  return record;
+}
+
+/** Keep one run's record and a copy of the store it left, for every later cell that primes alike. */
+function keepPrime(primed: Map<string, PrimedStore>, key: string, dirs: ArmDirs, record: RunRecord): void {
+  const store = safePath.join(dirs.root, 'primed-store');
+  cpSync(dirs.store, store, { recursive: true, preserveTimestamps: true });
+  primed.set(key, { record, store });
+}
+
+/** Whether a cold cell measures state A itself, as a prime does: the seed moves nothing after it. */
+function measuresStateA(seed: I0Seed | undefined): boolean {
+  return seed?.env === undefined && seed?.intermediate === undefined && seed?.toB === undefined && seed?.beforeRun === undefined;
 }
 
 /** Whether the seed claims an arm's measured runs, so its own expectation replaces the arm's tell. */
@@ -1521,9 +1573,11 @@ async function recordUncovered(seed: I0Seed, dirs: ArmDirs, corpus: string, refe
   expect(new Set(uncovered).size, `${seed.name}: uncovered keys listed twice`).toBe(uncovered.length);
   const keys = newTreeKeys(reference);
   const asked = [...new Set([...keys, ...uncovered])];
+  const missed = await primedUncovered(dirs, asked);
+  const wrong = [...missed.filter((key) => !uncovered.includes(key)), ...uncovered.filter((key) => !missed.includes(key))];
   expect(
-    sortedKeys(await primedUncovered(dirs, asked)),
-    `${seed.name}: the keys the primed store does not cover, by the one predicate, are exactly the seed's`,
+    sortedKeys(missed),
+    `${seed.name}: the keys the primed store does not cover, by the one predicate, are exactly the seed's (differing at ${pathsKeyed(reference, wrong).join(', ')})`,
   ).toEqual(sortedKeys(uncovered));
   const parsed = keys.filter((key) => hasParser(key));
   expect(uncovered.length, `${seed.name}: uncovered keys must be fewer than the new tree's keys with a parser`).toBeLessThan(parsed.length);
@@ -1535,6 +1589,15 @@ async function recordUncovered(seed: I0Seed, dirs: ArmDirs, corpus: string, refe
   ).toEqual(parseRefusedKeys(reference, keys));
   uncoveredByCell.set(dirs.root, uncovered);
   refusedByCell.set(dirs.root, refused);
+}
+
+/** The new tree's paths a store-on run files under any of `keys`, for a failure to name. */
+function pathsKeyed(reference: RunRecord | undefined, keys: readonly string[]): string[] {
+  if (reference === undefined) return [];
+  const paths = (rowsByRelation(reference.document).get('resource_realizations') ?? []).map((row) => (JSON.parse(row) as { path: string }).path);
+  const { corpus, env } = reference.cell;
+  const members = gitMemberOids(corpus, env);
+  return paths.filter((path) => keys.some((key) => key === diskKeyOf(corpus, path, keyParserKind(key), members)));
 }
 
 /** The parse refusals no store files (`storableBlobFacts`): a limit hit, a worker lost. */
@@ -1602,6 +1665,16 @@ function editSeedOf(seed: I0Seed | undefined, arm: ArmName): I0Seed | undefined 
   return seed !== undefined && 'editServed' in seed.expect && seed.expect.editServed.arm === arm ? seed : undefined;
 }
 
+/** Run `judge`, its failure put in `failures` when there is somewhere to put it. */
+function orKeepFailure(failures: Error[] | undefined, judge: () => void): void {
+  try {
+    judge();
+  } catch (error) {
+    if (failures === undefined || !(error instanceof Error)) throw error;
+    failures.push(error);
+  }
+}
+
 /** One cell's recorded runs. */
 interface CellRuns {
   readonly prime: RunRecord | undefined;
@@ -1617,7 +1690,7 @@ interface CellRuns {
  * @param seed - The seed, or `undefined` for the unseeded gate
  * @param arm - The arm
  * @param verb - The verb measured
- * @param context - Every verb row, and the store-off reference's measured runs so far
+ * @param context - Every verb row, the store-off reference's measured runs so far, and the differential's primes
  * @returns The cell's runs
  */
 async function runCell(
@@ -1625,7 +1698,7 @@ async function runCell(
   seed: I0Seed | undefined,
   arm: ArmName,
   verb: VerbRow,
-  context: { readonly rows: VerbRows; readonly reference: Partial<Record<VerbName, RunRecord>> },
+  context: { readonly rows: VerbRows; readonly reference: Partial<Record<VerbName, RunRecord>>; readonly primed: Map<string, PrimedStore> },
 ): Promise<CellRuns> {
   const { rows } = context;
   const { corpus } = options.subject;
@@ -1642,13 +1715,15 @@ async function runCell(
     const runner = cellRunner({ binPath: options.binPath, corpus, dirs, env, maxBuffer: options.maxBuffer });
     // A warm arm primes with the subject's own query, so its prime and a measured dump are one statement.
     const tells = cellTells(seed, arm);
-    const prime = await ARMS[arm].prepare(dirs, corpus, git, () => runner.run(rows.query, `${arm}:prime`), tells.prime);
+    const label = `${arm}:prime` as const;
+    const primeOnce: Prime = () => primeCell(context.primed, seed?.env === undefined ? '' : arm, { dirs, label, run: () => runner.run(rows.query, label) });
+    const prime = await ARMS[arm].prepare(dirs, corpus, git, primeOnce, tells.prime);
     const editSeed = editSeedOf(seed, arm);
     const head = editSeed === undefined ? undefined : git(['rev-parse', 'HEAD']);
     let intermediate: RunRecord | undefined;
     if (seed?.intermediate !== undefined) {
       await seed.intermediate(arm, dirs, corpus, git);
-      intermediate = await runner.run(verb, `${arm}:intermediate`);
+      if (arm !== 'storeOff') intermediate = await runner.run(rows.query, `${arm}:intermediate`);
     }
     await seed?.toB?.(arm, dirs, corpus, git);
     await seed?.beforeRun?.(arm, dirs, corpus);
@@ -1658,7 +1733,9 @@ async function runCell(
     }
     const measured = await runner.run(verb, `${arm}:measured`);
     if (editSeed !== undefined) await recordUncoveredAfter(dirs, context.reference.query);
-    if (!seedClaims(seed, arm)) tells.measured(measured, dirs);
+    if (!seedClaims(seed, arm)) orKeepFailure(options.failedTells, () => tells.measured(measured, dirs));
+    // A cold query over state A is the prime: the same command, over the same bytes, into an empty store.
+    if (arm === 'cold' && verb === rows.query && measuresStateA(seed) && !context.primed.has('')) keepPrime(context.primed, '', dirs, measured);
     return { prime, intermediate, measured };
   } finally {
     seed?.restore?.(corpus);
@@ -1701,10 +1778,11 @@ export async function runDifferential(options: DifferentialOptions, selection: I
   const measured = Object.fromEntries(ARM_NAMES.map((arm) => [arm, {}])) as Record<ArmName, Partial<Record<VerbName, RunRecord>>>;
   const runs: Partial<Record<RunLabel, Partial<Record<VerbName, RunRecord>>>> = {};
   const rows: VerbRows = { ...VERBS, ...options.verbRows };
+  const primed = (seed?.stateA === undefined && seed?.env === undefined ? options.primed : undefined) ?? new Map<string, PrimedStore>();
   for (const arm of arms) {
     for (const verb of verbs) {
       // eslint-disable-next-line no-await-in-loop -- one cell at a time: every cell rewrites the one corpus path
-      const cell = await runCell(options, seed, arm, rows[verb], { rows, reference: measured.storeOff });
+      const cell = await runCell(options, seed, arm, rows[verb], { rows, reference: measured.storeOff, primed });
       measured[arm][verb] = cell.measured;
       runs[`${arm}:measured`] = { ...runs[`${arm}:measured`], [verb]: cell.measured };
       if (cell.prime !== undefined) runs[`${arm}:prime`] = { ...runs[`${arm}:prime`], [verb]: cell.prime };
@@ -2372,13 +2450,18 @@ export function expectSeed(seed: I0Seed, result: DifferentialResult): void {
   else if ('editServed' in expectation) expectEditServed(result, expectation.editServed.arm, expectation.editServed.storeOffReadsOtherBytes);
   else if ('staleServed' in expectation) expectStaleServed(result, expectation.staleServed);
   else expectCheckoutStable(result, expectation.checkoutStable);
+  seed.consumed.check(consumedRuns(seed, result));
+}
+
+/** The runs a seed consumes, by label: its declared ones, each of which some cell must have recorded. */
+function consumedRuns(seed: I0Seed, result: DifferentialResult): RecordedRuns {
   const consumed: Partial<Record<RunLabel, Partial<Record<VerbName, RunRecord>>>> = {};
   for (const label of seed.consumed.runs) {
     const runs = result.runs[label];
     if (runs === undefined) throw new Error(`${seed.name} consumes ${label}, which no cell recorded`);
     consumed[label] = runs;
   }
-  seed.consumed.check(consumed);
+  return consumed;
 }
 
 /**
@@ -2530,14 +2613,19 @@ type IndexFlag = 'assume-unchanged' | 'skip-worktree' | 'core.ignoreStat';
 /** The link every index-flag seed's edit adds, to a file no fixture holds. */
 const INDEX_FLAG_BROKEN_LINK = './gone.md';
 
-/** Where an index-flag seed plants, and what it runs. */
-interface IndexFlagPlant {
+/** One flagged file: how the index hides its edit, and the edit. */
+export interface FlaggedFile {
+  readonly flag: IndexFlag;
   /** A tracked file that links nowhere broken until edited. */
   readonly path: string;
   /** The edited bytes: the file with a link to {@link INDEX_FLAG_BROKEN_LINK} added. */
   readonly edited: string;
+}
+
+/** What an index-flag seed runs. */
+interface FlagCells {
   readonly arms: readonly ArmName[];
-  /** Must include `vatValidate`, whose store-off findings show the edit. */
+  /** Must include `vatValidate`, whose findings show the edit. */
   readonly verbs: readonly VerbName[];
 }
 
@@ -2574,92 +2662,140 @@ function expectWarmKeysDisk(runs: RecordedRuns): void {
   for (const run of measured) expectEditOracle(run);
 }
 
+/** The broken links one recorded run's `vat validate` reports in a flagged file. */
+function brokenLinksAt(runs: RecordedRuns, label: RunLabel, path: string): unknown[] {
+  const findings = (runs[label]?.vatValidate?.document['findings'] ?? []) as Array<Record<string, unknown>>;
+  return findings.filter((finding) => finding['location'] === path && finding['code'] === 'LINK_BROKEN_FILE').map((finding) => finding['link']);
+}
+
+/** The arms with a measured run among the recorded ones. */
+function measuredLabels(runs: RecordedRuns): RunLabel[] {
+  return (Object.keys(runs) as RunLabel[]).filter((label) => label.endsWith(':measured'));
+}
+
 /**
- * The two seeds for one index flag. A flagged file's edit leaves `git status` clean, yet the
- * snapshot keys it: the temp index it is taken in clears assume-unchanged, and skip-worktree on an
- * entry present on disk, so the edited bytes' OID moves the tree hash. Each store-on run keys and
- * keeps the store, misses where the bytes moved, and answers as store-off does; the oracle holds
- * every warm key to the bytes on disk.
+ * Every arm read one flagged file's edit: each measured `vat validate` reports the link it broke.
  *
- * - forward: flag before the prime, edit after it. A tree hash that did not see the edit would
- *   serve the measured run the prime's facts for the unedited bytes and miss the broken link
- *   store-off reports.
- * - reverse: flag and edit before the prime, revert and unflag after it. A tree hash that did not
- *   see the edit would file the edited bytes' facts under the clean tree's hash, and the measured
- *   run, now over the clean tree, would be served a broken link that is not there.
- *
- * @param flag - How the index hides the edit
- * @param plant - The file, its edit, the arms and verbs
- * @returns The forward seed, then the reverse
+ * @param runs - A {@link flaggedEditSeed}'s runs
+ * @param file - The file
  */
-export function indexFlagSeeds(flag: IndexFlag, plant: IndexFlagPlant): readonly [I0Seed, I0Seed] {
-  const { path, edited, arms, verbs } = plant;
-  const referenceFindingsAtPath = (runs: RecordedRuns): unknown[][] => {
-    const findings = (runs['storeOff:measured']?.vatValidate?.document['findings'] ?? []) as Array<Record<string, unknown>>;
-    return findings
-      .filter((finding) => finding['location'] === path && finding['code'] === 'LINK_BROKEN_FILE')
-      .map((finding) => [finding['code'], finding['link']]);
-  };
-  const forward: I0Seed = {
-    name: `${flag} edit after the prime`,
+export function expectFlaggedEditSeen(runs: RecordedRuns, file: FlaggedFile): void {
+  const labels = measuredLabels(runs);
+  expect(Object.fromEntries(labels.map((label) => [label, brokenLinksAt(runs, label, file.path)])), `${file.flag}: the link ${file.path}'s edit broke`)
+    .toEqual(Object.fromEntries(labels.map((label) => [label, [INDEX_FLAG_BROKEN_LINK]])));
+}
+
+/**
+ * One flagged file's edit reached the prime under its own bytes' key, and no arm's measured run over
+ * the reverted tree reports its link. The first is what tells one flag from another: any edit the
+ * prime saw moves the tree hash, so the measured run would miss though this file's edit was not seen.
+ *
+ * @param runs - A {@link flaggedRevertSeed}'s runs
+ * @param file - The file
+ */
+export function expectFlaggedRevertSeen(runs: RecordedRuns, file: FlaggedFile): void {
+  const primes = Object.values(runs['warmSameHistory:prime'] ?? {});
+  expect(primes.length, 'a warm prime to check').toBeGreaterThan(0);
+  for (const primed of primes) {
+    const keys = realizationsOf(primed, file.path).map((row) => byContentKey(primed, row['contentKey']));
+    expect(keys, `${file.flag}: the prime keyed ${file.path}'s edited bytes`).toEqual([computeContentKey(Buffer.from(file.edited), 'markdown')]);
+  }
+  for (const label of measuredLabels(runs)) expect(brokenLinksAt(runs, label, file.path), `${file.flag}: ${label} over the reverted ${file.path}`).toEqual([]);
+}
+
+/** Flag every file, each under its own flag, and assert git's index holds each flag. */
+function setFlags(git: Git, files: readonly FlaggedFile[]): void {
+  for (const { flag, path } of files) setIndexFlag(git, flag, path, true);
+  for (const { flag, path } of files) {
+    expect(git(['ls-files', '-v', '--', path]).trim(), `${path}: its index tag`).toBe(`${flag === 'skip-worktree' ? 'S' : 'h'} ${path}`);
+  }
+}
+
+/** Write every file's edit, and assert `git status` sees none. */
+function editFlagged(git: Git, corpus: string, files: readonly FlaggedFile[]): void {
+  for (const { path, edited } of files) writeFileSync(safePath.join(corpus, path), edited);
+  expect(git(['status', '--porcelain', '--', ...files.map(({ path }) => path)]).trim(), 'git does not see an edit').toBe('');
+}
+
+/**
+ * Files edited under an index flag after the prime. A flagged file's edit leaves `git status` clean,
+ * yet the snapshot keys it: the temp index it is taken in clears assume-unchanged, and skip-worktree
+ * on an entry present on disk, so the edited bytes' OID moves the tree hash. Each store-on run keys
+ * and keeps the store, misses where the bytes moved, and answers as store-off does; the oracle holds
+ * every warm key to the bytes on disk. A tree hash that did not see an edit would serve the measured
+ * run the prime's facts for the unedited bytes and miss the broken link store-off reports.
+ *
+ * @param files - The flagged files, `core.ignoreStat` last: it marks every entry git writes while set
+ * @param cells - The arms and verbs
+ * @returns The seed
+ */
+export function flaggedEditSeed(files: readonly FlaggedFile[], cells: FlagCells): I0Seed {
+  return {
+    name: `${files.map(({ flag }) => flag).join(', ')} edit after the prime`,
     needs: null,
-    arms,
-    verbs,
+    ...cells,
     stateA: (_corpus, git) => {
-      setIndexFlag(git, flag, path, true);
+      setFlags(git, files);
       return Promise.resolve();
     },
     toB: (_arm, _dirs, corpus, git) => {
-      writeFileSync(safePath.join(corpus, path), edited);
-      expect(git(['status', '--porcelain', '--', path]).trim(), 'git does not see the edit').toBe('');
+      editFlagged(git, corpus, files);
       return Promise.resolve();
     },
     expect: { agreesAndMisses: { arm: 'warmSameHistory' } },
     consumed: {
-      runs: ['storeOff:measured', 'warmSameHistory:measured'],
+      runs: cells.arms.map((arm) => `${arm}:measured` as const),
       check: (runs) => {
-        // The edit is observable: the reference reports the link it broke.
-        expect(referenceFindingsAtPath(runs)).toEqual([['LINK_BROKEN_FILE', INDEX_FLAG_BROKEN_LINK]]);
+        for (const file of files) expectFlaggedEditSeen(runs, file);
         expectWarmKeysDisk(runs);
       },
     },
   };
+}
+
+/**
+ * The other direction: files flagged and edited before the prime, reverted and unflagged after it. A
+ * tree hash that did not see an edit would file the edited bytes' facts under the clean tree's hash,
+ * and the measured run, now over the clean tree, would be served a broken link that is not there.
+ *
+ * @param files - The flagged files, as {@link flaggedEditSeed} takes them
+ * @param cells - The arms and verbs
+ * @returns The seed
+ */
+export function flaggedRevertSeed(files: readonly FlaggedFile[], cells: FlagCells): I0Seed {
   const original = new Map<string, Buffer>();
-  const reverse: I0Seed = {
-    name: `${flag} edit reverted before the measured run`,
+  return {
+    name: `${files.map(({ flag }) => flag).join(', ')} edit reverted before the measured run`,
     needs: null,
-    arms,
-    verbs,
+    ...cells,
     stateA: (corpus, git) => {
-      original.set(corpus, corpusBytes(corpus, path));
-      setIndexFlag(git, flag, path, true);
-      writeFileSync(safePath.join(corpus, path), edited);
-      expect(git(['status', '--porcelain', '--', path]).trim(), 'git does not see the edit').toBe('');
+      for (const { path } of files) original.set(path, corpusBytes(corpus, path));
+      setFlags(git, files);
+      editFlagged(git, corpus, files);
       return Promise.resolve();
     },
     toB: (_arm, _dirs, corpus, git) => {
-      const bytes = original.get(corpus);
-      if (bytes === undefined) throw new Error(`${path}: state A recorded no original bytes`);
-      writeFileSync(safePath.join(corpus, path), bytes);
-      setIndexFlag(git, flag, path, false);
+      // Last set, first cleared: `core.ignoreStat` off before another flag's entry is written.
+      for (const { flag, path } of files.toReversed()) {
+        const bytes = original.get(path);
+        if (bytes === undefined) throw new Error(`${path}: state A recorded no original bytes`);
+        writeFileSync(safePath.join(corpus, path), bytes);
+        setIndexFlag(git, flag, path, false);
+      }
       return Promise.resolve();
     },
     expect: { agreesAndMisses: { arm: 'warmSameHistory' } },
     consumed: {
-      runs: ['warmSameHistory:prime', 'warmSameHistory:measured', 'storeOff:measured'],
+      runs: ['warmSameHistory:prime', ...cells.arms.map((arm) => `${arm}:measured` as const)],
       check: (runs) => {
-        // Every prime (the dump, one per verb) ran over the flagged tree and answered: the dump
-        // reads `changed_files`, which no longer refuses a flagged entry.
-        const primes = Object.values(runs['warmSameHistory:prime'] ?? {});
-        expect(primes, 'one warm prime per verb').toHaveLength(verbs.length);
-        for (const primed of primes) expect(primed.document['error'], 'the prime over the flagged tree answered').toBeUndefined();
-        // Store-off over the reverted tree reports no broken link.
-        expect(referenceFindingsAtPath(runs), 'store-off over the reverted tree').toEqual([]);
+        // The prime ran over the flagged tree and answered: the dump reads `changed_files`, which no
+        // longer refuses a flagged entry.
+        for (const primed of Object.values(runs['warmSameHistory:prime'] ?? {})) expect(primed.document['error'], 'the prime over the flagged tree answered').toBeUndefined();
+        for (const file of files) expectFlaggedRevertSeen(runs, file);
         expectWarmKeysDisk(runs);
       },
     },
   };
-  return [forward, reverse];
 }
 
 // ── Seed suites ─────────────────────────────────────────────────────────────
@@ -3045,6 +3181,8 @@ export function fidelitySuite(tree: FixtureTree, inView: (path: string) => boole
 interface SeedSuite {
   readonly setup: () => void;
   readonly cleanup: () => void;
+  /** Runs the seed's cells, each held to its arm's tell (a failure kept in `failedTells` when given), and judges nothing across them. */
+  readonly record: (seed: I0Seed, failedTells?: Error[]) => Promise<DifferentialResult>;
   /** Runs and judges the seed; resolves to the arms it ran, which must be the seed's own. */
   readonly run: (seed: I0Seed) => Promise<readonly ArmName[]>;
 }
@@ -3070,17 +3208,22 @@ export function seedSuite(testFileUrl: string): SeedSuite {
  */
 export function treeSeedSuite(tree: FixtureTree, testFileUrl: string, verbRows?: Partial<Record<VerbName, VerbRow>>): SeedSuite {
   const context = createSuiteContext('vat-i0-seed-', testFileUrl);
-  const tempDirs: string[] = [];
+  // One corpus path for every seed, each cell rewriting it, so the seeds that prime alike share a prime.
+  let tempDir: string | undefined;
+  const primed = new Map<string, PrimedStore>();
+  const record: SeedSuite['record'] = (seed, failedTells) => {
+    tempDir ??= context.createTempDir();
+    const subject = treeSubject(safePath.join(tempDir, 'corpus'), tree);
+    return runDifferential({ binPath: context.binPath, subject, primed, ...(verbRows === undefined ? {} : { verbRows }), ...(failedTells === undefined ? {} : { failedTells }) }, seed);
+  };
   return {
     setup: context.setup,
     cleanup: () => {
-      runEveryStep([...tempDirs.map((tempDir) => () => restoreDirectoryModes(tempDir)), removeCells, () => context.cleanup()]);
+      runEveryStep([() => { if (tempDir !== undefined) restoreDirectoryModes(tempDir); }, removeCells, () => context.cleanup()]);
     },
+    record,
     run: async (seed) => {
-      const tempDir = context.createTempDir();
-      tempDirs.push(tempDir);
-      const subject = treeSubject(safePath.join(tempDir, 'corpus'), tree);
-      const result = await runDifferential({ binPath: context.binPath, subject, ...(verbRows === undefined ? {} : { verbRows }) }, seed);
+      const result = await record(seed);
       expectSeed(seed, result);
       return result.arms;
     },
@@ -3097,4 +3240,42 @@ export function seedRunner(suite: SeedSuite): SeedSuite['run'] {
   beforeAll(suite.setup);
   afterAll(suite.cleanup);
   return suite.run;
+}
+
+/** One seed recorded once, for tests that each judge a part of it. */
+interface SharedSeed {
+  /** Judges what the whole seed claims: its expectation and its consumed check. */
+  readonly expectWhole: () => void;
+  /** The runs it consumes, for a test of one plant among several. */
+  readonly runs: () => RecordedRuns;
+}
+
+/**
+ * A seed that plants several independent conditions in one tree: its cells run once, in the caller's
+ * `describe`, whose tests judge the whole and then each plant on its own rows and findings.
+ *
+ * @param suite - The suite the seed runs in, its hooks registered here
+ * @param seed - The seed
+ * @returns The judgment of the whole, and the runs
+ */
+export function sharedSeed(suite: SeedSuite, seed: I0Seed): SharedSeed {
+  let recorded: DifferentialResult | undefined;
+  // The whole's to judge: thrown while recording, one plant's failure would skip every other's test.
+  const failedTells: Error[] = [];
+  beforeAll(async () => {
+    suite.setup();
+    recorded = await suite.record(seed, failedTells);
+  });
+  afterAll(suite.cleanup);
+  const result = (): DifferentialResult => {
+    if (recorded === undefined) throw new Error(`${seed.name} has not run`);
+    expect(recorded.arms).toEqual(seed.arms);
+    return recorded;
+  };
+  const expectWhole = (): void => {
+    const [failedTell] = failedTells;
+    if (failedTell !== undefined) throw failedTell;
+    expectSeed(seed, result());
+  };
+  return { expectWhole, runs: () => consumedRuns(seed, result()) };
 }

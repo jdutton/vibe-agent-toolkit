@@ -15,13 +15,14 @@ import { appendFileSync } from 'node:fs';
 import { parserKindForPath, type ParserKind } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { afterAll, beforeAll, expect } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import {
   byContentKey,
   realizationsOf,
   seedSuite,
   seedTitle,
+  sharedSeed,
   storeOnKeysAt,
   treeSeedSuite,
   type ArmDirs,
@@ -118,6 +119,9 @@ export function editSeed(spec: EditSeedSpec): I0Seed {
 /** The two dumps an edit seed's own checks compare: the warm arm's prime, and store-off's measured run. */
 type ComparedRun = 'warmSameHistory:prime' | 'storeOff:measured';
 
+/** The keys one of those dumps files a path under. */
+type KeysAt = (label: ComparedRun, path: string) => unknown[];
+
 /**
  * The content keys a recorded dump files a path under, one per realization, by content
  * (`byContentKey`): a store-on dump's git key and store-off's key of the same bytes compare equal.
@@ -138,7 +142,7 @@ export function keysOf(runs: RecordedRuns, label: keyof RecordedRuns, path: stri
  * @param check - The check, given each dump's keys for a path
  * @returns The consumed runs and the check
  */
-export function primeAndReference(check: (keysAt: (label: ComparedRun, path: string) => unknown[]) => void): I0Seed['consumed'] {
+export function primeAndReference(check: (keysAt: KeysAt) => void): I0Seed['consumed'] {
   return {
     runs: ['warmSameHistory:prime', 'storeOff:measured'],
     check: (runs) => check((label, path) => keysOf(runs, label, path)),
@@ -153,14 +157,43 @@ export function primeAndReference(check: (keysAt: (label: ComparedRun, path: str
  * @returns The consumed runs and the check
  */
 export function keysMoved(paths: readonly string[]): I0Seed['consumed'] {
-  return primeAndReference((keysAt) => {
-    for (const path of paths) {
-      const primed = keysAt('warmSameHistory:prime', path);
-      const measured = keysAt('storeOff:measured', path);
-      expect([primed.length, measured.length], `${path}: one realization in each dump`).toEqual([1, 1]);
-      expect(measured, `${path}: the edit moved its key`).not.toEqual(primed);
-    }
-  });
+  return primeAndReference((keysAt) => expectKeysMoved(keysAt, paths));
+}
+
+/** Each path's one key moved between the warm prime and the store-off measured dump. */
+export function expectKeysMoved(keysAt: KeysAt, paths: readonly string[]): void {
+  for (const path of paths) {
+    const primed = keysAt('warmSameHistory:prime', path);
+    const measured = keysAt('storeOff:measured', path);
+    expect([primed.length, measured.length], `${path}: one realization in each dump`).toEqual([1, 1]);
+    expect(measured, `${path}: the edit moved its key`).not.toEqual(primed);
+  }
+}
+
+/** Edit cases that share one seed: what the seed does once, and each case's own check of it. */
+interface SharedEdits {
+  readonly seed: Omit<EditSeedSpec, 'consumed'>;
+  /** By test title: what the prime and the store-off reference hold of that one edit. */
+  readonly cases: Readonly<Record<string, (keysAt: KeysAt) => void>>;
+}
+
+/**
+ * Several independent edits in one tree, run once: one test holds the whole to the `editServed`
+ * tell, whose uncovered keys are every edit's, then one per edit. Registers its hooks in the
+ * calling `describe`, and its tests.
+ *
+ * @param edits - The seed and its cases
+ * @param testFileUrl - The calling file's `import.meta.url`, which locates the CLI build
+ */
+export function sharedEditTests(edits: SharedEdits, testFileUrl: string): void {
+  const seed = editSeed({ ...edits.seed, consumed: primeAndReference(() => undefined) });
+  const recorded = sharedSeed(seedSuite(testFileUrl), seed);
+  it(seedTitle(seed), recorded.expectWhole);
+  const keysAt: KeysAt = (label, path) => keysOf(recorded.runs(), label, path);
+  for (const [title, expectEdit] of Object.entries(edits.cases)) {
+    const expectOwnEdit = (): void => expectEdit(keysAt);
+    it(title, expectOwnEdit);
+  }
 }
 
 /** Whether this host can plant a seed: only a symlink seed can be unplantable. */

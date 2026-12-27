@@ -7,7 +7,9 @@
  * - a tracked file deleted, renamed or copied: content keys are path-independent, so no key is
  *   new, and the miss extracts nothing.
  *
- * Every change is made on disk only: `HEAD` never moves.
+ * The three that extract nothing share one tree, each on a file of its own; the add, which extracts
+ * one, has a tree to itself, so a key either extracts wrongly shows. Every change is made on disk
+ * only: `HEAD` never moves.
  */
 
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,10 +18,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { corpusBytes } from '../helpers/cache-differential.js';
-import { contentKeyAt, editSeed, editSeedCases, primeAndReference } from '../helpers/warm-edit-seeds.js';
-
-/** The tracked file each removal or move starts from. */
-const MOVED = 'docs/two.md';
+import { contentKeyAt, editSeed, editSeedCases, primeAndReference, sharedEditTests } from '../helpers/warm-edit-seeds.js';
 
 const ADDED = 'docs/added.md';
 
@@ -36,50 +35,44 @@ const untrackedAdd = editSeed({
   }),
 });
 
-const deleted = editSeed({
-  name: 'delete',
-  toB: (_arm, _dirs, corpus) => {
-    rmSync(safePath.join(corpus, MOVED));
-    return Promise.resolve();
-  },
-  uncovered: () => [],
-  consumed: primeAndReference((keysAt) => {
-    expect(keysAt('warmSameHistory:prime', MOVED), `${MOVED}: a member of the prime`).toHaveLength(1);
-    expect(keysAt('storeOff:measured', MOVED), `${MOVED}: deleted`).toEqual([]);
-  }),
-});
-
-const RENAMED = 'docs/second.md';
-
-const renamed = editSeed({
-  name: 'rename',
-  toB: (_arm, _dirs, corpus) => {
-    renameSync(safePath.join(corpus, MOVED), safePath.join(corpus, RENAMED));
-    return Promise.resolve();
-  },
-  uncovered: () => [],
-  consumed: primeAndReference((keysAt) => {
-    expect(keysAt('storeOff:measured', MOVED), `${MOVED}: renamed away`).toEqual([]);
-    expect(keysAt('storeOff:measured', RENAMED), `${RENAMED}: the primed bytes under a new path`).toEqual(keysAt('warmSameHistory:prime', MOVED));
-  }),
-});
-
-const COPY = 'docs/two-copy.md';
-
-const copied = editSeed({
-  name: 'copy',
-  toB: (_arm, _dirs, corpus) => {
-    // Written from the bytes read, never by spawning a copy command.
-    writeFileSync(safePath.join(corpus, COPY), corpusBytes(corpus, MOVED));
-    return Promise.resolve();
-  },
-  uncovered: () => [],
-  consumed: primeAndReference((keysAt) => {
-    expect(keysAt('storeOff:measured', MOVED), `${MOVED}: still there`).toEqual(keysAt('warmSameHistory:prime', MOVED));
-    expect(keysAt('storeOff:measured', COPY), `${COPY}: the original's key`).toEqual(keysAt('warmSameHistory:prime', MOVED));
-  }),
-});
+const DELETED = 'docs/page.html';
+const MOVED = 'docs/two.md';
+const MOVED_TO = 'docs/second.md';
+const COPIED = 'docs/guide.md';
+const COPY = 'docs/guide-copy.md';
 
 describe('warm edit: membership', () => {
-  for (const seed of editSeedCases([untrackedAdd, deleted, renamed, copied], import.meta.url)) it.skipIf(seed.unplantable)(seed.title, seed.run);
+  for (const seed of editSeedCases([untrackedAdd], import.meta.url)) it.skipIf(seed.unplantable)(seed.title, seed.run);
+});
+
+describe('warm edit: tracked files leaving, moving and copied', () => {
+  sharedEditTests({
+    seed: {
+      name: 'delete, rename and copy',
+      toB: (_arm, _dirs, corpus) => {
+        rmSync(safePath.join(corpus, DELETED));
+        renameSync(safePath.join(corpus, MOVED), safePath.join(corpus, MOVED_TO));
+        // Written from the bytes read, never by spawning a copy command.
+        writeFileSync(safePath.join(corpus, COPY), corpusBytes(corpus, COPIED));
+        return Promise.resolve();
+      },
+      uncovered: () => [],
+    },
+    cases: {
+      delete: (keysAt) => {
+        expect(keysAt('warmSameHistory:prime', DELETED), `${DELETED}: a member of the prime`).toHaveLength(1);
+        expect(keysAt('storeOff:measured', DELETED), `${DELETED}: deleted`).toEqual([]);
+      },
+      rename: (keysAt) => {
+        expect(keysAt('warmSameHistory:prime', MOVED), `${MOVED}: a member of the prime`).toHaveLength(1);
+        expect(keysAt('storeOff:measured', MOVED), `${MOVED}: renamed away`).toEqual([]);
+        expect(keysAt('storeOff:measured', MOVED_TO), `${MOVED_TO}: the primed bytes under a new path`).toEqual(keysAt('warmSameHistory:prime', MOVED));
+      },
+      copy: (keysAt) => {
+        expect(keysAt('warmSameHistory:prime', COPIED), `${COPIED}: a member of the prime`).toHaveLength(1);
+        expect(keysAt('storeOff:measured', COPIED), `${COPIED}: still there`).toEqual(keysAt('warmSameHistory:prime', COPIED));
+        expect(keysAt('storeOff:measured', COPY), `${COPY}: the original's key`).toEqual(keysAt('warmSameHistory:prime', COPIED));
+      },
+    },
+  }, import.meta.url);
 });
