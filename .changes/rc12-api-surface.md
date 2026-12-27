@@ -26,6 +26,12 @@
 - **`new FsLookupCache(within)` and `crawlDirectorySync({ outputs, … })` take required arguments**
   (on `@vibe-agent-toolkit/utils/io`, `FsLookupCache`; on `@vibe-agent-toolkit/utils/crawl`, `crawlDirectorySync`; library-only): the cache names the tree its paths are crawled in, and
   `crawlDirectorySync` requires `outputs` exactly as `crawlDirectory` does (`[]` for a read-only caller).
+- **`FsLookupCache.readdir()` answers a `DirectoryListing`, not `string[] | null`**
+  (`@vibe-agent-toolkit/utils/io`, library-only): `{ outcome: 'listed', names }`,
+  `{ outcome: 'absent' }` or `{ outcome: 'unreadable', code }`. Replace a `=== null` check, which
+  never matches now, with a check of `outcome`, and read the names from `names`.
+- **`mkdirSyncReal(dirPath, options)` takes only an options object** (`@vibe-agent-toolkit/utils/io`,
+  library-only): `mkdirSyncReal(dir, 0o700)` becomes `mkdirSyncReal(dir, { mode: 0o700 })`.
 - **The `@vibe-agent-toolkit/utils` `.` barrel no longer re-exports process, git, crawl, skill-test, YAML-edit
   or link-auth code** (library-only). Change the import path; the names are unchanged:
   - `./process`: `isToolAvailable`, `getToolVersion`, `safeExecSync`, `safeExecResult`, `safeExecFromString`,
