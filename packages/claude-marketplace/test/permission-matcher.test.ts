@@ -461,20 +461,38 @@ function costRatio(small: () => void, large: () => void): number {
   return best;
 }
 
-// 4× the input, so a linear matcher lands at ~4× the cost or below (a failing
-// prefix/suffix check short-circuits, which pulls it under). The regexes this
-// replaced were 300×–1,800× over on the same pair.
-const MAX_COST_RATIO_FOR_4X_INPUT = 8;
-
-/** 4× the input must cost under {@link MAX_COST_RATIO_FOR_4X_INPUT}× the time. */
-function expectLinearCost(small: () => void, large: () => void): void {
-  expect(costRatio(small, large)).toBeLessThan(MAX_COST_RATIO_FOR_4X_INPUT);
+/**
+ * `run` at the larger size must cost less, over its cost at the smaller, than the midpoint (in
+ * ratio) of linear growth and quadratic growth: `growth ** 1.5`.
+ *
+ * The bound is read off the sizes, so a pair and its bound cannot disagree. Use 16× the input: the
+ * bound is 64, 4× above linear (16) and 4× below quadratic (256). At 4× it is 8, with only 2×
+ * between it and either side, and that pair has gone red once on a slow machine (8.49) with the
+ * matcher linear, cause unknown. 4× is only for a case whose regression is EXPONENTIAL, where a
+ * larger size would hang the run instead of failing it; a regex there is 300×–1,800× over.
+ *
+ * A linear matcher lands at the growth or below: a fixed cost per call, or a failing prefix or
+ * suffix check that short-circuits, pulls it under. The same fixed cost hides a slow growth when
+ * the smaller size is tiny, so keep that size large enough for the growing part to dominate.
+ */
+function expectLinearCost(run: (n: number) => void, sizes: readonly [small: number, large: number]): void {
+  const [small, large] = sizes;
+  const growth = large / small;
+  const ratio = costRatio(
+    () => {
+      run(small);
+    },
+    () => {
+      run(large);
+    },
+  );
+  expect(ratio).toBeLessThan(growth ** 1.5);
 }
 
 /**
- * Both halves of one rule's cost claim: that 4× the command costs under
- * {@link MAX_COST_RATIO_FOR_4X_INPUT}× the time, AND that the command being
- * timed is still the SHAPE the caller says it is.
+ * Both halves of one rule's cost claim: that the cost grows linearly in the
+ * command ({@link expectLinearCost}), AND that the command being timed is still
+ * the SHAPE the caller says it is.
  *
  * 🚩 `answer` is the half that was missing, and its absence made both ratios
  * below vacuous. A command the matcher refuses on `startsWith`/`endsWith`
@@ -491,22 +509,17 @@ function expectLinearInCommand(
   sizes: readonly [number, number],
   answer: boolean,
 ): void {
-  const [small, large] = sizes;
-  expect(allowsBash(command(large), rule)).toBe(answer);
-  expectLinearCost(
-    () => {
-      matchesBashRule(command(small), rule, 'allow');
-    },
-    () => {
-      matchesBashRule(command(large), rule, 'allow');
-    },
-  );
+  expect(allowsBash(command(sizes[1]), rule)).toBe(answer);
+  expectLinearCost((n) => {
+    matchesBashRule(command(n), rule, 'allow');
+  }, sizes);
 }
 
 describe('wildcard matching cost is linear in the input', () => {
   it('does not blow up on wildcards separated by literals', () => {
     const rule = 'Bash(ab*b*b*b*b*b*b*b*z)';
-    // 8 and 32 filler characters — 4× the part that grows.
+    // 8 and 32 filler characters: 4× and no more, because a regex here is exponential
+    // and a larger size would hang the run instead of failing it.
     const sizes = [8, 32] as const;
     // REFUSED on the suffix, so the scan short-circuits. This is the input that
     // took the regex 26,273 ms, and it is the half that reds a regex
@@ -519,8 +532,8 @@ describe('wildcard matching cost is linear in the input', () => {
 
   it('does not blow up on an ordinary rule carrying four wildcards', () => {
     const rule = 'Bash(npm * --registry * --registry * --registry * publish)';
-    // 420 characters and 1,668: ~4×.
-    const sizes = [32, 128] as const;
+    // 212 characters and 3,332: 16× the part that grows.
+    const sizes = [16, 256] as const;
     const flags = (n: number): string => 'npm ' + ' --registry a'.repeat(n);
     expectLinearInCommand(rule, flags, sizes, false);
     // The same command with the suffix the rule wants, so the three middle
@@ -536,7 +549,7 @@ describe('wildcard matching cost is linear in the input', () => {
   // The rule is attacker-supplied too — a `settings.json` entry, a `SKILL.md`
   // `allowed-tools:` entry — so the honest input is one where the rule and the
   // command grow together. There the same injected loop is quadratic, and this
-  // ratio does see it: measured at 15.9× against a bound of 8.
+  // ratio does see it.
   it('stays linear when the rule and the command grow together', () => {
     const rule = (n: number): string => `Bash(a${'*b'.repeat(n)}*z)`;
     const command = (n: number): string => 'a' + 'b'.repeat(n) + 'z';
@@ -544,14 +557,9 @@ describe('wildcard matching cost is linear in the input', () => {
     // and one character short of enough is still refused.
     expect(matchesBashRule(command(1000), rule(1000), 'allow')).toBe(true);
     expect(matchesBashRule(command(999), rule(1000), 'allow')).toBe(false);
-    expectLinearCost(
-      () => {
-        matchesBashRule(command(250), rule(250), 'allow');
-      },
-      () => {
-        matchesBashRule(command(1000), rule(1000), 'allow');
-      },
-    );
+    expectLinearCost((n) => {
+      matchesBashRule(command(n), rule(n), 'allow');
+    }, [250, 4000]);
   });
 
   // 🚩 The blindness guard for the two above: a matcher that answered `false`
@@ -581,15 +589,9 @@ describe('wildcard matching cost is linear in the input', () => {
   it('does not blow up on deeply nested regions in the deny lane', () => {
     const command = (depth: number): string =>
       '('.repeat(depth) + 'echo x' + ')'.repeat(depth);
-    const ratio = costRatio(
-      () => {
-        matchesDenyRule(BASH, command(3000), RM_STAR, PLUGIN_DIR);
-      },
-      () => {
-        matchesDenyRule(BASH, command(12_000), RM_STAR, PLUGIN_DIR);
-      },
-    );
-    expect(ratio).toBeLessThan(MAX_COST_RATIO_FOR_4X_INPUT);
+    expectLinearCost((n) => {
+      matchesDenyRule(BASH, command(n), RM_STAR, PLUGIN_DIR);
+    }, [1000, 16_000]);
   });
 
   // 🚩 The blindness guard for the ratio above: a `nestedRegions` that returned
@@ -620,16 +622,10 @@ describe('wildcard matching cost is linear in the input', () => {
     const command = (arms: number): string => 'x) '.repeat(arms) + 'echo z';
     // The budget FAILS CLOSED past a chain nobody writes on purpose, so the
     // timed calls both answer `true`; the answer at a real depth is pinned below.
-    expect(matchesDenyRule(BASH, command(12_000), RM_STAR, PLUGIN_DIR)).toBe(true);
-    const ratio = costRatio(
-      () => {
-        matchesDenyRule(BASH, command(3000), RM_STAR, PLUGIN_DIR);
-      },
-      () => {
-        matchesDenyRule(BASH, command(12_000), RM_STAR, PLUGIN_DIR);
-      },
-    );
-    expect(ratio).toBeLessThan(MAX_COST_RATIO_FOR_4X_INPUT);
+    expect(matchesDenyRule(BASH, command(16_000), RM_STAR, PLUGIN_DIR)).toBe(true);
+    expectLinearCost((n) => {
+      matchesDenyRule(BASH, command(n), RM_STAR, PLUGIN_DIR);
+    }, [1000, 16_000]);
   });
 
   // 🚩 The blindness guard for the ratio above, and the budget's SAFETY
@@ -1666,7 +1662,7 @@ describe('path-lane matching cost is linear in the input', () => {
   // declaration and a 44-character rule took 11.1 s against a 0.24 s control.
   it('does not blow up when a declaration with many wildcards is the pattern', () => {
     const stars = 10;
-    // 8 and 32 `a`s — 4× the part that grows.
+    // 8 and 32 `a`s: 4× and no more, because a backtracking pattern here is exponential.
     const sizes = [8, 32] as const;
     // The blindness guard: the timed pair has to be the shape the finding
     // measured — a path the declaration REFUSES (the backtracking case), and one
@@ -1676,14 +1672,9 @@ describe('path-lane matching cost is linear in the input', () => {
     expect(ruleConstrainsDeclaration(starryDeclaration(stars), longPathRule(32, 'b'), 'deny', PLUGIN_DIR))
       .toBe(true);
     for (const tail of ['c', 'b']) {
-      expectLinearCost(
-        () => {
-          ruleConstrainsDeclaration(starryDeclaration(stars), longPathRule(sizes[0], tail), 'deny', PLUGIN_DIR);
-        },
-        () => {
-          ruleConstrainsDeclaration(starryDeclaration(stars), longPathRule(sizes[1], tail), 'deny', PLUGIN_DIR);
-        },
-      );
+      expectLinearCost((n) => {
+        ruleConstrainsDeclaration(starryDeclaration(stars), longPathRule(n, tail), 'deny', PLUGIN_DIR);
+      }, sizes);
     }
   });
 
@@ -1695,14 +1686,9 @@ describe('path-lane matching cost is linear in the input', () => {
     const path = (n: number): string => 'a'.repeat(n) + 'c';
     expect(matchesPathRule(path(1000), pattern(1000), PLUGIN_DIR)).toBe(false);
     expect(matchesPathRule('a'.repeat(1000) + 'b', pattern(1000), PLUGIN_DIR)).toBe(true);
-    expectLinearCost(
-      () => {
-        matchesPathRule(path(250), pattern(250), PLUGIN_DIR);
-      },
-      () => {
-        matchesPathRule(path(1000), pattern(1000), PLUGIN_DIR);
-      },
-    );
+    expectLinearCost((n) => {
+      matchesPathRule(path(n), pattern(n), PLUGIN_DIR);
+    }, [250, 4000]);
   });
 
   // The other direction has had the mirror exposure all along: the org RULE as
@@ -1711,14 +1697,10 @@ describe('path-lane matching cost is linear in the input', () => {
     const rule = `Read(${'a*'.repeat(10)}b)`;
     const declaration = (n: number): string => `Read(./${'a'.repeat(n)}c)`;
     expect(ruleConstrainsDeclaration(declaration(32), rule, 'deny', PLUGIN_DIR)).toBe(false);
-    expectLinearCost(
-      () => {
-        ruleConstrainsDeclaration(declaration(8), rule, 'deny', PLUGIN_DIR);
-      },
-      () => {
-        ruleConstrainsDeclaration(declaration(32), rule, 'deny', PLUGIN_DIR);
-      },
-    );
+    // 4× and no more, for the reason the first case gives.
+    expectLinearCost((n) => {
+      ruleConstrainsDeclaration(declaration(n), rule, 'deny', PLUGIN_DIR);
+    }, [8, 32]);
   });
 
   // 🚩 COMPILE, not match. The three ratios above time the scan over a pattern
@@ -1741,7 +1723,7 @@ describe('path-lane matching cost is linear in the input', () => {
       ['[', '['],
       [String.raw`[\]`, '[]'],
     ];
-    const sizes = [1000, 4000] as const;
+    const sizes = [1000, 16_000] as const;
     for (const [unit, member] of shapes) {
       const pattern = (n: number): string => unit.repeat(n);
       // The blindness guard: the compiled pattern is live and every `[` is a
@@ -1749,14 +1731,9 @@ describe('path-lane matching cost is linear in the input', () => {
       const compiled = compilePathPattern(pattern(sizes[1]));
       expect(matchesPathPattern(compiled, member.repeat(sizes[1])), unit).toBe(true);
       expect(matchesPathPattern(compiled, member.repeat(sizes[1] - 1)), unit).toBe(false);
-      expectLinearCost(
-        () => {
-          compilePathPattern(pattern(sizes[0]));
-        },
-        () => {
-          compilePathPattern(pattern(sizes[1]));
-        },
-      );
+      expectLinearCost((n) => {
+        compilePathPattern(pattern(n));
+      }, sizes);
     }
   });
 
@@ -1764,25 +1741,15 @@ describe('path-lane matching cost is linear in the input', () => {
   // `[` against the bare-ish deny rule an org actually writes, and the reverse.
   it('does not blow up when a declaration or a rule is a run of `[`', () => {
     const brackets = (n: number): string => `Read(${'['.repeat(n)})`;
-    const sizes = [1000, 4000] as const;
+    const sizes = [1000, 16_000] as const;
     expect(ruleConstrainsDeclaration(brackets(sizes[1]), READ_STAR, 'deny', PLUGIN_DIR)).toBe(true);
     expect(ruleConstrainsDeclaration(READ_X, brackets(sizes[1]), 'deny', PLUGIN_DIR)).toBe(false);
-    expectLinearCost(
-      () => {
-        ruleConstrainsDeclaration(brackets(sizes[0]), READ_STAR, 'deny', PLUGIN_DIR);
-      },
-      () => {
-        ruleConstrainsDeclaration(brackets(sizes[1]), READ_STAR, 'deny', PLUGIN_DIR);
-      },
-    );
-    expectLinearCost(
-      () => {
-        ruleConstrainsDeclaration(READ_X, brackets(sizes[0]), 'deny', PLUGIN_DIR);
-      },
-      () => {
-        ruleConstrainsDeclaration(READ_X, brackets(sizes[1]), 'deny', PLUGIN_DIR);
-      },
-    );
+    expectLinearCost((n) => {
+      ruleConstrainsDeclaration(brackets(n), READ_STAR, 'deny', PLUGIN_DIR);
+    }, sizes);
+    expectLinearCost((n) => {
+      ruleConstrainsDeclaration(READ_X, brackets(n), 'deny', PLUGIN_DIR);
+    }, sizes);
   });
 });
 
