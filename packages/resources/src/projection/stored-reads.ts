@@ -32,7 +32,7 @@
  * every read of a row set also reads its instance's head table when it is not yet held, so its
  * ledger presence is read beside every table. A row set a read finds absent is forgotten whole,
  * sticky for the run, exactly as a key is. An answer is joined across ids and reads, so each table
- * is answered in primary-key order. `forgetRowSets` forgets ids a copy found evicted.
+ * is answered in primary-key order.
  *
  * The harness tables are one unit per key, not per `(key, harness)` pair: a pair's facts and
  * imports must come from one read, and the pairs are derived lazily. A pair the store gains after
@@ -223,7 +223,7 @@ export interface StoreReads {
    * request reads only the tables the run does not already hold, always with the instance's head
    * table, so a row set's presence is read beside every table read of it. A row set a read finds
    * absent from the ledger is forgotten whole: it answers no rows in any table, for the rest of the
-   * run, until a write moves it or {@link StoreReads.forgetRowSets} forgets it.
+   * run, until a write moves it.
    *
    * @throws A {@link StoreTierReadError} when the store's read rejects
    * @throws A {@link StoreRequestUnmetError} when its answer lacks a requested table or its presence
@@ -245,11 +245,6 @@ export interface StoreReads {
    * boundary matches port members by spelling, and this is the reader's member, not the port's.
    */
   writeSets(write: RowSetWrite): Promise<void>;
-  /**
-   * Forget what the run holds of some row sets, absence included, so the next request reads them
-   * again: the lane's answer to a copy that found them evicted.
-   */
-  forgetRowSets(ids: readonly RowSetId[]): void;
   /** {@link FactStore.writeExtent} through the reader, forgetting the tree. @param key - The tree @param rows - Its rows */
   writeTree(key: ExtentKey, rows: ExtentScopedRows): Promise<void>;
   /**
@@ -711,9 +706,6 @@ function storeReads(store: FactStore): StoreReads {
       await store.writeRowSets(write);
       const covered = new Set<string>(write.coveredAtRead.map((id) => rowSetIdText(id)));
       rowSetUnits.forget([...heldRowSetIds(write.rows)].filter((text) => !covered.has(text)));
-    },
-    forgetRowSets: (ids) => {
-      rowSetUnits.forget(ids.map((id) => rowSetIdText(id)));
     },
     writeTree: async (key, rows) => {
       await store.writeExtent(key, rows);

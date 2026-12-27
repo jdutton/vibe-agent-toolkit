@@ -116,7 +116,7 @@ describe('blob_references on a store hit', () => {
     expect(answered.rows).toEqual(derived.rows);
   });
 
-  it('populates again from its own rows, warning once, when the copy refuses although the store holds the key', async () => {
+  it('populates again without the store, warning once, when the copy refuses although the store holds the key', async () => {
     freshCache();
     // A refused binary member, so each population has a warning to give.
     const tree = plantTree({ ...TREE_A, 'blob.md': '\u0000\u0001\u0002 binary\n' });
@@ -134,8 +134,8 @@ describe('blob_references on a store hit', () => {
     const answered = await ask(tree, EVERY_REFERENCE, warnings);
 
     expect(refused, 'the copy refused once').toBe(1);
-    expect(answered.population, 'the second population is served from the store again').toBe('store');
-    expect(readWorkCounters()['hydration.rows.copied'], 'and hands its own rows: no second copy to refuse').toBe(0);
+    expect(answered.population, 'the second population asks no store').toBe('derived');
+    expect(readWorkCounters()['hydration.rows.copied'], 'so there is no second copy to refuse').toBe(0);
     expect(answered.rows).toEqual(derived.rows);
     expect(warnings.length, 'the premise: the population warns').toBeGreaterThan(0);
     expect(warnings, 'each warning once').toEqual([...new Set(warnings)]);

@@ -20,10 +20,10 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { ALL_EXTENT_REQUEST } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { gitTreeSnapshot } from '@vibe-agent-toolkit/utils/git';
-import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, TEST_STORE_FAULT_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { backend, captureStderr, FAKE_BLOB_TIER_BUDGET_BYTES, FAKE_REDUCE_TIER_BUDGET_BYTES, FAKE_ROW_SET_TIER_BUDGET_BYTES, FakeUnopenableError, isolateProjectionStoreTests, lastStore } from '../projection-store-test-doubles.js';
+import { backend, captureStderr, FAKE_BLOB_TIER_BUDGET_BYTES, FAKE_DATABASE_PATH, FAKE_REDUCE_TIER_BUDGET_BYTES, FAKE_ROW_SET_TIER_BUDGET_BYTES, FakeDamagedError, FakeUnavailableNowError, FakeLockError, isolateProjectionStoreTests, lastStore } from '../projection-store-test-doubles.js';
 import { createTempDirTracker } from '../system/test-common.js';
 import { gitAddAll, initTestGitRepo } from '../test-helpers.js';
 
@@ -89,7 +89,7 @@ afterAll(() => {
 });
 
 isolateProjectionStoreTests({
-  envNames: [PROJECTION_STORE_ENV, CACHE_ENV, VAT_CACHE_DIR_ENV],
+  envNames: [PROJECTION_STORE_ENV, CACHE_ENV, TEST_STORE_FAULT_ENV, VAT_CACHE_DIR_ENV],
   resetUnscopedNoticeLedger,
 });
 
@@ -151,13 +151,14 @@ describe('the directory the backend is opened with', () => {
     await opened?.close();
 
     expect(backend.openCalls.count).toBe(1);
-    expect(backend.openCalls.options).toStrictEqual([{ blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
+    expect(backend.openCalls.options).toStrictEqual([{ onDiscard: expect.any(Function), onSound: expect.any(Function), blobTierBudgetBytes: FAKE_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: FAKE_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: FAKE_REDUCE_TIER_BUDGET_BYTES }]);
   });
 });
 
 /** Open the population cache with the store selected and `failures` queued, capturing stderr. */
 async function openAfterFailures(...failures: Error[]): Promise<{ opened: Awaited<ReturnType<typeof openPopulationCache>>; written: string[] }> {
   process.env[PROJECTION_STORE_ENV] = PROJECTION_STORE_SQLITE;
+  process.env[TEST_STORE_FAULT_ENV] = '0';
   backend.openFailures.push(...failures);
   const stderr = captureStderr();
   try {
@@ -167,38 +168,71 @@ async function openAfterFailures(...failures: Error[]): Promise<{ opened: Awaite
   }
 }
 
-describe('a store file the backend cannot open', () => {
-  const damagedPath = '/cache/0.0.0/projection-abc/projection.db';
-
-  it('is discarded and replaced by a fresh store, and the operator is told once', async () => {
-    const { opened, written } = await openAfterFailures(new FakeUnopenableError(damagedPath));
+describe('a damaged store file the open replaced', () => {
+  it('is told to the operator once, with its path and why', async () => {
+    backend.discards.push('file is not a database');
+    const { opened, written } = await openAfterFailures();
 
     expect(opened).toBeDefined();
-    expect(backend.discarded).toEqual([damagedPath]);
-    expect(backend.openCalls.count).toBe(2);
-    expect(written).toHaveLength(1);
-    expect(written[0]).toContain(damagedPath);
-    expect(written[0]).toContain('file is not a database');
-    expect(written[0]).toContain('Discarded it');
+    expect(written).toEqual([expect.stringContaining(`The projection store at ${FAKE_DATABASE_PATH} was damaged (file is not a database). Discarded it`)]);
     await opened?.close();
   });
+});
 
-  it('leaves the run without a store when the replacement fails too', async () => {
-    const { opened, written } = await openAfterFailures(new FakeUnopenableError(damagedPath), new Error('disk I/O error'));
+describe('a marked store file the open checked and kept', () => {
+  it('is told to the operator once, with its path, as probably a defect in VAT', async () => {
+    backend.cleared.push('UNIQUE constraint failed: blobs.contentKey');
+    const { opened, written } = await openAfterFailures();
+
+    expect(written).toEqual([`The projection store at ${FAKE_DATABASE_PATH} is sound and was kept. A run marked it after "UNIQUE constraint failed: blobs.contentKey", which is probably a defect in VAT: please report it.\n`]);
+    await opened?.close();
+  });
+});
+
+describe('a store that fails', () => {
+  it.each([
+    ['its open is refused', new FakeUnavailableNowError(), /^The projection store at \S+projection\.db failed \(database is locked\).*only slower\.\n$/u],
+    ['its damaged file is still held by another run', new FakeDamagedError(), /^The projection store at \S+projection\.db failed \(database disk image is malformed\).*The file is damaged: the next run/u],
+    ['its lock file is none', new FakeLockError(), /its lock file \S+projection\.db\.lock failed \(file is not a database\).*delete the lock file/u],
+  ])('leaves the run without a store, and tells the operator once: %s', async (_case, failure, told) => {
+    const { opened, written } = await openAfterFailures(failure);
 
     expect(opened).toBeUndefined();
-    expect(written.join('')).toMatch(/Could not replace it \(disk I\/O error\); this run populates without a projection store/u);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatch(told);
   });
 
-  it('still surfaces any other open failure', async () => {
-    // Only a damaged FILE is a miss. A lock or a permission is the machine's
-    // state, and swallowing it would be a cache that silently stopped working.
+  it('surfaces an open failure that is not the store\'s', async () => {
     process.env[PROJECTION_STORE_ENV] = PROJECTION_STORE_SQLITE;
-    const locked = new Error('database is locked');
-    backend.openFailures.push(locked);
+    const defect = new Error('a defect in the backend');
+    backend.openFailures.push(defect);
 
-    await expect(openPopulationCache({ root: repoRoot })).rejects.toBe(locked);
-    expect(backend.discarded).toEqual([]);
+    await expect(openPopulationCache({ root: repoRoot })).rejects.toBe(defect);
+  });
+
+  it('ends its use for the whole run: no nested scope opens another, one notice, and the backend hears of it while the store is open', async () => {
+    process.env[PROJECTION_STORE_ENV] = PROJECTION_STORE_SQLITE;
+    process.env[TEST_STORE_FAULT_ENV] = '0';
+    const damaged = new FakeDamagedError();
+    const stderr = captureStderr();
+    try {
+      await withPopulationCache({ root: repoRoot }, async (cache) => {
+        backend.callFailures.push(damaged);
+        // Its close fails as its read did, which the operator already knows.
+        backend.closeFailures.push(new FakeDamagedError());
+        expect(await cache?.store.readExtent({ rootId: 'r', treeHash: 'h' }, ALL_EXTENT_REQUEST)).toBeUndefined();
+        expect(backend.lostWith).toEqual([damaged]);
+        expect(lastStore().isOpen()).toBe(true);
+        await withPopulationCache({ root: secondRepoRoot }, async (nested) => {
+          expect(nested).toBeUndefined();
+        });
+      });
+      expect(stderr.written).toHaveLength(1);
+    } finally {
+      stderr.restore();
+    }
+    expect(backend.openCalls.count).toBe(1);
+    expect(lastStore().closeCount()).toBe(1);
   });
 });
 
@@ -263,6 +297,22 @@ describe('withPopulationCache', () => {
     try {
       await expect(withPopulationCache({ root: repoRoot }, () => Promise.resolve(42))).resolves.toBe(42);
       expect(capture.written.join('')).toMatch(/did not close cleanly.*database or disk is full/u);
+    } finally {
+      capture.restore();
+    }
+  });
+
+  it('says what becomes of a file whose close is what found it damaged', async () => {
+    process.env[PROJECTION_STORE_ENV] = PROJECTION_STORE_SQLITE;
+    backend.closeFailures.push(Object.assign(new FakeDamagedError(), { code: 'ERR_SQLITE_ERROR', errcode: 11 }));
+
+    const capture = captureStderr();
+    try {
+      await expect(withPopulationCache({ root: repoRoot }, () => Promise.resolve(42))).resolves.toBe(42);
+      expect(capture.written).toEqual([
+        "The projection store did not close cleanly (database disk image is malformed). The run's result stands."
+        + ' The file is damaged: the next run that can have it to itself deletes it and starts an empty one.\n',
+      ]);
     } finally {
       capture.restore();
     }

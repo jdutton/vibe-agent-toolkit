@@ -52,7 +52,7 @@ import {
   selectExtentSql,
   selectGroupRowsSql,
 } from './schema-sql.js';
-import { decodeRow, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
+import { decodeStoredRows, encodeRow, type RowColumns, type SqliteValue } from './values.js';
 
 /**
  * How many groups one table's rows are dealt into.
@@ -328,7 +328,7 @@ function joinHeldRows(
 /** The held rows of one group a write leaves in place: see {@link writeTree}. */
 function keptRows(plan: ExtentTablePlan, held: readonly Record<string, unknown>[], incoming: readonly EncodedRow[], contexts: ReadonlySet<string>): readonly EncodedRow[] {
   const encoded = (rows: readonly Record<string, unknown>[]): readonly EncodedRow[] =>
-    encodeExtentRows(plan, rows.map((row) => decodeRow(plan.columns, row as Record<string, SqliteResultValue>)));
+    encodeExtentRows(plan, decodeStoredRows(plan.columns, rows));
   const { contextColumn } = plan.spec;
   if (contextColumn !== undefined) return encoded(held.filter((row) => !contexts.has(String(row[contextColumn]))));
   const replaced = new Set(incoming.map((row) => row.key));

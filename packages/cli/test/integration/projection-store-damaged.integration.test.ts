@@ -3,7 +3,7 @@
  * with the real SQLite backend: the kind of file a CI cache restore can hand a
  * run — garbage bytes, or a database cut short.
  *
- * The scripted-backend arms (discard, replacement failure, other failures
+ * The scripted-backend arms (replacement, a store that fails, other failures
  * surfacing) are in `projection-store-git.integration.test.ts`; this file
  * proves the real backend's refusal is the one the CLI recognises.
  */

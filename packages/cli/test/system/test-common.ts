@@ -101,7 +101,7 @@ export const MARKDOWN_AND_SKILLS_CONFIG =
   'resources:\n  include:\n    - "**/*.md"\nskills:\n  include:\n    - "skills/**/SKILL.md"\n';
 
 /**
- * The smallest tree a store-refusal suite needs: a README and one skill that both link one doc,
+ * The smallest tree a store-unavailable suite needs: a README and one skill that both link one doc,
  * under {@link MARKDOWN_AND_SKILLS_CONFIG}, so every phase enumerates.
  */
 export function oneDocOneSkillTree(): Readonly<Record<string, string>> {

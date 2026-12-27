@@ -3,10 +3,11 @@
  * projection store, with the real SQLite backend.
  *
  * The question (`RunPopulation.storedDocument`) is optional: a lane answered
- * nothing reads the file itself. So when another process holds the store's
- * write lock, the question's open, and the home population it builds, answers
- * at once with nothing, counted `skillText.storeUnopened`, instead of waiting
- * out the store's busy timeout the way a verb's own enumeration does.
+ * nothing reads the file itself. A store that holds the answer gives it, since
+ * neither the open nor a read takes the write lock. Where the answer would have
+ * to be written first, the home population the question builds answers at once
+ * with nothing, counted `skillText.storeUnopened`, instead of waiting out the
+ * store's busy timeout the way a verb's own enumeration does.
  *
  * The lock is held by a child process (an in-process holder would be blocked by
  * the synchronous wait it is testing), and given back only when the test asks,
@@ -144,22 +145,23 @@ function expectAnsweredUnderLock(result: Awaited<ReturnType<typeof askUnderLock>
 
 describe('a stored-document question under another process\'s write lock', () => {
   it('answers nothing from a cold store, and the verb\'s enumeration still builds the home', async () => {
-    // A store that exists and holds nothing. Opening a connection configures it
-    // (`PRAGMA auto_vacuum` takes the write lock), so the open is what meets it.
+    // A store that exists and holds nothing: filing the home population is what meets the lock.
     await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
     const result = await askUnderLock(makeRepo());
 
     expectAnsweredUnderLock(result);
   });
 
-  it('answers nothing from a warm store, and the verb\'s enumeration still serves the home', async () => {
+  it('is answered by a warm store, which takes no lock to open or read', async () => {
     const root = makeRepo();
-    // A first run files this tree's facts: the question would be a hit, if it waited.
+    // A first run files this tree's facts.
     await withRunContext({ verb: 'resources validate', projectionStore: 'on-demand', root, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) => run.population.source.enumerate(root, [], 'refuse', MEMBERS));
 
     const result = await askUnderLock(root);
 
-    expectAnsweredUnderLock(result);
+    expect(result.answer).toMatchObject({ facts: { frontmatter: { name: 'demo' } } });
+    expect(result.unopened).toBe(0);
+    expect(result.enumerated).toBeGreaterThan(0);
   });
 });
 

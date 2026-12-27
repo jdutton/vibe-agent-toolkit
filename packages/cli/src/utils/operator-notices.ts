@@ -18,6 +18,8 @@
  *   scope before any phase runs, so a child started as its phase stays quiet; a standalone
  *   `vat resources check` opens no store at all — keying one is a git snapshot, unbounded work a
  *   supervisor must not do before its watchdog exists — so the child it started prints it.
+ * - **The store-lost notice** — every process that lost it: each has a connection of its own, and
+ *   what one met says nothing of another.
  *
  * The audience is decided ONCE, at the command's entry, from its explicit argv
  * ({@link isSupervisedChild}), and entered as a scope ({@link withNoticeAudience}) the command's
@@ -42,13 +44,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /** What a notice is about — which decides which process owes it. */
-export type NoticeKind = 'config' | 'store';
+export type NoticeKind = 'config' | 'store' | 'storeLost';
 
 /** Which notices this process prints. Outside any scope, every one. */
 export type NoticeAudience = Readonly<Record<NoticeKind, boolean>>;
 
 /** Every notice — the audience of any process that is not a supervised child. */
-export const EVERY_NOTICE: NoticeAudience = { config: true, store: true };
+export const EVERY_NOTICE: NoticeAudience = { config: true, store: true, storeLost: true };
 
 /** One notice scope: who it prints for, and which `once` notices it has already printed. */
 interface NoticeScope {

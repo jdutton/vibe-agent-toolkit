@@ -20,6 +20,7 @@ import { evictRowSetForTest } from '@vibe-agent-toolkit/projection-sqlite/testin
 import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
 import { DATA_OUTPUT_CAPS, pastDataBytes } from '@vibe-agent-toolkit/resources/testing';
 import { safePath, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
+import { TEST_EVICT_ROW_SET_ENV } from '@vibe-agent-toolkit/utils/io';
 import { expect } from 'vitest';
 
 import { executeCli } from '../system/test-common.js';
@@ -303,6 +304,19 @@ export async function countedQuery(suite: DataSuite, cwd: string, arm: DataArm, 
     throw new Error(`stdout is not a query document (exit ${String(result.status)}): ${result.stderr}`);
   }
   return { status: result.status, stderr: result.stderr, document, counters: dump.counters };
+}
+
+/**
+ * One cold run of `sql`, evicting a row set between its write and its copy or not.
+ *
+ * @param suite - The suite
+ * @param cwd - The project root
+ * @param sql - The statement
+ * @param evict - Whether the seam evicts
+ * @returns The run
+ */
+export function coldRun(suite: DataSuite, cwd: string, sql: string, evict = false): Promise<CountedQuery> {
+  return countedQuery(suite, cwd, freshDataArm(suite, false), sql, evict ? { [TEST_EVICT_ROW_SET_ENV]: '1' } : {});
 }
 
 /** One question's three arms: store off, then a store's cold run and its warm run. */
@@ -886,23 +900,4 @@ export function refusalOf(run: { readonly status: number | null; readonly docume
   expect(run.status, `${JSON.stringify(run.document)}\n${run.stderr}`).not.toBe(0);
   const error = run.document['error'] as { code?: unknown; message?: unknown } | undefined;
   return { code: error?.code, message: String(error?.message) };
-}
-
-/**
- * A second eviction inside the retry refuses: the run exits non-zero naming the repeat, a concurrent
- * run, and the remedies a user controls (a separate store, routing row-set files away). The error is a
- * `VatError` coded `PROJECTION_STORE_ROWS_EVICTED` (`projection-query.ts` `evictedTwice`), but that code
- * is in no published report's closed refusal set, so the report envelope carries it as
- * `INTERNAL_ERROR`, as the blob tier's repeat always has.
- *
- * @param run - The doubly seeded run
- */
-export function expectEvictedTwice(run: CountedQuery): void {
-  expect(run.status, run.stderr).not.toBe(0);
-  const error = run.document['error'] as { code: string; message: string };
-  expect(error.code).toBe('INTERNAL_ERROR');
-  expect(error.message).toContain('It happened again on the run\'s one retry, so the run is refused.');
-  expect(error.message).toContain('Another run wrote to the projection store while this query read it');
-  expect(error.message).toContain('give concurrent runs separate stores with VAT_CACHE_DIR');
-  expect(error.message).toContain('resources.extractors.data.exclude or resources.extractors.ts.exclude');
 }

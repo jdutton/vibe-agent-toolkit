@@ -1725,14 +1725,15 @@ export async function checkCommand(
  * config warning — its invoking process loaded the same config and printed them — and prints the
  * store notice only when a standalone `vat resources check` started it: that supervisor opens no
  * store (keying one is a git snapshot, unbounded work it must not do before its watchdog exists),
- * while `vat validate` opened its store scope, and printed the notice, before any phase ran.
+ * while `vat validate` opened its store scope, and printed the notice, before any phase ran. It says
+ * when its own connection to the store failed, whoever started it.
  *
  * @param child - The supervised child this process is, or undefined when it is not one
  * @returns The audience
  */
 function noticeAudienceOf(child: SupervisedChild | undefined): NoticeAudience {
   if (child === undefined) return EVERY_NOTICE;
-  return { config: false, store: child.invoker === 'standalone' };
+  return { config: false, store: child.invoker === 'standalone', storeLost: true };
 }
 
 /**

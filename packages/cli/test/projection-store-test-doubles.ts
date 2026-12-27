@@ -118,13 +118,6 @@ export const FAKE_ROW_SET_TIER_BUDGET_BYTES = 2424;
 /** The fake backend's `DEFAULT_REDUCE_TIER_BUDGET_BYTES`: a value no real default has. */
 export const FAKE_REDUCE_TIER_BUDGET_BYTES = 4224;
 
-/** The fake's stand-in for the backend's `StoreUnopenableError`. */
-export class FakeUnopenableError extends Error {
-  constructor(readonly databasePath: string) {
-    super(`The projection store at ${databasePath} could not be opened: file is not a database`);
-  }
-}
-
 /** The fake's stand-in for a store the backend says cannot answer now: another process's lock, a read-only file. */
 export class FakeUnavailableNowError extends Error {
   constructor() {
@@ -132,15 +125,34 @@ export class FakeUnavailableNowError extends Error {
   }
 }
 
-/**
- * What each next open throws instead of opening, consumed in order; empty
- * means open normally. Lets a test script "the file is damaged" and "the
- * replacement failed too" without a real database.
- */
+/** The fake's stand-in for a call that found the store's file damaged. */
+export class FakeDamagedError extends Error {
+  constructor() {
+    super('database disk image is malformed');
+  }
+}
+
+/** The fake's stand-in for a lock file that is none. */
+export class FakeLockError extends Error {
+  constructor() {
+    super('file is not a database');
+  }
+}
+
+/** What each next open throws instead of opening, consumed in order; empty means open normally. */
 const openFailures: unknown[] = [];
 
-/** Every database path the subject asked the backend to discard. */
-const discarded: string[] = [];
+/** Why each next open that succeeds first checked a marked file and kept it, consumed in order. */
+const cleared: string[] = [];
+
+/** Why each next open that succeeds first deleted a damaged file, consumed in order; empty means it did not. */
+const discards: string[] = [];
+
+/** What the subject said each lost store failed with. */
+const lostWith: unknown[] = [];
+
+/** The fake backend's database file, under its default store directory. */
+export const FAKE_DATABASE_PATH = '/fake-cache/projection.db';
 
 /** The mock backend, and the state the tests inspect it through. */
 export const backend = {
@@ -149,23 +161,36 @@ export const backend = {
   openFailures,
   closeFailures,
   callFailures,
-  discarded,
+  discards,
+  cleared,
+  lostWith,
   /** The module namespace a `vi.mock('@vibe-agent-toolkit/projection-sqlite', …)` factory returns. */
   moduleExports: (): Record<string, unknown> => ({
     DEFAULT_BLOB_TIER_BUDGET_BYTES: FAKE_BLOB_TIER_BUDGET_BYTES,
     DEFAULT_ROW_SET_TIER_BUDGET_BYTES: FAKE_ROW_SET_TIER_BUDGET_BYTES,
     DEFAULT_REDUCE_TIER_BUDGET_BYTES: FAKE_REDUCE_TIER_BUDGET_BYTES,
-    openSqliteFactStore: (...args: unknown[]) => {
+    openSqliteFactStore: (options: { readonly onDiscard: (reason: string) => void; readonly onSound: (reason: string) => void }) => {
       openCalls.count += 1;
-      openCalls.options.push(args[0]);
+      openCalls.options.push(options);
       const failure = openFailures.shift();
       if (failure !== undefined) throw failure;
+      const discarded = discards.shift();
+      if (discarded !== undefined) options.onDiscard(discarded);
+      const kept = cleared.shift();
+      if (kept !== undefined) options.onSound(kept);
       return makeStore();
     },
-    isStoreUnopenableError: (error: unknown) => error instanceof FakeUnopenableError,
     isStoreUnavailableNow: (error: unknown) => error instanceof FakeUnavailableNowError,
-    discardStoreDatabase: (databasePath: string) => {
-      discarded.push(databasePath);
+    storeFaultOf: (error: unknown) => {
+      if (error instanceof FakeUnavailableNowError) return 'moment';
+      if (error instanceof FakeLockError) return 'lock';
+      return error instanceof FakeDamagedError ? 'damaged' : undefined;
+    },
+    defaultStoreDirectory: () => '/fake-cache',
+    storeDatabasePath: (directory: string) => `${directory}/projection.db`,
+    storeLockPath: (databasePath: string) => `${databasePath}.lock`,
+    markLostStore: (_store: unknown, failure: unknown) => {
+      lostWith.push(failure);
     },
   }),
 };
@@ -223,7 +248,9 @@ export function isolateProjectionStoreTests(options: {
     openFailures.length = 0;
     closeFailures.length = 0;
     callFailures.length = 0;
-    discarded.length = 0;
+    discards.length = 0;
+    cleared.length = 0;
+    lostWith.length = 0;
     // The process's own "once" ledger: a notice printed outside every scope by an earlier test
     // would otherwise silence the same notice in every later scope of this worker.
     options.resetUnscopedNoticeLedger();

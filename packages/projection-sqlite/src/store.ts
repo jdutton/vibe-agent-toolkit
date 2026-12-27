@@ -148,8 +148,8 @@ import {
   quoteIdentifier,
   vatCacheNamespaceRoot,
 } from '@vibe-agent-toolkit/resources';
-import { VatError, classifyFsFault, compareCodeUnits, countWork, everywhere, isPathAbsentError, isVatError, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
-import { entryPresentAs, markVatCacheRoot, mkdirSyncRealAs, outside } from '@vibe-agent-toolkit/utils/io';
+import { VatError, compareCodeUnits, countWork, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
+import { markVatCacheRoot, mkdirSyncRealAs } from '@vibe-agent-toolkit/utils/io';
 import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
 import { dropUnlistedGroups, encodeExtentRows, prepareExtentGroupTables, readTree, treeIsWhole, writeTree, type ExtentGroupTables, type ExtentTablePlan, type StoredTree } from './extent-groups.js';
@@ -192,7 +192,9 @@ import {
   tierPastBudgetSql,
 } from './schema-sql.js';
 import { readOnlyDatabaseUri } from './sqlite-uri.js';
-import { decodeRow, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
+import { StoreMarkedError, isContended, notInWalError, sqlitePrimaryResultCode, storeFaultOf } from './store-faults.js';
+import { NO_BUSY_WAIT_SQL, holdLockShared, markStoreAfter, settleMarkedStore, storeDatabasePath, storeFilePresent, storeMarkOf } from './store-file.js';
+import { decodeStoredRows, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
 
 /**
  * How long a blocked connection waits for a lock before giving up.
@@ -219,12 +221,6 @@ const KEY_BATCH_SIZE = 500;
  * evicted, outside its transaction (SQLite refuses it inside one).
  */
 const INCREMENTAL_VACUUM_SQL = 'PRAGMA incremental_vacuum';
-
-/** Fail a contended lock at once instead of waiting: what every best-effort or probing statement runs first. */
-const NO_BUSY_WAIT_SQL = 'PRAGMA busy_timeout = 0';
-
-/** The database file's name inside the store directory. */
-const DATABASE_FILENAME = 'projection.db';
 
 /**
  * How many of a root's trees survive a write, when the caller does not say.
@@ -317,10 +313,7 @@ export const DEFAULT_REDUCE_TIER_BUDGET_BYTES = 256_000_000;
 /** The code of the error {@link openSqliteFactStore} throws for a budget that is not a positive finite number. */
 export const PROJECTION_STORE_BUDGET_INVALID_CODE = 'PROJECTION_STORE_BUDGET_INVALID';
 
-/** Retries for the WAL switch, which the busy handler does not cover — see {@link enableWal}. */
-const WAL_SWITCH_ATTEMPTS = 50;
-
-/** Pause between those attempts. 50 × 20 ms is a second of patience on a cold, contended store. */
+/** Pause between two tries of the WAL switch, see {@link enableWal}. */
 const WAL_SWITCH_BACKOFF_MS = 20;
 
 /** Where a store lives and how it behaves. */
@@ -338,6 +331,10 @@ export interface SqliteStoreOptions {
    * without waiting seconds for it, not because a caller should tune it.
    */
   readonly busyTimeoutMs?: number;
+  /** Told why, when the open deleted a damaged store and started an empty one in its place. */
+  readonly onDiscard?: (reason: string) => void;
+  /** Told why a run marked the store, when the open checked it, found it sound and kept it. */
+  readonly onSound?: (reason: string) => void;
   /**
    * How many of a root's most recently used (written or served) trees survive a write.
    *
@@ -455,6 +452,104 @@ interface TablePlan {
  * await store.close();
  */
 export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
+  const databasePath = prepareStoreFile(options);
+  const first = openUnlessMarked(databasePath, options);
+  if ('store' in first) return first.store;
+  const settled = settleMarkedStore(databasePath, Math.min(busyTimeoutOf(options), REPLACE_WAIT_MS), () => isSound(databasePath, options));
+  const second = openUnlessMarked(databasePath, options);
+  if (!('store' in second)) throw second.failure;
+  if (settled !== undefined) (settled.sound ? options.onSound : options.onDiscard)?.(settled.reason);
+  return second.store;
+}
+
+/**
+ * How long an open waits to have a marked store to itself: enough for another open to look at the
+ * marker and go, and no more, since a run that is using the store holds it to its end.
+ */
+const REPLACE_WAIT_MS = 250;
+
+/**
+ * Open the store, holding its lock from before the open until the store has closed. A store whose
+ * open fails in a way that speaks against its file is marked, for {@link settleMarkedStore}, before
+ * the lock is let go.
+ *
+ * @param databasePath - The database file
+ * @param options - The caller's options
+ * @returns The open store, or why it is marked
+ * @throws Any failure that does not speak against the file
+ */
+function openUnlessMarked(databasePath: string, options: SqliteStoreOptions): { readonly store: FactStore } | { readonly failure: unknown } {
+  const lock = holdLockShared(databasePath, busyTimeoutOf(options));
+  let store: FactStore | undefined;
+  try {
+    const mark = storeMarkOf(databasePath);
+    if (mark !== undefined) return { failure: new StoreMarkedError(mark) };
+    // Asked before the open, which creates the file: only one that was already there can be damaged.
+    const existed = storeFilePresent(databasePath);
+    try {
+      store = openStoreAt(databasePath, options, lock);
+      return { store };
+    } catch (error) {
+      if (!existed || !markStoreAfter(databasePath, error)) throw error;
+      return { failure: error };
+    }
+  } finally {
+    if (store === undefined) lock.close();
+  }
+}
+
+/**
+ * Whether nothing is wrong with a store's file: it opens as every run opens it, SQLite finds every
+ * page and index whole, and it takes a write, which is rolled back.
+ *
+ * `integrity_check` reads the whole file, and `quick_check` does not see a damaged index.
+ *
+ * @param databasePath - The database file, which the caller has to itself
+ * @param options - The caller's options
+ * @returns False when something in the file is at fault
+ * @throws Any failure that says nothing of the file
+ */
+function isSound(databasePath: string, options: SqliteStoreOptions): boolean {
+  const database = openDatabase('vatState', databasePath);
+  try {
+    tablesOf(database, options);
+    if (database.prepare('PRAGMA integrity_check(1)').get()?.['integrity_check'] !== 'ok') return false;
+    database.exec('BEGIN IMMEDIATE; CREATE TABLE trial_write (n INTEGER); ROLLBACK');
+    return true;
+  } catch (error) {
+    const fault = storeFaultOf(error, databasePath);
+    if (fault === 'damaged' || fault === 'suspect') return false;
+    throw error;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * Mark a store a run lost to a failure, when the failure speaks against its file, so that the next
+ * open that can have it to itself settles it. Nothing is deleted here.
+ *
+ * @param store - The open store the failure came from
+ * @param failure - What it threw
+ * @throws TypeError When `store` is not a SQLite fact store
+ */
+export function markLostStore(store: FactStore, failure: unknown): void {
+  if (!(store instanceof SqliteFactStore)) throw new TypeError('markLostStore marks a SQLite fact store only');
+  store.markAfter(failure);
+}
+
+/** How long this open's connection waits for a contended lock. */
+function busyTimeoutOf(options: SqliteStoreOptions): number {
+  return options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
+}
+
+/**
+ * Check the budgets, and make the store's directory.
+ *
+ * @param options - The caller's options
+ * @returns The path of the database file, which may not be there yet
+ */
+function prepareStoreFile(options: SqliteStoreOptions): string {
   requireBudget('blob tier', options.blobTierBudgetBytes);
   requireBudget('row-set tier', options.rowSetTierBudgetBytes);
   requireBudget('reduce tier', options.reduceTierBudgetBytes);
@@ -467,16 +562,7 @@ export function openSqliteFactStore(options: SqliteStoreOptions): FactStore {
   // only toggles the read-only bit — so it narrows exposure rather than
   // eliminating it.
   mkdirSyncRealAs('vatState', directory, { recursive: true, mode: 0o700 });
-  const databasePath = safePath.join(directory, DATABASE_FILENAME);
-  // Asked before the open, which creates the file: only a file that was already
-  // there can be damaged, and only one that was there may ever be discarded.
-  const existed = entryPresentAs('vatState', databasePath, everywhere('destination'));
-  try {
-    return openStoreAt(databasePath, options);
-  } catch (error) {
-    if (existed && isDamagedDatabaseFault(error)) throw new StoreUnopenableError(databasePath, error);
-    throw error;
-  }
+  return storeDatabasePath(directory);
 }
 
 /**
@@ -500,29 +586,34 @@ function requireBudget(tier: string, budget: unknown): void {
  *
  * @param databasePath - The database file
  * @param options - The caller's retention and patience settings
+ * @param lock - The store's lock, held: the store lets it go once it has closed
  * @returns The open store
  */
-function openStoreAt(databasePath: string, options: SqliteStoreOptions): FactStore {
+function openStoreAt(databasePath: string, options: SqliteStoreOptions, lock: DatabaseSync): FactStore {
   const database = openDatabase('vatState', databasePath);
   // A file that is not a database opens without complaint and fails at the
   // first statement, so everything after the open releases the connection on
   // the way out; an unclosed handle keeps the file locked on Windows.
   try {
-    configure(database, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS);
-    createSchema(database);
-    const tables = prepareStoreTables(database, {
-      extentsPerRoot: Math.max(1, Math.trunc(options.retainedExtentsPerRoot ?? DEFAULT_RETAINED_EXTENTS_PER_ROOT)),
-      roots: Math.max(1, Math.trunc(options.retainedRoots ?? DEFAULT_RETAINED_ROOTS)),
-      blobTierBudgetBytes: options.blobTierBudgetBytes,
-      rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
-      reduceTierBudgetBytes: options.reduceTierBudgetBytes,
-    });
-    const busyTimeoutMs = options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
-    return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs });
+    const tables = tablesOf(database, options);
+    return new SqliteFactStore(tables, acquireDecodeLedger(databasePath), { path: databasePath, busyTimeoutMs: busyTimeoutOf(options), lock });
   } catch (error) {
     database.close();
     throw error;
   }
+}
+
+/** Configure a new connection to the store, create what the file lacks, and prepare its statements. */
+function tablesOf(database: DatabaseSync, options: SqliteStoreOptions): StoreTables {
+  configure(database, busyTimeoutOf(options));
+  createSchema(database);
+  return prepareStoreTables(database, {
+    extentsPerRoot: Math.max(1, Math.trunc(options.retainedExtentsPerRoot ?? DEFAULT_RETAINED_EXTENTS_PER_ROOT)),
+    roots: Math.max(1, Math.trunc(options.retainedRoots ?? DEFAULT_RETAINED_ROOTS)),
+    blobTierBudgetBytes: options.blobTierBudgetBytes,
+    rowSetTierBudgetBytes: options.rowSetTierBudgetBytes,
+    reduceTierBudgetBytes: options.reduceTierBudgetBytes,
+  });
 }
 
 /**
@@ -617,195 +708,6 @@ function recordDecoded(ledger: DecodeLedger, slots: readonly (readonly [entry: s
   return repeated;
 }
 
-/** The code {@link StoreUnopenableError} carries. */
-export const PROJECTION_STORE_UNOPENABLE_CODE = 'PROJECTION_STORE_UNOPENABLE';
-
-/**
- * SQLite's primary result codes that say the FILE's bytes are the problem,
- * not the moment: `SQLITE_CORRUPT` (11) and `SQLITE_NOTADB` (26).
- *
- * 🪤 Deliberately not `SQLITE_BUSY`/`SQLITE_LOCKED`: a store another process
- * holds is healthy, and discarding it would destroy a working cache under a
- * concurrent run. Nor `SQLITE_CANTOPEN`/`SQLITE_IOERR`/`SQLITE_FULL`/
- * `SQLITE_READONLY`: those are the machine's state (a permission, a path, a
- * full disk), and a fresh file would fail the same way.
- */
-const DAMAGED_DATABASE_RESULT_CODES: ReadonlySet<number> = new Set([11, 26]);
-
-/**
- * SQLite's primary result codes that say another connection holds the
- * database: `SQLITE_BUSY` (5) and `SQLITE_LOCKED` (6). The moment, not the file.
- */
-const CONTENDED_RESULT_CODES: ReadonlySet<number> = new Set([5, 6]);
-
-/**
- * @param error - Anything thrown
- * @returns SQLite's primary result code when `error` itself is a SQLite error, else `undefined`
- */
-function sqlitePrimaryResultCode(error: unknown): number | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const { code, errcode } = error as Error & { code?: unknown; errcode?: unknown };
-  return code === 'ERR_SQLITE_ERROR' && typeof errcode === 'number' ? errcode & 0xff : undefined;
-}
-
-/**
- * Whether `error`, or any error in its `cause` chain, is a SQLite failure whose
- * primary result code says the database file is damaged or unopenable.
- *
- * @param error - What the open threw
- * @returns True for a damaged-file fault
- */
-function isDamagedDatabaseFault(error: unknown): boolean {
-  return someSqliteFault(error, (primary) => DAMAGED_DATABASE_RESULT_CODES.has(primary));
-}
-
-/**
- * Whether `error`, or any error in its `cause` chain, is a SQLite failure whose
- * primary result code `matches`.
- *
- * @param error - Anything thrown
- * @param matches - Decides by primary result code
- * @returns True when one in the chain matches
- */
-function someSqliteFault(error: unknown, matches: (primary: number) => boolean): boolean {
-  for (let current = error; current instanceof Error; current = current.cause) {
-    const primary = sqlitePrimaryResultCode(current);
-    if (primary !== undefined && matches(primary)) return true;
-  }
-  return false;
-}
-
-/**
- * An existing store file SQLite could not open as a database: corrupt,
- * truncated, or not a database at all. A file SQLite cannot open for a
- * machine reason (a permission, a directory in its place, a full disk) is not
- * this error: it surfaces as itself, because discarding would not fix it.
- *
- * Thrown only at open, and only for a file that was there before the open —
- * never for a store that fails mid-run, which surfaces as itself. The caller
- * decides whether a damaged cache is a miss ({@link discardStoreDatabase},
- * then open again); this package never deletes on its own.
- */
-export class StoreUnopenableError extends VatError {
-  /** The database file that could not be opened. */
-  readonly databasePath: string;
-
-  /**
-   * @param databasePath - The database file
-   * @param cause - SQLite's error
-   */
-  constructor(databasePath: string, cause: unknown) {
-    super(
-      PROJECTION_STORE_UNOPENABLE_CODE,
-      `The projection store at ${databasePath} could not be opened: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-    this.databasePath = databasePath;
-  }
-}
-
-/**
- * Whether `error` is a {@link StoreUnopenableError}.
- *
- * @param error - Anything thrown
- * @returns True when it is one
- */
-export function isStoreUnopenableError(error: unknown): error is StoreUnopenableError {
-  return isVatError(error, PROJECTION_STORE_UNOPENABLE_CODE) && error instanceof StoreUnopenableError;
-}
-
-/**
- * SQLite's primary result codes that say this connection may not use the store
- * file here: `SQLITE_READONLY` (8), its whole family (a read-only file, a
- * read-only directory for the journal, a recovery it may not run), and
- * `SQLITE_CANTOPEN` (14), its whole family (a read-only directory with no
- * database file yet, which SQLite cannot create). Mostly the machine's state,
- * not the file's; one member is not: `SQLITE_CANTOPEN_ISDIR` (a directory where
- * the store file should be) is in the family too, so an optional question
- * connection swallows it as well and goes without the store.
- */
-const NOT_WRITABLE_HERE_RESULT_CODES: ReadonlySet<number> = new Set([8, 14]);
-
-/**
- * Whether `error`, or any error in its `cause` chain, is a SQLite failure that
- * says the store cannot answer now: another connection holds it
- * (`SQLITE_BUSY`, `SQLITE_LOCKED`), this one may not write it
- * (`SQLITE_READONLY`), or this one cannot open or create it (`SQLITE_CANTOPEN`,
- * including `SQLITE_CANTOPEN_ISDIR`, a directory at the store's path, which is
- * not a sound file). For a caller whose use of the store is optional and that
- * would rather go without than wait or refuse; a caller that needs the store
- * does not ask, and meets these as themselves.
- *
- * @param error - Anything a store call or open threw
- * @returns True when the store is contended, read-only or cannot be opened here
- */
-export function isStoreUnavailableNow(error: unknown): boolean {
-  return someSqliteFault(error, (primary) => CONTENDED_RESULT_CODES.has(primary) || NOT_WRITABLE_HERE_RESULT_CODES.has(primary));
-}
-
-/**
- * Delete a store's database file and its `-wal`/`-shm` companions.
- *
- * For the database a {@link StoreUnopenableError} names: the store is a cache,
- * so a file SQLite cannot open is worth nothing and is rebuilt by the next
- * write. The companions go too — a `-wal` left beside a fresh database would
- * be replayed into it.
- *
- * @param databasePath - The database file to delete
- * @throws {FsFaultError} When the OS refuses to delete one of the files
- */
-export function discardStoreDatabase(databasePath: string): void {
-  for (const file of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
-    try {
-      outside.unlinkSync('vatState', file);
-    } catch (error) {
-      if (isPathAbsentError(error)) continue;
-      throw classifyFsFault(error, { side: 'destination', action: 'discard the unopenable projection store', path: file });
-    }
-  }
-}
-
-/**
- * Whether another connection — in this process or any other — has the store
- * in `directory` open, so deleting it would pull it from under a
- * running VAT (another worktree's, or another release's, under a shared cache
- * root).
- *
- * Asks SQLite rather than guessing from `-wal`/`-shm` files, which outlive a
- * crashed process: a connection in exclusive locking mode cannot begin an
- * exclusive transaction while any other connection, reader or writer, holds
- * the WAL database open. The busy timeout is zero, so a held store answers at
- * once. Only contention (`SQLITE_BUSY`/`SQLITE_LOCKED`) means in use; a file
- * SQLite cannot read as a database is held by nothing. An absent file is never
- * created by asking.
- *
- * 🪤 A point-in-time answer: a process can open the store right after it says
- * "free". A caller that deletes on that answer narrows the window to the
- * delete itself; it cannot close it.
- *
- * @param directory - The store's directory, as {@link defaultStoreDirectory} names one
- * @returns True when another connection holds its database open
- */
-export function isStoreInUse(directory: string): boolean {
-  const databasePath = safePath.join(directory, DATABASE_FILENAME);
-  if (!entryPresentAs('vatState', databasePath, everywhere('destination'))) return false;
-  let probe: DatabaseSync | undefined;
-  try {
-    probe = openDatabase('vatState', databasePath);
-    probe.exec(NO_BUSY_WAIT_SQL);
-    probe.exec('PRAGMA locking_mode = EXCLUSIVE');
-    probe.exec('BEGIN EXCLUSIVE');
-    probe.exec('ROLLBACK');
-    return false;
-  } catch (error) {
-    const primary = sqlitePrimaryResultCode(error);
-    if (primary === undefined) throw error;
-    return CONTENDED_RESULT_CODES.has(primary);
-  } finally {
-    probe?.close();
-  }
-}
-
 /**
  * Fold the WAL back into the database file before a close, so the store
  * directory holds one complete `projection.db` — what a CI cache save of
@@ -846,8 +748,7 @@ function unlessContended(work: () => void): void {
   try {
     work();
   } catch (error) {
-    const primary = sqlitePrimaryResultCode(error);
-    if (primary === undefined || !CONTENDED_RESULT_CODES.has(primary)) throw error;
+    if (!isContended(error)) throw error;
   }
 }
 
@@ -905,8 +806,11 @@ function configure(database: DatabaseSync, busyTimeoutMs: number): void {
   // Without it, `PRAGMA incremental_vacuum` is silently a no-op and every page a
   // prune frees stays in the file. An operator measuring the fix with `du` would
   // then see a 58 MB cache that "was fixed", which is the worst of both.
-  database.exec('PRAGMA auto_vacuum = INCREMENTAL');
-  enableWal(database);
+  //
+  // Only when it is not already set: the statement takes the write lock even to
+  // set what the file already holds, so a warm open would wait on any writer.
+  if (autoVacuumMode(database) !== AUTO_VACUUM_INCREMENTAL) database.exec('PRAGMA auto_vacuum = INCREMENTAL');
+  enableWal(database, busyTimeoutMs);
   // NORMAL rather than FULL: a cache that loses its most recent commit to a
   // power cut is repopulated by the next run, and FULL costs an fsync per
   // transaction to protect data whose recovery procedure is "rescan".
@@ -917,14 +821,12 @@ function configure(database: DatabaseSync, busyTimeoutMs: number): void {
  * Put the database into WAL, tolerating another process doing the same thing at
  * the same moment.
  *
- * 🪤 **The busy handler does not cover this statement**, which is sharper than
- * "set `busy_timeout` first" and was measured rather than assumed: four
- * processes opening a fresh store simultaneously produced
- * `ERR_SQLITE_ERROR: database is locked` from `PRAGMA journal_mode = WAL` with a
- * 5,000 ms timeout already installed. Changing the journal mode takes an
- * exclusive lock that SQLite does not retry through the busy handler, so a
- * caller that treats one attempt as definitive fails on a cold cache exactly
- * when several `vat` invocations start together — the common case.
+ * 🪤 **The busy handler covers only some of this statement's waits.** It waits out a writer, up to
+ * the whole timeout, but where two connections would wait for each other SQLite answers
+ * `database is locked` at once: four processes opening a fresh store together did, with a 5,000 ms
+ * timeout installed. So a caller that takes one refusal as final fails on a cold cache exactly when
+ * several `vat` invocations start together, and one that retries with the full timeout each time
+ * waits a multiple of it. The tries share one timeout here.
  *
  * What makes retrying correct rather than hopeful is that **WAL is a persistent
  * property of the file**, not of the connection: whichever process wins writes
@@ -933,21 +835,42 @@ function configure(database: DatabaseSync, busyTimeoutMs: number): void {
  * losing racer usually finds the mode already switched.
  *
  * @param database - A connection with its busy timeout already set
- * @throws Error When the database is still not in WAL after every attempt
+ * @param busyTimeoutMs - How long all the tries may take together
+ * @throws Error When another connection held the database all that time
+ * @throws The error of {@link notInWalError} when SQLite leaves the mode as it was without a
+ *   refusal, which is its answer where WAL cannot be used at all
  */
-function enableWal(database: DatabaseSync): void {
-  for (let attempt = 0; attempt <= WAL_SWITCH_ATTEMPTS; attempt += 1) {
-    if (journalMode(database) === 'wal') return;
-    try {
-      database.exec('PRAGMA journal_mode = WAL');
-    } catch (error) {
-      if (attempt === WAL_SWITCH_ATTEMPTS) {
-        throw new Error(`Could not put the projection store into WAL mode: ${String(error)}`, { cause: error });
+function enableWal(database: DatabaseSync, busyTimeoutMs: number): void {
+  const deadline = performance.now() + busyTimeoutMs;
+  const remaining = (): number => Math.max(0, Math.trunc(deadline - performance.now()));
+  try {
+    while (journalMode(database) !== 'wal') {
+      const left = remaining();
+      try {
+        database.exec(`PRAGMA busy_timeout = ${String(left)}`);
+        database.exec('PRAGMA journal_mode = WAL');
+        if (journalMode(database) !== 'wal') throw notInWalError();
+      } catch (error) {
+        if (left === 0 || !isContended(error)) throw error;
+        sleepBriefly(Math.min(WAL_SWITCH_BACKOFF_MS, remaining()));
       }
     }
-    sleepBriefly(WAL_SWITCH_BACKOFF_MS);
+  } finally {
+    database.exec(`PRAGMA busy_timeout = ${String(Math.trunc(busyTimeoutMs))}`);
   }
-  throw new Error('Could not put the projection store into WAL mode: it is still using a rollback journal');
+}
+
+/** What `PRAGMA auto_vacuum` answers for a file that is already incremental. */
+const AUTO_VACUUM_INCREMENTAL = 2;
+
+/**
+ * The auto-vacuum mode in the file's header, read without a lock any writer blocks.
+ *
+ * @param database - An open connection
+ * @returns SQLite's number for it
+ */
+function autoVacuumMode(database: DatabaseSync): unknown {
+  return database.prepare('PRAGMA auto_vacuum').get()?.['auto_vacuum'];
 }
 
 /**
@@ -2442,6 +2365,24 @@ export function writeReducesForTest(store: FactStore, writes: readonly ReduceWri
   writeReducesIn(tablesOfStore(store), writes, [], hooks);
 }
 
+/** Close a store's connection, then let its lock go, even when the close fails. */
+function closeInOrder(database: DatabaseSync, lock: DatabaseSync): void {
+  try {
+    database.close();
+  } finally {
+    lock.close();
+  }
+}
+
+/** The files behind one open store. */
+interface StoreFile {
+  readonly path: string;
+  /** How long the connection waits on another writer. */
+  readonly busyTimeoutMs: number;
+  /** The lock that says this run has the store open: closed last. */
+  readonly lock: DatabaseSync;
+}
+
 /**
  * The {@link FactStore} port over one file-backed SQLite connection.
  *
@@ -2453,15 +2394,15 @@ export function writeReducesForTest(store: FactStore, writes: readonly ReduceWri
 export class SqliteFactStore implements FactStore {
   readonly #tables: StoreTables;
   readonly #ledger: DecodeLedger;
-  readonly #file: { readonly path: string; readonly busyTimeoutMs: number };
+  readonly #file: StoreFile;
   #closed = false;
 
   /**
    * @param tables - The prepared statements of an open, configured connection
    * @param ledger - What this process has decoded from the connection's file
-   * @param file - The connection's database file, and how long it waits on another writer
+   * @param file - The connection's database file, and its lock
    */
-  constructor(tables: StoreTables, ledger: DecodeLedger, file: { readonly path: string; readonly busyTimeoutMs: number }) {
+  constructor(tables: StoreTables, ledger: DecodeLedger, file: StoreFile) {
     this.#tables = tables;
     this.#ledger = ledger;
     this.#file = file;
@@ -2585,10 +2526,18 @@ export class SqliteFactStore implements FactStore {
       releaseDecodeLedger(this.#ledger);
       try {
         checkpointBestEffort(this.#tables.database);
+      } catch (error) {
+        markStoreAfter(this.#file.path, error);
+        throw error;
       } finally {
-        this.#tables.database.close();
+        closeInOrder(this.#tables.database, this.#file.lock);
       }
     });
+  }
+
+  /** {@link markLostStore}, while this connection still holds the lock. */
+  markAfter(failure: unknown): void {
+    if (!this.#closed) markStoreAfter(this.#file.path, failure);
   }
 
   /**
@@ -2716,7 +2665,7 @@ function contextsNamedBy(
  * @returns The decoded rows
  */
 function decodeRows(plan: { readonly columns: RowColumns }, raw: readonly unknown[]): readonly Record<string, unknown>[] {
-  return raw.map((stored) => decodeRow(plan.columns, stored as Record<string, SqliteResultValue>));
+  return decodeStoredRows(plan.columns, raw);
 }
 
 /**

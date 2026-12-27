@@ -676,11 +676,8 @@ export async function populate(options: PopulateOptions): Promise<PopulateResult
  *   hit for exactly the content keys it admitted, after a derivation for exactly the keys its write
  *   held (its own new rows are filed by then). A key a parse refused is filed by no write, and so
  *   is asked of no copy.
- * - `'rows'`: the store is read for every form, as {@link populate} does, and the population hands
- *   its own rows. Only for a run repopulating after a copy found a key evicted, so it cannot fail
- *   where a store-off run succeeds. A lens that populates after a `'copy'` run reads, through the
- *   run's one reader, only the forms it left out, so no stored row is decoded twice either way.
- *
+ *   A lens that populates after it reads, through the run's one reader, only the forms it left out,
+ *   so no stored row is decoded twice.
  * - `'unread'`: nothing the run asks reads a per-file relation, so a hit decodes only the rows
  *   the run itself reports from and is judged by ({@link readPathHit}). The store is still asked whether it holds every key, the refusals are
  *   still read, and the memory files this tree reaches must still have their harness facts, so a
@@ -695,13 +692,12 @@ export async function populate(options: PopulateOptions): Promise<PopulateResult
  *   `'unread'` hit, what is held without the per-file rows
  */
 export async function populateForQuery<Rows extends QueryBlobRows>(options: PopulateOptions, blobRows: Rows): Promise<QueryPopulateResults[Rows]> {
-  const request = blobRows === 'rows' ? ALL_BLOB_REQUEST : QUERY_BLOB_REQUEST;
-  const { projection, outcome, served } = await populateReading<Projection | PathProjection>(options, request, blobRows === 'unread' ? readPathHit : readWholeHit);
+  const { projection, outcome, served } = await populateReading<Projection | PathProjection>(options, QUERY_BLOB_REQUEST, blobRows === 'unread' ? readPathHit : readWholeHit);
   const result: QueryPopulateResults['unread'] = 'blobReferences' in projection
     ? {
         projection: queryProjectionOf(projection),
         outcome,
-        blobReferences: served === undefined || blobRows === 'rows' ? { rows: projection.blobReferences } : { stored: served },
+        blobReferences: served === undefined ? { rows: projection.blobReferences } : { stored: served },
       }
     : { projection, outcome, blobReferences: undefined };
   // Only `readPathHit` hands back a projection without `blobReferences`, and only `'unread'` runs it.
@@ -1199,10 +1195,11 @@ export function requestedContributors(options: PopulateOptions): readonly Reques
  * exact question.
  *
  * Every way of not answering returns `undefined` and the run proceeds as if
- * there were no store — but a store that *throws* is not one of them. A cache is
- * recoverable by definition, so swallowing its errors is tempting; it is also
+ * there were no store — but a store that *throws* is not one of them. Swallowing its errors here is
  * how a store that has been silently failing to write for a week goes unnoticed
- * while every run pays full price and reports success. The failure surfaces.
+ * while every run pays full price and reports success. The failure surfaces, and the owner of the
+ * store decides: the CLI tells the operator, then hands this run an empty store
+ * (`forgiving-store.ts` there).
  *
  * @param options - The run's options, including its cache if it has one
  * @param read - How this run reads the store

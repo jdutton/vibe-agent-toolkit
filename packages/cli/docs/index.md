@@ -423,9 +423,29 @@ hashes. Save it from default-branch runs and only restore it on pull requests; t
 `vat cache prune` refuse a root without one (other than the default), so point it at a directory
 used only by VAT. Another VAT build never reads the cache; within a build the parse cache and the
 store's blob tier are keyed by file content and hit on any machine with the same bytes, while a
-stored tree is keyed by the repository's identity and path and misses when the checkout moves. A
-projection store SQLite finds corrupt or not a database at open is discarded with a warning and
-rebuilt.
+stored tree is keyed by the repository's identity and path and misses when the checkout moves.
+
+A projection store that fails never fails the run. VAT says so once on stderr, naming the file and the
+error, and the run goes on without the store: the same answer, only slower. (`vat validate` can say it
+twice, because its checks run in a process of their own.) What to do about it:
+
+| The notice says | What happens, and what to do |
+|---|---|
+| `database is locked` | Another `vat` kept the store busy for more than 5 seconds. Nothing: the next run uses it again. |
+| `unable to open database file`, with no advice after it | The file system allows it, so look at what is at that path: it may be a directory. |
+| `Make the file, any -wal and -shm beside it, and their directory writable` | The store or its directory cannot be written. Do that, or point `VAT_CACHE_DIR` at a directory that is writable. |
+| `Free some space` | The disk is full. Free some space (`vat cache prune` may help), or point `VAT_CACHE_DIR` at a directory that has some. |
+| `The file is damaged` | The next run that can have the file to itself deletes it and starts an empty one, and says `Discarded it`. To do it now, run `vat cache clear` while no `vat` command is running. |
+| `The file may be damaged` | The next run that can have the file to itself checks it. It then says `Discarded it`, or `is sound and was kept`. |
+| `is sound and was kept` | The file was checked and nothing is wrong with it. The error it quotes is probably a defect in VAT: please report it. |
+| `This is a defect in VAT` | Nothing is held against the file. Please report it, with the error. |
+| `its lock file ... failed` | Make `projection.db.lock` and its directory writable, or delete that one file while no `vat` command is running. |
+| `did not close cleanly` | The run's result stands. When the notice says the file is damaged, the next run replaces it as above. |
+
+After such a failure the `blob` column of `vat resources query` holds the values it has with the store on
+(git object names), not those of a run with `VAT_PROJECTION_STORE=off`. Changed bytes that SQLite and VAT
+still read as valid are not detected: if an answer looks wrong, compare it with
+`VAT_PROJECTION_STORE=off`, and run `vat cache clear`.
 
 ```bash
 VAT_CACHE_DIR="$RUNNER_TEMP/vat-cache" vat validate

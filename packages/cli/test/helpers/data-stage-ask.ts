@@ -34,7 +34,7 @@ function projectionOf(root: string, realized: Realized): QueryProjection {
 }
 
 /**
- * Run `work` over `realized` with `statements` declared, store off, as the lane's first attempt.
+ * Run `work` over `realized` with `statements` declared, store off.
  *
  * @param options - The run
  * @param options.root - The corpus root, whose config routes the instance
@@ -59,7 +59,6 @@ export function askOverRealized<T>(
       cache: undefined,
       populationRun,
       populationStart: performance.now(),
-      attempt: 1,
     },
     work,
   ));

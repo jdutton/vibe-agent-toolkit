@@ -454,7 +454,7 @@ with a regression test.
   under `<tmpdir>/.vat-cache/<version>/projection-<shape>/projection.db` — expect ~71 MB for a
   12,600-file repository, bounded at 3 trees per repository, 8 repositories and 50,000 content
   keys (~265 MB), and reclaimed by `vat cache clear`. Turn it off with `VAT_PROJECTION_STORE=off`, or `VAT_CACHE=0` for
-  every VAT cache. Set `VAT_PROJECTION_STORE_DIR` per CI job, or concurrent jobs write into one file.
+  every VAT cache. `VAT_CACHE_DIR` moves it, and concurrent runs may share one.
   A run that finds a cached row lost builds the tree again. `vat resources check` looks at every kind of
   row; a `vat resources query` or `vat resources check --check <name>` that names only relations about
   paths (`resource_realizations` is one) skips the heading, link, skill-text and `blob_conditions` rows its answer cannot depend on. No run
