@@ -167,7 +167,7 @@ const COLUMN_FORMATS: ReadonlyMap<string | undefined, ColumnFormat> = new Map<st
     holds: 'bigint',
     sample: '',
     store: (value) => (typeof value === 'bigint' ? String(value) : null),
-    read: (stored: string) => BigInt(stored),
+    read: BigInt,
   }],
   [ZodTypeNames.BOOLEAN, { holds: 'boolean', sample: 0, store: (value) => (typeof value === 'boolean' ? Number(value) : null), read: (stored: number) => stored === 1 }],
   [ZodTypeNames.DATE, { holds: 'date', sample: 0, store: (value) => (value instanceof Date ? value.getTime() : null), read: (stored: number) => new Date(stored) }],
