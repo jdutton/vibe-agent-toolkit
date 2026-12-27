@@ -107,7 +107,7 @@ the third:
 |---|---|---|---|
 | `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key — the two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger — a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
 | `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)`, through groups of rows that trees share (below) | while the tree is among the most recently used of its root |
-| row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions` | a row set, `(contentKey, instance, variant)`: each table leads its primary key with `blob` and `variant`, and the instance is the table's own | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
+| row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant)`, held once in the `row_set_keys` ledger: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
 
 A tree does not own its extent-scoped rows. Each table's rows are dealt into 256
 groups by their primary key; `extent_groups` files a group once, under a digest
@@ -184,19 +184,21 @@ every repository on the machine shares it.
 
 **Row sets are evicted the same way, against a budget of their own.** The
 `row_set_keys` ledger records, for each row set (`contentKey`, `instance`,
-`variant`), when a write last held it and the `storedRowBytes` of its rows. A
+`variant`), when a write last held it and the `storedRowBytes` of its stored
+rows, their number included and the content key and variant not. A
 `writeRowSets` keeps the newest row sets whose bytes fit `rowSetTierBudgetBytes`
 and evicts the rest in the same transaction, never one the write holds; an
 evicted row set leaves every table of its instance together with its ledger row.
 Both tiers run the one eviction statement (`tierPastBudgetSql`) over their own
-ledger and identity columns. The option is required: the CLI passes
+ledger and identity columns; among row sets of one `writtenAt` it goes by identity,
+so the order a store was filled in never decides what is evicted. The option is
+required: the CLI passes
 `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (190,000,000). It is global too, and
 independent of the blob tier's: filling either tier evicts nothing from the other.
 
 The file is therefore bounded by **two** byte budgets plus the extent tier's
-retention, not by one. The 265 MB figure is the blob tier's alone; the row-set
-tier's page-to-ledger ratio has not been measured, so the file can hold up to a
-further 190,000,000 ledger bytes of row sets, plus their page overhead, beyond it.
+retention, not by one. The 265 MB figure is the blob tier's alone; a full
+row-set tier adds about 143 MB of pages beyond it (the ratio is on the constant).
 
 ## When the store fails
 

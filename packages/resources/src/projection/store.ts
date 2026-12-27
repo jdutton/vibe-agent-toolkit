@@ -90,8 +90,11 @@ import type { RowSetRows, RowSetTableName } from './row-set-table-registry.js';
 import {
   BLOB_BYTE_MEASURE,
   STORE_BOOKKEEPING_TABLES,
+  STORED_ROW_LAYOUTS,
   type BlobByteMeasure,
   type StoreBookkeepingTables,
+  type StoredRowLayout,
+  type StoredRowTier,
 } from './store-bookkeeping.js';
 import { type PROJECTION_TABLES, type ProjectionRow, type ProjectionTableName } from './table-registry.js';
 
@@ -728,10 +731,13 @@ export interface FactStore {
  * - its **partition column** (the harness tables' `harness`), which decides
  *   what a lazy blob-tier write replaces, for the same reason;
  * - the store's **bookkeeping tables** (`STORE_BOOKKEEPING_TABLES`: `extents`,
- *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key and the indexes), which a
+ *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key,
+ *   whether SQLite assigns it, the unique columns and the indexes), which a
  *   backend builds its DDL from. A store written before a bookkeeping column
  *   existed cannot be written by a build that records it, so it must be cold
  *   rather than adopted;
+ * - each tier's **row layout** (`STORED_ROW_LAYOUTS`): the columns its stored rows lead with or leave
+ *   to the ledger, its key and whether it has a rowid, none of which a relation's own spec shows;
  * - the reduce tier's **stored relations** (`storedReduceSpecs()`): each derived relation's columns
  *   but `root`, their kinds and the row schema's shape, under the tier's own key;
  * - each stored answer's **document schema** (`STORED_REDUCE_DOCUMENTS`), which a served document is
@@ -751,18 +757,19 @@ export interface FactStore {
  * safePath.join(vatCacheNamespaceRoot(), projectionStoreDirectoryName())
  */
 export function projectionShapeDigest(): string {
-  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
+  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
   return memoizedShapeDigest;
 }
 
 /**
- * The shape digest of the stored relations, a bookkeeping declaration and a
+ * The shape digest of the stored relations, a bookkeeping declaration, the row layouts and a
  * byte measure — the pure function {@link projectionShapeDigest} memoizes over
  * the real ones. Exported so a test can ask what a perturbed declaration hashes to.
  */
 export function shapeDigestOf(
   specs: readonly StoredRelationSpec[],
   bookkeeping: StoreBookkeepingTables,
+  layouts: Readonly<Record<StoredRowTier, StoredRowLayout>>,
   measure: BlobByteMeasure,
   reduceSpecs: readonly StoredReduceSpec[],
   documents: Readonly<Record<StoredReduceName, ZodTypeAny>>,
@@ -775,8 +782,11 @@ export function shapeDigestOf(
   for (const table of Object.values(bookkeeping)) {
     const columns = table.columns.map((column) => `${column.name} ${column.type}`).join(',');
     const indexes = (table.indexes ?? []).map((index) => index.join(',')).join(';');
-    hash.update(`\0bookkeeping\0${table.name}\0${columns}\0${table.primaryKey.join(',')}\0${indexes}`);
+    hash.update(`\0bookkeeping\0${table.name}\0${columns}\0${table.primaryKey.join(',')}`
+      + `\0${String(table.autoIncrement)}\0${table.unique.join(',')}\0${indexes}`);
   }
+  // Every field, so one added to a layout is digested with no edit here.
+  hash.update(`\0layouts\0${JSON.stringify(layouts)}`);
   // The reduce tier's tables, which a stored relation's own spec cannot describe: each holds a
   // derived relation's columns under its own key, so a column added to the relation moves this.
   for (const spec of reduceSpecs) {

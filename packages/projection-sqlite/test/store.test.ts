@@ -74,6 +74,7 @@ import {
   sampleBlobRows,
   sampleExtentRows,
   sampleProjection,
+  storedRowSetRows,
   storedRowSetText,
 } from './fixtures.js';
 
@@ -1806,8 +1807,7 @@ function rowSetStoredBytes(at: string = directory): Record<string, number> {
   try {
     const bytes: Record<string, number> = {};
     for (const spec of rowSetSpecs()) {
-      for (const row of database.prepare(`SELECT * FROM "${spec.name}"`).all() as Record<string, SqliteResultValue>[]) {
-        const text = storedRowSetText(row['blob'], spec.instance, row['variant']);
+      for (const { text, row } of storedRowSetRows(database, spec)) {
         bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
       }
     }

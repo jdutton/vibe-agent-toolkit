@@ -488,8 +488,8 @@ export type { RootlessRow, RootlessRows } from './schemas/stored-reduce.js';
 export { installReduceOutcomesDump } from './projection/reduce-outcomes-dump.js';
 
 // The store's bookkeeping tables as data (a backend builds their DDL from it;
-// the shape digest hashes it), and the measure the blob tier's byte budget is
-// kept in.
+// the shape digest hashes it), the layout of the rows it stores differently from
+// their relation, and the measure the tiers' byte budgets are kept in.
 export {
   type BookkeepingColumn,
   type BookkeepingColumnType,
@@ -498,6 +498,9 @@ export {
   type StoreBookkeepingTables,
   EXTENT_KEY_COLUMNS,
   STORE_BOOKKEEPING_TABLES,
+  STORED_ROW_LAYOUTS,
+  type StoredRowLayout,
+  type StoredRowTier,
   storedRowBytes,
 } from './projection/store-bookkeeping.js';
 

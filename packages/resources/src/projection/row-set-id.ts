@@ -1,7 +1,8 @@
 /**
  * The identity of one row set: the content key of its bytes, the instance that read them, and the
- * variant it read them as. The ledger (`row_set_keys`) and every row-set table are keyed by these
- * three fields directly; there is no hash of them.
+ * variant it read them as. The ledger (`row_set_keys`) holds these three fields as columns, unique
+ * together; there is no hash of them. The number a stored row carries for its row set is the store's
+ * own and no part of the identity.
  *
  * {@link rowSetIdText} is the one place the triple is joined into text, for a `Set` or `Map` key.
  * Nothing parses that text back: a caller holding one keeps the {@link RowSetId} beside it.

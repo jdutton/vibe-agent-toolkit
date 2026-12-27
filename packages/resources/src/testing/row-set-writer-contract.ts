@@ -16,6 +16,7 @@
  */
 
 import { deepStrictEqual, notStrictEqual, ok, strictEqual } from 'node:assert/strict';
+import { setTimeout } from 'node:timers/promises';
 
 import { compareCodeUnits, readWorkCounters } from '@vibe-agent-toolkit/utils';
 
@@ -89,7 +90,7 @@ export function contractRowSetId(seed: string, variant: DataVariant = 'json'): R
  * @param variant - How the bytes were read
  * @returns The id
  */
-function contractTsRowSetId(seed: string, variant: TsVariant = 'ts'): RowSetIdOf<'ts'> {
+export function contractTsRowSetId(seed: string, variant: TsVariant = 'ts'): RowSetIdOf<'ts'> {
   return { contentKey: testContentKey('none', seed), instance: 'ts', variant };
 }
 
@@ -124,7 +125,7 @@ export function contractRowSet(id: RowSetIdOf<'data'>, extra = 0, documents = 1)
  * @param id - The row set
  * @returns Every table of every instance, only the `ts` ones holding rows
  */
-function contractTsRowSet(id: RowSetIdOf<'ts'>): RowSetRows {
+export function contractTsRowSet(id: RowSetIdOf<'ts'>): RowSetRows {
   const blob = id.contentKey;
   const { variant } = id;
   const at = { line: 1, column: 1 } as const;
@@ -205,6 +206,13 @@ async function withStore<T>(
   } finally {
     await subject.store.close();
   }
+}
+
+/** Wait until the clock a write stamps itself with has moved. */
+async function nextMillisecond(): Promise<void> {
+  const from = Date.now();
+  await setTimeout(2);
+  if (Date.now() <= from) await nextMillisecond();
 }
 
 /** A budget no case crosses unless it means to. */
@@ -322,13 +330,17 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
     mutant: 'stamp only replaced row sets (protection of every held row set kept)',
     run: async (open: RowSetWriterContractFactory): Promise<void> => {
       // Room for two row sets. `older` is re-stamped by a write that covers it, so the next write
-      // evicts `newer`, the one now least recently held.
+      // evicts `newer`, the one now least recently held. The writes are a millisecond apart: recency
+      // is the stamp's, and which of two members sharing a stamp goes is the store's own choice.
       const budget = 2 * (await measuredSize(open, 0));
       const [older, newer, later] = mintThree((seed) => contractRowSetId(`recency-${seed}`), ['older', 'newer', 'later']);
       await withStore(open, budget, async ({ store, ledgerBytes }) => {
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(older)));
+        await nextMillisecond();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(newer)));
+        await nextMillisecond();
         await store.writeRowSets({ rows: headOnly(older), coveredAtRead: [older] });
+        await nextMillisecond();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(later)));
         deepStrictEqual(tracked(await ledgerBytes()), idTexts([older, later]), 'the re-stamped row set was evicted before the one written after it');
       });

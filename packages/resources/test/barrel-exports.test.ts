@@ -192,6 +192,7 @@ const BARREL_EXPORTS = [
   'SQL_IDENTIFIER_CHAR',
   'SQL_WHITESPACE',
   'SQL_WORD_START_CHAR',
+  'STORED_ROW_LAYOUTS',
   'STORE_BOOKKEEPING_TABLES',
   'SkillExecutableEntrySchema',
   'SkillFileEntrySchema',

@@ -8,6 +8,7 @@
  */
 
 import { rmSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
 
 import {
   PROJECTION_TABLES,
@@ -18,6 +19,7 @@ import {
   rowSetIdOf,
   type RowSetId,
   type RowSetIdText,
+  type RowSetTableEntry,
   type BlobScopedRows,
   type ContentKey,
   type CrawlOptions,
@@ -35,6 +37,7 @@ import {
   type ProjectionCompileProbe,
   type RunDatabase,
 } from '../src/run-database.js';
+import type { SqliteResultValue } from '../src/values.js';
 
 /** A `markdown` content key for a fixture, minted by the one test-key helper. */
 export function contentKey(seed: string): ContentKey {
@@ -55,6 +58,22 @@ export function storedRowSetText(blob: unknown, instance: unknown, variant: unkn
   const parsed = typeof blob === 'string' ? parseContentKey(blob) : undefined;
   if (parsed === undefined) throw new TypeError(`a stored row set names no content key: ${JSON.stringify(blob)}`);
   return rowSetIdText(rowSetIdOf(parsed, instance as RowSetId['instance'], variant));
+}
+
+/**
+ * The stored rows of one row-set table, each filed under the row set its number names in the ledger.
+ *
+ * @param database - A connection to a store file
+ * @param spec - The table
+ * @returns Each row's row set, as text, and the row as the file holds it, number included
+ * @throws TypeError When a row's number names no ledger row of the table's instance: an orphan
+ */
+export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): { text: RowSetIdText; row: Record<string, SqliteResultValue> }[] {
+  const rows = database.prepare(
+    `SELECT k."contentKey" AS "ledgerKey", k."variant" AS "ledgerVariant", r.* FROM "${spec.name}" AS r`
+    + ' LEFT JOIN "row_set_keys" AS k ON k."rowSetId" = r."rowSetId" AND k."instance" = ?',
+  ).all(spec.instance) as Record<string, SqliteResultValue>[];
+  return rows.map(({ ledgerKey, ledgerVariant, ...row }) => ({ text: storedRowSetText(ledgerKey, spec.instance, ledgerVariant), row }));
 }
 
 /** The first fixture blob's key, named once so tests do not restate it. */

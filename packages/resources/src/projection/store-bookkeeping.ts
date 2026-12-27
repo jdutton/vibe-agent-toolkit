@@ -6,7 +6,8 @@
  * Declared here, in `resources`, and not as DDL in the backend, because their
  * shape is part of what a stored projection IS: a store whose `blob_keys` lacks
  * a column this build writes cannot be read by it. {@link shapeDigestOf} hashes
- * this declaration and the byte measure ({@link BLOB_BYTE_MEASURE}) beside
+ * this declaration, the row layouts ({@link STORED_ROW_LAYOUTS}) and the byte measure
+ * ({@link BLOB_BYTE_MEASURE}) beside
  * every stored relation (`storedRelationSpecs()`), so editing a bookkeeping column or a measure constant
  * moves the store to another directory, exactly as editing a row schema does.
  * The SQLite backend builds the `CREATE TABLE` for each from this declaration
@@ -33,8 +34,38 @@ export interface BookkeepingTable {
   readonly name: string;
   readonly columns: readonly BookkeepingColumn[];
   readonly primaryKey: readonly string[];
+  /**
+   * Whether the primary key, one INTEGER column, is a number SQLite assigns and never assigns
+   * twice, even after its row is deleted (`AUTOINCREMENT`).
+   */
+  readonly autoIncrement: boolean;
+  /** The columns no two rows may share beside the primary key, in order; empty when the primary key is the identity. */
+  readonly unique: readonly string[];
   readonly indexes?: readonly (readonly string[])[];
 }
+
+/**
+ * How one tier's fact rows are laid out in the store, where it differs from the relation a statement
+ * names. The backend builds each tier's `CREATE TABLE` from this and {@link shapeDigestOf} hashes it,
+ * so a layout change opens a new store directory and never meets rows of the old one.
+ */
+export interface StoredRowLayout {
+  /** Columns put ahead of a row's own, each `NOT NULL`, in order. */
+  readonly leading: readonly BookkeepingColumn[];
+  /** Columns of the relation the stored row leaves out, each to the column of the tier's ledger row that holds it. */
+  readonly inLedger: Readonly<Record<string, string>>;
+  /** Whether the key is the leading columns alone, or those and then the relation's own key columns that are stored. */
+  readonly key: 'leading' | 'leading-then-own';
+  /** Whether the rows are kept in the key's own B-tree, with no hidden rowid and no second copy of the key. */
+  readonly withoutRowid: boolean;
+}
+
+/**
+ * The tiers whose stored tables differ from the relation they hold. The other two need no entry: a
+ * blob-scoped table is its relation as declared, and a reduce table is declared whole
+ * (`storedReduceSpecs`), so the digest already covers both.
+ */
+export type StoredRowTier = 'extent' | 'rowSet';
 
 /**
  * The bookkeeping tables, by role: the extent ledger, the two tables its trees share rows through, one ledger per stored tier, and the reduce
@@ -142,6 +173,9 @@ const BYTES: BookkeepingColumn = { name: 'bytes', type: 'INTEGER' };
 /** The column naming a content key, in both tier ledgers. */
 const CONTENT_KEY: BookkeepingColumn = { name: 'contentKey', type: 'TEXT' };
 
+/** The column numbering a row set, in its ledger and ahead of each of its stored rows. */
+const ROW_SET_ID: BookkeepingColumn = { name: 'rowSetId', type: 'INTEGER' };
+
 /** The column naming a group of extent-scoped rows, in both group tables. */
 const GROUP_ID: BookkeepingColumn = { name: 'groupId', type: 'INTEGER' };
 
@@ -168,7 +202,10 @@ const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
  * - `row_set_keys` is the row-set tier's own ledger, the same record per row set
  *   (`contentKey`, `instance`, `variant`: the three fields of a `RowSetId`,
  *   never a hash of them), against its own budget. Presence is read from it;
- *   one ledger per tier, so a large data corpus never evicts blob facts.
+ *   one ledger per tier, so a large data corpus never evicts blob facts. `rowSetId` is the number its
+ *   stored rows carry in place of those three fields. It means nothing outside this file: it is read
+ *   and used inside one transaction, orders nothing, and is never assigned twice, so a row left
+ *   behind by a fault can never be read as another row set's.
  * - `reduce_keys` is the reduce tier's ledger: one row per stored subject answer, under the digest
  *   of its reduce, subject, anchor and recorded calls (`reduceKey`, `reduceKeyOf`), with the subject
  *   and the anchor that narrow a lookup and
@@ -180,28 +217,38 @@ export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
     name: 'extents',
     columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, USED_AT, { name: 'groupCount', type: 'INTEGER' }],
     primaryKey: [...EXTENT_KEY_COLUMNS],
+    autoIncrement: false,
+    unique: [],
   },
   extentGroups: {
     name: 'extent_groups',
     columns: [GROUP_ID, RELATION, { name: 'digest', type: 'TEXT' }, { name: 'bucket', type: 'INTEGER' }, { name: 'rowCount', type: 'INTEGER' }],
     primaryKey: [GROUP_ID.name],
+    autoIncrement: false,
+    unique: [],
     indexes: [[RELATION.name, 'digest']],
   },
   extentTreeGroups: {
     name: 'extent_tree_groups',
     columns: [...EXTENT_KEY_COLUMNS.map((name) => ({ name, type: 'TEXT' as const })), RELATION, GROUP_ID],
     primaryKey: [...EXTENT_KEY_COLUMNS, RELATION.name, GROUP_ID.name],
+    autoIncrement: false,
+    unique: [],
     indexes: [[GROUP_ID.name]],
   },
   blobKeys: {
     name: 'blob_keys',
     columns: [CONTENT_KEY, WRITTEN_AT, BYTES],
     primaryKey: [CONTENT_KEY.name],
+    autoIncrement: false,
+    unique: [],
   },
   rowSetKeys: {
     name: 'row_set_keys',
-    columns: [CONTENT_KEY, { name: 'instance', type: 'TEXT' }, { name: 'variant', type: 'TEXT' }, WRITTEN_AT, BYTES],
-    primaryKey: [CONTENT_KEY.name, 'instance', 'variant'],
+    columns: [ROW_SET_ID, CONTENT_KEY, { name: 'instance', type: 'TEXT' }, { name: 'variant', type: 'TEXT' }, WRITTEN_AT, BYTES],
+    primaryKey: [ROW_SET_ID.name],
+    autoIncrement: true,
+    unique: [CONTENT_KEY.name, 'instance', 'variant'],
   },
   reduceKeys: {
     name: 'reduce_keys',
@@ -214,11 +261,30 @@ export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
       BYTES,
     ],
     primaryKey: ['reduceKey'],
+    autoIncrement: false,
+    unique: [],
     indexes: [['reduce', 'subject', 'anchor', WRITTEN_AT.name]],
   },
   reduceDocuments: {
     name: 'reduce_documents',
     columns: [{ name: 'reduceKey', type: 'TEXT' }, { name: 'calls', type: 'TEXT' }, { name: 'document', type: 'TEXT' }],
     primaryKey: ['reduceKey'],
+    autoIncrement: false,
+    unique: [],
   },
+};
+
+/** The column holding an extent-scoped row's place in its group. */
+const GROUP_ORDINAL: BookkeepingColumn = { name: 'groupOrdinal', type: 'INTEGER' };
+
+/**
+ * The declared layouts.
+ *
+ * - `extent`: rows of groups that trees share, keyed by group and place in it.
+ * - `rowSet`: the ledger's number in place of the content key and the variant, which every row of a
+ *   row set would repeat.
+ */
+export const STORED_ROW_LAYOUTS: Readonly<Record<StoredRowTier, StoredRowLayout>> = {
+  extent: { leading: [GROUP_ID, GROUP_ORDINAL], inLedger: {}, key: 'leading', withoutRowid: true },
+  rowSet: { leading: [ROW_SET_ID], inLedger: { blob: CONTENT_KEY.name, variant: 'variant' }, key: 'leading-then-own', withoutRowid: true },
 };

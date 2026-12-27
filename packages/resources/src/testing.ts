@@ -30,6 +30,8 @@ export {
   ROW_SET_WRITER_CONTRACT,
   contractRowSet,
   contractRowSetId,
+  contractTsRowSet,
+  contractTsRowSetId,
   uncoveredRowSetWrite,
   type RowSetWriterContractCase,
   type RowSetWriterContractFactory,
