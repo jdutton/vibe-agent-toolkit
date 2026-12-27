@@ -168,6 +168,32 @@ function searchesForFence(node: ts.Node): boolean {
   );
 }
 
+/** What one source loads when it runs. */
+interface ValueLoads {
+  /** Each specifier it value-loads, in source order. */
+  readonly specifiers: readonly string[];
+  /** Whether it searches for a `---` delimiter. */
+  readonly frontmatter: boolean;
+}
+
+/** Each parsed source's loads: every rule below reads the same shipping sources, so each is walked once. */
+const loadsBySource = new WeakMap<ts.SourceFile, ValueLoads>();
+
+/** What `body`, parsed by `file`'s extension, loads when it runs. */
+function valueLoadsOf(body: string, file: string): ValueLoads {
+  const source = sourceOf(body, file);
+  const known = loadsBySource.get(source);
+  if (known !== undefined) return known;
+  const nodes = nodesOf(source);
+  const names = requireNames(nodes);
+  const loads = {
+    specifiers: nodes.map((node) => valueSpecifier(node, names)).filter((specifier) => specifier !== undefined),
+    frontmatter: nodes.some((node) => searchesForFence(node)),
+  };
+  loadsBySource.set(source, loads);
+  return loads;
+}
+
 /**
  * The parser modules `body` value-imports, parsed by `file`'s extension (a
  * `.cjs` body as JavaScript). `yaml` counts only in a module that splits a
@@ -176,12 +202,8 @@ function searchesForFence(node: ts.Node): boolean {
  * output) does not.
  */
 function parserImports(body: string, file = 'module.ts'): string[] {
-  const nodes = nodesOf(sourceOf(body, file));
-  const frontmatter = nodes.some((node) => searchesForFence(node));
-  const names = requireNames(nodes);
-  return nodes
-    .map((node) => valueSpecifier(node, names))
-    .filter((specifier): specifier is string => specifier !== undefined)
+  const { specifiers, frontmatter } = valueLoadsOf(body, file);
+  return specifiers
     .filter((specifier) => isTypeScript(specifier, file) || isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && specifier === 'yaml'));
 }
 
@@ -371,11 +393,7 @@ const DISK_MODULE = /^(?:node:)?fs(?:\/promises)?$/;
 
 /** The specifiers a body value-imports that match `pattern`. */
 function valueImportsMatching(pattern: RegExp): (body: string, file: string) => string[] {
-  return (body, file) => {
-    const nodes = nodesOf(sourceOf(body, file));
-    const names = requireNames(nodes);
-    return nodes.map((node) => valueSpecifier(node, names)).filter((specifier): specifier is string => specifier !== undefined && pattern.test(specifier));
-  };
+  return (body, file) => valueLoadsOf(body, file).specifiers.filter((specifier) => pattern.test(specifier));
 }
 
 describe('the resolve step is the one main-thread importer of the loader, and its modules read no disk', () => {

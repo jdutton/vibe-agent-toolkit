@@ -83,19 +83,19 @@ describe('classifyMechanisms', () => {
 });
 
 describe('selectSeedCandidates', () => {
-  it('keeps only files OVER their tier budget — an entry for a file under budget can only widen its ceiling — and re-lists every file already listed', () => {
-    // Boundaries are the tier budgets themselves: 1 000 / 5 000 / 30 000 ms.
+  it('keeps only files the reporter would FAIL unlisted — an entry for any other file can only widen its ceiling — and re-lists every file already listed', () => {
+    // Boundaries are the unlisted ceilings: 2 000 / 10 000 / 60 000 ms.
     // Two earlier floors (10 % of budget, then budget / 8) seeded "hover"
     // entries that were under budget when listed and bought nothing.
     const rows = [
-      { file: 'packages/a/test/slow.test.ts', durationMs: 1_001 },
-      { file: 'packages/a/test/fast.test.ts', durationMs: 1_000 },
+      { file: 'packages/a/test/slow.test.ts', durationMs: 2_001 },
+      { file: 'packages/a/test/fast.test.ts', durationMs: 2_000 },
       { file: 'packages/a/test/hover.test.ts', durationMs: 126 },
       { file: 'packages/a/test/listed.test.ts', durationMs: 50 },
-      { file: 'packages/a/test/integration/slow.integration.test.ts', durationMs: 5_001 },
-      { file: 'packages/a/test/integration/fast.integration.test.ts', durationMs: 5_000 },
-      { file: 'packages/a/test/system/slow.system.test.ts', durationMs: 30_001 },
-      { file: 'packages/a/test/system/fast.system.test.ts', durationMs: 30_000 },
+      { file: 'packages/a/test/integration/slow.integration.test.ts', durationMs: 10_001 },
+      { file: 'packages/a/test/integration/fast.integration.test.ts', durationMs: 10_000 },
+      { file: 'packages/a/test/system/slow.system.test.ts', durationMs: 60_001 },
+      { file: 'packages/a/test/system/fast.system.test.ts', durationMs: 60_000 },
     ];
     const allowlist = [{ file: 'packages/a/test/listed.test.ts', measuredMs: 900, mechanisms: [MECHANISM.tempTree] }];
     const files = selectSeedCandidates(rows, TIER_BUDGET_MS, allowlist).map((r) => r.file);
@@ -109,18 +109,18 @@ describe('selectSeedCandidates', () => {
 
   it('sorts candidates slowest first', () => {
     const rows = [
-      { file: 'packages/a/test/b.test.ts', durationMs: 1_400 },
-      { file: 'packages/a/test/a.test.ts', durationMs: 1_900 },
+      { file: 'packages/a/test/b.test.ts', durationMs: 2_400 },
+      { file: 'packages/a/test/a.test.ts', durationMs: 2_900 },
     ];
-    expect(selectSeedCandidates(rows, TIER_BUDGET_MS, []).map((r) => r.durationMs)).toEqual([1_900, 1_400]);
+    expect(selectSeedCandidates(rows, TIER_BUDGET_MS, []).map((r) => r.durationMs)).toEqual([2_900, 2_400]);
   });
 });
 
 describe('findDelistCandidates', () => {
-  it('names listed files whose measured headroom no longer exceeds the tier budget, and nothing else', () => {
+  it('names listed files whose measured headroom no longer exceeds what an unlisted file gets, and nothing else', () => {
     const rows = [
-      { file: 'packages/a/test/still-slow.test.ts', durationMs: 126 },
-      { file: 'packages/a/test/now-fast.test.ts', durationMs: 125 },
+      { file: 'packages/a/test/still-slow.test.ts', durationMs: 251 },
+      { file: 'packages/a/test/now-fast.test.ts', durationMs: 250 },
       { file: 'packages/a/test/never-listed.test.ts', durationMs: 5 },
     ];
     const allowlist = [

@@ -13,13 +13,13 @@
  * A per-package turbo log is NOT a source: under turbo a file's duration is
  * the contention of every other package's workers, not its cost.
  *
- * What it prints, exactly: an entry for every file that measured OVER its
- * tier budget, and a refreshed entry for every file ALREADY listed (so a
+ * What it prints, exactly: an entry for every file that measured over
+ * an unlisted file's ceiling (`unlistedCeilingMs`), and a refreshed entry for every file ALREADY listed (so a
  * re-seed replaces moved measurements); then a `DELIST` line for every listed
  * file whose fresh measurement × `LISTED_HEADROOM_FACTOR` no longer exceeds
- * the budget — its entry now bounds nothing. It never proposes an entry for a
- * file under budget: a listed file's ceiling is `max(budget, 8 × measuredMs)`,
- * so listing a file that is under budget can only WIDEN its ceiling, and a
+ * that ceiling — its entry now bounds nothing. It never proposes an entry for a
+ * file within it: a listed file's ceiling is `max(2 × budget, 8 × measuredMs)`,
+ * so listing a file the reporter would not fail can only WIDEN its ceiling, and a
  * seed that listed such "hover" files grew the allowlist on every run.
  *
  * The output is a REVIEW aid, not something to paste blind: an entry's reason
@@ -44,6 +44,7 @@ import {
   type Mechanism,
   type TestTier,
   type TestTierBudgetEntry,
+  unlistedCeilingMs,
 } from './test-tier-budget-allowlist.js';
 
 export interface DurationRow {
@@ -119,9 +120,8 @@ export function mechanismsOf(keys: readonly MechanismKey[]): Mechanism[] {
 }
 
 /**
- * The rows to print as entries, slowest first: every file whose headroom would
- * exceed its tier budget (an entry below that bounds nothing an unlisted file
- * is not already bound to), plus every file already listed, so a re-seed
+ * The rows to print as entries, slowest first: every file the reporter would fail
+ * unlisted (an entry for any other can only widen its ceiling), plus every file already listed, so a re-seed
  * refreshes the measurement the reporter's stale and headroom lines read.
  */
 export function selectSeedCandidates(
@@ -134,7 +134,7 @@ export function selectSeedCandidates(
     .filter((row) => {
       const tier = tierOf(row.file);
       if (tier === undefined) return false;
-      return listed.has(row.file) || row.durationMs > budgets[tier];
+      return listed.has(row.file) || row.durationMs > unlistedCeilingMs(budgets[tier]);
     })
     .toSorted((a, b) => b.durationMs - a.durationMs);
 }
@@ -153,7 +153,7 @@ function renderNote(note: string | undefined): string {
 
 /**
  * Listed files whose fresh measurement × `LISTED_HEADROOM_FACTOR` no longer
- * exceeds the tier budget: their entries bound nothing any more and should be
+ * exceeds an unlisted file's ceiling: their entries bound nothing any more and should be
  * deleted by hand. The reporter cannot see this — its stale line is a tenth of
  * the entry's own measurement, which a file that merely settled under budget
  * never crosses — which is why the seed prints it.
@@ -166,7 +166,7 @@ export function findDelistCandidates(
   const listed = new Set(allowlist.map((e) => e.file));
   return rows.filter((row) => {
     const tier = tierOf(row.file);
-    return tier !== undefined && listed.has(row.file) && row.durationMs * LISTED_HEADROOM_FACTOR <= budgets[tier];
+    return tier !== undefined && listed.has(row.file) && row.durationMs * LISTED_HEADROOM_FACTOR <= unlistedCeilingMs(budgets[tier]);
   });
 }
 
@@ -211,10 +211,10 @@ function main(): void {
       mechanisms: mechanismsOf(classifyMechanisms(readFileSync(sourcePath, 'utf8'))),
     });
   }
-  log(`// ${tier}: ${entries.length} of ${rows.length} measured files over the budget or already listed`, 'reset');
+  log(`// ${tier}: ${entries.length} of ${rows.length} measured files over an unlisted file's ceiling or already listed`, 'reset');
   process.stdout.write(renderEntries(entries));
   for (const row of findDelistCandidates(rows, TEST_TIER_BUDGET_ALLOWLIST, TIER_BUDGET_MS)) {
-    log(`// DELIST: ${row.file} is listed but measured ${row.durationMs} ms — ${LISTED_HEADROOM_FACTOR}× that is within the budget, so its entry bounds nothing`, 'yellow');
+    log(`// DELIST: ${row.file} is listed but measured ${row.durationMs} ms — ${LISTED_HEADROOM_FACTOR}× that is within an unlisted file's ceiling, so its entry bounds nothing`, 'yellow');
   }
 }
 

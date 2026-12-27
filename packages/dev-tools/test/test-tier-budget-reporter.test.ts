@@ -12,6 +12,7 @@ import {
   MECHANISM,
   STALE_FRACTION,
   TIER_BUDGET_MS,
+  UNLISTED_NOISE_FACTOR,
   type TestTierBudgetEntry,
 } from '../src/test-tier-budget-allowlist.js';
 import {
@@ -63,23 +64,16 @@ describe('judgeSamples', () => {
     expect(judge([sample('packages/x/test/fast.test.ts', 999)])).toEqual([]);
   });
 
-  it('fails an unlisted unit file over 1 s as over-budget', () => {
-    const verdicts = judge([sample('packages/x/test/slow.test.ts', 1_001)]);
-    expect(verdicts).toHaveLength(1);
-    expect(verdicts[0]).toMatchObject({ kind: 'over-budget', file: 'packages/x/test/slow.test.ts', tier: 'unit', budgetMs: 1_000 });
-  });
-
-  it('applies the integration and system budgets by filename suffix', () => {
-    const verdicts = judge([
-      sample('packages/x/test/integration/a.integration.test.ts', 5_001),
-      sample('packages/x/test/integration/b.integration.test.ts', 4_999),
-      sample('packages/x/test/system/c.system.test.ts', 30_001),
-      sample('packages/x/test/system/d.system.test.ts', 29_999),
-    ]);
-    expect(verdicts.map((v) => v.file)).toEqual([
-      'packages/x/test/integration/a.integration.test.ts',
-      'packages/x/test/system/c.system.test.ts',
-    ]);
+  it.each([
+    ['packages/x/test/a.test.ts', 1_000, 2_000],
+    ['packages/x/test/integration/a.integration.test.ts', 5_000, 10_000],
+    ['packages/x/test/system/a.system.test.ts', 30_000, 60_000],
+  ])('warns for unlisted %s over its %i ms budget, and fails it over %i ms', (file, budgetMs, ceilingMs) => {
+    const kindAt = (durationMs: number): string | undefined => judge([sample(file, durationMs)])[0]?.kind;
+    expect(kindAt(budgetMs)).toBeUndefined();
+    expect(kindAt(budgetMs + 1)).toBe('within-noise');
+    expect(kindAt(ceilingMs)).toBe('within-noise');
+    expect(kindAt(ceilingMs + 1)).toBe('over-budget');
   });
 
   it('holds a LISTED file to LISTED_HEADROOM_FACTOR × its own measurement — an entry buys headroom, not exemption', () => {
@@ -93,10 +87,11 @@ describe('judgeSamples', () => {
     expect(verdicts[0]).toMatchObject({ kind: 'listed-over-headroom', file, tier: 'unit', budgetMs: ceiling });
   });
 
-  it('never holds a listed file below its tier budget: a hover entry measured at 120 ms is bounded at 1 s, not 360 ms', () => {
+  it('never holds a listed file tighter than an unlisted one: an entry measured at 120 ms is bounded at 2 s, not 960 ms', () => {
     const file = 'packages/x/test/hover.test.ts';
-    expect(judge([sample(file, 1_000)], [entry(file, 120)])).toEqual([]);
-    expect(judge([sample(file, 1_001)], [entry(file, 120)])).toHaveLength(1);
+    expect(judge([sample(file, 2_000)], [entry(file, 120)])).toEqual([]);
+    expect(judge([sample(file, 2_001)], [entry(file, 120)])).toMatchObject([{ kind: 'listed-over-headroom', budgetMs: 2_000 }]);
+    expect(judge([sample(file, 2_001)])).toMatchObject([{ kind: 'over-budget' }]);
   });
 
   it('fails a listed file that runs under a tenth of its own measurement, naming the entry to delete', () => {
@@ -160,6 +155,7 @@ describe('judgeSamples', () => {
     // ratchet flaps on load; and be finite, or a listed file is exempt again.
     expect(LISTED_HEADROOM_FACTOR).toBeGreaterThan(2);
     expect(Number.isFinite(LISTED_HEADROOM_FACTOR)).toBe(true);
+    expect(UNLISTED_NOISE_FACTOR).toBe(2);
   });
 });
 
@@ -217,8 +213,18 @@ describe('TestTierBudgetReporter', () => {
     expect(process.exitCode).toBe(originalExitCode);
   });
 
-  it('sets a non-zero exit code and prints the verdict when a file is over budget', async () => {
-    const { write } = await runReporter({ repoRoot: REPO_ROOT, allowlist: [] }, `${REPO_ROOT}/${A_FILE}`, 1_500);
+  it('prints a warning and leaves the exit code alone when a file is over budget within the noise allowance', async () => {
+    const { write } = await runReporter({ repoRoot: REPO_ROOT, allowlist: [] }, `${REPO_ROOT}/${A_FILE}`, 2_000);
+    expect(process.exitCode).toBe(originalExitCode);
+    expect(write).toHaveBeenCalledTimes(1);
+    const text = String(write.mock.calls[0]?.[0]);
+    expect(text).toContain('WARNING');
+    expect(text).toContain(A_FILE);
+    expect(text).not.toContain('violate');
+  });
+
+  it('sets a non-zero exit code and prints the verdict when a file is over the allowance', async () => {
+    const { write } = await runReporter({ repoRoot: REPO_ROOT, allowlist: [] }, `${REPO_ROOT}/${A_FILE}`, 2_001);
     expect(process.exitCode).toBe(1);
     expect(write).toHaveBeenCalledTimes(1);
     expect(String(write.mock.calls[0]?.[0])).toContain(A_FILE);
@@ -244,7 +250,7 @@ describe('TestTierBudgetReporter', () => {
   });
 
   it('forgets the previous run between runs, so watch mode judges each run on its own', async () => {
-    const { reporter, write } = await runReporter({ repoRoot: REPO_ROOT, allowlist: [] }, `${REPO_ROOT}/${A_FILE}`, 1_500);
+    const { reporter, write } = await runReporter({ repoRoot: REPO_ROOT, allowlist: [] }, `${REPO_ROOT}/${A_FILE}`, 2_001);
     process.exitCode = originalExitCode;
     write.mockClear();
     await reporter.onTestRunEnd();

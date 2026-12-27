@@ -12,18 +12,17 @@ import nodeFs, { rmSync, writeFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { compareCodeUnits } from '../src/compare-code-units.js';
-import { __resetWorkCountersForTest } from '../src/exit-dumps.js';
-import { type CrawlOptions, crawlDirectorySync, type DirectoryRefusal, type UnreadablePolicy } from '../src/io/fs/file-crawler.js';
-import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
-import { runGitOrThrow } from '../src/io/git/git-run.js';
-import { safePath, toForwardSlash } from '../src/path-core.js';
-import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
-import { readWorkCounters } from '../src/work-counters.js';
+import { compareCodeUnits } from '../../src/compare-code-units.js';
+import { __resetWorkCountersForTest } from '../../src/exit-dumps.js';
+import { type CrawlOptions, crawlDirectorySync, type DirectoryRefusal, type UnreadablePolicy } from '../../src/io/fs/file-crawler.js';
+import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
+import { runGitOrThrow } from '../../src/io/git/git-run.js';
+import { safePath, toForwardSlash } from '../../src/path-core.js';
+import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
+import { readWorkCounters } from '../../src/work-counters.js';
+import { createGitRepo } from '../test-helpers.js';
 
-import { createGitRepo } from './test-helpers.js';
-
-vi.mock('../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
+vi.mock('../../src/io/fs/tree-change/link-chain.js', async (importOriginal) => ({ ...(await importOriginal<object>()), HOST_PATH_FLAVOR: 'win32' }));
 
 const UNC = String.raw`\\attacker\share\r.md`;
 

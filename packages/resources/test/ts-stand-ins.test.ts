@@ -160,45 +160,59 @@ function oracleModes(program: ts.Program, fileName: string): Map<number, Resolut
   return modes;
 }
 
-/** One cell of the mode matrix: an option set, a package scope and an extension. */
+/** One program of the mode matrix: an option set and a package scope, holding a file of every extension. */
 interface ModeCase {
   readonly setName: string;
   readonly options: ts.CompilerOptions;
   readonly scopeName: string;
   readonly manifest: string | undefined;
-  readonly extension: string;
 }
 
-/** @returns Every cell of the mode matrix */
+/** @returns Every program of the mode matrix */
 function modeCases(): ModeCase[] {
   return Object.entries(optionSets()).flatMap(([setName, options]) =>
-    Object.entries(SCOPES).flatMap(([scopeName, manifest]) => EXTENSIONS.map((extension) => ({ setName, options, scopeName, manifest, extension }))),
+    Object.entries(SCOPES).map(([scopeName, manifest]) => ({ setName, options, scopeName, manifest })),
   );
 }
 
-/** A tree of one file and, when given, the package manifest above it. */
-function treeOf(fileName: string, text: string, manifest: string | undefined): Tree {
-  return { [fileName]: text, ...(manifest === undefined ? {} : { [MANIFEST]: manifest }) };
+/** A tree of `files` and, when given, the package manifest above them. */
+function treeOf(files: Tree, manifest: string | undefined): Tree {
+  return { ...files, ...(manifest === undefined ? {} : { [MANIFEST]: manifest }) };
 }
 
-/** Compare every mode-kind row of the cell's real file with the program's mode; @returns How many were compared */
-function compareModeCase({ setName, options, scopeName, manifest, extension }: ModeCase): number {
-  const fileName = `${DIR}/src/file${extension}`;
-  const variant = variantOf(fileName);
-  const text = realModeText(variant);
-  const tree = treeOf(fileName, text, manifest);
-  const oracle = oracleModes(programOf(tree, [fileName], options), fileName);
-  const context = standInFileOf(tree, fileName, options, setName);
+/** The rows of each real text, extracted once: no option set or scope moves them. */
+const rowsOfText = new Map<string, ReturnType<typeof tsRowsOf>>();
+function realRows(text: string, variant: TsVariant): ReturnType<typeof tsRowsOf> {
+  const key = `${variant}:${text}`;
+  const rows = rowsOfText.get(key) ?? tsRowsOf(text, variant);
+  rowsOfText.set(key, rows);
+  return rows;
+}
+
+/** Compare every mode-kind row of each extension's real file with the program's mode; @returns How many were compared */
+function compareModeCase({ setName, options, scopeName, manifest }: ModeCase): number {
+  const files = EXTENSIONS.map((extension) => {
+    const variant = variantOf(`file${extension}`);
+    return { extension, variant, fileName: `${DIR}/src/file${extension}`, text: realModeText(variant) };
+  });
+  const tree = treeOf(Object.fromEntries(files.map(({ fileName, text }) => [fileName, text])), manifest);
+  const program = programOf(tree, files.map(({ fileName }) => fileName), options);
   const standIns = new TsStandIns(admitted());
-  // `require` outside JavaScript is never collected, so no mode is asked of it.
-  const rows = tsRowsOf(text, variant).imports.filter((row) => row.kind !== 'require' || variant === 'js');
-  for (const row of rows) {
-    const offset = offsetOf(text, row.line, row.column);
-    const where = `${setName}/${scopeName}/${extension} ${row.kind} typeOnly=${String(row.typeOnly)} rm=${String(row.resolutionMode)}`;
-    expect(oracle.has(offset), `${where}: the program collected it`).toBe(true);
-    expect(standIns.modeOf(context, row), where).toBe(oracle.get(offset));
+  let compared = 0;
+  for (const { extension, variant, fileName, text } of files) {
+    const oracle = oracleModes(program, fileName);
+    const context = standInFileOf(tree, fileName, options, setName);
+    // `require` outside JavaScript is never collected, so no mode is asked of it.
+    const rows = realRows(text, variant).imports.filter((row) => row.kind !== 'require' || variant === 'js');
+    for (const row of rows) {
+      const offset = offsetOf(text, row.line, row.column);
+      const where = `${setName}/${scopeName}/${extension} ${row.kind} typeOnly=${String(row.typeOnly)} rm=${String(row.resolutionMode)}`;
+      expect(oracle.has(offset), `${where}: the program collected it`).toBe(true);
+      expect(standIns.modeOf(context, row), where).toBe(oracle.get(offset));
+    }
+    compared += rows.length;
   }
-  return rows.length;
+  return compared;
 }
 
 /** A real file text with the two syntax facts, among other statements. */
@@ -206,11 +220,10 @@ function realModuleText(moduleSyntax: boolean, hasJsx: boolean): string {
   return `const a = 1;\n${moduleSyntax ? 'export const b = a;\n' : ''}${hasJsx ? 'const c = <div>{a}</div>;\n' : ''}function d() { return a; }\n`;
 }
 
-/** One cell of the module-detection matrix. */
+/** One program of the module-detection matrix, holding a file of every (extension, template). */
 interface ModuleCase {
   readonly options: ts.CompilerOptions;
   readonly manifest: string | undefined;
-  readonly extension: string;
 }
 
 /** @returns The option sets module detection runs under: every `(jsx, moduleDetection, module kind)` */
@@ -222,29 +235,38 @@ function moduleOptionSets(): ts.CompilerOptions[] {
   return jsxOptions.flatMap((jsxOption) => detections.flatMap((moduleDetection) => bases.map((base) => ({ ...base, allowJs: true, ...jsxOption, ...moduleDetection }))));
 }
 
-/** @returns Every `(option set, package scope, extension)` cell */
+/** @returns Every `(option set, package scope)` */
 function moduleCases(): ModuleCase[] {
-  const cells = moduleOptionSets().flatMap((options) => [SCOPES['module'], undefined].map((manifest) => ({ options, manifest })));
-  return cells.flatMap((cell) => EXTENSIONS.map((extension) => ({ ...cell, extension })));
+  return moduleOptionSets().flatMap((options) => [SCOPES['module'], undefined].map((manifest) => ({ options, manifest })));
 }
 
-/** Compare module detection for every template of the cell's variant with the program's; @returns How many were compared */
-function compareModuleCase({ options, manifest, extension }: ModuleCase): number {
+/** Every `(extension, template of its variant)`, as a real file. */
+const MODULE_FILES = EXTENSIONS.flatMap((extension) => {
+  const variant = variantOf(`file${extension}`);
+  return MODULE_STAND_IN_TEMPLATES.filter((candidate) => candidate.variant === variant).map(({ moduleSyntax, hasJsx }, index) => ({
+    extension,
+    variant,
+    moduleSyntax,
+    hasJsx,
+    fileName: `${DIR}/src/file${String(index)}${extension}`,
+    text: realModuleText(moduleSyntax, hasJsx),
+  }));
+});
+
+/** Compare module detection for every real file with the program's; @returns How many were compared */
+function compareModuleCase({ options, manifest }: ModuleCase): number {
   const typescript = vendoredTypeScript();
-  const fileName = `${DIR}/src/file${extension}`;
-  const variant = variantOf(fileName);
-  const templates = MODULE_STAND_IN_TEMPLATES.filter((candidate) => candidate.variant === variant);
+  const tree = treeOf(Object.fromEntries(MODULE_FILES.map(({ fileName, text }) => [fileName, text])), manifest);
+  const program = programOf(tree, MODULE_FILES.map(({ fileName }) => fileName), options);
   const standIns = new TsStandIns(admitted());
-  for (const template of templates) {
-    const text = realModuleText(template.moduleSyntax, template.hasJsx);
-    const tree = treeOf(fileName, text, manifest);
-    const real = programOf(tree, [fileName], options).getSourceFile(fileName) as ts.SourceFile;
-    const facts = tsRowsOf(text, variant).files[0];
-    expect(facts).toMatchObject({ moduleSyntax: template.moduleSyntax, hasJsx: template.hasJsx });
+  for (const { extension, variant, moduleSyntax, hasJsx, fileName, text } of MODULE_FILES) {
+    const facts = realRows(text, variant).files[0];
+    expect(facts).toMatchObject({ moduleSyntax, hasJsx });
     const where = `${JSON.stringify(options)} scope=${String(manifest)} ${extension} ${JSON.stringify(facts)}`;
-    expect(standIns.isModuleFile(standInFileOf(tree, fileName, options), { variant, ...facts }), where).toBe(typescript.isExternalModule(real));
+    const real = program.getSourceFile(fileName) as ts.SourceFile;
+    expect(standIns.isModuleFile(standInFileOf(tree, fileName, options), { variant, moduleSyntax, hasJsx }), where).toBe(typescript.isExternalModule(real));
   }
-  return templates.length;
+  return MODULE_FILES.length;
 }
 
 /** Every row of `text` under `fileName`, with the predicate's answer and the program's. */
@@ -424,7 +446,7 @@ describe('the stand-in templates', () => {
 describe('module detection', () => {
   it('equals the real file for every (moduleSyntax, hasJsx, jsx, moduleDetection, extension, scope)', () => {
     const compared = moduleCases().map(compareModuleCase).reduce((sum, count) => sum + count, 0);
-    expect(compared).toBeGreaterThanOrEqual(moduleCases().length * 2);
+    expect(compared).toBeGreaterThanOrEqual(moduleCases().length * EXTENSIONS.length * 2);
   });
 
   it('refuses hasJsx in a variant that cannot parse JSX', () => {

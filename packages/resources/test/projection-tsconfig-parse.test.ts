@@ -278,7 +278,7 @@ describe('the tsconfig parse job', () => {
   it('accepts a text nested exactly to outputDepth at the gate, and refuses one level more', () => {
     // The gate is a scan over an explicit stack, so this recurses on no platform. That TypeScript's
     // recursive reader then PARSES this depth is held in a worker at the default stack by
-    // `parse-pool-tsconfig.test.ts`: in-process it would run on whatever stack the test runner's
+    // `integration/parse-pool-tsconfig.integration.test.ts`: in-process it would run on whatever stack the test runner's
     // thread has (a Windows fork's is under 1 MiB, a worker's 4 MiB), which is not the shipped one.
     const limits = DEFAULT_PARSE_LIMITS;
     const textNestedTo = (depth: number): string => `${'['.repeat(depth - 1)}"x"${']'.repeat(depth - 1)}`;

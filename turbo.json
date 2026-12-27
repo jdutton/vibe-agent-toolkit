@@ -340,10 +340,11 @@
     // to the turbo config the rule reads beside them — must re-run it rather than
     // replay a cached pass. The entry keeps the generic tier's env, outputs, cache
     // and dependsOn, and its inputs as a superset: the parity check enforces it. The two
-    // check-port proofs run this checkout's built `vat` (`check-port-differential.ts`), so the
+    // check-port suites run this checkout's built `vat` (`check-port-differential.ts`), so the
     // cli build is ordered before it, as the lab's tasks order it.
     // `io-boundary.integration.test.ts` reads every shipping source, utils' ESLint rules, the
-    // hand-written bins, every manifest and `debt.md`, and asks the root config about each source; `config-paths.integration.test.ts` loads the root ESLint config, with
+    // hand-written bins, every manifest and `debt.md`; `only-in-io-files.integration.test.ts` asks the
+    // root config about each source; `config-paths.integration.test.ts` loads the root ESLint config, with
     // the support file, manifests and ignore file that one reads, and asks whether each path it names
     // exists. Deleting or renaming a named file changes this hash because every such path is under a
     // package's `src/`, `test/` or manifest here, or in `utils`, whose build is upstream. The root
@@ -376,17 +377,19 @@
       "cache": true,
       "env": ["CI"]
     },
-    // dev-tools: the repository arms of the check-port proofs
-    // (`system/check-ports-repository.system.test.ts`) and of the compiler differential
-    // (`system/ts-resolve-repository.system.test.ts`) run this checkout's built `vat` over the
-    // whole repository, lint or compile all of it, so the cli build is ordered first and the tree
-    // they read is their input, as for the integration tier above.
+    // dev-tools: the check-port proofs (`system/check-ports*.system.test.ts`) and the repository arm
+    // of the compiler differential (`system/ts-resolve-repository.system.test.ts`) run this checkout's
+    // built `vat` and lint or compile what it read, over the whole repository or a corpus under the
+    // repository's own ESLint config and ignore file, so the cli build is ordered first and what they
+    // read is their input, as for the integration tier above.
     // `system/io-lab-attribution.system.test.ts` preloads the lab's built I/O counter
     // (`lab/dist/facets/io/counter.cjs`) into that `vat`, so the lab build is ordered first too.
     "@vibe-agent-toolkit/dev-tools#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build", "@vibe-agent-toolkit/lab#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.gitignore",
+        "$TURBO_ROOT$/eslint-config-support.js",
         "$TURBO_ROOT$/packages/*/test/**",
         "$TURBO_ROOT$/packages/*/src/**",
         "!$TURBO_ROOT$/packages/*/src/vendor/**",

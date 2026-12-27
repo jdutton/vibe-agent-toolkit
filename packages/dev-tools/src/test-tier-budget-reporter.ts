@@ -1,7 +1,8 @@
 /**
  * test-tier-budget-reporter — a vitest reporter that fails the run when a
- * spec FILE runs over its tier's duration budget, unless the file is on the
- * ratchet allowlist; and fails it the other way when a listed file has become
+ * spec FILE runs past its tier's duration budget and the noise allowance over
+ * it (a warning within the allowance), unless the file is on the ratchet
+ * allowlist; and fails it the other way when a listed file has become
  * fast enough that its entry is stale.
  *
  * Wired ONLY into the three root configs through `rootSerialReporters` in
@@ -9,7 +10,7 @@
  * win32; see the comment at the wiring site for both. The per-package turbo
  * lanes carry no reporter: a duration measured beside every other package's
  * workers is contention, not the file's cost. The budgets, the allowlist and
- * the two fractions that make the check tolerate noise live in
+ * the factors that make the check tolerate noise live in
  * `test-tier-budget-allowlist.ts`; this file only measures and judges.
  *
  * ⚠️ A reporter cannot mark a test failed after the fact. It fails the run by
@@ -34,6 +35,8 @@ import {
   tierOf,
   type TestTier,
   type TestTierBudgetEntry,
+  UNLISTED_NOISE_FACTOR,
+  unlistedCeilingMs,
 } from './test-tier-budget-allowlist.js';
 
 /** The three module states the judgement distinguishes; anything else is "not measured". */
@@ -53,8 +56,11 @@ export interface DurationSample {
   readonly state: ModuleState;
 }
 
+/** The one kind of verdict that is a warning: every other fails the run. */
+const WITHIN_NOISE = 'within-noise';
+
 export interface BudgetVerdict {
-  readonly kind: 'over-budget' | 'listed-over-headroom' | 'stale-entry';
+  readonly kind: typeof WITHIN_NOISE | 'over-budget' | 'listed-over-headroom' | 'stale-entry';
   readonly file: string;
   readonly tier: TestTier;
   readonly durationMs: number;
@@ -108,14 +114,15 @@ function judgeOne(
       return { kind: 'stale-entry', file: sample.file, tier, durationMs: sample.durationMs, budgetMs, staleBelowMs };
     }
     // An entry buys headroom over its own measurement, never exemption.
-    const ceilingMs = Math.max(budgetMs, entry.measuredMs * LISTED_HEADROOM_FACTOR);
+    const ceilingMs = Math.max(unlistedCeilingMs(budgetMs), entry.measuredMs * LISTED_HEADROOM_FACTOR);
     if (sample.durationMs > ceilingMs) {
       return { kind: 'listed-over-headroom', file: sample.file, tier, durationMs: sample.durationMs, budgetMs: ceilingMs, staleBelowMs };
     }
     return undefined;
   }
   if (sample.durationMs > budgetMs) {
-    return { kind: 'over-budget', file: sample.file, tier, durationMs: sample.durationMs, budgetMs, staleBelowMs: 0 };
+    const kind = sample.durationMs > unlistedCeilingMs(budgetMs) ? 'over-budget' : WITHIN_NOISE;
+    return { kind, file: sample.file, tier, durationMs: sample.durationMs, budgetMs, staleBelowMs: 0 };
   }
   return undefined;
 }
@@ -143,15 +150,19 @@ export function judgeSamples(
 const ALLOWLIST_FILE = 'packages/dev-tools/src/test-tier-budget-allowlist.ts';
 
 function describeVerdict(v: BudgetVerdict): string {
+  if (v.kind === WITHIN_NOISE) {
+    return `  WARNING  ${v.file}\n`
+      + `           ${Math.round(v.durationMs)} ms is over the ${v.tier} tier's ${v.budgetMs} ms per-file budget, within the ${UNLISTED_NOISE_FACTOR}× a slow runner accounts for.`;
+  }
   if (v.kind === 'over-budget') {
     return `  OVER BUDGET  ${v.file}\n`
-      + `               ${Math.round(v.durationMs)} ms against the ${v.tier} tier's ${v.budgetMs} ms per-file budget.\n`
+      + `               ${Math.round(v.durationMs)} ms against the ${v.tier} tier's ${v.budgetMs} ms per-file budget: past the ${UNLISTED_NOISE_FACTOR}× a slow runner accounts for.\n`
       + `               Either the file does integration-shaped work and belongs in a slower tier, or add it to\n`
       + `               ${ALLOWLIST_FILE} with the reason it is slow (the list may only shrink).`;
   }
   if (v.kind === 'listed-over-headroom') {
     return `  OVER HEADROOM  ${v.file}\n`
-      + `               ${Math.round(v.durationMs)} ms against this entry's ${Math.round(v.budgetMs)} ms ceiling (${LISTED_HEADROOM_FACTOR}× what it measured when listed, never under the ${v.tier} budget).\n`
+      + `               ${Math.round(v.durationMs)} ms against this entry's ${Math.round(v.budgetMs)} ms ceiling (${LISTED_HEADROOM_FACTOR}× what it measured when listed, never under an unlisted ${v.tier} file's).\n`
       + `               The file regressed past the noise an entry covers: fix it, or re-measure and update its measuredMs in\n`
       + `               ${ALLOWLIST_FILE} with the reason the new number is right.`;
   }
@@ -160,10 +171,16 @@ function describeVerdict(v: BudgetVerdict): string {
     + `               Delete its entry from ${ALLOWLIST_FILE}.`;
 }
 
-/** The verdict block the reporter prints, one paragraph per finding. */
+function failsTheRun(verdict: BudgetVerdict): boolean {
+  return verdict.kind !== WITHIN_NOISE;
+}
+
+/** The verdict block the reporter prints, one paragraph per finding: the warnings, then what fails the run. */
 export function formatVerdicts(verdicts: readonly BudgetVerdict[]): string {
-  const header = `\ntest-tier-budget: ${verdicts.length} spec file(s) violate the per-file duration ratchet\n`;
-  return `${header}${verdicts.map((v) => describeVerdict(v)).join('\n')}\n`;
+  const block = (found: readonly BudgetVerdict[], what: string): string =>
+    found.length === 0 ? '' : `\ntest-tier-budget: ${found.length} spec file(s) ${what}\n${found.map((v) => describeVerdict(v)).join('\n')}\n`;
+  return block(verdicts.filter((v) => !failsTheRun(v)), 'over budget within the noise allowance')
+    + block(verdicts.filter((v) => failsTheRun(v)), 'violate the per-file duration ratchet');
 }
 
 export interface TestTierBudgetReporterOptions {
@@ -201,8 +218,8 @@ export class TestTierBudgetReporter implements Reporter {
     this.samples = [];
     if (verdicts.length > 0) {
       this.write(formatVerdicts(verdicts));
-      process.exitCode = ExitCode.FINDINGS;
     }
+    if (verdicts.some((v) => failsTheRun(v))) process.exitCode = ExitCode.FINDINGS;
     return Promise.resolve();
   }
 }

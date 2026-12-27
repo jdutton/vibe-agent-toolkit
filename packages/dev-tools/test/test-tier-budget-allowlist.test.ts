@@ -17,6 +17,7 @@ import {
   TEST_TIER_BUDGET_ALLOWLIST,
   TIER_BUDGET_MS,
   tierOf,
+  unlistedCeilingMs,
 } from '../src/test-tier-budget-allowlist.js';
 
 describe('TEST_TIER_BUDGET_ALLOWLIST', () => {
@@ -62,10 +63,10 @@ describe('TEST_TIER_BUDGET_ALLOWLIST', () => {
     expect(zero.map((e) => e.file)).toEqual([]);
   });
 
-  it('records a measurement whose headroom exceeds the tier budget — below that the entry bounds nothing an unlisted file is not already bound to', () => {
+  it('records a measurement whose headroom exceeds the ceiling an unlisted file has — below that the entry bounds nothing an unlisted file is not already bound to', () => {
     const pointless = TEST_TIER_BUDGET_ALLOWLIST.filter((entry) => {
       const tier = tierOf(entry.file);
-      return tier !== undefined && entry.measuredMs * LISTED_HEADROOM_FACTOR <= TIER_BUDGET_MS[tier];
+      return tier !== undefined && entry.measuredMs * LISTED_HEADROOM_FACTOR <= unlistedCeilingMs(TIER_BUDGET_MS[tier]);
     });
     expect(pointless.map((e) => e.file)).toEqual([]);
   });

@@ -467,7 +467,8 @@ describe('extractDataRows yaml: output caps', () => {
   });
 
   it('breaches outputDepth on nesting the composer would recurse past, before composing it', () => {
-    const depth = 50_000;
+    // The composer overflows the default stack from about 1,500 levels.
+    const depth = 10_000;
     for (const text of [`${'['.repeat(depth)}${']'.repeat(depth)}`, `${'- '.repeat(depth)}x\n`, `${'{a: '.repeat(depth)}1${'}'.repeat(depth)}`]) {
       expect(yamlUnder(text)).toStrictEqual({ outcome: 'breach', limit: 'outputDepth', found: DEFAULT_PARSE_LIMITS.outputDepth + 1 });
     }

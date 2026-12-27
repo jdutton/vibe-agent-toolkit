@@ -8,9 +8,10 @@
  * below are per file. `test-tier-budget-reporter.ts` reads them at the end of
  * every vitest run and fails the run when:
  *
- *   - a file NOT listed here runs over its tier's budget;
- *   - a file listed here runs over `max(budget, LISTED_HEADROOM_FACTOR ×
- *     measuredMs)` — an entry buys HEADROOM over what the file measured when
+ *   - a file NOT listed here runs over `UNLISTED_NOISE_FACTOR` × its tier's budget
+ *     (over the budget but within that, it is printed as a warning);
+ *   - a file listed here runs over `max(UNLISTED_NOISE_FACTOR × budget,
+ *     LISTED_HEADROOM_FACTOR × measuredMs)` — an entry buys HEADROOM over what the file measured when
  *     listed, never exemption. Without this bound a listed file had no ceiling
  *     at all: it could take a minute and the reporter said nothing;
  *   - a file listed here runs under `STALE_FRACTION` of its OWN `measuredMs` —
@@ -25,21 +26,21 @@
  * is judged ONLY by the three root configs, which run one file at a time
  * (`fileParallelism: false`; `rootSerialReporters` in vitest.shared.ts), and
  * in CI by the coverage job, which is also where the entries are seeded from.
- * What is left for the factor and the fraction to absorb is the spread between
+ * What is left for the two factors and the fraction to absorb is the spread between
  * serial runs — the CI floor against a local box, about 2× either way, and the
  * same runner on different days:
  *
- *   - `LISTED_HEADROOM_FACTOR` (8×) covers that with room to spare, and the
- *     ceiling never drops below the tier budget, so a listed file is never
- *     held to less than an unlisted one;
+ *   - `UNLISTED_NOISE_FACTOR` (2×) covers the same runner on different days;
+ *   - `LISTED_HEADROOM_FACTOR` (8×) covers both with room to spare, and the
+ *     ceiling never drops below an unlisted file's;
  *   - a listed file is STALE only under `STALE_FRACTION` of what it measured
  *     when listed — a 10× improvement. A budget-relative stale line was tried
  *     first and flapped on the small entries.
  *
  * `measuredMs` is therefore a live input on both sides; `mechanisms` names the
  * integration-shaped work the file does, which is why it is listed. An entry
- * whose `measuredMs × LISTED_HEADROOM_FACTOR` is at or under its tier budget
- * bounds nothing an unlisted file is not already bound to: the allowlist test
+ * whose `measuredMs × LISTED_HEADROOM_FACTOR` is at or under an unlisted file's
+ * ceiling bounds nothing an unlisted file is not already bound to: the allowlist test
  * refuses it, and the seed script prints `DELIST` for one that has become so.
  *
  * To re-seed a tier, save the serial root run's output and feed it in:
@@ -49,10 +50,10 @@
  *
  * (locally, `bun run test:<tier>:serial > <log>` — but
  * the floor's numbers are the ones judged, so prefer the CI log). The seed
- * script prints, in this file's shape, every file that measured OVER its tier
- * budget plus every file already listed (with its fresh measurement),
+ * script prints, in this file's shape, every file that measured over an
+ * unlisted file's ceiling plus every file already listed (with its fresh measurement),
  * classifying each file's reason by what its source does. It never proposes an
- * entry for a file under budget, and never reads a turbo log.
+ * entry for a file within that ceiling, and never reads a turbo log.
  * Review before pasting: the list may only shrink, so a re-seed is for
  * REPLACING entries that moved, never for adding a new slow file without a
  * reason.
@@ -68,8 +69,22 @@ export const TIER_BUDGET_MS: Readonly<Record<TestTier, number>> = {
 };
 
 /**
+ * An UNLISTED file over its tier budget is a warning up to this many times the
+ * budget, and fails the run beyond it. The runner's speed moves a whole run:
+ * between two coverage jobs whose files were nearly all unchanged, the median
+ * file took 1.6 to 1.7 times as long, and nine in ten took under 1.85 times.
+ * Over four such runs 77 unlisted files crossed a budget, 16 of them every time.
+ */
+export const UNLISTED_NOISE_FACTOR = 2;
+
+/** @returns The duration over which an unlisted file fails the run, for its tier's budget */
+export function unlistedCeilingMs(budgetMs: number): number {
+  return budgetMs * UNLISTED_NOISE_FACTOR;
+}
+
+/**
  * A LISTED file may run up to this many times its own `measuredMs` (never
- * less than its tier budget) before the reporter fails the run. See the header
+ * less than {@link unlistedCeilingMs}) before the reporter fails the run. See the header
  * for the measured noise this covers.
  *
  * The 8× covers the spread between the serial runs that judge: the CI floor

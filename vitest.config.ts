@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-import { inlineDeps, maxTestWorkers, rootSerialReporters, unitExecArgv, unitPool, unitTierTimeouts } from './vitest.shared.js';
+import { maxTestWorkers, rootSerialReporters, testDeps, unitExecArgv, unitPool, unitTierTimeouts } from './vitest.shared.js';
 
 export default defineConfig({
   test: {
@@ -19,8 +19,8 @@ export default defineConfig({
       '**/*.system.test.ts', // System tests run separately (e2e, longer running)
     ],
     ...unitTierTimeouts,
-    // Shared with every package's own config — see `inlineDeps`.
-    server: { deps: { inline: inlineDeps } },
+    // Shared with every package's own config — see `testDeps`.
+    server: { deps: testDeps },
     // See `createUnitTestConfig` in vitest.shared.ts for why this is set —
     // vitest 4's `restoreAllMocks` no longer clears `vi.fn()` call history.
     clearMocks: true,
@@ -83,6 +83,8 @@ export default defineConfig({
         'packages/utils/src/testing/fault-fs.ts', // The half that patches node:fs; it holds no parser and is exercised only by the integration tier's reach tests
         'packages/utils/src/testing/tree-snapshot.ts', // Walks and hashes a real tree
         'packages/utils/src/testing/hostile-tree.ts', // Builds FIFOs, sockets and links on disk
+        'packages/utils/src/testing/impersonated-host.ts', // Runs a TLS server and a CONNECT proxy on real sockets
+        'packages/utils/src/testing/lfs-fixture.ts', // Builds a git-lfs repository by spawning git
         // The tree-change primitive's syscall modules: every function in them is a filesystem
         // call path, and their tests are the fault matrix and the `tree-change-*` files of the
         // uninstrumented integration tier. FILE BY FILE: the primitive's decisions stay measured
@@ -120,8 +122,8 @@ export default defineConfig({
       // justified file by file. Never lower one by hand: a drop is a coverage
       // regression to fix, or an exclusion to justify in place.
       thresholds: {
-        statements: 85,
-        branches: 79,
+        statements: 86,
+        branches: 80,
         functions: 88,
         lines: 87,
         autoUpdate: process.env['COVERAGE_RATCHET'] === 'write' ? (measured: number) => Math.floor(measured) : false,

@@ -3,7 +3,7 @@
  * that each check is exactly as strong as its usage: the deleted `selfImportConfigs()` blocks and
  * the deleted boundary block, laid over the repository's own flat config, and the names and
  * statements both tiers of the proof read. The corpus arms are in
- * `integration/check-ports.integration.test.ts`; the repository arm, a run of the built `vat` and a
+ * `system/check-ports.system.test.ts`; the repository arm, a run of the built `vat` and a
  * lint over this whole repository, is in `system/check-ports-repository.system.test.ts`.
  */
 

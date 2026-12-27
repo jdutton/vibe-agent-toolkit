@@ -39,6 +39,18 @@ const flagged = (code: string, messageId: string, filename = FILE): RuleCases['i
   errors: [{ messageId }],
 });
 
+/**
+ * The cases of the shared file as one file, each on its own line in its own function, so the type
+ * checker starts once for all of them and not once each. A line reports exactly what its case would:
+ * its one message, or nothing for a valid case.
+ */
+function inOneFile(cases: RuleCases['invalid']): RuleCases['invalid'][number] {
+  const lines = cases.map(({ code }, index) => `function case${String(index)}() { ${code.slice(PRELUDE.length)} }`);
+  const first = PRELUDE.split('\n').length;
+  const errors = cases.flatMap(({ errors: expected }, index) => (expected as { messageId: string }[]).map((error) => ({ ...error, line: first + index })));
+  return { ...at(lines.join('\n')), errors };
+}
+
 const CASES: RuleCases = {
   valid: [
     // Equality is the whole text: `===`, `!==`, `==` and `Object.is` between keys are the contract.
@@ -145,7 +157,13 @@ const CASES: RuleCases = {
 };
 
 describe(RULE, () => {
-  it(RULE_TESTER_CASES, () => { expectTypedRulePasses(RULE, CASES); });
+  it(RULE_TESTER_CASES, () => {
+    const alone = (each: { code: string; options?: unknown }): boolean => each.options !== undefined || each.code.includes('declare ', PRELUDE.length);
+    const valid = CASES.valid as { code: string }[];
+    const shared = [...valid.map((each) => ({ ...each, errors: [] })), ...CASES.invalid].filter((each) => !alone(each));
+    expect(shared.length).toBeGreaterThan(70);
+    expectTypedRulePasses(RULE, { valid: valid.filter(alone), invalid: [inOneFile(shared), ...CASES.invalid.filter(alone)] });
+  });
 
   it('refuses to run without type information rather than report nothing', () => {
     const untyped = { valid: [{ code: 'const cut = key.slice(0, 4);', filename: '/repo/packages/cli/src/consumer.ts' }], invalid: [] };

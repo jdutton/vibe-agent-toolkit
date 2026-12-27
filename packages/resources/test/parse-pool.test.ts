@@ -44,7 +44,7 @@ import {
   removeScratchDir,
   workerIoText,
 } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { computeContentKey, type KeyedContent, keyContent } from '../src/content-key.js';
 import { parseHtmlContent } from '../src/html-link-parser.js';
@@ -87,7 +87,7 @@ import {
 
 import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled, tsOnPool } from './helpers/ts-nesting.js';
 import { missingCache } from './parse-dispatcher-fixture.js';
-import { limitStoppedAt, TIGHT_LIMITS } from './parse-limit-fixtures.js';
+import { limitStoppedAt, sharedPool, TIGHT_LIMITS } from './parse-limit-fixtures.js';
 import { stubParkingMachine, widestLiveWorkerThreads, workerThreadCount } from './test-helpers.js';
 
 /** One document, and the parser it routes to. */
@@ -262,21 +262,18 @@ function heapTestPool(size = 1): ParsePool {
 const cacheRoots: string[] = [];
 
 /**
- * A fresh cache root, and a pool whose workers file into it.
+ * A cache over one root, and a pool whose workers file into it.
  *
  * The pairing is the point: a pool told a DIFFERENT root than the cache the test
  * reads would store every entry somewhere the assertion cannot see, the worker
  * would report success, and the parent's fallback would quietly make every test
  * here pass for the wrong reason.
  *
- * @returns A cache over a fresh root, and a pool that writes into the same one
+ * @param root - The cache root
+ * @returns The cache, and the pool, which the caller shuts down
  */
-async function cacheBackedPool(): Promise<{ cache: ParseCache; pool: ParsePool; root: string }> {
-  const root = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-cache-'));
-  cacheRoots.push(root);
-  const pool = createParsePool({ size: 1, cacheDir: root });
-  openPools.push(pool);
-  return { cache: new ParseCache({ cacheDir: root, enabled: true }), pool, root };
+function cachePoolAt(root: string): { cache: ParseCache; pool: ParsePool } {
+  return { cache: new ParseCache({ cacheDir: root, enabled: true }), pool: createParsePool({ size: 1, cacheDir: root }) };
 }
 
 /** The size of the one entry `root` holds for `key`; fails when it holds none, or several. */
@@ -461,30 +458,26 @@ describe('ParsePool.warm', () => {
 });
 
 describe('ParsePool.parse', () => {
+  const equivalencePool = sharedPool();
+
   it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))(
     'returns exactly what the in-process parser returns for %s',
     async (_name, fixture) => {
-      const pool = trackedPool();
-
-      const actual = await pool.parse(fixture.kind, fixture.content, fixture.byteLength);
+      const actual = await equivalencePool().parse(fixture.kind, fixture.content, fixture.byteLength);
 
       expect(actual).toStrictEqual(parseInProcess(fixture));
     },
   );
 
   it('re-attaches the caller\'s own content rather than shipping it back', async () => {
-    const pool = trackedPool();
-
-    const result = await pool.parse('markdown', MARKDOWN_RICH, 4242);
+    const result = await equivalencePool().parse('markdown', MARKDOWN_RICH, 4242);
 
     expect(result.content).toBe(MARKDOWN_RICH);
     expect(result.sizeBytes).toBe(4242);
   });
 
   it('carries HTML parse errors as data, not as a rejection', async () => {
-    const pool = trackedPool();
-
-    const result = await pool.parse('html', HTML_MALFORMED, Buffer.byteLength(HTML_MALFORMED));
+    const result = await equivalencePool().parse('html', HTML_MALFORMED, Buffer.byteLength(HTML_MALFORMED));
 
     expect(result.parseErrors?.length ?? 0).toBeGreaterThan(0);
     expect(result.parseErrors).toStrictEqual(
@@ -571,10 +564,12 @@ async function seedWorkerEntry(body: string): Promise<string> {
 /**
  * @param pool - The pool
  * @param content - One document
+ * @param kind - Its parser: by default the one that loads in about half the time, for a claim
+ *   about threads that any parser proves
  * @returns What the parse rejected with, or the string `answered`
  */
-async function outcomeOf(pool: ParsePool, content: string): Promise<unknown> {
-  return pool.parse('markdown', content, Buffer.byteLength(content)).then(
+async function outcomeOf(pool: ParsePool, content: string, kind: DocumentParserKind = 'html'): Promise<unknown> {
+  return pool.parse(kind, content, Buffer.byteLength(content)).then(
     () => 'answered',
     (error: unknown) => error,
   );
@@ -697,7 +692,10 @@ describe('a parse thread hands back its io', () => {
     onTestFinished(() => {
       __resetWorkCountersForTest();
     });
-    const { pool, root } = await cacheBackedPool();
+    const root = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-cache-'));
+    cacheRoots.push(root);
+    const { pool } = cachePoolAt(root);
+    openPools.push(pool);
     const [fixture] = FIXTURES;
     if (fixture === undefined) throw new Error('no fixture');
     // The thread starts, and the pool resolves its entry, on this first job: neither is the write.
@@ -999,6 +997,8 @@ describe('a thread that dies holding a row-set job', () => {
 });
 
 describe('the ts nesting pre-scan\'s red seed: the same deep file without its gate', () => {
+  const guardedPool = sharedPool(CONFIGURED_NESTING);
+
   it.each(BRACKET_NESTINGS.map((nesting) => [nesting.open, nesting] as const))('overflows the worker\'s stack at the configured stackMb for the %s bracket kind, so the pre-scan is what makes it a defect', async (_open, nesting) => {
     // The seam: this thread's copy of the pool's limits holds no depth cap, so the pre-scan counts
     // and never refuses. Only the thread's copy changes; the parent's limits are the run's.
@@ -1016,9 +1016,7 @@ describe('the ts nesting pre-scan\'s red seed: the same deep file without its ga
 
     // The real worker refuses that same file at the pre-scan, before anything recurses.
     __setParseWorkerEntryForTest(null);
-    const guarded = createParsePool({ size: 1, limits: { ...TIGHT_LIMITS, ...CONFIGURED_NESTING } });
-    openPools.push(guarded);
-    await expect(limitStoppedAt(tsOnPool(guarded, nested(nesting, depth), nesting.variant))).resolves.toBe('outputDepth');
+    await expect(limitStoppedAt(tsOnPool(guardedPool(), nested(nesting, depth), nesting.variant))).resolves.toBe('outputDepth');
   });
 });
 
@@ -2014,7 +2012,7 @@ describe('a thread lost to its heap before the job\'s parser loaded', () => {
       const outcome = await outcomeOf(pool, '# never loads\n');
 
       expect(verdictOf(outcome)).toBe('unavailable');
-      expect(outcome instanceof Error && outcome.message).toMatch(/the last: a parse thread's heap passed its bound before the markdown parser loaded/);
+      expect(outcome instanceof Error && outcome.message).toMatch(/the last: a parse thread's heap passed its bound before the html parser loaded/);
     } finally {
       spy.mockRestore();
     }
@@ -2052,7 +2050,7 @@ describe('a thread that dies while it loads the job\'s parser', () => {
     const outcome = await outcomeOf(pool, '# never loads\n');
 
     expect(verdictOf(outcome)).toBe('unavailable');
-    expect(outcome instanceof Error && outcome.message).toMatch(/died before the markdown parser loaded/);
+    expect(outcome instanceof Error && outcome.message).toMatch(/died before the html parser loaded/);
   });
 
   it('is still the document\'s death once the parser has loaded and the parse begun', async () => {
@@ -2207,7 +2205,7 @@ describe('the clocks and the breaker', () => {
       const pending = pool.parse('html', '<p>hung</p>', 11).then(() => 'answered', (error: unknown) => error);
       for (let stop = 0; stop < 3; stop += 1) {
         await consumeMarker(htmlMarker);
-        answers.push(await outcomeOf(pool, `# between ${String(stop)}\n`));
+        answers.push(await outcomeOf(pool, `# between ${String(stop)}\n`, 'markdown'));
         vi.advanceTimersByTime(150);
       }
       html = await pending;
@@ -2257,7 +2255,7 @@ describe('the clocks and the breaker', () => {
         vi.advanceTimersByTime(150);
       }
       html = await pending;
-      after = await outcomeOf(pool, '# after\n');
+      after = await outcomeOf(pool, '# after\n', 'markdown');
     } finally {
       vi.advanceTimersByTime(150);
       vi.useRealTimers();
@@ -2301,7 +2299,7 @@ describe('the clocks and the breaker', () => {
       await consumeMarker(marker('html'));
       vi.advanceTimersByTime(150);
       await second;
-      after = await outcomeOf(pool, '# after\n');
+      after = await outcomeOf(pool, '# after\n', 'markdown');
     } finally {
       vi.advanceTimersByTime(150);
       vi.useRealTimers();
@@ -2430,7 +2428,7 @@ describe('ParsePool.affordableWidth', () => {
     const pool = await twoStatedThreads();
     expect(widthForMore(pool, 1_000_000)).toBe(1);
 
-    expect(await Promise.all([outcomeOf(pool, '# cost=100\n'), outcomeOf(pool, '# cost=300\n')])).toStrictEqual(['answered', 'answered']);
+    expect(await Promise.all([outcomeOf(pool, '# cost=100\n', 'markdown'), outcomeOf(pool, '# cost=300\n', 'markdown')])).toStrictEqual(['answered', 'answered']);
 
     // About 200 ms each. At the 300 ms of the dearer one alone, one more would pay for a thread;
     // at the 100 ms of the cheaper, two would not.
@@ -2443,7 +2441,7 @@ describe('ParsePool.affordableWidth', () => {
   it('prices a document its worker refused: the time it took is spent all the same', async () => {
     const pool = await twoStatedThreads({ outputRows: 1 });
 
-    expect(await outcomeOf(pool, '# cost=300\n\n## b\n\n## c\n')).toMatchObject({ limit: 'outputRows' });
+    expect(await outcomeOf(pool, '# cost=300\n\n## b\n\n## c\n', 'markdown')).toMatchObject({ limit: 'outputRows' });
 
     expect(widthForMore(pool, 1)).toBe(2);
   });
@@ -2456,16 +2454,16 @@ describe('ParsePool.affordableWidth', () => {
     stubParkingMachine();
     const pool = trackedPool(2);
 
-    expect(await outcomeOf(pool, '# THROWS\n')).toMatchObject({ message: 'seeded throw' });
+    expect(await outcomeOf(pool, '# THROWS\n', 'markdown')).toMatchObject({ message: 'seeded throw' });
 
     expect(widthForMore(pool, 1)).toBe(2);
   });
 
   it("takes a load only from the parser just loaded, never again from the thread's earlier ones", async () => {
     const pool = await twoStatedThreads();
-    expect(await outcomeOf(pool, '# load=100 cost=300\n')).toBe('answered');
+    expect(await outcomeOf(pool, '# load=100 cost=300\n', 'markdown')).toBe('answered');
     // Together, so the second goes to a new thread: the first thread has loaded this parser already.
-    expect(await Promise.all([outcomeOf(pool, '# cost=300\n'), outcomeOf(pool, '# load=1000 cost=300\n')])).toStrictEqual(['answered', 'answered']);
+    expect(await Promise.all([outcomeOf(pool, '# cost=300\n', 'markdown'), outcomeOf(pool, '# load=1000 cost=300\n', 'markdown')])).toStrictEqual(['answered', 'answered']);
     expect(widthForMore(pool, 1)).toBe(1);
 
     // The first idle thread takes it, the one whose markdown parser loaded in 100 ms.
@@ -2477,7 +2475,7 @@ describe('ParsePool.affordableWidth', () => {
 
   it('never answers less than the width already reached', async () => {
     const pool = await twoStatedThreads();
-    expect(await outcomeOf(pool, '# cost=1\n')).toBe('answered');
+    expect(await outcomeOf(pool, '# cost=1\n', 'markdown')).toBe('answered');
 
     expect(pool.affordableWidth({ markdown: 1, html: 0 }, 2)).toBe(2);
   });
@@ -2489,7 +2487,7 @@ describe('ParsePool.affordableWidth', () => {
     stubParkingMachine();
     const pool = trackedPool(2);
 
-    expect(await outcomeOf(pool, '# cost=540\n')).toBe('answered');
+    expect(await outcomeOf(pool, '# cost=540\n', 'markdown')).toBe('answered');
 
     expect(widthForMore(pool, 1)).toBe(1);
   });
@@ -2498,7 +2496,7 @@ describe('ParsePool.affordableWidth', () => {
     stubParkingMachine();
     const pool = trackedPool(2);
 
-    expect(await outcomeOf(pool, '# a\n')).toBe('answered');
+    expect(await outcomeOf(pool, '# a\n', 'markdown')).toBe('answered');
 
     expect(widthForMore(pool, Number.MAX_SAFE_INTEGER)).toBe(2);
     expect(widthForMore(pool, 0)).toBe(1);
@@ -2511,12 +2509,12 @@ describe('ParsePool.affordableWidth', () => {
     stubParkingMachine();
     const first = createParsePool({ size: 2 });
     openPools.push(first);
-    expect(await outcomeOf(first, '# cost=1\n')).toBe('answered');
+    expect(await outcomeOf(first, '# cost=1\n', 'markdown')).toBe('answered');
     await first.shutdown();
     expect(__parkedParseWorkerCountForTest()).toBe(1);
     const pool = trackedPool(2);
 
-    expect(await outcomeOf(pool, '# cost=1\n')).toBe('answered');
+    expect(await outcomeOf(pool, '# cost=1\n', 'markdown')).toBe('answered');
 
     expect(__parkedParseWorkerCountForTest()).toBe(0);
     expect(widthForMore(pool, 1)).toBe(1);
@@ -2529,14 +2527,14 @@ describe('a pool that adopts a thread after its own have loaded a parser', () =>
     stubParkingMachine();
     const first = createParsePool({ size: 2 });
     openPools.push(first);
-    expect(await outcomeOf(first, '# load=1000 cost=300\n')).toBe('answered');
+    expect(await outcomeOf(first, '# load=1000 cost=300\n', 'markdown')).toBe('answered');
     const pool = trackedPool(2);
-    expect(await outcomeOf(pool, '# load=100 cost=300\n')).toBe('answered');
+    expect(await outcomeOf(pool, '# load=100 cost=300\n', 'markdown')).toBe('answered');
     await first.shutdown();
     expect(__parkedParseWorkerCountForTest()).toBe(1);
 
     // Together, so the second goes to another thread: the parked one.
-    expect(await Promise.all([outcomeOf(pool, '# cost=300\n'), outcomeOf(pool, '# cost=300\n')])).toStrictEqual(['answered', 'answered']);
+    expect(await Promise.all([outcomeOf(pool, '# cost=300\n', 'markdown'), outcomeOf(pool, '# cost=300\n', 'markdown')])).toStrictEqual(['answered', 'answered']);
 
     expect(__parkedParseWorkerCountForTest(), 'the parked thread was adopted').toBe(0);
     // At 300 ms a document, one more pays for a load of 100 ms and not for one of 1000 ms.
@@ -2622,7 +2620,7 @@ describe('a run whose expensive documents come last', () => {
 
 describe('a thread that dies uncontrolled', () => {
   it('counts against the pool\'s size until it has exited', async () => {
-    // The thread throws, and its `exit` lags its `error` by a busy 400 ms, so a
+    // The thread throws, and its `exit` lags its `error` by a busy 200 ms, so a
     // pool that frees the slot at the error starts a replacement beside it.
     //
     // 🔑 The throw is intercepted inside the real worker's own listener (`intercepting`), never
@@ -2632,8 +2630,7 @@ describe('a thread that dies uncontrolled', () => {
     // broken. The real worker registers its listener in the same turn as it posts `ready`, so this
     // thread has always loaded before it throws, however slowly its module loaded.
     await seedWorkerEntry([
-      "process.on('exit', () => { const until = Date.now() + 400; while (Date.now() < until); });",
-      intercepting(contentStartsWith('# DIE'), [`parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`, "throw new Error('seeded death');"]),
+      intercepting(contentStartsWith('# DIE'), ["process.on('exit', () => { const until = Date.now() + 200; while (Date.now() < until); });", `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: request.kind, loadMs: 1 });`, "throw new Error('seeded death');"]),
     ].join('\n'));
     const pool = trackedPool(1);
 
@@ -2876,10 +2873,21 @@ async function poolWithIdleThreadDying(window: ReturnType<typeof holdThreadExits
 }
 
 describe('ParsePool.parseIntoCache', () => {
+  let root: string;
+  let pool: ParsePool;
+  let cache: ParseCache;
+  beforeAll(async () => {
+    root = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-cache-'));
+    ({ cache, pool } = cachePoolAt(root));
+  });
+  afterAll(async () => {
+    await pool.shutdown();
+    await removeScratchDir(root);
+  });
+
   it.each(FIXTURES.map((fixture) => [fixture.name, fixture] as const))(
     'files %s under the parent\'s key, so the parent finds what the parser produced',
     async (_name, fixture) => {
-      const { cache, pool } = await cacheBackedPool();
       const keyed = keyedFor(fixture);
 
       const sent = await pool.parseIntoCache(
@@ -2904,18 +2912,18 @@ describe('ParsePool.parseIntoCache', () => {
     // with ENOTDIR on POSIX and Windows alike. This is the shape of a read-only
     // mount or a full disk, and `ParseCache` is fail-soft, so nothing throws —
     // the only evidence a write failed is that the entry is not there.
-    const root = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-nocache-'));
-    cacheRoots.push(root);
-    const blocked = safePath.join(root, 'not-a-directory');
+    const directory = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-nocache-'));
+    cacheRoots.push(directory);
+    const blocked = safePath.join(directory, 'not-a-directory');
     await fs.writeFile(blocked, 'occupied', 'utf-8');
 
-    const pool = createParsePool({ size: 1, cacheDir: blocked });
-    openPools.push(pool);
+    const unwritable = createParsePool({ size: 1, cacheDir: blocked });
+    openPools.push(unwritable);
     const fixture = FIXTURES[0];
     if (fixture === undefined) throw new Error('the fixture table is empty');
     const keyed = keyedFor(fixture);
 
-    const sent = await pool.parseIntoCache(
+    const sent = await unwritable.parseIntoCache(
       fixture.kind,
       fixture.content,
       fixture.byteLength,
@@ -3038,13 +3046,14 @@ async function startedThreads(body: () => Promise<void>): Promise<Worker[]> {
  * One pool's whole life: a parse, then shutdown.
  *
  * @param options - The pool's options
+ * @param kind - The parser its thread loads
  * @returns What the parse settled to
  */
-async function oneParse(options: Parameters<typeof createParsePool>[0]): Promise<unknown> {
+async function oneParse(options: Parameters<typeof createParsePool>[0], kind?: DocumentParserKind): Promise<unknown> {
   const pool = createParsePool(options);
   openPools.push(pool);
   try {
-    return await outcomeOf(pool, '# parked\n');
+    return await outcomeOf(pool, '# parked\n', kind);
   } finally {
     await pool.shutdown();
   }
@@ -3081,11 +3090,12 @@ function contentStartsWith(prefix: string): string {
  * here with that name, not later with a misleading verdict.
  *
  * @param options - The pool's options
+ * @param kind - The parser its thread loads
  * @returns The thread now parked
  */
-async function parkOne(options: Parameters<typeof createParsePool>[0]): Promise<Worker> {
+async function parkOne(options: Parameters<typeof createParsePool>[0], kind?: DocumentParserKind): Promise<Worker> {
   const [thread, ...more] = await startedThreads(async () => {
-    expect(await oneParse(options)).toBe('answered');
+    expect(await oneParse(options, kind)).toBe('answered');
   });
   expect(more, 'one pool of one parse starts one thread').toHaveLength(0);
   expect(__parkedParseWorkerCountForTest(), 'precondition: the thread was parked').toBe(1);
@@ -3216,7 +3226,7 @@ describe('a parked thread', () => {
       `parentPort.postMessage({ io: ${EMPTY_WORKER_IO}, id: request.id, parserLoaded: 'html', loadMs: 1 });`,
       'setTimeout(() => process.exit(3), 200);',
     ]));
-    await parkOne({ size: 1 });
+    await parkOne({ size: 1 }, 'markdown');
     const pool = createParsePool({ size: 1 });
     openPools.push(pool);
 
@@ -3359,7 +3369,7 @@ describe('a parked thread', () => {
       ]),
     ].join('\n'));
     const limits = { timeMs: 4000 };
-    await parkOne({ size: 1, limits });
+    await parkOne({ size: 1, limits }, 'markdown');
     const pool = createParsePool({ size: 1, limits });
     openPools.push(pool);
 
@@ -3369,7 +3379,7 @@ describe('a parked thread', () => {
       // the broken-install verdict — which charging the adopted thread's stop would reach.
       vi.useFakeTimers(TEST_CLOCK);
       try {
-        const slow = outcomeOf(pool, '# SLOW\n');
+        const slow = outcomeOf(pool, '# SLOW\n', 'markdown');
         await announcedParserLoaded(safePath.join(safePath.resolve(entry, '..'), 'checked'));
         vi.advanceTimersByTime(limits.timeMs);
         outcomes.push(await slow);
@@ -3391,7 +3401,8 @@ describe('a parked thread', () => {
   it('runs its job again on another thread when it dies before answering, charged to no document', async () => {
     stubParkingMachine();
     await seedWorkerEntry(intercepting(contentStartsWith('# WAIT'), [
-      'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);',
+      // Only the adopted thread is handed the job as a reused one: it never answers.
+      'if (request.settleHeap) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);',
       'listener(request);',
     ]));
     const parked = await parkOne({ size: 1 });

@@ -4,7 +4,7 @@
  * content, each check's findings equal the `(file, line)` set its rule reports, and the files each
  * check examines equal the files ESLint's own config resolution enables the rule for. The corpus
  * arms, which prove every form each rule visits and skips, are in
- * `integration/check-ports.integration.test.ts`.
+ * `system/check-ports.system.test.ts`.
  *
  * System tier, because its cost is the whole repository's: one cold `vat resources check` of the
  * built CLI over this checkout (the run populates a fresh store: every test file's cache is its

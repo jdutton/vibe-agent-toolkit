@@ -7,7 +7,7 @@
  * milliseconds, not the seconds the defaults allow.
  */
 
-import { afterEach } from 'vitest';
+import { afterAll, afterEach } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS, isParseLimitError, type ParseLimitName, type ParseLimits } from '../src/parse-limits.js';
 import { createParsePool, type ParsePool, type ParsePoolOptions } from '../src/parse-pool.js';
@@ -83,6 +83,21 @@ export function limitedPools(): (limits?: Partial<ParseLimits>, options?: Omit<P
     open.push(pool);
     return pool;
   };
+}
+
+/**
+ * One pool for a whole suite, opened when first asked for and shut down after the last test: for
+ * cases that need a worker but not a fresh one, since each fresh one loads its parsers again.
+ *
+ * @param limits - Limits named over {@link TIGHT_LIMITS}
+ * @returns The suite's pool
+ */
+export function sharedPool(limits: Partial<ParseLimits> = {}): () => ParsePool {
+  let pool: ParsePool | undefined;
+  afterAll(async () => {
+    await pool?.shutdown();
+  });
+  return () => (pool ??= createParsePool({ size: 1, limits: { ...TIGHT_LIMITS, ...limits } }));
 }
 
 /**
