@@ -1,7 +1,6 @@
 /**
  * `StoredRowsEvictedError`: what a copy (or a stage's extending read) throws when a row the run was
- * served left the store before it was used. The lane narrows by the typed guard, never by text, and
- * a row-set eviction names exactly the evicted ids so the retry forgets those and nothing else.
+ * served left the store before it was used. The lane narrows by the typed guard, never by text.
  */
 
 import { VatError } from '@vibe-agent-toolkit/utils';
@@ -10,10 +9,10 @@ import { describe, expect, it } from 'vitest';
 import { computeContentKey } from '../src/content-key.js';
 import {
   isStoredRowsEvicted,
-  PROJECTION_STORE_ROWS_EVICTED_CODE,
   StoredRowsEvictedError,
   type RowSetId,
 } from '../src/index.js';
+import { PROJECTION_STORE_ROWS_EVICTED_CODE } from '../src/projection/query-projection.js';
 
 const evictedId: RowSetId = { contentKey: computeContentKey(new TextEncoder().encode('{}'), 'none'), instance: 'data', variant: 'json' };
 

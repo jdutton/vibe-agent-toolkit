@@ -42,7 +42,8 @@
  *
  * ## An opted-in cache that quietly does nothing is worse than no cache
  *
- * Every failure here is loud, and that is deliberate rather than harsh. A
+ * Every failure here is loud, and that is deliberate rather than harsh. A store that fails is told
+ * on stderr and done without (`forgiving-store.ts`), never dropped in silence. A
  * selector nobody honours produces a measurement arm that believes it is
  * testing a cache and is testing an ordinary cold run — the "subject that
  * exercises nothing looks like a clean result" failure that has already cost
@@ -72,6 +73,7 @@ import {
   type QueryProjection,
   type QueryReferenceSource,
   type RealizedContentKeys,
+  type StoreFault,
   type RowSetId,
   type RowSetSource,
   type RowSetTableName,
@@ -90,6 +92,7 @@ import {
 import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 
+import { StoreLoss, forgivingStore, plantedFaultPatienceMs, storeBehindForTest, storeCloseNotice, type StoreFile } from './forgiving-store.js';
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
 import type { HydrationPlan } from './projection-lenses.js';
@@ -198,6 +201,8 @@ export interface OpenedPopulationCache {
    * unfinalized read statement pins a connection to a stale snapshot.
    */
   close(): Promise<void>;
+  /** How the store failed, for an error its close threw; nothing for one that is not the store's. */
+  readonly faultOf: (error: unknown) => StoreFault | undefined;
 }
 
 /**
@@ -283,9 +288,8 @@ function withTestTreeHash(snapshot: GitTreeKey): GitTreeKey {
  * Open the projection store this process selected, keyed to one tree.
  *
  * Returns `undefined` when no store is selected, when the tree cannot be
- * keyed, and when a damaged store file could not be replaced (see
- * {@link loadStore}) — the "carry on without a cache" answers, each but the
- * first told to the operator. It does **not** return
+ * keyed, and when the store failed ({@link StoreLoss}) — the "carry on without a cache" answers,
+ * each but the first told to the operator. It does **not** return
  * `undefined` for an uninstalled backend: the store is on unless a user turned it
  * off, and answering that by silently not having one is how a default-on cache
  * becomes an unmeasured one.
@@ -298,7 +302,8 @@ function withTestTreeHash(snapshot: GitTreeKey): GitTreeKey {
 export function openPopulationCache(options: {
   root: string;
 }): Promise<OpenedPopulationCache | undefined> {
-  return openCacheWith(options.root, () => loadStore(undefined));
+  const patience = plantedFaultPatienceMs();
+  return openCacheWith(options.root, (backend) => loadStore(backend, patience === undefined ? undefined : { busyTimeoutMs: patience }));
 }
 
 /**
@@ -320,8 +325,8 @@ export function openPopulationCache(options: {
  * connection, and the population answers the question with nothing for them;
  * every other failure stays itself and refuses. Decided by SQLite's result code
  * (`isStoreUnavailableNow`) and by the errno ({@link isReadOnlyFsFault}), never
- * by message. The run's own connection ({@link openPopulationCache}) codes none
- * of these: it meets them as themselves.
+ * by message. On the run's own connection ({@link openPopulationCache}) the same failures lose the
+ * run its store, as any other failure of the store does on either connection.
  *
  * @param options - Where the corpus is
  * @param options.root - The absolute corpus root
@@ -330,15 +335,8 @@ export function openPopulationCache(options: {
 export function openQuestionCache(options: {
   root: string;
 }): Promise<OpenedPopulationCache | undefined> {
-  return openCacheWith(options.root, async () => {
-    const backend = await loadBackend();
-    const coded = (error: unknown): unknown =>
-      backend.isStoreUnavailableNow(error) || isReadOnlyFsFault(error) ? new StoreQuestionUnavailableError(error) : error;
-    const store = await loadStore({ busyTimeoutMs: 0 }).catch((error: unknown) => {
-      throw coded(error);
-    });
-    return store === undefined ? undefined : codingFailures(store, coded);
-  });
+  return openCacheWith(options.root, (backend) => loadStore(backend, { busyTimeoutMs: 0 }), (backend) => (error) =>
+    backend.isStoreUnavailableNow(error) || isReadOnlyFsFault(error) ? new StoreQuestionUnavailableError(error) : error);
 }
 
 /**
@@ -382,14 +380,26 @@ function codingFailures(store: FactStore, coded: (error: unknown) => unknown): F
   };
 }
 
+/** The store's backend, loaded. */
+type Backend = typeof ProjectionSqlite;
+
 /**
  * {@link openPopulationCache}'s body, opening the store with `open`.
  *
+ * The one place a store is handed to a run, so the one place its failures are forgiven
+ * ({@link forgivingStore}): the open here, every call after it, and the close. Once any connection
+ * of the run has lost the store, no other is opened.
+ *
  * @param root - The absolute corpus root
- * @param open - Opens the store, or answers `undefined` for no store
+ * @param open - Opens the store
+ * @param coding - Recodes the failures this connection expects, or none when omitted
  * @returns The cache and its closer, or `undefined` to populate uncached
  */
-async function openCacheWith(root: string, open: () => Promise<FactStore | undefined>): Promise<OpenedPopulationCache | undefined> {
+async function openCacheWith(
+  root: string,
+  open: (backend: Backend) => FactStore,
+  coding?: (backend: Backend) => (error: unknown) => unknown,
+): Promise<OpenedPopulationCache | undefined> {
   if (!projectionStoreSelected()) return undefined;
 
   // Before the import, so a corpus outside a repository costs nothing and says
@@ -398,15 +408,36 @@ async function openCacheWith(root: string, open: () => Promise<FactStore | undef
   if (snapshot === null) return undefined;
 
   noticeCacheRootInsideTree(root);
-  const store = await open();
-  if (store === undefined) return undefined;
+  const loss = populationScope.getStore()?.loss ?? new StoreLoss();
+  if (loss.failure !== undefined) return undefined;
+  const backend = await loadBackend();
+  const coded = coding?.(backend);
+  const path = backend.storeDatabasePath(backend.defaultStoreDirectory());
+  const file: StoreFile = { path, lockPath: backend.storeLockPath(path), faultOf: (error) => backend.storeFaultOf(error, path) };
+  let store: FactStore;
+  try {
+    store = open(backend);
+  } catch (error) {
+    const failure = coded === undefined ? error : coded(error);
+    if (!loss.endsWith(failure, file)) throw failure;
+    return undefined;
+  }
   return {
     cache: {
-      store,
+      store: forgivingStore(coded === undefined ? store : codingFailures(store, coded), loss, {
+        ...file,
+        lost: (error) => backend.markLostStore(store, error),
+      }),
       treeHash: snapshot.hash,
       treeUnchanged: (realized) => treeStillKeyedBy(snapshot, root, realized),
     },
-    close: () => store.close(),
+    close: async () => {
+      await store.close().catch((error: unknown) => {
+        // The operator has been told of the store: its close can only fail the same way.
+        if (loss.failure === undefined || file.faultOf(error) === undefined) throw error;
+      });
+    },
+    faultOf: file.faultOf,
   };
 }
 
@@ -538,87 +569,34 @@ function noticeCacheRootInsideTree(root: string): void {
 type StorePatience = Pick<ProjectionSqlite.SqliteStoreOptions, 'busyTimeoutMs'>;
 
 /**
- * Load the selected backend, or throw its `BACKEND_UNAVAILABLE` refusal when it is uninstalled.
+ * Open the store, starting an empty one in place of a damaged file.
  *
- * 🪤 Only `ERR_MODULE_NOT_FOUND` with no file named means "not installed". A Node older than
- * 22.13.0 has no `node:sqlite` at all and fails with a *different* code, which
- * must propagate as itself: "install this package" would be the wrong repair
- * for "upgrade Node", and diagnosing a version floor as a missing dependency
- * sends a user round a loop that cannot terminate.
- *
- * ## A damaged store file is a miss, not a failed run
- *
- * The store is a cache, and with `VAT_CACHE_DIR` it is one CI saves and
- * restores — so a truncated, corrupt or not-a-database `projection.db` is a
- * real input, not a defect. When the backend reports an EXISTING file it
- * could not open as a database (`isStoreUnopenableError`), the operator is told
- * once on stderr (the path and SQLite's own error), the file is discarded and a
- * fresh store opened in its place; if that fails too, the run carries on with no
- * store, saying so.
- *
- * 🪤 Only the open is forgiven. Any other open failure (a lock, a permission, a path SQLite cannot open,
- * a full disk) still throws, and a store that fails MID-RUN on a read or write
- * still surfaces through `populate()` — a cache that silently stops working is
- * how a week of full-price runs goes unnoticed.
- *
- * @param patience - How long the connection waits on a lock: `undefined` for
- *   the store's own busy timeout (the run's connection), zero for its questions'
- * @returns The opened store — the engine-free port, which is all the backend's
- *   factory returns, so the population path has no query to grow — or
- *   `undefined` when a damaged store could not be replaced
- */
-async function loadStore(patience: StorePatience | undefined): Promise<FactStore | undefined> {
-  const backend = await loadBackend();
-  try {
-    return openBudgetedStore(backend, patience);
-  } catch (error) {
-    if (!backend.isStoreUnopenableError(error)) throw error;
-    return replaceUnopenableStore(backend, error, patience);
-  }
-}
-
-/**
- * Open the backend's store under the CLI's byte budgets, one per stored tier.
- *
- * The one place the CLI states the bounds: the backend requires all three, and all
- * the first open and the replacement of a damaged file open under the same ones.
+ * With `VAT_CACHE_DIR` the store is a file CI saves and restores, so a truncated, corrupt or
+ * not-a-database `projection.db` is a real input. The backend replaces it, and one an earlier run
+ * marked, unless another run has it open or the file proves sound; the operator is told either way.
  *
  * @param backend - The loaded backend
- * @param patience - The connection's busy timeout, as {@link loadStore} was asked
- * @returns The opened store
+ * @param patience - How long the connection waits on a lock: `undefined` for
+ *   the store's own busy timeout (the run's connection), zero for its questions'
+ * @returns The opened store: the engine-free port, which is all the backend's
+ *   factory returns, so the population path has no query to grow
+ * @throws The store's failure
  */
-function openBudgetedStore(backend: typeof ProjectionSqlite, patience: StorePatience | undefined): FactStore {
+function loadStore(backend: Backend, patience: StorePatience | undefined): FactStore {
+  const path = backend.storeDatabasePath(backend.defaultStoreDirectory());
   return backend.openSqliteFactStore({
     ...patience,
+    // The one place the CLI states the bounds, one per stored tier.
     blobTierBudgetBytes: backend.DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: backend.DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: backend.DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+    onDiscard: (reason) => {
+      noticeToOperator('store', `The projection store at ${path} was damaged (${reason}). Discarded it and started an empty one; this run populates without a warm cache.`, path);
+    },
+    onSound: (reason) => {
+      noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run marked it after "${reason}", which is probably a defect in VAT: please report it.`, path);
+    },
   });
-}
-
-/**
- * Discard the store file `error` names and open a fresh one, telling the operator.
- *
- * @param backend - The loaded backend
- * @param error - Its refusal to open the existing file
- * @param patience - The fresh connection's busy timeout, as {@link loadStore} was asked
- * @returns The fresh store, or `undefined` when it could not be replaced
- */
-function replaceUnopenableStore(
-  backend: typeof ProjectionSqlite,
-  error: ProjectionSqlite.StoreUnopenableError,
-  patience: StorePatience | undefined,
-): FactStore | undefined {
-  try {
-    backend.discardStoreDatabase(error.databasePath);
-    const store = openBudgetedStore(backend, patience);
-    noticeToOperator('store', `${error.message}. Discarded it and started an empty projection store; this run populates without a warm cache.`, error.databasePath);
-    return store;
-  } catch (retryError) {
-    const reason = retryError instanceof Error ? retryError.message : String(retryError);
-    noticeToOperator('store', `${error.message}. Could not replace it (${reason}); this run populates without a projection store.`, error.databasePath);
-    return undefined;
-  }
 }
 
 /**
@@ -722,26 +700,27 @@ function relationSource(sources: RunHydrationSources, spec: StoredRelationSpec):
 }
 
 /**
- * The data stage's seams for one query attempt: {@link NO_DATA_STAGE_SEAMS} unless a test process
- * listed this attempt in {@link TEST_EVICT_ROW_SET_ENV},
+ * The data stage's seams for a query: {@link NO_DATA_STAGE_SEAMS} unless a test process
+ * set {@link TEST_EVICT_ROW_SET_ENV},
  * {@link TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV}, {@link TEST_EVICT_REDUCE_BEFORE_COPY_ENV} or {@link TEST_FAIL_REDUCE_WRITE_ENV}
  * and the run has a store. The eviction is the backend's `./testing` function, never a port member.
  *
  * @param store - The run's store, or `undefined` with the store off
- * @param attempt - The query attempt, from 1
  * @returns The seams
  */
-export async function dataStageSeamsFor(store: FactStore | undefined, attempt: number): Promise<DataStageSeams> {
+export async function dataStageSeamsFor(store: FactStore | undefined): Promise<DataStageSeams> {
   const inTest = (readEnv(TEST_USER_STATE_UNDER)?.trim() ?? '') !== '';
-  const afterWrite = attemptListed(readEnv(TEST_EVICT_ROW_SET_ENV), attempt);
-  const beforeDeclaredRead = attemptListed(readEnv(TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV), attempt);
-  const beforeReducedRead = attemptListed(readEnv(TEST_EVICT_REDUCE_BEFORE_COPY_ENV), attempt);
-  const failReducedWrite = attemptListed(readEnv(TEST_FAIL_REDUCE_WRITE_ENV), attempt);
+  const isSet = (value: string | undefined): boolean => value?.trim() === '1';
+  const afterWrite = isSet(readEnv(TEST_EVICT_ROW_SET_ENV));
+  const beforeDeclaredRead = isSet(readEnv(TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV));
+  const beforeReducedRead = isSet(readEnv(TEST_EVICT_REDUCE_BEFORE_COPY_ENV));
+  const failReducedWrite = isSet(readEnv(TEST_FAIL_REDUCE_WRITE_ENV));
   if (store === undefined || !inTest || (!afterWrite && !beforeDeclaredRead && !beforeReducedRead && !failReducedWrite)) return NO_DATA_STAGE_SEAMS;
   const { evictReduceForTest, evictRowSetForTest } = await import('@vibe-agent-toolkit/projection-sqlite/testing');
+  const evictable = storeBehindForTest(store);
   const evictFirst = (facts: readonly RowSetId[]): void => {
     const [first] = facts;
-    if (first !== undefined) evictRowSetForTest(store, first);
+    if (first !== undefined) evictRowSetForTest(evictable, first);
   };
   return {
     afterWrite: afterWrite ? evictFirst : NO_DATA_STAGE_SEAMS.afterWrite,
@@ -749,7 +728,7 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
     beforeReducedRead: beforeReducedRead
       ? (keys) => {
         const [first] = keys;
-        if (first !== undefined) evictReduceForTest(store, first);
+        if (first !== undefined) evictReduceForTest(evictable, first);
       }
       : NO_DATA_STAGE_SEAMS.beforeReducedRead,
     beforeReducedWrite: failReducedWrite
@@ -761,17 +740,6 @@ export async function dataStageSeamsFor(store: FactStore | undefined, attempt: n
       }
       : NO_DATA_STAGE_SEAMS.beforeReducedWrite,
   };
-}
-
-/**
- * Whether the comma-separated attempt list names `attempt`.
- *
- * @param listed - The variable's value, or undefined when unset
- * @param attempt - The attempt
- * @returns True when listed
- */
-function attemptListed(listed: string | undefined, attempt: number): boolean {
-  return (listed ?? '').split(',').some((entry) => entry.trim() === String(attempt));
 }
 
 /**
@@ -801,9 +769,14 @@ export async function storeInUse(directory: string): Promise<boolean> {
 /**
  * Load the selected backend module, or throw its `BACKEND_UNAVAILABLE` refusal when it is uninstalled.
  *
+ * 🪤 Only `ERR_MODULE_NOT_FOUND` with no file named means "not installed". A Node older than
+ * 22.13.0 has no `node:sqlite` at all and fails with a *different* code, which
+ * must propagate as itself: "install this package" would be the wrong repair
+ * for "upgrade Node".
+ *
  * @returns The backend's module namespace
  */
-async function loadBackend(): Promise<typeof ProjectionSqlite> {
+async function loadBackend(): Promise<Backend> {
   // `node:sqlite` emits one ExperimentalWarning as it loads, even on a Node that
   // needs no flag for it. `projection-sqlite` refuses to suppress that itself —
   // correctly, since a blanket NODE_NO_WARNINGS hides real warnings — and
@@ -914,6 +887,8 @@ interface ActivePopulationScope {
    * answer every later time, a refusal included.
    */
   readonly opened: () => Promise<OpenedPopulationCache | undefined>;
+  /** Whether the run has lost its store: one answer for every scope nested in this one. */
+  readonly loss: StoreLoss;
   /**
    * The store key of a root, or `null` where git cannot key it (told once), asked
    * once per root per scope: the run's own connection and its stored-document
@@ -992,7 +967,8 @@ function runOwnedScope<T>(
   // Registered even when nothing is opened, so a nested scope can tell "no
   // store in this process" from "no scope above me" — and so the nested scope
   // stays inside THIS scope's git-snapshot memo either way.
-  return runThenClose(() => populationScope.run({ opened, keyOf }, () => work(async () => (await opened())?.cache)), () => opening);
+  const loss = populationScope.getStore()?.loss ?? new StoreLoss();
+  return runThenClose(() => populationScope.run({ opened, keyOf, loss }, () => work(async () => (await opened())?.cache)), () => opening);
 }
 
 /**
@@ -1047,12 +1023,7 @@ async function closeTellingOperator(opened: OpenedPopulationCache | undefined, o
   } catch (error) {
     const raisedBySystem = error instanceof Error && typeof (error as { code?: unknown }).code === 'string';
     if (!raisedBySystem && !outcome.workFailed) throw error;
-    const reason = error instanceof Error ? error.message : String(error);
-    noticeToOperator(
-      'store',
-      `The projection store did not close cleanly (${reason}). `
-      + (outcome.workFailed ? 'Reporting the run\'s own failure instead.' : 'The run\'s result stands; the next run reads the cache as it was left.'),
-    );
+    noticeToOperator('store', storeCloseNotice(error instanceof Error ? error.message : String(error), opened?.faultOf(error), outcome.workFailed));
   }
 }
 
@@ -1113,9 +1084,10 @@ function withPopulationScope<T>(
  * For a run that may finish without enumerating anything: a phase that refuses
  * at its own guards, or finds nothing to check, never opens the store or takes
  * the snapshot that keys it, so its refusal text and stderr are its own. A store
- * that will not open rejects its first asker, and every later asker with the same
- * error (`withRunContext` makes that the run's one refusal). Otherwise the same scope as {@link withPopulationCache}: one
- * snapshot memo, one notice ledger, and nested scopes join it.
+ * that fails to open leaves the run without one ({@link forgivingStore}); a defect in the open rejects
+ * its first asker, and every later one with the same error (`withRunContext` makes that the run's one
+ * refusal). Otherwise the same scope as {@link withPopulationCache}: one snapshot memo, one notice
+ * ledger, and nested scopes join it.
  *
  * @param options - Where the corpus is
  * @param options.root - The absolute corpus root

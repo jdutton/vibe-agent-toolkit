@@ -54,8 +54,9 @@ Description:
   store's shared blob tier are keyed by file content, so they hit on any
   machine with the same bytes; a stored tree is keyed by the repository's
   identity and path, so it misses when the checkout moves or line endings
-  differ (a cold scan, never a wrong answer). A projection store SQLite finds
-  corrupt or not a database at open is discarded with a warning and rebuilt.
+  differ (a cold scan, never a wrong answer). A run whose projection store
+  fails says so and does without it; the next run that can have a damaged one
+  to itself deletes it and starts an empty one.
 
   The link cache — <tmpdir>/.vat-link-cache — holds external-URL validation
   results: the status each link answered with and when, kept for 24 hours,
@@ -169,8 +170,10 @@ Description:
   shape's. Only names VAT recognises as its own are removed: anything else in
   the directory, and the root's CACHEDIR.TAG, stay. An entry holding a
   projection store a running VAT has open (another worktree's or release's)
-  is left and listed under inUse; a later prune removes it. The link cache is
-  not touched.
+  is left and listed under inUse; a later prune removes it. So is a store that
+  cannot be shown to be free: its lock file cannot be used, or it has none and
+  SQLite cannot read the store. Only 'vat cache clear' removes that one. The
+  link cache is not touched.
 
   Run it after restoring a CI cache and before saving it, so the saved cache
   stops growing with every release.
@@ -183,7 +186,8 @@ Output:
   - namespace / keptStore: what was kept
   - dryRun: true when nothing was deleted
   - removed: entries removed (or that would be), relative to the root
-  - inUse: entries left because a running VAT has a store in them open
+  - inUse: entries left because a store in them is open in a running VAT, or
+    cannot be shown to be free
   - entriesRemoved / bytesRemoved: file count and total size
 
 Exit Codes:

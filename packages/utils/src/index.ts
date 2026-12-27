@@ -61,6 +61,7 @@ export {
   isProcessGoneError,
   isReadOnlyFilesystemError,
   isRenameContentionError,
+  isRetryableShortageError,
   isSymlinkUnsupportedError,
   isTimedOutError,
   isUnresolvableLinkError,

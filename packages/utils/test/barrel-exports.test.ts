@@ -95,6 +95,7 @@ const BARREL_EXPORTS = [
   'isProcessGoneError',
   'isReadOnlyFilesystemError',
   'isRenameContentionError',
+  'isRetryableShortageError',
   'isSingleFsSegment',
   'isSymlinkUnsupportedError',
   'isTimedOutError',

@@ -48,15 +48,6 @@ import { FIRST_BLOB, hydrateEveryTable, sampleProjection, SECOND_BLOB } from './
 /** Asked after every refusal, to prove the refusal was real and not just a message. */
 const COUNT_BLOBS = 'SELECT COUNT(*) AS n FROM "blobs"';
 
-/**
- * A bound generous enough that only the WAL stall can trip it.
- *
- * The stall is 50 × 20 ms of blocking `Atomics.wait` — about a second — against
- * single-digit milliseconds for an honest open. Two orders of magnitude of
- * headroom, so this measures the defect and not the machine.
- */
-const OPEN_BUDGET_MS = 300;
-
 /** Every projection table, as the registry declares it. */
 const TABLES = storedRelationSpecs().filter((spec) => isProjectionTable(spec));
 
@@ -94,24 +85,14 @@ afterEach(async () => {
  * Measured on Node 24.13.1: `PRAGMA journal_mode = WAL` on an in-memory
  * database is *accepted without throwing* and leaves the mode at `memory`. So
  * `enableWal`'s `catch` never fires, its `journalMode()` check never returns
- * `'wal'`, all 50 attempts burn a blocking `Atomics.wait`, and it ends at the
- * final `throw` — after about a second — with the wrong diagnosis: it names a
- * rollback journal, and this is a memory journal. So opening is asserted on,
+ * `'wal'`, and it throws with the wrong diagnosis: it names a rollback
+ * journal, and this is a memory journal. So opening is asserted on,
  * not only reading back: routing the run database through the file-backed
  * `configure()` is the regression.
  */
 describe('hydrateRunDatabase', () => {
-  it('opens without throwing, and without the file-backed WAL stall', async () => {
-    const before = performance.now();
-    const opened = hydrateEveryTable(sampleProjection());
-    const elapsed = performance.now() - before;
-    await opened.close();
-
-    expect(
-      elapsed,
-      'opening took long enough to be the WAL retry loop — the run database must bypass enableWal, '
-      + 'which cannot succeed on an in-memory database and burns ~1s before throwing',
-    ).toBeLessThan(OPEN_BUDGET_MS);
+  it('opens an in-memory database without the file-backed WAL switch, which would throw', async () => {
+    await expect(hydrateEveryTable(sampleProjection()).close()).resolves.toBeUndefined();
   });
 
   it('holds every row of the projection it was opened over', () => {

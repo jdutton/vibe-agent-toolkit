@@ -211,7 +211,8 @@ describe('vat cache prune (system test)', () => {
     const namespace = namespaces[0] ?? '';
     const liveStore = safePath.join(ciCache, namespace, projectionStoreDirectoryName());
     expect(readdirSync(liveStore), validate.stderr).toContain('projection.db');
-    writeFileTree(safePath.join(ciCache, namespace), { 'projection-000000000000/projection.db': 'old shape' });
+    // An empty file is a database nothing has open.
+    writeFileTree(safePath.join(ciCache, namespace), { 'projection-000000000000/projection.db': '' });
 
     const pruned = await cacheUnder(root, ['prune'], { [VAT_CACHE_DIR_ENV]: ciCache });
 

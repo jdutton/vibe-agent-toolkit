@@ -17,7 +17,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { describe, expect, it } from 'vitest';
 
-import { decodeRow, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from '../src/values.js';
+import { decodeStoredRows, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from '../src/values.js';
 
 /** A fixed instant, named once so the timestamp cases share one literal. */
 const INSTANT = '2026-08-18T12:34:56.789Z';
@@ -47,7 +47,7 @@ function encodeValue(kind: ValueKind, value: unknown): unknown {
 
 /** Decode one stored value as its row's only column. */
 function decodeValue(kind: ValueKind, stored: SqliteResultValue): unknown {
-  return decodeRow(oneColumn(kind), { v: stored })['v'];
+  return decodeStoredRows(oneColumn(kind), [{ v: stored }])[0]?.['v'];
 }
 
 /** Encode then decode, which is the only property that matters. */
@@ -94,7 +94,7 @@ describe('encodeRow, one value', () => {
   });
 });
 
-describe('decodeRow, one value', () => {
+describe('decodeStoredRows, one value', () => {
   it('reads 0 as false, not as a falsy number', () => {
     expect(decodeValue('boolean', 0)).toBe(false);
     expect(decodeValue('boolean', 1)).toBe(true);
@@ -205,7 +205,7 @@ function decodedScalar(type: string, stored: SqliteResultValue, lexeme: string |
   const encoded = encodeRow(NODE_COLUMNS, nodeRow('null', null, lexeme));
   const raw: Record<string, SqliteResultValue> = {};
   for (const [index, [column]] of NODE_COLUMNS.entries()) raw[column] = encoded[index] ?? null;
-  return decodeRow(NODE_COLUMNS, { ...raw, type, value: stored })['value'];
+  return decodeStoredRows(NODE_COLUMNS, [{ ...raw, type, value: stored }])[0]?.['value'];
 }
 
 describe('a scalar is encoded from its row, by its type and lexeme', () => {

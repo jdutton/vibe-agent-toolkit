@@ -159,7 +159,11 @@ shares little with them.
 
 The store is created with `auto_vacuum = INCREMENTAL` and runs
 `PRAGMA incremental_vacuum` after a prune that freed anything, so the file
-shrinks rather than merely stopping its growth. A store created before that
+shrinks rather than merely stopping its growth. The vacuum runs after the write has
+committed, so when another connection's lock refuses it the write throws although
+its rows are filed. The mode is set only on a file that does not have it: setting
+it takes the write lock, and an open must not wait for another run's write. A
+store created before that
 pragma shipped keeps `auto_vacuum = NONE` — its freed pages go to the freelist
 and are reused, so it stops growing but never shrinks.
 
@@ -194,15 +198,35 @@ retention, not by one. The 265 MB figure is the blob tier's alone; the row-set
 tier's page-to-ledger ratio has not been measured, so the file can hold up to a
 further 190,000,000 ledger bytes of row sets, plus their page overhead, beyond it.
 
+## When the store fails
+
+`storeFaultOf(error, databasePath)` reads what a store call threw: `moment` (a
+lock, or the machine), `readOnly` (a file or directory this user may not write),
+`full` (no room on the disk), `defect` (a call only VAT can get wrong), `damaged`
+(the file's bytes), `suspect` (a lost table or a broken constraint, which a wrong
+statement raises too), `lock` (the lock file beside the store), or nothing for an
+error that is not the store's. This package throws; going on without the store is the caller's decision,
+and `vat` always takes it.
+
+`projection.db.lock` says who has the store open: every connection holds it shared
+from before its open until after its close. `markLostStore` leaves
+`projection.db.damaged` beside a store that failed as `damaged` or `suspect`, and
+deletes nothing. `openSqliteFactStore` settles a store that is marked, or that it
+finds damaged itself, once it holds the lock alone. It replaces a damaged one and
+tells `onDiscard` why. It checks a `suspect` one first (`integrity_check` and a
+trial write), and keeps it, telling `onSound` why it was marked, when nothing is
+wrong with it. While the store is open anywhere it throws instead.
+
 ## Traps this package exists to have already solved
 
 - **`busy_timeout` is set before `journal_mode = WAL`** — the WAL switch takes a
   brief exclusive lock and a connection with no busy handler installed fails it.
-- **…and the busy handler does not cover that statement anyway.** Measured: four
+- **…and the busy handler does not cover all of that statement.** Measured: four
   processes opening a fresh store at once produced `database is locked` from the
   WAL switch with a 5,000 ms timeout already set. WAL is a persistent property of
   the *file*, so the switch is check-then-retry and a losing racer usually finds
-  the mode already changed.
+  the mode already changed. All the tries together wait no longer than the one
+  busy timeout.
 - **Reads run in an explicit `BEGIN DEFERRED`.** Reading nine tables in
   autocommit is nine read transactions, which is exactly the torn read this
   store promises cannot happen. It also fixes a staleness failure that is

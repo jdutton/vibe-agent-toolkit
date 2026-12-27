@@ -23,10 +23,5 @@
   reads and hashes each file a view admits. No action needed.
 - **The notice that git cannot key a file is printed once per run**, not once per phase that
   crawls it.
-- **A projection store that will not open (a read-only `VAT_CACHE_DIR`, say) refuses the run
-  once**, as before, with the same code and message. The store now opens on the run's first
-  enumeration, so the refusal follows that phase's banner (`Surface: resources`) and any notice
-  printed before it; `vat verify` now stops there too, where it used to refuse each phase and run
-  the rest.
 - **`VAT_WORK_COUNTERS` dumps four more counters**: `content.read`, `fs.stat`, `registry.built` and
   `registry.admitted`, attributed per phase.

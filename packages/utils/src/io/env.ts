@@ -97,8 +97,7 @@ export const CACHE_ENV = 'VAT_CACHE';
 export const TEST_TREE_HASH_FILE_ENV = 'VAT_TEST_TREE_HASH_FILE';
 
 /**
- * The variable a TEST names query attempts with (`1`, or `1,2`): at the data stage's write point of
- * each listed attempt, the run's first `facts` row set is evicted from the store, as the row-set
+ * The variable a TEST sets to `1`: at the data stage's write point, the run's first `facts` row set is evicted from the store, as the row-set
  * budget would, so the copy that follows finds it gone. Honoured only in a test process
  * (`TEST_USER_STATE_UNDER` set); no user sets it.
  */
@@ -108,16 +107,24 @@ export const TEST_EVICT_ROW_SET_ENV = 'VAT_TEST_EVICT_ROW_SET';
 export const TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ';
 
 /**
- * The test seam for a reduce-tier eviction between validation and copy: on each listed attempt, the first
+ * The test seam for a reduce-tier eviction between validation and copy: set to `1`, the first
  * stored answer a step is about to read the rows of is evicted from the store first, as the reduce budget would.
  */
 export const TEST_EVICT_REDUCE_BEFORE_COPY_ENV = 'VAT_TEST_EVICT_REDUCE_BEFORE_COPY';
 
 /**
- * The test seam for a failed reduce write: on each listed attempt, the run's write of reduce answers (and
+ * The test seam for a failed reduce write: set to `1`, the run's write of reduce answers (and
  * its re-stamp of the keys it holds) throws before it reaches the store.
  */
 export const TEST_FAIL_REDUCE_WRITE_ENV = 'VAT_TEST_FAIL_REDUCE_WRITE';
+
+/**
+ * The variable a TEST that plants a store fault sets, to how many milliseconds the run then waits on
+ * a lock (`0` for none). Without it a store failure in a test process is not forgiven: it is thrown,
+ * so a statement of VAT's own that no longer runs fails the repository's tests instead of shipping
+ * as a cache that never works. Honoured only in a test process (`TEST_USER_STATE_UNDER` set).
+ */
+export const TEST_STORE_FAULT_ENV = 'VAT_TEST_STORE_FAULT_MS';
 
 /** The variable naming the directory the dump is written to. */
 export const VALIDATE_DEBUG_FACTS_ENV = 'VAT_VALIDATE_DEBUG_FACTS';
@@ -193,6 +200,7 @@ export const ENV_NAMES = [
   'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ',
   'VAT_TEST_FAIL_REDUCE_WRITE',
   'VAT_TEST_ROOT',
+  'VAT_TEST_STORE_FAULT_MS',
   'VAT_TEST_TREE_HASH_FILE',
   'VAT_TEST_USER_STATE_UNDER',
   'VAT_VALIDATE_DEBUG_FACTS',

@@ -8,6 +8,7 @@
 
 import { existsSync, promises as fs } from 'node:fs';
 import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -45,9 +46,10 @@ async function populatedRoot(parent: string): Promise<string> {
   await put(root, VAT_CACHE_TAG_FILE, 'tag');
   await put(root, `${CURRENT}/parse/ab/facts.json`, '{"a":1}');
   await put(root, `${CURRENT}/${KEPT_STORE}/projection.db`, 'kept');
-  await put(root, `${CURRENT}/${OLD_STORE}/projection.db`, 'old-db');
+  // An empty file is a database nothing has open; one SQLite cannot read counts as in use.
+  await put(root, `${CURRENT}/${OLD_STORE}/projection.db`, '');
   await put(root, '0.1.9/parse/cd/facts.json', '{"b":22}');
-  await put(root, '0.1.9/projection-x/projection.db', 'xx');
+  await put(root, '0.1.9/projection-x/projection.db', '');
   await put(root, 'external-links.json', '{}');
   await put(root, 'parse/ef/facts.json', '{"c":3}');
   return root;
@@ -70,7 +72,7 @@ describe('pruneCacheRoot', () => {
       removed: ['0.1.9', `${CURRENT}/${OLD_STORE}`, 'external-links.json', 'parse'],
       inUse: [],
       entriesRemoved: 5,
-      bytesRemoved: 'old-db'.length + '{"b":22}'.length + 'xx'.length + '{}'.length + '{"c":3}'.length,
+      bytesRemoved: '{"b":22}'.length + '{}'.length + '{"c":3}'.length,
     });
     expect((await fs.readdir(root)).sort(byName)).toEqual([CURRENT, VAT_CACHE_TAG_FILE].sort(byName));
     expect((await fs.readdir(safePath.join(root, CURRENT))).sort(byName)).toEqual(['parse', KEPT_STORE]);
@@ -108,10 +110,11 @@ describe('pruneCacheRoot', () => {
 
   it('leaves a store a running VAT holds open, and the namespace around it, and says so', async () => {
     const root = await populatedRoot(scratch());
-    // Real stores, held open as another worktree's or release's VAT would hold them mid-run.
-    await fs.rm(safePath.join(root, '0.1.9', 'projection-x', 'projection.db'));
+    // Real stores, held open mid-run: another worktree's, with its lock file, and an older release's,
+    // which kept none.
     await fs.rm(safePath.join(root, CURRENT, OLD_STORE, 'projection.db'));
-    const heldOld = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(root, '0.1.9', 'projection-x'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const heldOld = new DatabaseSync(safePath.join(root, '0.1.9', 'projection-x', 'projection.db'));
+    heldOld.exec('PRAGMA journal_mode = WAL; CREATE TABLE kept (n)');
     const heldShape = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(root, CURRENT, OLD_STORE), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     try {
       const { data } = await pruneCacheRoot({ root, namespace: CURRENT, keptStore: KEPT_STORE, dryRun: false, storeInUse });
@@ -121,7 +124,7 @@ describe('pruneCacheRoot', () => {
       expect(existsSync(safePath.join(root, '0.1.9', 'parse'))).toBe(true);
       expect(existsSync(safePath.join(root, CURRENT, OLD_STORE))).toBe(true);
     } finally {
-      await heldOld.close();
+      heldOld.close();
       await heldShape.close();
     }
 

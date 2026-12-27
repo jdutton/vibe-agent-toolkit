@@ -111,20 +111,14 @@ describe('the workspace relations through vat resources query', () => {
     expect(answeredRows(await countedQuery(context, cwd, arm, DEPENDENCIES_SQL))).toEqual(EXPECTED_DEPENDENCIES);
   });
 
-  // Red, seeded once and reverted: the step swallowing the eviction and answering no rows (so the
-  // lane never retries) failed this test and the next, 2 failures.
-  it('store on: a row set evicted before the step\'s declared read retries once, extracting it again, and answers the same', async () => {
+  // Red, seeded once and reverted: the step swallowing the eviction and answering no rows, so the
+  // lane never retries.
+  it('store on: a row set evicted before the step\'s declared read runs again with no store, and answers the same', async () => {
     const unseeded = await countedQuery(context, cwd, freshDataArm(context, false), PACKAGES_SQL);
     const seeded = await countedQuery(context, cwd, freshDataArm(context, false), PACKAGES_SQL, { [TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV]: '1' });
     expect(rootless(answeredRows(seeded))).toEqual(EXPECTED_PACKAGES);
     const extracted = (run: typeof seeded): number => countersOf(run.counters, ['rowSet.extracted'])['rowSet.extracted'];
-    expect(extracted(seeded), 'the retry extracts exactly the evicted row set again').toBe(extracted(unseeded) + 1);
-  });
-
-  it('store on: evicted again on the retry, the run refuses', async () => {
-    const run = await countedQuery(context, cwd, freshDataArm(context, false), PACKAGES_SQL, { [TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV]: '1,2' });
-    expect(run.status).not.toBe(0);
-    expect((run.document['error'] as { message: string }).message).toContain('It happened again on the run\'s one retry');
+    expect(extracted(seeded), 'the retry extracts every row set again').toBe(2 * extracted(unseeded));
   });
 
   it('a refused step refuses a statement naming its relation, naming the code and the file', async () => {

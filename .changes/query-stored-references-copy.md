@@ -4,11 +4,11 @@
   `relations` maps each relation name to `{ rows }` (the rows to insert) or, for `blob_references`
   only (`STORED_COPY_RELATIONS`), `{ stored: { store, contentKeys } }` (copy that store's rows for
   those keys inside SQLite). Wrap each row array as `{ rows }`. A key evicted before the copy
-  refuses it with `PROJECTION_STORE_ROWS_EVICTED`.
+  refuses it with a `StoredRowsEvictedError`.
 - **`buildResourceProjection()` (`@vibe-agent-toolkit/resources`) takes where a hit's references
   come from and returns a `QueryProjection`**: its second argument, `blobRows`, is `'copy'` (a hit
-  copies `blob_references` from the store inside SQLite), `'rows'` (a hit reads every form and
-  hands them) or `'unread'` (a hit leaves the per-file rows in the store and returns a
+  copies `blob_references` from the store inside SQLite) or `'unread'` (a hit leaves the per-file
+  rows in the store and returns a
   `PathProjection`). Otherwise it returns every table but `blobReferences`, with `astReferences` holding the AST
   reference forms, plus `blobReferences`, where the query lane's `blob_references` come from
   (`{ rows }`, or `{ stored: { store, contentKeys } }`: the store the hit read, for the keys it

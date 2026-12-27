@@ -62,9 +62,6 @@
   a member the store does not cover (an evicted key, a file that cannot be read now, a file another
   view routes to another parser) is read and parsed as on a cold run. Findings and exit code are
   unchanged. No action needed.
-- **A warm run whose projection store cannot read its stored blob facts back refuses the run once,
-  as `BACKEND_UNAVAILABLE` (exit 2)**, with the store's own error, and runs no later phase. The
-  store is a cache: clear it (`vat cache clear`) or point `VAT_CACHE_DIR` elsewhere.
 - **The projection store is not used in a repository whose git index flags a file
   `assume-unchanged` or `skip-worktree` that is on disk.** git does not read such a file,
   so the tree's key would not change when it does, and a stored projection could describe bytes that

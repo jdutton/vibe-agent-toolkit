@@ -2,8 +2,7 @@
  * The `ts` instance under the row-set tier's budget, through the real CLI:
  *
  * - **Eviction between write and copy** (`VAT_TEST_EVICT_ROW_SET`, honoured only in a test process):
- *   the attempt retries once, re-extracting exactly the evicted row set, and answers as the unseeded
- *   run does; a second eviction refuses `PROJECTION_STORE_ROWS_EVICTED`.
+ *   the run asks once more with no store, and answers as the unseeded run does.
  * - **Two instances, the default budget (spec D2):** a run naming `data__*` and `ts__*` together, at
  *   the store's default row-set budget, writes both instances' row sets cold and extracts nothing
  *   warm. That is the default-budget claim only: nothing is evicted at that budget, so the test
@@ -11,32 +10,30 @@
  *
  * - **Reduce-tier eviction between validation and copy** (`VAT_TEST_EVICT_REDUCE_BEFORE_COPY`, a test
  *   process only): a fully served `ts_import_targets` run whose first stored answer is evicted before its
- *   rows are read retries once with the reduce tier off. The retry answers as the unseeded run does, at exit
+ *   rows are read asks once more with no store. The retry answers as the unseeded run does, at exit
  *   0, with `reduce.*.recomputed.storeOff` equal to the demanded count; the unseeded control reads 0 there
- *   and serves every subject, so the case cannot pass without evicting. Listing the second attempt too
- *   changes nothing: the retry reads no reduce answer, so there is nothing to evict twice.
+ *   and serves every subject, so the case cannot pass without evicting.
  * - **No graph demanded:** a run naming no `ts_*` or `tsconfig_*` relation moves no `reduce.*` counter and
  *   leaves `reduce_keys` empty (no load and no write; task 11's in-process case owns "no tier call").
  * - **Served runs publish the version:** `typescriptVersion` on a fully served run equals the cold run's.
  *
- * Each row-set eviction arm is cold: the first attempt extracts every pair, so a retry's one extra extraction
- * and one extra head decode are exactly the evicted row set's.
+ * Each row-set eviction arm is cold: the first attempt extracts every pair, and the retry every pair again.
  */
 
 import { DatabaseSync } from 'node:sqlite';
 
 import { DEFAULT_ROW_SET_TIER_BUDGET_BYTES } from '@vibe-agent-toolkit/projection-sqlite';
 import { safePath, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
-import { TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_ENV } from '@vibe-agent-toolkit/utils/io';
+import { TEST_EVICT_REDUCE_BEFORE_COPY_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   answeredRows,
+  coldRun,
   countedQuery,
   countersOf,
   DATA_CONFIG,
   DATA_RUN_COUNTERS,
-  expectEvictedTwice,
   freshDataArm,
   ROUTED_PAIRS,
   ROW_SET_COUNTERS,
@@ -68,36 +65,21 @@ const TS_FILES_SQL = 'SELECT blob, variant, moduleSyntax, hasJsx FROM ts__files 
 /** Both instances' head rows in one statement, so one run demands both. */
 const BOTH_SQL = "SELECT 'data' AS instance, blob, variant FROM data__files UNION ALL SELECT 'ts', blob, variant FROM ts__files ORDER BY 1, 2, 3";
 
-/**
- * One cold run of `sql` naming the eviction seam's `attempts`, or none.
- *
- * @param sql - The statement
- * @param attempts - The attempts the seam evicts at, or undefined for the unseeded arm
- * @returns The run
- */
-function coldRun(sql: string, attempts?: string): Promise<CountedQuery> {
-  return countedQuery(context, cwd, freshDataArm(context, false), sql, attempts === undefined ? {} : { [TEST_EVICT_ROW_SET_ENV]: attempts });
-}
-
 describe('a ts row set evicted between write and copy', () => {
-  it('once: one more extraction, one more head decode, the same rows', async () => {
-    const unseeded = await coldRun(TS_FILES_SQL);
-    const seeded = await coldRun(TS_FILES_SQL, '1');
+  it('runs again with no store: the same rows', async () => {
+    const unseeded = await coldRun(context, cwd, TS_FILES_SQL);
+    const seeded = await coldRun(context, cwd, TS_FILES_SQL, true);
     expect(answeredRows(unseeded)).toHaveLength(TS_ROUTED_PAIRS);
     expect(answeredRows(seeded)).toEqual(answeredRows(unseeded));
     const base = countersOf(unseeded.counters, DATA_RUN_COUNTERS);
     expect(base['rowSet.extracted'], 'the unseeded arm extracts every ts pair and no data pair').toBe(TS_ROUTED_PAIRS);
     expect(countersOf(seeded.counters, DATA_RUN_COUNTERS)).toEqual({
       ...base,
-      'rowSet.extracted': base['rowSet.extracted'] + 1,
-      // The retry's coverage read: every pair but the evicted one, still held by the run's reader.
-      'rowSet.storeServed': TS_ROUTED_PAIRS - 1,
-      'rowSet.rows.decoded': base['rowSet.rows.decoded'] + 1,
+      'rowSet.extracted': 2 * TS_ROUTED_PAIRS,
+      // The retry hydrates the head rows it has in hand, copying none.
+      'hydration.rows.copied': 0,
+      'hydration.rows.written': TS_ROUTED_PAIRS,
     });
-  });
-
-  it('twice: the retry refuses', async () => {
-    expectEvictedTwice(await coldRun(TS_FILES_SQL, '1,2'));
   });
 });
 
@@ -161,17 +143,10 @@ function reduceKeyRows(cacheDir: string): number {
 }
 
 describe('a reduce-tier answer evicted between validation and copy', () => {
-  // Reds, seeded once and reverted:
-  // - The retry keeps the tier on (`reduceTier: 'on'` on attempt 2). Observed: `reduce.tsResolve.recomputed.storeOff`
-  //   reads 0, where 16 are demanded (the retry misses the evicted key as `absent`, not as `storeOff`), the
-  //   case listing the retry too is refused as evicted twice, and the mixed case (a row-set eviction on the
-  //   first attempt, a reduce eviction on the retry) reads `storeOff` 0 as well. A correct build runs every retry with the tier off,
-  //   whichever tier the first eviction was, so every demanded subject reads `storeOff` and no second
-  //   eviction exists to refuse.
-  // - The seam evicting nothing (the eviction call replaced by a no-op). Observed: the seeded run reads
-  //   `storeOff` 0 and the second case reads it 0 too. A correct build evicts, retries with the tier off, and
-  //   reads `storeOff` equal to the control's served count; the control, which sets no seam, can never read it.
-  it('retries once with the tier off: the cold answer, exit 0, every subject recomputed storeOff', async () => {
+  // Red, seeded once and reverted: the seam evicting nothing (the eviction call replaced by a no-op): the
+  // seeded run reads `storeOff` 0. A correct build evicts, asks again with no store, and reads `storeOff`
+  // equal to the control's served count; the control, which sets no seam, can never read it.
+  it('retries once with no store: the cold answer, exit 0, every subject recomputed storeOff', async () => {
     const corpus = graphCorpus();
     const arm = freshDataArm(context, false);
     const cold = await countedQuery(context, corpus, arm, GRAPH_SQL);
@@ -194,23 +169,6 @@ describe('a reduce-tier answer evicted between validation and copy', () => {
     expect(answeredRows(seeded)).toEqual(coldRows);
     expect(seeded.counters['reduce.tsResolve.recomputed.storeOff']).toBe(demanded.tsResolve);
     expect(seeded.counters['reduce.tsconfig.recomputed.storeOff']).toBe(demanded.tsconfig);
-  });
-
-  it('after a row-set eviction on the first attempt, a reduce eviction on the retry still answers at exit 0 with cold rows', async () => {
-    const corpus = graphCorpus();
-    const coldRun = await countedQuery(context, corpus, freshDataArm(context, false), GRAPH_SQL);
-    const seeded = await countedQuery(context, corpus, freshDataArm(context, false), GRAPH_SQL, { [TEST_EVICT_ROW_SET_ENV]: '1', [TEST_EVICT_REDUCE_BEFORE_COPY_ENV]: '2' });
-    expect(answeredRows(seeded)).toEqual(answeredRows(coldRun));
-    expect(seeded.counters['reduce.tsResolve.recomputed.storeOff'], 'the retry ran with the reduce tier off').toBeGreaterThan(0);
-  });
-
-  it('cannot be evicted twice: listing the retry too still answers at exit 0', async () => {
-    const corpus = graphCorpus();
-    const arm = freshDataArm(context, false);
-    const cold = await countedQuery(context, corpus, arm, GRAPH_SQL);
-    const seeded = await countedQuery(context, corpus, arm, GRAPH_SQL, { [TEST_EVICT_REDUCE_BEFORE_COPY_ENV]: '1,2' });
-    expect(answeredRows(seeded)).toEqual(answeredRows(cold));
-    expect(seeded.counters['reduce.tsResolve.recomputed.storeOff']).toBeGreaterThan(0);
   });
 });
 

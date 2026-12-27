@@ -3,7 +3,7 @@
  *
  * A supervised child shares its supervisor's stderr and reads the same config, so it prints no
  * config warning; it prints the store notice only under a standalone `vat resources check`, whose
- * supervisor opens no store. `checks-notices.system.test.ts` pins the same split by the process that
+ * supervisor opens no store. That its own connection to the store failed it always says. `checks-notices.system.test.ts` pins the same split by the process that
  * actually printed each line.
  */
 
@@ -23,8 +23,8 @@ function childOf(invoker: SupervisedChild['invoker']): SupervisedChild {
 describe('noticeAudienceOf', () => {
   it.each([
     ['not a supervised child (the invoked process, or --budget 0)', undefined, EVERY_NOTICE],
-    ['a child of a standalone vat resources check', childOf('standalone'), { config: false, store: true }],
-    ['a child of vat validate\'s checks phase', childOf('phase'), { config: false, store: false }],
+    ['a child of a standalone vat resources check', childOf('standalone'), { config: false, store: true, storeLost: true }],
+    ['a child of vat validate\'s checks phase', childOf('phase'), { config: false, store: false, storeLost: true }],
   ] as const)('%s', (_invoker, child, audience) => {
     expect(noticeAudienceOf(child)).toStrictEqual(audience);
   });

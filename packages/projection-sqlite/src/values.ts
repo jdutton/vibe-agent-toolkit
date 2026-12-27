@@ -29,12 +29,14 @@
  * per-value encoder can class them apart. A `scalar` column (declared with no
  * type, so SQLite keeps the class it is bound) is therefore encoded from its
  * ROW: its companion `type` column names the source type and its `lexeme`
- * column a number's source text. {@link encodeRow} and {@link decodeRow} are the
+ * column a number's source text. {@link encodeRow} and {@link decodeStoredRows} are the
  * only entry points an insert and a decode call; {@link encodeKeyValue} binds a
  * lone key or filter value, never a scalar.
  */
 
 import type { ProjectionColumnKind, ProjectionColumnType } from '@vibe-agent-toolkit/resources';
+
+import { StoredRowUndecodableError } from './store-faults.js';
 
 /** What `node:sqlite` accepts as a bound parameter, for the columns in play. */
 export type SqliteValue = null | number | bigint | string;
@@ -42,7 +44,7 @@ export type SqliteValue = null | number | bigint | string;
 /** What `node:sqlite` hands back in a result row, for the columns in play. */
 export type SqliteResultValue = null | number | bigint | string | Uint8Array;
 
-/** A row's columns, each with what it holds, in binding order: what {@link encodeRow} and {@link decodeRow} walk. */
+/** A row's columns, each with what it holds, in binding order: what {@link encodeRow} and {@link decodeStoredRows} walk. */
 export type RowColumns = readonly (readonly [column: string, type: ProjectionColumnType])[];
 
 /** A column kind whose value encodes alone, without its row. */
@@ -73,6 +75,22 @@ export function encodeRow(columns: RowColumns, row: Readonly<Record<string, unkn
 }
 
 /**
+ * Decode the rows a store read returned.
+ *
+ * @param columns - The rows' columns and kinds
+ * @param stored - What SQLite returned
+ * @returns The rows as their schema describes them
+ * @throws StoredRowUndecodableError When one is not what a write stored
+ */
+export function decodeStoredRows(columns: RowColumns, stored: readonly unknown[]): Record<string, unknown>[] {
+  try {
+    return stored.map((row) => decodeRow(columns, row as Record<string, SqliteResultValue>));
+  } catch (error) {
+    throw new StoredRowUndecodableError(error);
+  }
+}
+
+/**
  * Decode one stored row: the one way a row leaves SQLite. A scalar is decoded by its row's
  * (decoded) `type` column.
  *
@@ -80,7 +98,7 @@ export function encodeRow(columns: RowColumns, row: Readonly<Record<string, unkn
  * @param stored - What SQLite returned, by column
  * @returns The row as its schema describes it
  */
-export function decodeRow(columns: RowColumns, stored: Readonly<Record<string, SqliteResultValue>>): Record<string, unknown> {
+function decodeRow(columns: RowColumns, stored: Readonly<Record<string, SqliteResultValue>>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
   for (const [column, type] of columns) {
     if (type.kind !== 'scalar') row[column] = decodeValue(type.kind, stored[column] ?? null);
