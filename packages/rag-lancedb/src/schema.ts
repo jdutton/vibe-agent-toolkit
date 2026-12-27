@@ -6,8 +6,10 @@
  */
 
 import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
-import { getZodTypeName, unwrapZodType, ZodTypeNames } from '@vibe-agent-toolkit/utils';
+import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
+
+import type { TableColumns } from './lancedb-primitives.js';
 
 /**
  * Helper type: Serializes metadata to Arrow-compatible types with lowercase keys
@@ -74,11 +76,34 @@ type ColumnValue = string | number | null;
 
 /** How one Zod type is held in a column. */
 interface ColumnFormat {
+  /** What a table is told the column holds. Two formats that misread each other's values never share a name. */
+  readonly holds: string;
   /** A value of the column's type, which LanceDB infers that type from. */
   readonly sample: string | number;
   /** The stored form of a value; `null` when the value is not of the type. */
   readonly store: (value: unknown) => ColumnValue;
   readonly read: (stored: never, type: ZodTypeAny) => unknown;
+}
+
+const BIGINT_TAG = 'vat:bigint';
+const DATE_TAG = 'vat:date';
+
+/** JSON text of a value, in which a bigint and a date, wherever they are, say what they are: JSON has neither. */
+export function toJson(value: unknown): string | undefined {
+  return JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
+    // `item` is a date's own JSON text by now; the date is still in `this`.
+    if (this[key] instanceof Date && item !== null) return { [DATE_TAG]: item };
+    return typeof item === 'bigint' ? { [BIGINT_TAG]: String(item) } : item;
+  });
+}
+
+function fromJson(text: string): unknown {
+  return JSON.parse(text, (_key, item: unknown) => {
+    if (typeof item !== 'object' || item === null) return item;
+    const { [BIGINT_TAG]: integer, [DATE_TAG]: date } = item as Record<string, unknown>;
+    if (typeof integer === 'string') return BigInt(integer);
+    return typeof date === 'string' ? new Date(date) : item;
+  });
 }
 
 /**
@@ -87,9 +112,9 @@ interface ColumnFormat {
  */
 function storeArray(value: unknown): string | null {
   if (!Array.isArray(value)) return null;
-  const json = JSON.stringify(value);
+  const json = toJson(value);
   const joined = value.join(',');
-  return JSON.stringify(readArray(joined)) === json ? joined : json;
+  return toJson(readArray(joined)) === json ? joined : (json ?? null);
 }
 
 function readArray(stored: string): unknown[] {
@@ -98,7 +123,7 @@ function readArray(stored: string): unknown[] {
   // JSON. JSON.parse throws nothing but SyntaxError, so anything else here is a bug.
   if (stored.startsWith('[')) {
     try {
-      return JSON.parse(stored) as unknown[];
+      return fromJson(stored) as unknown[];
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
@@ -108,57 +133,93 @@ function readArray(stored: string): unknown[] {
 
 function readJson(stored: string): unknown {
   try {
-    return JSON.parse(stored);
+    return fromJson(stored);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return stored;
   }
 }
 
+/** A date, or text `Date` reads as one: Markdown has no other way to give a date. A number says no unit, so it is none. */
 function storeDate(value: unknown): number | null {
-  const time = value instanceof Date ? value.getTime() : Number.NaN;
+  if (typeof value !== 'string' && !(value instanceof Date)) return null;
+  const time = new Date(value).getTime();
   return Number.isNaN(time) ? null : time;
 }
 
-const ENUM_FORMAT: ColumnFormat = {
+const STRING_FORMAT: ColumnFormat = {
+  holds: 'string',
   sample: '',
+  store: (value) => (typeof value === 'string' ? value : null),
+  read: (stored: string) => stored,
+};
+
+const ENUM_FORMAT: ColumnFormat = {
+  ...STRING_FORMAT,
   store: (value) => (typeof value === 'string' || typeof value === 'number' ? String(value) : null),
   // The enum itself says whether a member stored as `1` was the text or the number.
   read: (stored: string, type) => (!type.safeParse(stored).success && type.safeParse(Number(stored)).success ? Number(stored) : stored),
 };
 
 /** A type with no format of its own (an object, a union, a literal, a record). */
-const JSON_FORMAT: ColumnFormat = {
-  sample: '',
-  store: (value) => JSON.stringify(value) ?? null,
-  read: readJson,
-};
+const JSON_FORMAT: ColumnFormat = { holds: 'JSON', sample: '', store: (value) => toJson(value) ?? null, read: readJson };
 
 const COLUMN_FORMATS: ReadonlyMap<string | undefined, ColumnFormat> = new Map<string | undefined, ColumnFormat>([
-  [ZodTypeNames.STRING, { sample: '', store: (value) => (typeof value === 'string' ? value : null), read: (stored: string) => stored }],
-  [ZodTypeNames.NUMBER, { sample: 0, store: (value) => (typeof value === 'number' ? value : null), read: (stored: number) => stored }],
-  // As text: a column of numbers holds an integer past 2^53 only nearly.
+  [ZodTypeNames.STRING, STRING_FORMAT],
+  // Finite only: a row is read through JSON, which has no infinity.
+  [ZodTypeNames.NUMBER, { holds: 'number', sample: 0, store: (value) => (Number.isFinite(value) ? (value as number) : null), read: (stored: number) => stored }],
+  // As text: a column of numbers holds an integer past 2^53 only nearly. A number past it is already another integer.
   [ZodTypeNames.BIGINT, {
+    holds: 'bigint',
     sample: '',
-    store: (value) => (typeof value === 'bigint' || Number.isInteger(value) ? String(value) : null),
+    store: (value) => (typeof value === 'bigint' || Number.isSafeInteger(value) ? String(value) : null),
     read: (stored: string) => BigInt(stored),
   }],
-  [ZodTypeNames.BOOLEAN, { sample: 0, store: (value) => (typeof value === 'boolean' ? Number(value) : null), read: (stored: number) => stored === 1 }],
-  [ZodTypeNames.DATE, { sample: 0, store: storeDate, read: (stored: number) => new Date(stored) }],
-  [ZodTypeNames.ARRAY, { sample: '', store: storeArray, read: readArray }],
+  [ZodTypeNames.BOOLEAN, { holds: 'boolean', sample: 0, store: (value) => (typeof value === 'boolean' ? Number(value) : null), read: (stored: number) => stored === 1 }],
+  [ZodTypeNames.DATE, { holds: 'date', sample: 0, store: storeDate, read: (stored: number) => new Date(stored) }],
+  [ZodTypeNames.ARRAY, { holds: 'array', sample: '', store: storeArray, read: readArray }],
   [ZodTypeNames.ENUM, ENUM_FORMAT],
   [ZodTypeNames.NATIVENUM, ENUM_FORMAT],
 ]);
 
-/** The type a column holds: `zodType` without the wrappers that only say what a missing value means. */
+/** The definition of a type that wraps another, in Zod 3 and 4: each names what it wraps by one of these. */
+interface WrapperDef {
+  readonly innerType?: ZodTypeAny;
+  readonly schema?: ZodTypeAny;
+  readonly type?: unknown;
+  readonly in?: ZodTypeAny;
+  readonly out?: ZodTypeAny;
+  readonly getter?: () => ZodTypeAny;
+}
+
+/** What `zodType` wraps, on the side a document's value goes in; `undefined` when it wraps nothing. */
+function wrappedType(zodType: ZodTypeAny): ZodTypeAny | undefined {
+  const def = zodType._def as WrapperDef;
+  // An array names its item type as a brand names what it wraps, so a brand is known by its name.
+  if (getZodTypeName(zodType) === ZodTypeNames.BRANDED) return def.type as ZodTypeAny;
+  // Zod 4 writes `preprocess` as a pipe out of a bare function, which has no type of its own.
+  const piped = getZodTypeName(def.in) === 'ZodTransform' ? def.out : def.in;
+  return def.innerType ?? def.schema ?? piped ?? def.getter?.();
+}
+
+/** The type a column holds: `zodType` without its wrappers (optional, a default, a refinement, a brand...). */
 export function columnTypeOf(zodType: ZodTypeAny): ZodTypeAny {
-  const type = unwrapZodType(zodType) as ZodTypeAny;
-  if (getZodTypeName(type) !== ZodTypeNames.DEFAULT) return type;
-  return columnTypeOf((type as unknown as { _def: { innerType: ZodTypeAny } })._def.innerType);
+  const inner = wrappedType(zodType);
+  return inner === undefined ? zodType : columnTypeOf(inner);
 }
 
 function columnFormatOf(columnType: ZodTypeAny): ColumnFormat {
   return COLUMN_FORMATS.get(getZodTypeName(columnType)) ?? JSON_FORMAT;
+}
+
+/** Whether a field of `zodType` may be `value`. A transform that trips over a missing value has not refused it. */
+export function accepts(zodType: ZodTypeAny, value: null | undefined): boolean {
+  try {
+    return zodType.safeParse(value).success;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return true;
+  }
 }
 
 /**
@@ -174,26 +235,26 @@ export function serializeMetadataValue(value: unknown, zodType: ZodTypeAny): Col
 function deserializeMetadataValue(stored: ColumnValue | undefined, zodType: ZodTypeAny): unknown {
   if (stored === null || stored === undefined) {
     // A field that takes null but not absence was null; one that takes both reads as absent.
-    return !zodType.safeParse(undefined).success && zodType.safeParse(null).success ? null : undefined;
+    return !accepts(zodType, undefined) && accepts(zodType, null) ? null : undefined;
   }
   const columnType = columnTypeOf(zodType);
   const { sample, read } = columnFormatOf(columnType);
   return typeof stored === typeof sample ? read(stored as never, columnType) : undefined;
 }
 
-/** Each metadata column with a value of its type. */
-export function metadataColumnSamples(schema: ZodObject<ZodRawShape>): Record<string, string | number> {
-  return Object.fromEntries(
-    Object.entries(schema.shape).map(([key, zodType]) => [key.toLowerCase(), columnFormatOf(columnTypeOf(zodType)).sample]),
-  );
+/** The metadata columns of a table: a value of each one's type, and what the table is told each holds. */
+export function metadataColumns(schema: ZodObject<ZodRawShape>): TableColumns {
+  const formats = Object.entries(schema.shape).map(([key, zodType]) => [key.toLowerCase(), columnFormatOf(columnTypeOf(zodType))] as const);
+  return {
+    samples: Object.fromEntries(formats.map(([name, { sample }]) => [name, sample])),
+    holds: Object.fromEntries(formats.map(([name, { holds }]) => [name, holds])),
+  };
 }
 
-/**
- * `record` with a value in every column, for LanceDB to infer a new table's column types from:
- * it can infer none from a null.
- */
-export function withColumnSamples(record: Record<string, unknown>, schema: ZodObject<ZodRawShape>): Record<string, unknown> {
-  return { ...metadataColumnSamples(schema), ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null)) };
+/** The columns of a new table for `record`, whose own values type the columns that are not metadata. */
+export function tableColumnsFor(record: Record<string, unknown>, schema: ZodObject<ZodRawShape>): TableColumns {
+  const { samples, holds } = metadataColumns(schema);
+  return { samples: { ...samples, ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null)) }, holds };
 }
 
 /**

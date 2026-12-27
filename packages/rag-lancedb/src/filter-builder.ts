@@ -5,11 +5,11 @@
  * Uses duck typing for Zod v3/v4 compatibility.
  */
 
-import { assertFiltersProducedConditions, RAGQuerySchema } from '@vibe-agent-toolkit/rag';
+import { assertFiltersProducedConditions, type RAGMetadataFilter, RAGQuerySchema } from '@vibe-agent-toolkit/rag';
 import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
 
-import { columnTypeOf, serializeMetadataValue } from './schema.js';
+import { columnTypeOf, serializeMetadataValue, toJson } from './schema.js';
 
 /**
  * The clause for "this filter is satisfiable by nothing".
@@ -89,6 +89,11 @@ function buildLike(fieldPath: string, member: string): string {
     : clause;
 }
 
+/** A member as a stored list spells it: a bigint and a date have a form of their own there. */
+function memberText(member: unknown): string {
+  return typeof member === 'bigint' || member instanceof Date ? String(toJson(member)) : String(member);
+}
+
 /**
  * Build the SQL fragment for an array-typed metadata field.
  *
@@ -125,7 +130,7 @@ function buildLike(fieldPath: string, member: string): string {
  * @returns A SQL fragment, or the always-false clause when nothing can satisfy it
  */
 function buildArrayFilter(fieldPath: string, value: unknown): string {
-  const members = (Array.isArray(value) ? value : [value]).map(String);
+  const members = (Array.isArray(value) ? value : [value]).map(memberText);
 
   // An empty pattern is `LIKE '%%'`, which is every row. Nothing can satisfy a request for a
   // member that is the empty string, so the whole conjunction is unsatisfiable.
@@ -149,6 +154,7 @@ function buildArrayFilter(fieldPath: string, value: unknown): string {
  * - Arrays (stored as CSV): one LIKE per member, ANDed (`(tags LIKE '%a%' AND tags LIKE '%b%')`)
  * - Booleans: Exact match (`active = 1`)
  * - Anything else: Exact match with its stored form
+ * - A value that is not of the field's type: nothing (`1 = 0`)
  * - `null`, for any type: the rows without the field (`domain IS NULL`)
  *
  * BREAKING CHANGE: Metadata fields are now stored as top-level columns.
@@ -160,39 +166,21 @@ function buildArrayFilter(fieldPath: string, value: unknown): string {
  * @returns SQL WHERE clause fragment
  */
 export function buildMetadataFilter(key: string, value: unknown, zodType: ZodTypeAny): string {
-  const typeName = getZodTypeName(columnTypeOf(zodType));
-
   // Metadata fields are stored with lowercase column names following SQL convention
   // No quotes needed since lowercase columns are unambiguous
   const fieldPath = key.toLowerCase();
 
   if (value === null) return `${fieldPath} IS NULL`;
 
-  // Handle number fields
-  if (typeName === ZodTypeNames.NUMBER) {
-    return `${fieldPath} = ${Number(value)}`;
-  }
-
-  // Handle boolean fields (stored as 0/1 in LanceDB)
-  if (typeName === ZodTypeNames.BOOLEAN) {
-    const numericValue = value ? 1 : 0;
-    return `${fieldPath} = ${numericValue}`;
-  }
-
-  // A filter that came as JSON carries a date as text
-  if (typeName === ZodTypeNames.DATE) {
-    const time = new Date(value as string | number | Date).getTime();
-    return Number.isNaN(time) ? ALWAYS_FALSE : `${fieldPath} = ${time}`;
-  }
-
   // Handle array fields (stored as text)
-  if (typeName === ZodTypeNames.ARRAY) {
+  if (getZodTypeName(columnTypeOf(zodType)) === ZodTypeNames.ARRAY) {
     return buildArrayFilter(fieldPath, value);
   }
 
-  // Every other type is stored as text; a value that is not of the type is stored in no row
+  // Compared in its stored form; a value that is not of the type is stored in no row
   const stored = serializeMetadataValue(value, zodType);
-  return stored === null ? ALWAYS_FALSE : `${fieldPath} = '${escapeSQLString(String(stored))}'`;
+  if (stored === null) return ALWAYS_FALSE;
+  return typeof stored === 'number' ? `${fieldPath} = ${stored}` : `${fieldPath} = '${escapeSQLString(stored)}'`;
 }
 
 /**
@@ -260,7 +248,7 @@ export function buildMetadataWhereClause(
 export function buildWhereClause<TMetadata extends Record<string, unknown>>(
   filters: {
     resourceId?: string | string[];
-    metadata?: Partial<TMetadata>;
+    metadata?: RAGMetadataFilter<TMetadata>;
   } | undefined,
   metadataSchema: ZodObject<ZodRawShape>
 ): string | null {

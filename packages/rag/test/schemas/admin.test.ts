@@ -136,6 +136,7 @@ describe('IndexResultSchema', () => {
   it.each([
     ['a negative counter', { resourcesEmpty: -5 }],
     ['a fractional counter', { chunksCreated: 1.5 }],
+    ['a warning of no known code', { warnings: [{ code: 'OTHER', message: 'm' }] }],
   ])('refuses %s', (_label, override) => {
     const parseResult = IndexResultSchema.safeParse({ ...VALID_RESULT, ...override });
 

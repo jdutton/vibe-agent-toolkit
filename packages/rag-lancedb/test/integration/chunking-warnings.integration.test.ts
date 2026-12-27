@@ -37,7 +37,9 @@ describe('chunking-config warnings', () => {
     const result = await provider.indexResources([await createTestResource(filePath, 'a')], suite.content);
     await provider.close();
 
-    expect(result.warnings).toEqual([expect.stringMatching(/targetChunkSize 1024 exceeds the 256-token limit/)]);
+    expect(result.warnings).toEqual([
+      { code: 'RAG_CHUNKING_CONFIG_ADJUSTED', message: expect.stringMatching(/targetChunkSize 1024 exceeds the 256-token limit/) as unknown },
+    ]);
     expect(consoleCalls.flatMap((spy) => spy.mock.calls)).toEqual([]);
   });
 });

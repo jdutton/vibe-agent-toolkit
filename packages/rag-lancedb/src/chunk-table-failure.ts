@@ -19,14 +19,17 @@ import { outside } from '@vibe-agent-toolkit/utils/io';
 import type { ZodObject, ZodRawShape } from 'zod';
 
 import { DOCUMENTS_TABLE_NAME, TABLE_NAME } from './database-directory.js';
-import type { RagSchema, RagTable } from './lancedb-primitives.js';
-import { metadataColumnSamples, type LanceDBRow } from './schema.js';
+import type { RagField, RagTable } from './lancedb-primitives.js';
+import { metadataColumns, type LanceDBRow } from './schema.js';
 
 /** The core columns every chunk row this provider writes carries (`chunkToLanceRow`). */
 const CORE_CHUNK_COLUMNS = [
   'vector', 'chunkid', 'resourceid', 'content', 'contenthash', 'tokencount', 'chunkindex', 'totalchunks',
   'embeddingmodel', 'embeddedat', 'previouschunkid', 'nextchunkid', 'resourcecontenthash',
 ] as const satisfies ReadonlyArray<keyof LanceDBRow>;
+
+/** The core columns of a document record (`createDocumentRecord`). */
+const CORE_DOCUMENT_COLUMNS = ['resourceid', 'filepath', 'content', 'contenthash', 'tokencount', 'totalchunks', 'indexedat'] as const;
 
 /** What this provider expects of the chunk table it reads. */
 export interface ChunkTableShape {
@@ -80,11 +83,11 @@ function firstRefusedPath(dir: string): RefusedPath | undefined {
 }
 
 /** The table's columns as its schema reports them, or why the schema would not read. */
-type StoredColumns = { readonly schema: RagSchema } | { readonly schemaError: unknown };
+type StoredColumns = { readonly fields: readonly RagField[] } | { readonly schemaError: unknown };
 
 async function storedColumns(table: RagTable): Promise<StoredColumns> {
   try {
-    return { schema: await table.schema() };
+    return { fields: await table.fields() };
   } catch (schemaError) {
     return { schemaError };
   }
@@ -94,14 +97,35 @@ async function storedColumns(table: RagTable): Promise<StoredColumns> {
 const STAND_IN_VALUES = 'it does not mark missing metadata, so a stand-in value for it (an empty text, -1, false) would read as a real one';
 
 /**
- * The refusal for a documents table that stored a stand-in value for missing metadata; undefined when it did not.
+ * How the metadata columns a table has differ from what `schema` stores in them. Not from their Arrow types,
+ * which a date shares with a boolean, and text with a bigint. A column only one side has is no difference
+ * here, nor is one of `core`, which a metadata field of the same name never writes.
  */
-export function unmarkedDocumentsRefusal(dbPath: string, schema: RagSchema): VatError | undefined {
-  if (schema.missingIsNull) return undefined;
+function metadataDifferences(fields: readonly RagField[], schema: ZodObject<ZodRawShape>, core: readonly string[]): string[] {
+  const { holds } = metadataColumns(schema);
+  const shared = fields.flatMap((field) => {
+    const declared = core.includes(field.name) ? undefined : holds[field.name];
+    return declared === undefined ? [] : [{ ...field, declared }];
+  });
+  const changed = shared.flatMap(({ name, holds: held, declared }) =>
+    held === null || held === declared ? [] : [`its '${name}' column holds ${held} and the metadata schema declares ${declared}`]);
+  return shared.some((field) => field.holds === null) ? [...changed, STAND_IN_VALUES] : changed;
+}
+
+/**
+ * The refusal for a documents table whose metadata would be misread or lost; undefined when it would not.
+ */
+export function documentsTableRefusal(dbPath: string, fields: readonly RagField[], schema: ZodObject<ZodRawShape>): VatError | undefined {
+  const differences = metadataDifferences(fields, schema, CORE_DOCUMENT_COLUMNS);
+  return differences.length === 0 ? undefined : notThisBuilds(`The '${DOCUMENTS_TABLE_NAME}' table at ${dbPath}`, differences);
+}
+
+function notThisBuilds(table: string, differences: readonly string[], cause?: unknown): VatError {
   return new VatError(
     RAG_DATABASE_UNREADABLE_CODE,
-    `The '${DOCUMENTS_TABLE_NAME}' table at ${dbPath} is not one this build of vat rag index writes: ${STAND_IN_VALUES}. ` +
-      'An earlier build wrote it. Remove the database (vat rag clear) and index again.',
+    `${table} is not one this build of vat rag index writes: ${differences.join('; ')}. ` +
+      'Another tool, an earlier build, or a build with another metadata schema or embedding model, wrote it. Remove the database (vat rag clear) and index again.',
+    cause === undefined ? undefined : { cause },
   );
 }
 
@@ -110,17 +134,15 @@ export function unmarkedDocumentsRefusal(dbPath: string, schema: RagSchema): Vat
  *
  * @returns One phrase per difference; empty when they match
  */
-function columnDifferences({ fields, missingIsNull }: RagSchema, shape: ChunkTableShape): string[] {
+function columnDifferences(fields: readonly RagField[], shape: ChunkTableShape): string[] {
   const present = new Set(fields.map((field) => field.name));
-  const metadataColumns = Object.keys(metadataColumnSamples(shape.metadataSchema));
-  const missing = [...CORE_CHUNK_COLUMNS, ...metadataColumns].filter((column) => !present.has(column));
+  const missing = [...CORE_CHUNK_COLUMNS, ...Object.keys(metadataColumns(shape.metadataSchema).holds)].filter((column) => !present.has(column));
   const differences = missing.length > 0 ? [`it has no ${missing.join(', ')} column${missing.length === 1 ? '' : 's'}`] : [];
   const listSize = fields.find((field) => field.name === 'vector')?.listSize ?? null;
   if (listSize !== null && listSize !== shape.dimensions) {
     differences.push(`its vectors have ${listSize} dimensions and the embedding model makes ${shape.dimensions}`);
   }
-  if (!missingIsNull) differences.push(STAND_IN_VALUES);
-  return differences;
+  return [...differences, ...metadataDifferences(fields, shape.metadataSchema, CORE_CHUNK_COLUMNS)];
 }
 
 /**
@@ -130,17 +152,11 @@ function columnDifferences({ fields, missingIsNull }: RagSchema, shape: ChunkTab
  */
 export function foreignTableRefusal(
   shape: ChunkTableShape,
-  schema: RagSchema,
+  fields: readonly RagField[],
   cause?: unknown,
 ): VatError | undefined {
-  const differences = columnDifferences(schema, shape);
-  if (differences.length === 0) return undefined;
-  return new VatError(
-    RAG_DATABASE_UNREADABLE_CODE,
-    `The '${TABLE_NAME}' table at ${shape.dbPath} is not one this build of vat rag index writes: ${differences.join('; ')}. ` +
-      'Another tool, an earlier build, or a build with another metadata schema or embedding model, wrote it. Remove the database (vat rag clear) and index again.',
-    cause === undefined ? undefined : { cause },
-  );
+  const differences = columnDifferences(fields, shape);
+  return differences.length === 0 ? undefined : notThisBuilds(`The '${TABLE_NAME}' table at ${shape.dbPath}`, differences, cause);
 }
 
 /**
@@ -163,7 +179,7 @@ export async function chunkTableReadFailure(shape: ChunkTableShape, cause: unkno
     );
   }
   const stored = table === undefined ? undefined : await storedColumns(table);
-  const foreign = stored !== undefined && 'schema' in stored ? foreignTableRefusal(shape, stored.schema, cause) : undefined;
+  const foreign = stored !== undefined && 'fields' in stored ? foreignTableRefusal(shape, stored.fields, cause) : undefined;
   if (foreign) return foreign;
   const schemaFailure = stored !== undefined && 'schemaError' in stored ? ` (its schema will not read either: ${messageOf(stored.schemaError)})` : '';
   return new VatError(
@@ -174,4 +190,4 @@ export async function chunkTableReadFailure(shape: ChunkTableShape, cause: unkno
   );
 }
 
-export const __internal = { CORE_CHUNK_COLUMNS } as const;
+export const __internal = { CORE_CHUNK_COLUMNS, CORE_DOCUMENT_COLUMNS } as const;

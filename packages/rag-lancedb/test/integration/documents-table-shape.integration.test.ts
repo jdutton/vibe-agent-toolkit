@@ -61,26 +61,27 @@ describe('documents table made under another metadata schema', () => {
     expect(result).toMatchObject({ errors: [], resourcesEmpty: 2 });
     expect((await suite.provider.getDocument('a'))?.metadata).toEqual({ title: 'A' });
     expect((await suite.provider.getDocument('b'))?.metadata).toEqual({ title: 'B', rank: 0, note: '' });
+
+    // The widened table is this build's own: a second run accepts it, adds nothing twice, and writes into it.
+    const c = await createTestResource(await createTestMarkdownFile(suite.tempDir, 'c.md', '---\ntitle: C\nrank: 2.5\n---\n'), 'c');
+    expect(await suite.provider.indexResources([a, b, c], suite.content)).toMatchObject({ errors: [], resourcesEmpty: 3 });
+    expect((await suite.provider.getDocument('c'))?.metadata).toEqual({ title: 'C', rank: 2.5 });
   });
 
-  it.each([
-    { label: 'text, now a boolean', line: 'field: "yes"', before: z.string(), after: z.boolean(), storedType: 'Utf8', expectedType: 'Float64' },
-    { label: 'a number, now text', line: 'field: 2024', before: z.number(), after: z.string(), storedType: 'Float64', expectedType: 'Utf8' },
-  ])('refuses a column that was $label, naming both types and the remedy, and deletes nothing', async ({ line, before, after, storedType, expectedType }) => {
-    const path = await createTestMarkdownFile(suite.tempDir, 'a.md', `---\n${line}\n---\n\nprose\n`);
-    await indexUnder(z.object({ field: before }), await createTestResource(path, 'a'));
-    await createTestMarkdownFile(suite.tempDir, 'a.md', `---\n${line}\n---\n\nprose CHANGED\n`);
+  it('refuses a column whose type changed, and deletes nothing', async () => {
+    const path = await createTestMarkdownFile(suite.tempDir, 'a.md', '---\nfield: "yes"\n---\n');
+    await indexUnder(z.object({ field: z.string() }), await createTestResource(path, 'a'));
+    await createTestMarkdownFile(suite.tempDir, 'a.md', '---\nfield: true\n---\n');
     const changed = await createTestResource(path, 'a');
 
-    suite.provider = await openWithDocuments(z.object({ field: after }));
-    const refusal = String(await suite.provider.indexResources([changed], suite.content).catch((error: unknown) => error));
+    const refused = await openWithDocuments(z.object({ field: z.boolean() }));
+    await expect(refused.indexResources([changed], suite.content)).rejects.toThrow(
+      /'rag_documents' .*its 'field' column holds string and the metadata schema declares boolean.*vat rag clear/su,
+    );
+    await refused.close();
 
-    expect(refusal).toContain(`'field' is stored as ${storedType} but this build writes ${expectedType}`);
-    expect(refusal).toContain('vat rag clear');
-    expect((await suite.provider.getStats()).totalChunks).toBe(1);
-    const kept = await suite.provider.getDocument('a');
-    expect(kept?.content).toContain('prose');
-    expect(kept?.content).not.toContain('CHANGED');
+    suite.provider = await openWithDocuments(z.object({ field: z.string() }));
+    expect((await suite.provider.getDocument('a'))?.metadata).toEqual({ field: 'yes' });
   });
 
   it('is a no-op on a table this build wrote', async () => {

@@ -7,7 +7,6 @@
 import * as lancedb from '@lancedb/lancedb';
 import { appendAll } from '@vibe-agent-toolkit/utils';
 import { libraryCall } from '@vibe-agent-toolkit/utils/io';
-import { Schema } from 'apache-arrow';
 
 /** One row, or one record to write as one: its columns by name. */
 export type RagRow = Record<string, unknown>;
@@ -15,17 +14,18 @@ export type RagRow = Record<string, unknown>;
 /** A column of a table. */
 export interface RagField {
   readonly name: string;
-  /** Its Arrow type as printed: `Utf8`, `Float64`. */
-  readonly type: string;
+  /** What a metadata column this package made says it holds (`date`); `null` for every other column. */
+  readonly holds: string | null;
   /** How many values each of its lists holds; `null` for a column of anything but lists of one length. */
   readonly listSize: number | null;
 }
 
-/** A table's columns, and what its nulls say. */
-export interface RagSchema {
-  readonly fields: readonly RagField[];
-  /** Whether its writer declared that a missing metadata field is stored as null; one that did not stored a stand-in value. */
-  readonly missingIsNull: boolean;
+/** Columns to make. */
+export interface TableColumns {
+  /** A value of each column's type, none of them null: LanceDB infers no type from a null. */
+  readonly samples: RagRow;
+  /** What each metadata column among them holds. */
+  readonly holds: Readonly<Record<string, string>>;
 }
 
 /** Which rows a read gives. */
@@ -37,7 +37,7 @@ interface RagSelection {
 
 /** An open table. */
 export interface RagTable {
-  schema(): Promise<RagSchema>;
+  fields(): Promise<RagField[]>;
   countRows(): Promise<number>;
   /** The rows `selection` gives, with all their columns unless it names some. */
   rows(selection: RagSelection & { readonly columns?: readonly string[] | undefined }): Promise<RagRow[]>;
@@ -45,8 +45,8 @@ export interface RagTable {
   search(vector: number[], selection: RagSelection): Promise<RagRow[]>;
   add(records: readonly RagRow[]): Promise<void>;
   delete(where: string): Promise<void>;
-  /** Add columns, each filled in every row by a SQL expression. */
-  addColumns(columns: ReadonlyArray<{ readonly name: string; readonly valueSql: string }>): Promise<void>;
+  /** Add columns, null in every row. */
+  addColumns(columns: TableColumns): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -55,20 +55,32 @@ export interface RagStore {
   /** Every table's name, in the order LanceDB lists them. */
   tableNames(): Promise<string[]>;
   openTable(name: string): Promise<RagTable>;
-  /**
-   * Make a table of `records`, which declares that a missing metadata field is null.
-   * Its columns are inferred from `typedBy`, a record with no null.
-   */
-  createTable(name: string, records: readonly RagRow[], typedBy: RagRow): Promise<RagTable>;
+  createTable(name: string, records: readonly RagRow[], columns: TableColumns): Promise<RagTable>;
   close(): Promise<void>;
 }
 
 /** Makes one call into the library about one database. */
 type StoreCall = <T>(call: () => Promise<T>) => Promise<T>;
 
-function fieldOf(field: { readonly name: string; readonly type: unknown }): RagField {
+/**
+ * Where a metadata column says, in the table's own schema, what it holds. Saying so also says that its
+ * nulls are missing values: a build that stored a stand-in value for those said nothing.
+ */
+const HOLDS = 'vat:holds';
+
+function fieldOf(field: { readonly name: string; readonly type: unknown; readonly metadata: ReadonlyMap<string, string> }): RagField {
   const { listSize } = field.type as { readonly listSize?: unknown };
-  return { name: field.name, type: String(field.type), listSize: typeof listSize === 'number' ? listSize : null };
+  return { name: field.name, holds: field.metadata.get(HOLDS) ?? null, listSize: typeof listSize === 'number' ? listSize : null };
+}
+
+/** The Arrow schema of `columns`, as LanceDB infers it. LanceDB's own objects: it takes no other copy of Arrow's to `addColumns`. */
+function arrowSchemaOf({ samples, holds }: TableColumns): ReturnType<typeof lancedb.makeArrowTable>['schema'] {
+  const { schema } = lancedb.makeArrowTable([samples]);
+  for (const field of schema.fields) {
+    const held = holds[field.name];
+    if (held !== undefined) field.metadata.set(HOLDS, held);
+  }
+  return schema;
 }
 
 /** Copies of `rows`, Arrow's own, that hold no Arrow buffer. */
@@ -77,15 +89,9 @@ function copied(rows: unknown[]): RagRow[] {
   return JSON.parse(JSON.stringify(rows)) as RagRow[];
 }
 
-/** What a table this package makes declares of itself, kept by LanceDB in the table's own schema. */
-const MISSING_IS_NULL = ['vat:missing-metadata', 'null'] as const;
-
 function ragTable(table: lancedb.Table, call: StoreCall): RagTable {
   return {
-    schema: async () => {
-      const { fields, metadata } = await call(() => table.schema());
-      return { fields: fields.map(fieldOf), missingIsNull: metadata.get(MISSING_IS_NULL[0]) === MISSING_IS_NULL[1] };
-    },
+    fields: async () => (await call(() => table.schema())).fields.map(fieldOf),
     countRows: () => call(() => table.countRows()),
     rows: ({ where, columns, limit }) =>
       call(async () => {
@@ -109,7 +115,7 @@ function ragTable(table: lancedb.Table, call: StoreCall): RagTable {
       await call(() => table.delete(where));
     },
     addColumns: async (columns) => {
-      await call(() => table.addColumns([...columns]));
+      await call(() => table.addColumns(arrowSchemaOf(columns)));
     },
     close: () => call(() => Promise.resolve(table.close())),
   };
@@ -142,19 +148,8 @@ export async function openRagStore(path: string): Promise<RagStore> {
   return {
     tableNames: () => allTableNames(connection, call),
     openTable: async (name) => ragTable(await call(() => connection.openTable(name)), call),
-    createTable: async (name, records, typedBy) => {
-      const schema = new Schema(lancedb.makeArrowTable([typedBy]).schema.fields, new Map([MISSING_IS_NULL]));
-      return ragTable(await call(() => connection.createTable(name, [...records], { schema })), call);
-    },
+    createTable: async (name, records, columns) =>
+      ragTable(await call(() => connection.createTable(name, [...records], { schema: arrowSchemaOf(columns) })), call),
     close: () => call(() => Promise.resolve(connection.close())),
   };
-}
-
-/**
- * The columns a table made of `records` would have. It opens nothing: LanceDB's own inference runs here.
- *
- * @param records - At least one
- */
-export function inferredFields(records: readonly RagRow[]): RagField[] {
-  return lancedb.makeArrowTable([...records]).schema.fields.map(fieldOf);
 }

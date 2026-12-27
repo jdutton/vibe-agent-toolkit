@@ -8,6 +8,7 @@
 import { writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 
+import type { IndexResult } from '@vibe-agent-toolkit/rag';
 import type { ResourceMetadata, UnreadableResource } from '@vibe-agent-toolkit/resources';
 import type { Report } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -35,6 +36,8 @@ vi.mock('../../src/utils/resource-loader.js', async (importOriginal) => {
   };
 });
 
+const NOT_STORED = vi.hoisted(() => 'Metadata field \'title\' is not stored: expected string, found 2024');
+
 /** Whether the store refuses the batch after the provider has recorded its failures. */
 const store = vi.hoisted(() => ({ refusesMidBatch: false, closeRefuses: false }));
 
@@ -45,11 +48,14 @@ vi.mock('@vibe-agent-toolkit/rag-lancedb', async () => {
     LanceDBRAGProvider: {
       create: async () => ({
         indexResources: async (resources: ResourceMetadata[]) => {
-          const result = {
+          const result: IndexResult = {
             resourcesIndexed: 0, resourcesSkipped: 0, resourcesUpdated: 0, resourcesEmpty: 0,
             chunksCreated: 0, chunksDeleted: 0, durationMs: 0,
             errors: resources.map((resource) => ({ resourceId: resource.id, error: 'embedder refused' })),
-            warnings: ['targetChunkSize 1024 exceeds the 256-token limit of \'stub\' and has been clamped to 256.'],
+            warnings: [
+              { code: 'RAG_CHUNKING_CONFIG_ADJUSTED', message: 'targetChunkSize 1024 exceeds the 256-token limit of \'stub\' and has been clamped to 256.' },
+              ...resources.map((resource) => ({ code: 'RAG_METADATA_NOT_STORED' as const, resourceId: resource.id, message: NOT_STORED })),
+            ],
           };
           if (store.refusesMidBatch) {
             throw new IndexBatchRefusedError(new VatError(RAG_DATABASE_UNREADABLE_CODE, 'store unreadable'), result);
@@ -106,6 +112,16 @@ describe('vat rag index — a provider failure on stderr', () => {
     expect(stderr).toMatch(/^ {2}warning: targetChunkSize 1024 .* \[RAG_CHUNKING_CONFIG_ADJUSTED\]$/m);
   });
 
+  it('reports metadata the provider could not store as a warning at the document, in the document and on stderr', async () => {
+    const { stdout, stderr } = await captureCommand(() => indexCommand(tempDir, { db: safePath.join(tempDir, 'db') }));
+    const document = YAML.parse(stdout) as Report<unknown>;
+
+    expect(document.findings.filter((finding) => finding.code === 'RAG_METADATA_NOT_STORED')).toEqual([
+      expect.objectContaining({ severity: 'warning', location: 'docs/a.md', message: NOT_STORED }),
+    ]);
+    expect(stderr).toContain(`  docs/a.md: warning: ${NOT_STORED} [RAG_METADATA_NOT_STORED]\n`);
+  });
+
   it('names an unreadable document on a run the database then refuses, in the document and on stderr', async () => {
     crawl.unreadable = [{ filePath: safePath.join(tempDir, 'docs', 'locked.md'), reason: 'EACCES: permission denied', code: 'EACCES' }];
     const notADirectory = safePath.join(tempDir, 'db-file');
@@ -128,6 +144,7 @@ describe('vat rag index — a provider failure on stderr', () => {
     expect(document.findings.map((finding) => [finding.code, finding.location ?? null])).toEqual([
       ['RAG_DOCUMENT_INDEX_FAILED', 'docs/a.md'],
       ['RAG_CHUNKING_CONFIG_ADJUSTED', null],
+      ['RAG_METADATA_NOT_STORED', 'docs/a.md'],
     ]);
     expect(stderr).toMatch(/^ {2}docs\/a\.md: error: .*embedder refused \[RAG_DOCUMENT_INDEX_FAILED\]$/m);
   });

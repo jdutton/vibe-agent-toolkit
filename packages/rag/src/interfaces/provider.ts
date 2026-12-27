@@ -12,6 +12,13 @@ import type { CoreRAGChunk } from '../schemas/core-chunk.js';
 import type { DefaultRAGMetadata } from '../schemas/default-metadata.js';
 
 /**
+ * A value to match for any of the metadata fields; `null` matches what has no such field
+ */
+export type RAGMetadataFilter<TMetadata extends Record<string, unknown> = DefaultRAGMetadata> = {
+  [Field in keyof TMetadata]?: TMetadata[Field] | null;
+};
+
+/**
  * Query for RAG database
  *
  * Generic over metadata type for type-safe filtering.
@@ -34,7 +41,7 @@ export interface RAGQuery<TMetadata extends Record<string, unknown> = DefaultRAG
     resourceId?: string | string[];
 
     /** Metadata filters (type-safe based on TMetadata) */
-    metadata?: Partial<TMetadata>;
+    metadata?: RAGMetadataFilter<TMetadata>;
   };
 }
 

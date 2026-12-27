@@ -11,6 +11,7 @@ import type {
   EmbeddingProvider,
   IndexProgress,
   IndexResult,
+  IndexWarning,
   RAGAdminProvider,
   RAGQuery,
   RAGResult,
@@ -34,6 +35,7 @@ import {
   type RunContentCache,
 } from '@vibe-agent-toolkit/resources';
 import {
+  appendAll,
   forEachInOrder,
   isVatError,
   RAG_DATABASE_UNREADABLE_CODE,
@@ -43,29 +45,27 @@ import {
 } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape } from 'zod';
 
-import { chunkTableReadFailure, type ChunkTableShape, foreignTableRefusal, unmarkedDocumentsRefusal } from './chunk-table-failure.js';
+import { chunkTableReadFailure, type ChunkTableShape, documentsTableRefusal, foreignTableRefusal } from './chunk-table-failure.js';
 import { resolveChunkingConfig } from './chunking-config.js';
 import { DOCUMENTS_TABLE_NAME, removeRagDatabase, TABLE_NAME } from './database-directory.js';
 import { getDirectorySize } from './directory-size.js';
 import {
   createDocumentRecord,
-  describeDocumentColumnMismatches,
-  mismatchedDocumentColumns,
+  metadataWarnings,
   missingDocumentColumns,
   overlayChunkMetadata,
   type DocumentRecord,
 } from './document-helpers.js';
 import { buildWhereClause, escapeSQLString } from './filter-builder.js';
-import { inferredFields, openRagStore, type RagStore, type RagTable } from './lancedb-primitives.js';
+import { openRagStore, type RagStore, type RagTable } from './lancedb-primitives.js';
 import { OperationGate } from './operation-gate.js';
 import {
   chunkToLanceRow,
   deserializeMetadata,
   lanceRowToChunk,
-  metadataColumnSamples,
   type LanceDBRow,
   type SerializedMetadata,
-  withColumnSamples,
+  tableColumnsFor,
 } from './schema.js';
 
 /**
@@ -375,8 +375,8 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * it: LanceDB accepts rows of another vector size, truncating them.
    */
   private async requireChunkTableShape(table: RagTable): Promise<void> {
-    const schema = await this.readingChunkTable(() => table.schema(), table);
-    const refusal = foreignTableRefusal(this.chunkTableShape(), schema);
+    const fields = await this.readingChunkTable(() => table.fields(), table);
+    const refusal = foreignTableRefusal(this.chunkTableShape(), fields);
     if (refusal) throw refusal;
   }
 
@@ -522,7 +522,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     if (!docsTable) {
       return null;
     }
-    const refusal = unmarkedDocumentsRefusal(this.config.dbPath, await docsTable.schema());
+    const refusal = documentsTableRefusal(this.config.dbPath, await docsTable.fields(), this.metadataSchema);
     if (refusal) throw refusal;
 
     const [row] = (await docsTable.rows({ where: `resourceid = '${escapeSQLString(resourceId)}'`, limit: 1 })) as DocumentRecord[];
@@ -656,7 +656,10 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
   /** Stamp a batch's duration and its chunking warnings, on return and on refusal alike. */
   private finishBatch(result: IndexResult, startTime: number): IndexResult {
     result.durationMs = Date.now() - startTime;
-    if (this.chunkingWarnings.length > 0) result.warnings = [...this.chunkingWarnings];
+    const warnings: IndexWarning[] = this.chunkingWarnings.map((message) => ({ code: 'RAG_CHUNKING_CONFIG_ADJUSTED', message }));
+    appendAll(warnings, result.warnings ?? []);
+    if (warnings.length > 0) result.warnings = warnings;
+    else delete result.warnings;
     return result;
   }
 
@@ -689,31 +692,23 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * Bring the documents table's shape into agreement with the record this
    * build writes, or refuse the batch if it cannot be.
    *
-   * Three ways an existing table can disagree with this build, answered in
-   * this order and all from the table's own schema, no stored version number:
+   * Both answered from the table's own schema, no stored version number:
    *
-   * 0. **A table that does not mark missing metadata as null.** An earlier
-   *    build wrote it; refused, since a stand-in value reads as a real one.
-   * 1. **A column the table has, typed differently**, by another metadata
-   *    schema. LanceDB does not refuse that on `add`: it CASTS, silently and
-   *    permanently (`addColumns` cannot retype a column).
-   *    Refused by name, with both types and the remedy, before anything is
-   *    deleted. The expected type is not hand-written: it is what LanceDB's own
-   *    inference (`inferredFields`) assigns to the record this build writes, so
-   *    it moves with the writer and with LanceDB, never with a constant here.
-   * 2. **A column the table lacks.** Added, filling existing rows with
-   *    null, which reads back as missing. LanceDB refuses a record with a column the table
+   * 1. **A metadata column that holds something else** than this schema stores
+   *    in it, or that an earlier build filled with stand-in values. LanceDB does
+   *    not refuse the write: it CASTS, silently and permanently. Refused before
+   *    anything is deleted ({@link documentsTableRefusal}).
+   * 2. **A column the table lacks.** Added, null in every existing row, which
+   *    reads back as missing. LanceDB refuses a record with a column the table
    *    does not have, and that refusal used to land after the `update` path
-   *    had deleted the changed resource. `addColumns` is one commit; no row is
-   *    read or rewritten, and a table that already has every column is left
-   *    untouched (an empty `addColumns` would still commit a new table version).
+   *    had deleted the changed resource. A table that already has every column
+   *    is left untouched: an empty `addColumns` would still commit a version.
    *
    * Columns the table has and the record lacks need nothing: LanceDB stores
    * `null` for a field a record omits.
    *
-   * @throws {VatError} `RAG_DATABASE_UNREADABLE` for a table that does not mark missing metadata
-   * @throws {Error} naming every mismatched column, its stored and expected
-   *   types, and `vat rag clear` — before this batch has deleted anything
+   * @throws {VatError} `RAG_DATABASE_UNREADABLE` naming every such column and
+   *   `vat rag clear`, before this batch has deleted anything
    */
   private async reconcileDocumentsTable(): Promise<void> {
     const table = await this.openDocumentsTable();
@@ -721,19 +716,12 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       return;
     }
 
-    const schema = await table.schema();
-    const refusal = unmarkedDocumentsRefusal(this.config.dbPath, schema);
+    const fields = await table.fields();
+    const refusal = documentsTableRefusal(this.config.dbPath, fields, this.metadataSchema);
     if (refusal) throw refusal;
 
-    const stored = schema.fields;
-    const expected = inferredFields([metadataColumnSamples(this.metadataSchema)]);
-    const mismatched = mismatchedDocumentColumns(stored, expected);
-    if (mismatched.length > 0) {
-      throw new Error(describeDocumentColumnMismatches(DOCUMENTS_TABLE_NAME, this.config.dbPath, mismatched));
-    }
-
-    const missing = missingDocumentColumns(stored.map((column) => column.name), this.metadataSchema);
-    if (missing.length > 0) await table.addColumns(missing);
+    const missing = missingDocumentColumns(fields.map((field) => field.name), this.metadataSchema);
+    if (missing) await table.addColumns(missing);
   }
 
   /**
@@ -784,7 +772,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     const table = await this.openDocumentsTable();
     if (!table) {
       const connection = await this.connected();
-      this.documentsTable = await connection.createTable(DOCUMENTS_TABLE_NAME, [record], withColumnSamples(record, this.metadataSchema));
+      this.documentsTable = await connection.createTable(DOCUMENTS_TABLE_NAME, [record], tableColumnsFor(record, this.metadataSchema));
       return;
     }
 
@@ -801,22 +789,22 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
    * @param contentHash - Hash of the content this run would index
    * @param documented - Resources that already have a document record, or
    *   null when document storage is off and there is nothing to be missing
-   * @returns Object with `action` ('skip' | 'update' | 'new') and `deleteCount` (chunks to remove on update)
+   * @returns Object with `action` ('skip' | 'update' | 'new') and `existing` (its chunk rows, removed on update)
    */
   private async detectResourceChangeStatus(
     resourceId: string,
     contentHash: string,
     documented: DocumentedResources,
-  ): Promise<{ action: 'skip' | 'update' | 'new'; deleteCount: number }> {
+  ): Promise<{ action: 'skip' | 'update' | 'new'; existing: LanceDBRow[] }> {
     if (!this.table) {
-      return { action: 'new', deleteCount: 0 };
+      return { action: 'new', existing: [] };
     }
 
     const table = this.table;
     const existing = (await this.readingChunkTable(() => table.rows({ where: `resourceid = '${escapeSQLString(resourceId)}'` }), table)) as LanceDBRow[];
 
     if (existing.length === 0) {
-      return { action: 'new', deleteCount: 0 };
+      return { action: 'new', existing };
     }
 
     const existingHash = existing[0]?.resourcecontenthash;
@@ -827,10 +815,10 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     // on the hash alone is exactly what made that state permanent. A resource
     // that is half in the index is not up to date; redo it.
     if (existingHash === contentHash && (documented === null || documented.has(resourceId))) {
-      return { action: 'skip', deleteCount: existing.length };
+      return { action: 'skip', existing };
     }
 
-    return { action: 'update', deleteCount: existing.length };
+    return { action: 'update', existing };
   }
 
   /**
@@ -933,13 +921,20 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     const resourceContentHash = generateContentHash(content);
 
     // Detect whether this resource is new, unchanged (skip), or updated
-    const { action, deleteCount } = await this.detectResourceChangeStatus(
+    const { action, existing } = await this.detectResourceChangeStatus(
       resource.id,
       resourceContentHash,
       documented,
     );
 
+    // Said on every run, for what the index still lacks: a skipped document lacks it too.
+    const reportMetadata = (rows: ReadonlyArray<Readonly<Record<string, unknown>>>): void => {
+      result.warnings ??= [];
+      appendAll(result.warnings, metadataWarnings(resource, rows, this.metadataSchema));
+    };
+
     if (action === 'skip') {
+      reportMetadata(existing);
       result.resourcesSkipped++;
       return;
     }
@@ -949,7 +944,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     const removeOldRows = async (): Promise<void> => {
       if (action !== 'update') return;
       await this.removeResource(resource.id);
-      result.chunksDeleted += deleteCount;
+      result.chunksDeleted += existing.length;
       result.resourcesUpdated++;
     };
 
@@ -968,6 +963,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       const record = createDocumentRecord(resource, content, resourceContentHash, 0, this.tokenCounter, this.metadataSchema);
       await removeOldRows();
       await this.recordEmptyResource(record, result, documented);
+      if (this.config.storeDocuments) reportMetadata([record]);
       return;
     }
 
@@ -1014,9 +1010,10 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       await this.table.add(rows);
     } else {
       const connection = await this.connected();
-      this.table = await connection.createTable(TABLE_NAME, rows, withColumnSamples(rows[0] ?? {}, this.metadataSchema));
+      this.table = await connection.createTable(TABLE_NAME, rows, tableColumnsFor(rows[0] ?? {}, this.metadataSchema));
     }
 
+    reportMetadata(rows);
     result.resourcesIndexed++;
     result.chunksCreated += rows.length;
   }

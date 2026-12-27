@@ -46,7 +46,7 @@ function notIndexedIssue(location: string, reason: string): ValidationIssue {
  * the registry never mapped it, which only a provider inventing ids could cause.
  *
  * @param errors - `IndexResult['errors']`, absent when nothing failed
- * @param locations - Registry id → the resource's path relative to the crawl root
+ * @param locations - Registry id to the resource's path relative to the crawl root
  * @returns One `RAG_DOCUMENT_INDEX_FAILED` issue per failure
  */
 export function providerIndexIssues(
@@ -57,14 +57,20 @@ export function providerIndexIssues(
 }
 
 /**
- * The provider's warnings about its own configuration (a chunk budget clamped
- * to the model's limit), as findings: the provider prints nothing itself.
+ * The provider's warnings (a chunk budget clamped to the model's limit, a metadata
+ * value it could not store), as findings: the provider prints nothing itself.
  *
  * @param warnings - `IndexResult['warnings']`, absent when there were none
- * @returns One `RAG_CHUNKING_CONFIG_ADJUSTED` warning per message
+ * @param locations - Registry id to the resource's path relative to the crawl root
+ * @returns One warning per entry, under its own code, at the document it is about
  */
-function providerConfigIssues(warnings: IndexResult['warnings']): ValidationIssue[] {
-  return (warnings ?? []).map((message) => ({ code: 'RAG_CHUNKING_CONFIG_ADJUSTED', severity: 'warning', message }));
+function providerWarningIssues(warnings: IndexResult['warnings'], locations: ReadonlyMap<string, string>): ValidationIssue[] {
+  return (warnings ?? []).map(({ code, message, resourceId }) => ({
+    code,
+    severity: 'warning',
+    message,
+    ...(resourceId === undefined ? {} : { location: locations.get(resourceId) ?? resourceId }),
+  }));
 }
 
 /** What the provider recorded — per-resource failures and its own warnings — as findings. */
@@ -72,7 +78,7 @@ function providerIssues(
   result: Pick<IndexResult, 'errors' | 'warnings'>,
   locations: ReadonlyMap<string, string>,
 ): ValidationIssue[] {
-  return [...providerIndexIssues(result.errors, locations), ...providerConfigIssues(result.warnings)];
+  return [...providerIndexIssues(result.errors, locations), ...providerWarningIssues(result.warnings, locations)];
 }
 
 /** What {@link buildIndexReport} needs from a finished run. */

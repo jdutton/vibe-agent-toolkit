@@ -360,6 +360,24 @@ describe('Filter Builder', () => {
       expect(buildMetadataFilter('field', value, zodType)).toBe(clause);
     });
 
+    // Stored in no row, so selected in none: read as 1, 0 or NaN it would select rows that hold something else.
+    it.each([
+      ['a boolean', z.boolean(), ['false', 'true', '', 1]],
+      ['a number', z.number(), ['', 'abc', '1', true, Number.POSITIVE_INFINITY, Number.NaN]],
+      ['a string', z.string(), [1, true]],
+      ['a date', z.date(), ['', 2025, true]],
+    ])('a value that is not of the type of %s matches nothing', (_what, zodType, values) => {
+      expect(values.map((value) => buildMetadataFilter('field', value, zodType))).toEqual(values.map(() => '1 = 0'));
+    });
+
+    it('finds a bigint and a date in a list as the list stores them', () => {
+      for (const member of [5n, new Date(0)]) {
+        const zodType = z.array(z.any());
+        const { field } = serializeMetadata({ field: [member] }, z.object({ field: zodType }));
+        expect(likeClauseSelects(buildMetadataFilter('field', [member], zodType), String(field))).toBe(true);
+      }
+    });
+
     it.each([z.string(), z.number(), z.boolean(), z.array(z.string())])('a null filter selects rows without the field, not a stand-in value', (zodType) => {
       expect(buildMetadataFilter('field', null, zodType.nullable())).toBe('field IS NULL');
     });

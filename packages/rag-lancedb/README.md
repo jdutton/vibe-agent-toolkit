@@ -111,14 +111,32 @@ result.chunks[0].domain; // ✅ Custom field
 
 ### Schema Serialization
 
-LanceDB uses Apache Arrow format, which requires consistent column types. Custom metadata is automatically serialized:
+LanceDB uses Apache Arrow format, which requires consistent column types. Each metadata field is stored by its Zod type, whatever wraps that type (`.optional()`, `.default()`, `.refine()`, `.transform()`, `.brand()`, `.readonly()`, `.catch()`, `z.lazy()`, `z.preprocess()`):
 
-- **Arrays** → Comma-separated strings
-- **Objects** → JSON strings
-- **Dates** → Unix timestamps
-- **Primitives** → Stored as-is
+| Zod type | Stored as |
+|---|---|
+| string, enum | Text |
+| number | Number |
+| boolean | 0 or 1 |
+| date | Unix timestamp in milliseconds |
+| bigint | Text |
+| array | Comma-separated text, or JSON when that would not read back as the same list |
+| anything else (object, union, record, literal) | JSON; a bigint or `Date` inside it is kept as one |
 
-The provider handles serialization/deserialization automatically based on your Zod schema.
+A field the document does not have is stored as null and reads back as missing.
+
+**A value that is not of its field's type is not stored.** The document is still indexed, and `IndexResult.warnings` has one `RAG_METADATA_NOT_STORED` entry for each such document and field, on every run until it is fixed. A required field the document does not have is reported the same way.
+
+What does not come back exactly as given:
+
+- Infinity and NaN are not stored in a number field.
+- A date field takes a `Date`, or text that JavaScript's `Date` can read (`due: 2025-01-01` in Markdown). It does not take a number, not even a year.
+- A bigint field takes a bigint or a whole number up to 2^53 - 1.
+- A date written as text inside a list, object or union stays text.
+- A `.transform()` or `.pipe()` field stores the value from before the transform. Of the `z.coerce` types, only `z.coerce.date()` converts text.
+- A `Map` or a `Set` is not kept, and neither is Infinity inside a list or object.
+
+**Changing a field's type** makes the existing index unreadable under the new schema, so every operation refuses it with `RAG_DATABASE_UNREADABLE`. Clear the index, then index again.
 
 ### Filtering
 
@@ -127,7 +145,7 @@ Filters are compiled into a SQL `WHERE` clause against the LanceDB table. **Two 
 | Filter | Behaviour |
 |---|---|
 | `filters.resourceId` | Exact match on the source resource. Accepts a string or an array (`resourceid IN (...)`). An empty array matches nothing (`1 = 0`). |
-| `filters.metadata` | Any field declared in your metadata schema — default or custom. A field **not** declared in that schema **throws**: it can never match, so skipping it would widen the search exactly as the refused filters above did. A value that **stringifies to nothing** matches nothing (`1 = 0`), the same as an empty `resourceId` — that covers `[]`, `['']`, a bare `''` and `[[]]`, and it is the emptiness of the *pattern*, not the length of the array, that decides. "Filter to the set I computed, and the set is empty" is a request nothing satisfies, not a request to see everything. |
+| `filters.metadata` | Any field declared in your metadata schema — default or custom. A field **not** declared in that schema **throws**: it can never match, so skipping it would widen the search exactly as the refused filters above did. A value that **stringifies to nothing** matches nothing (`1 = 0`), the same as an empty `resourceId` — that covers `[]`, `['']`, a bare `''` and `[[]]`, and it is the emptiness of the *pattern*, not the length of the array, that decides. "Filter to the set I computed, and the set is empty" is a request nothing satisfies, not a request to see everything. A value that is not of the field's type (`'false'` for a boolean) also matches nothing. `null` matches the documents that do not have the field. |
 
 All metadata fields (default or custom) are filterable:
 
@@ -142,19 +160,19 @@ const result = await provider.query({
     metadata: {
       domain: 'security',
       priority: 1,
-      keywords: 'oauth', // Array field (substring match)
+      keywords: ['oauth'], // Array field (substring match)
       tags: ['auth', 'oauth'], // Every member must be present, in any stored order
     },
   },
 });
 ```
 
-Array fields use substring matching (SQL `LIKE`); other fields use exact matching.
+Array fields use substring matching (SQL `LIKE`), so `['auth']` also selects a document tagged only `oauth`. Other fields use exact matching on the stored form, so an object filter must list its keys in the order the document does.
 
 **A list is matched member by member.** `tags: ['auth', 'oauth']` compiles to
 `(tags LIKE '%auth%' AND tags LIKE '%oauth%')` — one condition per member — so a document
-tagged `oauth,auth` matches just as one tagged `auth,oauth` does. Arrays are stored as a
-comma-joined string, so matching the list as a single substring would have required you to
+tagged `oauth,auth` matches just as one tagged `auth,oauth` does. Arrays are stored as
+text, so matching the list as a single substring would have required you to
 guess the stored ORDER, and a list given in the other order returned zero rows with nothing
 to say why.
 
@@ -249,7 +267,9 @@ for (const chunk of result.chunks) {
 - Columns stored in lowercase: `contenttype`, `resourceid`
 - No quotes needed: `WHERE contenttype = 'value'`
 
-This follows SQL convention and prevents case-sensitivity issues. See [docs/metadata-schema.md](./docs/metadata-schema.md) for details.
+An index built by v0.1.42 or earlier also does not mark missing metadata: it stored `''`, `-1` or `false` instead. v0.2.0 refuses it with `RAG_DATABASE_UNREADABLE` rather than read those as real values. From the CLI, run `vat rag clear`, then `vat rag index`.
+
+The lowercase names follow SQL convention and prevent case-sensitivity issues. See [docs/metadata-schema.md](./docs/metadata-schema.md) for details.
 
 #### Migration Steps
 

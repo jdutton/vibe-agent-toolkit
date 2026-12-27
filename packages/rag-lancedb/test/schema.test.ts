@@ -5,7 +5,8 @@
 import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
 import { DefaultRAGMetadataSchema } from '@vibe-agent-toolkit/rag';
 import { describe, it, expect } from 'vitest';
-import { z, type ZodTypeAny } from 'zod';
+import { z, type ZodObject, type ZodRawShape, type ZodTypeAny } from 'zod';
+import { z as z4 } from 'zod/v4';
 
 import {
   chunkToLanceRow,
@@ -220,8 +221,11 @@ describe('a value and its column', () => {
   it.each([
     ['text', z.string(), 5],
     ['a number', z.number(), 'five'],
+    ['a number', z.number(), Number.POSITIVE_INFINITY],
     ['a bigint', z.bigint(), 1.5],
-    ['a date', z.date(), '2025-01-01'],
+    ['a bigint, being too large to be exact', z.bigint(), 1e21],
+    ['a date', z.date(), 'soon'],
+    ['a date, being a year that would be read as milliseconds', z.date(), 2025],
     ['an invalid date', z.date(), new Date(Number.NaN)],
     ['an array', z.array(z.string()), 'a,b'],
     ['a boolean', z.boolean(), 'true'],
@@ -257,6 +261,11 @@ const FIELD_TYPES: ReadonlyArray<{ type: string; field: ZodTypeAny; present: rea
   { type: 'array of numbers', field: z.array(z.number()), present: [[], [0], [1, 2]] },
   { type: 'object', field: z.object({ key: z.string().optional() }), present: [{}, { key: '' }] },
   { type: 'union', field: z.union([z.string(), z.number()]), present: ['', '7', 7, 0] },
+  { type: 'array of bigints', field: z.array(z.bigint()), present: [[], [0n], [1n, 9_007_199_254_740_993n]] },
+  { type: 'array of dates', field: z.array(z.date()), present: [[], [TEST_DATE, new Date(-1)]] },
+  { type: 'object of bigint and date', field: z.object({ id: z.bigint(), at: z.date() }), present: [{ id: 1n, at: TEST_DATE }] },
+  { type: 'bigint literal', field: z.literal(5n), present: [5n] },
+  { type: 'union with a date', field: z.union([z.string(), z.date()]), present: [TEST_DATE, TEST_DATE.toISOString()] },
 ];
 
 /** What `metadata` reads back as, checked against its own schema. */
@@ -266,6 +275,59 @@ function roundTrip(field: ZodTypeAny, metadata: Record<string, unknown>): Record
   expect(schema.safeParse(restored).error?.issues).toBeUndefined();
   return restored;
 }
+
+/** Every wrapper Zod puts around a type, none of which changes what a document holds. */
+const WRAPPERS: ReadonlyArray<[string, (field: ZodTypeAny) => ZodTypeAny]> = [
+  ['refine', (field) => field.refine(() => true)],
+  ['transform', (field) => field.transform((value: unknown) => value)],
+  ['preprocess', (field) => z.preprocess((value) => value, field)],
+  ['pipe', (field) => field.pipe(z.any())],
+  ['brand', (field) => field.brand('b')],
+  ['readonly', (field) => field.readonly()],
+  ['catch', (field) => field.catch(null)],
+  ['lazy', (field) => z.lazy(() => field)],
+  ['several at once', (field) => field.refine(() => true).optional().readonly().default(null).brand('b')],
+];
+
+/** The same wrappers from Zod 4, whose types an adopter may pass. */
+const WRAPPERS_4: ReadonlyArray<[string, (field: z4.ZodType) => z4.ZodType]> = [
+  ['refine', (field) => field.refine(() => true)],
+  ['transform', (field) => field.transform((value: unknown) => value)],
+  ['preprocess', (field) => z4.preprocess((value) => value, field)],
+  ['pipe', (field) => field.pipe(z4.any())],
+  ['readonly', (field) => field.readonly()],
+  ['catch', (field) => field.catch(null)],
+  ['lazy', (field) => z4.lazy(() => field)],
+  ['prefault', (field) => field.prefault(null)],
+];
+
+describe('a wrapped type is stored as the type itself', () => {
+  it.each(WRAPPERS)('under %s', (_wrapper, wrap) => {
+    expect(serializeMetadata({ field: TEST_DATE }, z.object({ field: wrap(z.date()) }))).toEqual({ field: TEST_DATE.getTime() });
+    expect(roundTrip(wrap(z.date()), { field: TEST_DATE })).toEqual({ field: TEST_DATE });
+    expect(roundTrip(wrap(z.bigint()), { field: 5n })).toEqual({ field: 5n });
+  });
+
+  it.each(WRAPPERS_4)('under Zod 4 %s', (_wrapper, wrap) => {
+    const schema = z4.object({ date: wrap(z4.date()), big: wrap(z4.bigint()) }) as unknown as ZodObject<ZodRawShape>;
+    const stored = serializeMetadata({ date: TEST_DATE, big: 5n }, schema);
+    expect(stored).toEqual({ date: TEST_DATE.getTime(), big: '5' });
+    expect(deserializeMetadata(stored, schema)).toEqual({ date: TEST_DATE, big: 5n });
+  });
+});
+
+describe('a date a document gives as text', () => {
+  it.each([z.date(), z.coerce.date(), z.date().optional()])('is stored as that date', (field) => {
+    expect(roundTrip(field, { field: '2025-01-01' })).toEqual({ field: TEST_DATE });
+  });
+});
+
+describe('a schema that cannot be asked about a missing value', () => {
+  it('leaves the field out', () => {
+    const field = z.string().optional().transform((value) => (value as string).trim());
+    expect(deserializeMetadata({ field: null }, z.object({ field }))).toEqual({});
+  });
+});
 
 describe('a missing field and a present one', () => {
   describe.each(FIELD_TYPES)('$type', ({ field, present }) => {
