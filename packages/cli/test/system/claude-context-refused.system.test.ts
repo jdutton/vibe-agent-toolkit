@@ -11,9 +11,10 @@
  * repository holds none.
  */
 
-import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { IMPORTS_PAST_THE_ROW_CAP } from '../../../resources/test/helpers/past-default-caps.js';
 
 import {
   cleanupTestTempDir,
@@ -27,9 +28,6 @@ import {
 /** The rule the worker refuses. */
 const REFUSED_RULE = '.claude/rules/scoped.md';
 
-/** One import more than the default `outputRows` cap (`DEFAULT_PARSE_LIMITS.outputRows`) allows a single read to produce. */
-const PAST_THE_CAP = Array.from({ length: DEFAULT_PARSE_LIMITS.outputRows + 1 }, (_, index) => `@a${index}.md`).join('\n');
-
 let scratch: string;
 let tree: string;
 let binPath: string;
@@ -40,7 +38,7 @@ beforeAll(() => {
   tree = safePath.join(scratch, 'tree');
   writeFileTree(tree, {
     'CLAUDE.md': '# Root\n',
-    [REFUSED_RULE]: `---\npaths: ['src/**/*.ts']\n---\n\n${PAST_THE_CAP}\n`,
+    [REFUSED_RULE]: `---\npaths: ['src/**/*.ts']\n---\n\n${IMPORTS_PAST_THE_ROW_CAP}`,
     'src/index.ts': 'export {};\n',
     'docs/readme.md': '# Readme\n',
   });

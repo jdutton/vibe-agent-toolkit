@@ -49,12 +49,13 @@
 import { cpSync, readdirSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { DEFAULT_PARSE_LIMITS, SKILL_TEXT_HELD_LIMITS } from '@vibe-agent-toolkit/resources';
+import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import { toForwardSlash, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { parseLookupsIn } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { LINES_PAST_THE_HELD_BOUND } from '../../../resources/test/helpers/past-default-caps.js';
 import { probedReads } from '../helpers/fs-read-probe.js';
 import { expectAnswersAsStoreOff } from '../helpers/load-refusals.js';
 import { storeFilesUnder } from '../helpers/projection-store-probe.js';
@@ -147,13 +148,6 @@ const PAST_THE_ROW_CAP = Array.from({ length: DEFAULT_PARSE_LIMITS.outputRows + 
 /** A markdown document that is not plain UTF-8: a UTF-8 BOM, then its text. */
 const NOT_PLAIN_UTF8 = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# BOM\n\nA bundled document with a byte-order mark.\n')]);
 
-/**
- * One second-person line more than the matches the caches hold of one record
- * (`SKILL_TEXT_HELD_LIMITS.matches`); the imperative family scans the body after a frontmatter block,
- * so the document carries one.
- */
-const PAST_THE_HELD_BOUND = 'You should x.\n'.repeat(SKILL_TEXT_HELD_LIMITS.matches + 1);
-
 /** Bytes that are not text, under a markdown name. */
 const NOT_TEXT = Buffer.from([0x23, 0x20, 0x00, 0x01, 0x02, 0x0a]);
 
@@ -198,7 +192,8 @@ See [served](./served.md), [bom](./bom.md), [huge](./huge.md), [big](./big.md), 
   'project/skills/seeded/served.md': '# Served\n\nA bundled document the store serves.\n',
   'project/skills/seeded/bom.md': NOT_PLAIN_UTF8,
   'project/skills/seeded/huge.md': `# Huge\n\n${'x'.repeat(INPUT_CAP_BYTES)}\n`,
-  'project/skills/seeded/big.md': `---\ntitle: big\n---\n# Big\n\n${PAST_THE_HELD_BOUND}`,
+  // A frontmatter block, because the imperative family scans the body after one.
+  'project/skills/seeded/big.md': `---\ntitle: big\n---\n# Big\n\n${LINES_PAST_THE_HELD_BOUND}`,
   'project/skills/seeded/routed/page.md': '# Routed\n\nA markdown name a collection keys for the HTML parser.\n',
   'project/skills/seeded/refused.md': `# Refused\n\n${PAST_THE_ROW_CAP}\n`,
   'project/skills/seeded/binary.md': NOT_TEXT,

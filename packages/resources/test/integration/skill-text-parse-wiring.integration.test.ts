@@ -24,8 +24,9 @@ import { ParseDispatcher, parseFileCached } from '../../src/parse-dispatcher.js'
 import { NO_GIT_MEMBERS, RunContentCache } from '../../src/projection/content-cache.js';
 import { skillTextFactsOf } from '../../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../../src/skill-text/declaration.js';
+import { PAST_BOUND_MATCHES } from '../helpers/past-default-caps.js';
 import { ENCODINGS, LF_TEXT } from '../skill-text/encoding-cases.js';
-import { PAST_BOUND_MATCHES, PAST_BOUND_TEXT } from '../skill-text/past-bound.js';
+import { PAST_BOUND_TEXT } from '../skill-text/past-bound.js';
 
 /**
  * @param bytes - A file's bytes

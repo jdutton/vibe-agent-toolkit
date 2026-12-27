@@ -1835,6 +1835,23 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** move to a `@lancedb/lancedb` whose `@huggingface/transformers` admits sharp ≥ 0.35.5, then
   re-register the sharp override in `OVERRIDE_REGISTER` as safe for adopters.
 
+### A markdown paragraph of many thousand lines parses in the square of its lines
+
+- **Severity:** Minor · **Effort:** S once upstream moves · **User-visible:** yes, on a slow or busy
+  machine such a file can be refused at `timeMs` on one run and admitted on the next
+- **Mechanism:** `resolveAllText` in micromark (`lib/initialize/text.js`, 4.0.2 and 4.0.3) merges
+  adjacent text events with one `events.splice` a line, and each shifts the rest of the paragraph's
+  event list. The shift is a fast block move while the list is in V8's young generation. Once a
+  collection has moved the list to the old generation, with young events in it, V8 copies it an
+  element at a time and records each: about 20 times slower. Which one a parse gets depends on when
+  the collections fall, so the same file on the same machine takes one time or about ten times it.
+- **Reproduce:** time `parseMarkdownContent` over 16,385 lines of `@a<n>.md`, 25 times in one
+  process: most take about 0.3 s, a few 2 to 3 s. With a blank line between them none does.
+- **Where:** [`remark-parser.ts`](../../packages/resources/src/remark-parser.ts) `openRemarkSession`
+- **Fix:** upstream, collect the merges and apply them in one pass, as 4.0.3 already does for line
+  suffixes (`micromark-util-edit-map`); then raise the `micromark` range. A `patchedDependencies`
+  entry would fix this repository's own tree only, never an adopter's install.
+
 ## Docs
 
 ### The changelog needs consolidating before 0.2.0 stable

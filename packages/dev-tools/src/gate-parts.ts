@@ -165,9 +165,12 @@ interface WorkflowJob {
 const RUNS_PART = 'bun run validate:part';
 const GATE_RUN = `${RUNS_PART} \${{ matrix.part }}`;
 
-/** Keys that let GitHub skip a job or step, or pass it when it failed (a `shell` can swallow the exit code). */
+/**
+ * Keys that let GitHub skip a job or step, or pass it when it failed: a `shell` can swallow the exit
+ * code, and `defaults` sets one for every step of a job or of the workflow.
+ */
 function escapesOf(label: string, node: object): string[] {
-  return ['if', 'continue-on-error', 'needs', 'shell']
+  return ['if', 'continue-on-error', 'needs', 'shell', 'defaults']
     .filter((key) => key in node)
     .map((key) => `${label} carries \`${key}\`, so a part could go unrun or fail unseen.`);
 }
@@ -188,7 +191,8 @@ function findMatrixProblems(strategy: WorkflowJob['strategy'], parts: readonly G
 
 /** Every way a workflow fails to run each part once, unconditionally. Empty means it does. */
 export function findWorkflowPartProblems(text: string, parts: readonly GatePart[] = partsOf(GATE_PART_GROUPS)): string[] {
-  const { jobs } = parseYaml(text) as { jobs: Readonly<Record<string, WorkflowJob>> };
+  const workflow = parseYaml(text) as { jobs: Readonly<Record<string, WorkflowJob>> };
+  const { jobs } = workflow;
   const isGateStep = (step: WorkflowStep): boolean => step.run?.includes(RUNS_PART) === true;
   const gateJobs = Object.entries(jobs).filter(([, job]) => job.steps?.some(isGateStep) === true);
   const [gate] = gateJobs;
@@ -196,7 +200,7 @@ export function findWorkflowPartProblems(text: string, parts: readonly GatePart[
     return [`${String(gateJobs.length)} jobs run \`${RUNS_PART}\`; exactly one must, over the matrix of parts.`];
   }
   const [id, job] = gate;
-  const problems = [...escapesOf(`The job "${id}"`, job), ...findMatrixProblems(job.strategy, parts)];
+  const problems = [...escapesOf('The workflow', workflow), ...escapesOf(`The job "${id}"`, job), ...findMatrixProblems(job.strategy, parts)];
   const gateSteps = (job.steps ?? []).filter(isGateStep);
   if (gateSteps.length > 1) problems.push(`The job "${id}" runs \`${RUNS_PART}\` ${String(gateSteps.length)} times.`);
   for (const step of gateSteps) {
