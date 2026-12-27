@@ -17,6 +17,7 @@ import {
   checkBuiltOutputEdges,
   checkChangelogFragments,
   checkClaudeMdByteBudget,
+  checkGateParts,
   checkLockfileWorkspaceResolutions,
   checkNoStrayGeneratedMarkers,
   checkPackageScripts,
@@ -352,11 +353,32 @@ describe('derived-artifact rules on fixture trees', () => {
   });
 });
 
+describe('checkGateParts', () => {
+  it('reads the config and both workflows of the tree it is given', () => {
+    const root = createTestTempDir({ prefix: 'gate-parts-' });
+    try {
+      writeWorkspace(root, { dir: 'alpha', scripts: GOOD_SCRIPTS }, {
+        'vibe-validate.config.yaml': 'validation:\n  phases:\n    - { name: Stray, steps: [{ name: s, command: c }] }\n',
+        '.github/workflows/validate.yml': 'jobs: {}\n',
+        '.github/workflows/node-floor.yml': 'jobs: {}\n',
+      });
+      const findings = checkGateParts(root);
+      expect(findings.map((finding) => finding.message).join('\n')).toContain('Phase "Stray" belongs to no part');
+      expect(new Set(findings.map((finding) => finding.path))).toEqual(
+        new Set(['vibe-validate.config.yaml', '.github/workflows/validate.yml', '.github/workflows/node-floor.yml']),
+      );
+    } finally {
+      cleanupTestTempDir(root);
+    }
+  });
+});
+
 describe('derived-artifact rules on the real tree', () => {
   it.each([
     ['package scripts', checkPackageScripts],
     ['lockfile workspace resolutions', checkLockfileWorkspaceResolutions],
     ['validate.yml is generated', checkValidateWorkflowGenerated],
+    ['CI parts', checkGateParts],
     ['changelog fragments', checkChangelogFragments],
   ])('%s: no findings', (_label, rule) => {
     expect(rule(PROJECT_ROOT)).toEqual([]);

@@ -10,6 +10,7 @@
  *   | `packages/*\/package.json` workspace deps | every `tsconfig.json` `references` list   |
  *   | the tree (skills, docs, scripts, sites)  | the `<!-- gen:… -->` blocks in `CLAUDE.md`|
  *   | `vibe-validate.config.yaml` `ci:`        | `.github/workflows/validate.yml`          |
+ *   | `vibe-validate.config.yaml` phases       | the CI parts, and each workflow's matrix  |
  *   | `package.json` workspaces                | `bun.lock` `@vibe-agent-toolkit/*` entries|
  *   | a package's test directories             | its `test:*` scripts                      |
  *   | `.gitignore`                             | the tracked file list (nothing ignored)   |
@@ -37,6 +38,7 @@ import {
 } from './built-output-edges.js';
 import { validateFragments } from './changelog-fragments.js';
 import { checkCommentDensity, nonDeletedGitListing } from './comment-density.js';
+import { findPartProblems, findWorkflowPartProblems, GATE_CONFIG_PATH, readGatePhases } from './gate-parts.js';
 import { GENERATED_DOCUMENTS, regenerateDocument } from './generate-claude-md.js';
 import { findStaleTsconfigs } from './generate-tsconfig-refs.js';
 import { checkValidateWorkflow, WORKFLOW_PATH } from './generate-workflow.js';
@@ -149,6 +151,21 @@ export function checkValidateWorkflowGenerated(repoRoot: string): ValidationErro
       WORKFLOW_PATH,
       'Differs from what `generate-workflow.ts` renders from vibe-validate.config.yaml. ' +
         'The file is generated: run `bun run --cwd packages/dev-tools generate:workflow`, or change the generator.',
+    ),
+  ];
+}
+
+/** The workflows that run the gate split into parts. */
+const PART_WORKFLOWS = [WORKFLOW_PATH, '.github/workflows/node-floor.yml'];
+
+/** Rule: the CI parts run every phase of the gate once, and each workflow runs every part. */
+export function checkGateParts(repoRoot: string): ValidationError[] {
+  return [
+    ...findPartProblems(readGatePhases(repoRoot)).map((problem) =>
+      stale(GATE_CONFIG_PATH, `${problem} The parts are GATE_PART_GROUPS in packages/dev-tools/src/gate-parts.ts.`),
+    ),
+    ...PART_WORKFLOWS.flatMap((path) =>
+      findWorkflowPartProblems(readFileSync(safePath.join(repoRoot, path), 'utf8')).map((problem) => stale(path, problem)),
     ),
   ];
 }
@@ -341,6 +358,7 @@ export function collectDerivedArtifactFindings(repoRoot: string): ValidationErro
     checkGeneratedBlocks,
     checkClaudeMdByteBudget,
     checkValidateWorkflowGenerated,
+    checkGateParts,
     checkLockfileWorkspaceResolutions,
     checkPackageScripts,
     checkNoTrackedIgnoredFiles,

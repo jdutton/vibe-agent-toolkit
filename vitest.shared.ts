@@ -437,6 +437,7 @@ export interface SystemTestConfigOverrides {
 
 /** Builds the `test` block for a package's own vitest.system.config.ts. */
 export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}) {
+  const shard = process.env['VAT_TEST_SHARD'];
   const timeouts = tierTimeouts(systemTestTimeout, systemHookTimeout);
   return {
     globals: true,
@@ -481,6 +482,10 @@ export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}
     // system file loads no bigger model, and spawns no more than one
     // model-loading `vat` at a time, is an assumption (not enforced).
     maxWorkers: overrides.maxWorkers ?? maxTestWorkers,
+    // One CI job's share of the files (`TEST_SHARD_ENV` in packages/dev-tools/src/gate-parts.ts);
+    // unset, every file. No `passWithNoTests` in this tier: vitest then fails a package with fewer
+    // files than there are shards, where it would run one of them on nothing.
+    ...(shard === undefined || shard === '' ? {} : { shard }),
     // Same V8 old-space cap as `integrationExecArgv` — see its comment.
     // Heaviest measured system-test file: cli/inventory-parity.system.test.ts, ~196MB.
     execArgv: integrationExecArgv,

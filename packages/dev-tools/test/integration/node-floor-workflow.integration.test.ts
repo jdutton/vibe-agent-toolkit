@@ -64,6 +64,7 @@ const CHOOSE_STEP = 'Choose the Node version';
 
 interface WorkflowStep {
   name?: string;
+  if?: string;
   run?: string;
   env?: Record<string, string>;
   with?: Record<string, string>;
@@ -252,6 +253,13 @@ describe.skipIf(process.platform === 'win32')('node-floor.yml + actions/setup', 
   });
 
   describe('the runner assertion', () => {
+    it('runs in every part, before anything else that uses Node', () => {
+      const steps = workflowSteps(WORKFLOW_PATH);
+      const assertion = stepNamed(ASSERT_STEP, steps);
+      expect(assertion.if).toBeUndefined();
+      expect(steps.findIndex((step) => step.run !== undefined)).toBe(steps.indexOf(assertion));
+    });
+
     it('does NOT execute a shell payload smuggled in through the floor value', () => {
       const assertion = runStep(stepNamed(ASSERT_STEP), {
         cwd: tempDir,

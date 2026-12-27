@@ -40,6 +40,10 @@ describe('orderCaptures', () => {
     ).toEqual(['x-unused-exports-stdout.txt', 'x-unused-exports-stderr.txt']);
   });
 
+  it('reads the .log captures of a parallel phase too', () => {
+    expect(orderCaptures(['x-stderr.log', 'x-combined.jsonl', 'x-stdout.log'])).toEqual(['x-stdout.log', 'x-stderr.log']);
+  });
+
   it('keeps every capture when a step was retried into the same directory', () => {
     expect(orderCaptures(['b-stderr.txt', 'a-stdout.txt', 'b-stdout.txt', 'a-stderr.txt'])).toEqual([
       'a-stdout.txt',

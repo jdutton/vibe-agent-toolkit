@@ -113,6 +113,8 @@
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
+        "@vibe-validate/config": "0.20.2",
+        "@vibe-validate/core": "0.20.2",
         "commander": "^12.1.0",
         "markdown-it": "^14.3.3",
         "markdown-it-front-matter": "^0.2.4",

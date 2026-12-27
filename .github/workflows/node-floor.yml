@@ -12,9 +12,11 @@
 #
 # Kept out of the generated validation matrix on purpose. Adding a second
 # nodeVersions entry there would multiply the matrix by the Windows leg, whose
-# full validate has been measured at over an hour. Instead this job runs the full
-# gate on ubuntu at the floor (its last step). publish.yml gates a release on the
-# CI matrix's Node, so a failure only the floor shows is caught here or not at all.
+# full validate has been measured at over an hour. Instead this workflow runs the
+# full gate on ubuntu at the floor, split into the same parts as validate.yml
+# (packages/dev-tools/src/gate-parts.ts; that every part is listed here is enforced
+# by `validate-structure`). publish.yml gates a release on the CI matrix's Node, so
+# a failure only the floor shows is caught here or not at all.
 #
 # The floor itself is derived inside `.github/actions/setup` from root
 # `package.json` `engines.node` — this file asks for no version, so it gets the
@@ -33,10 +35,18 @@ jobs:
   floor:
     name: Run the declared Node floor
     runs-on: ubuntu-latest
-    # The full gate below: measured 2026-12-21 to 22 at 46-57 min on a normal ubuntu runner and 66-70
-    # min on a slow one (lint 238-272 s against 160-200 s), where a limit of 70 cut a run off with
-    # nothing failed. About 1.6x the normal runner's slowest.
-    timeout-minutes: 90
+    # As validate.yml's Ubuntu ceilings: the phases measure 13 min for checks, 17 for integration and
+    # 12 for a system shard with setup, times 1.4 for a slow runner and about 1.6 so only a hang
+    # reaches it.
+    timeout-minutes: ${{ matrix.part == 'integration' && 45 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - checks
+          - integration
+          - system-1
+          - system-2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,7 +58,7 @@ jobs:
 
       # setup-node accepts a semver range, so asking for the floor can quietly
       # give you something newer. That would make every assertion below pass for
-      # the wrong reason.
+      # the wrong reason. In every part: each is a runner of its own.
       #
       # ⛔ The floor arrives through `env:`, NOT through `${{ }}` inside the
       # script. A `${{ }}` expression is substituted as TEXT before bash parses
@@ -69,20 +79,23 @@ jobs:
           fi
 
       # The load-bearing claim of the whole floor: on this Node, and without a
-      # flag, the builtin resolves.
+      # flag, the builtin resolves. Once per run is enough for this and the next two: one part has them.
       - name: node:sqlite loads unflagged
+        if: matrix.part == 'checks'
         run: node --input-type=module -e "import 'node:sqlite'; console.log('node:sqlite loaded unflagged');"
 
       # Under `node`, never `bun`. Bun ships `bun:sqlite`, a different API with
       # no version floor, so running these through the repo's bun-based script
       # runner would answer a different question than the one being asked.
       - name: vat doctor reports a healthy environment at the floor
+        if: matrix.part == 'checks'
         run: node packages/cli/dist/bin.js doctor
 
       # The command measured to require the backend on a default run. `resources
       # check` is deliberately NOT here: with no checks declared it never opens a
       # store, so it would pass without exercising anything.
       - name: vat resources query runs at the floor
+        if: matrix.part == 'checks'
         run: node packages/cli/dist/bin.js resources query "SELECT count(*) AS n FROM resources"
 
       # The model the RAG suites load, so that they do not need huggingface.co on every run.
@@ -94,14 +107,16 @@ jobs:
       # that hard-coded Node 24 behaviour (a worker's young generation, and terminating
       # a worker mid top-level await), both green on every PR before this step existed.
       # Ubuntu only: it runs beside the Windows leg, which is the longer one, so a
-      # PR's wall clock does not move.
+      # PR's wall clock does not move. The part reaches the script through `env:`, as
+      # the floor does above.
       # NET_AVAILABLE as in validate.yml, where publish sets none: the suites that
       # embed with the ONNX model (`onnxModelUnreachable`) and the network suites
       # skip on a cold runner without it. coverage.yml runs them at the floor too,
-      # serially for its duration ratchet; this step runs them inside the full gate.
-      - name: The full gate at the floor
-        run: bun run validate
+      # serially for its duration ratchet; these parts run them inside the full gate.
+      - name: This part of the full gate at the floor
+        run: bun run validate:part "$PART"
         env:
+          PART: ${{ matrix.part }}
           NET_AVAILABLE: "1"
 
       - name: Print failed step output
