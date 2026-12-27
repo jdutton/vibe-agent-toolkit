@@ -467,13 +467,14 @@ function costRatio(small: () => void, large: () => void): number {
  *
  * The bound is read off the sizes, so a pair and its bound cannot disagree. Use 16× the input: the
  * bound is 64, 4× above linear (16) and 4× below quadratic (256). At 4× it is 8, with only 2×
- * between it and either side, and that pair has gone red once on a slow machine (8.49) with the
- * matcher linear, cause unknown. 4× is only for a case whose regression is EXPONENTIAL, where a
+ * between it and either side, and that pair went red once on Windows (8.49) with the matcher
+ * linear, cause unknown. 4× is only for a case whose regression is EXPONENTIAL, where a
  * larger size would hang the run instead of failing it; a regex there is 300×–1,800× over.
  *
  * A linear matcher lands at the growth or below: a fixed cost per call, or a failing prefix or
- * suffix check that short-circuits, pulls it under. The same fixed cost hides a slow growth when
- * the smaller size is tiny, so keep that size large enough for the growing part to dominate.
+ * suffix check that short-circuits, pulls it under. A quadratic regression lands under 256 for the
+ * same reason: a cheap native scan per step (`text.includes`) is nearly free on a short text, so
+ * keep the smaller size large enough for the growing part to dominate.
  */
 function expectLinearCost(run: (n: number) => void, sizes: readonly [small: number, large: number]): void {
   const [small, large] = sizes;
@@ -557,9 +558,11 @@ describe('wildcard matching cost is linear in the input', () => {
     // and one character short of enough is still refused.
     expect(matchesBashRule(command(1000), rule(1000), 'allow')).toBe(true);
     expect(matchesBashRule(command(999), rule(1000), 'allow')).toBe(false);
+    // Larger than the path lane's pair: parsing the rule and the command costs more per character
+    // here, and at 1000 it still hides a native scan of the text per segment.
     expectLinearCost((n) => {
       matchesBashRule(command(n), rule(n), 'allow');
-    }, [250, 4000]);
+    }, [4000, 64_000]);
   });
 
   // 🚩 The blindness guard for the two above: a matcher that answered `false`
@@ -1688,7 +1691,7 @@ describe('path-lane matching cost is linear in the input', () => {
     expect(matchesPathRule('a'.repeat(1000) + 'b', pattern(1000), PLUGIN_DIR)).toBe(true);
     expectLinearCost((n) => {
       matchesPathRule(path(n), pattern(n), PLUGIN_DIR);
-    }, [250, 4000]);
+    }, [1000, 16_000]);
   });
 
   // The other direction has had the mirror exposure all along: the org RULE as

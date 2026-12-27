@@ -29,7 +29,7 @@
         },
         "globalAugmentation": {
           "type": "boolean",
-          "description": "Whether the file holds a `declare global` block where TypeScript reads one: at top level, or directly inside a `declare module 'm'` body (where, as in a declaration file, `declare` may be left out)"
+          "description": "Whether the file holds a `global` augmentation block (`declare global`, or `global` alone where `declare` may be left out) at top level or directly inside a `declare module 'm'` body. By syntax, whether or not TypeScript accepts it there: it refuses one in a file that is not a module, for example, so a check wanting working augmentations also reads `moduleSyntax`"
         }
       },
       "required": [

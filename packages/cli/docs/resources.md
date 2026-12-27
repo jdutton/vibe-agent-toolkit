@@ -562,8 +562,10 @@ two derived relations are computed for the run:
 - `ts__files.moduleSyntax` is whether the file has `import`, `export` or `import.meta` syntax
   (TypeScript's own test); `hasJsx` whether it holds a JSX element, self-closing element or
   fragment. They are the two syntax facts TypeScript's module detection reads.
-  `globalAugmentation` is whether it holds a `declare global` block at top level or directly inside
-  a `declare module 'm'` body, the two places TypeScript reads one.
+  `globalAugmentation` is whether it holds a `global` augmentation block (`declare global`) at top
+  level or directly inside a `declare module 'm'` body. It reports syntax, whether or not TypeScript
+  accepts the block there: it refuses one in a file that is not a module, for example, so a check
+  that wants working augmentations also reads `moduleSyntax`.
 - `ts__imports` has one row per module reference, in source order, of a closed list of `kind`s:
   `import`, `export` (with a module specifier), `importEquals` (`import x = require('m')`),
   `dynamic` (`import(...)`), `importType` (a type-position `import('m')`), `require` (a call whose
@@ -599,14 +601,22 @@ two derived relations are computed for the run:
   | `type` | an interface, a type alias, a namespace holding only types, any type-only export (`export type { x }`, `export type *`) |
   | `value` | a variable, a function, an expression that is not a name (`export default 1 + 2`, `exports.x = 1`) |
   | `both` | a class, an enum (`const enum` included), a namespace holding a value, a class expression (`export =`, `exports.x =`) |
-  | null | the file does not say: `export { x }`, a re-export, `export *`, `import x =`, `export as namespace`, a bare or dotted name after `export default`, `export =` or a CommonJS `=`, and `module.exports = { a, b }` |
+  | null | the file does not say: `export { x }`, a re-export, `export *`, `import x =`, `export as namespace`, a bare or dotted name after `export default`, `export =` or a CommonJS `=`, a namespace with no value of its own that exports a name from elsewhere (`export { I }`), and most `module.exports =` (below) |
 
   **Null means "follow it", never `value`.** A check that needs a value must resolve a null row (by
   `local` in this file, or `imported` through `import`) or report it, so write `space IS NULL` as its
   own case: `space <> 'type'` silently drops null rows. A name exported by two declarations
-  (`export const A` beside `export type A`) has a row for each, so read a name's rows together. In a
-  `js` file, a type declared only in a JSDoc comment (`@typedef`, `@callback`, `@enum`) has no row
-  and changes no other row's `space`.
+  (`export const A` beside `export type A`) has a row for each, so read a name's rows together.
+
+  `module.exports =` is `both` for a class expression and `value` only for a function, an array, a
+  literal or an object with no spread and no shorthand name. Any other value is null
+  (`require('./b.js')`, a call, `{ ...b }`, `{ a, b }`): an importer can have another module's types
+  through it.
+
+  Two bounds in a `js` file, where a `value` row can also be a type for an importer. What only a
+  JSDoc comment types is not read: `@typedef`, `@callback` and `@enum` have no row and change no
+  other row's `space`, and neither does a `@type` on `module.exports =`. A function used as a
+  constructor (`export function F() { this.x = 1; }`, `@constructor`, `F.prototype.m = ...`) is `value`.
 - **Positions.** `line` and `column` mean what they mean in `data__nodes`: 1-based, CR, LF and CRLF
   each one break (a lone CR included; U+2028 and U+2029 are not breaks, where TypeScript's own
   messages count them), columns in UTF-16 code units. An import row is placed at its specifier's

@@ -2,12 +2,14 @@
  * `ts__exports.space` and `ts__files.globalAugmentation` from the `ts` instance's extractor: whether
  * an export is a type, a value or both as one file's syntax states it, null where it does not. The
  * expected spaces are written out, and each is then checked against what TypeScript's own binder
- * declares for the same text, so a table that disagrees with TypeScript fails.
+ * declares for the same text, so a table that disagrees with TypeScript fails. What a JavaScript
+ * module hands on from another file the binder cannot say: `ts-export-space-importer.test.ts`.
  */
 
 import { describe, expect, it } from 'vitest';
 
-import type { ExtractedTsExport } from '../src/projection/ts-extractor.js';
+import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
+import { type ExtractedTsExport, extractTsRows } from '../src/projection/ts-extractor.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 import type ts from '../src/vendor/typescript.cjs';
 
@@ -22,6 +24,8 @@ interface SpaceCase {
   readonly text: string;
   readonly spaces: readonly (readonly [string | null, Space])[];
   readonly variant?: TsVariant;
+  /** Set for a class expression exported whole: an alias to the binder, yet `both` by its own syntax. */
+  readonly classExpression?: true;
 }
 
 const DECLARATIONS: readonly SpaceCase[] = [
@@ -65,16 +69,33 @@ const NAMESPACES: readonly SpaceCase[] = [
   { text: 'export namespace N { export namespace M { export const a = 1; } }', spaces: [['N', 'both']] },
   { text: 'export namespace N.M { export function f() {} }', spaces: [['N', 'both']] },
   { text: 'export namespace N { export const enum E { a } }', spaces: [['N', 'both']] },
-  // An export list inside the namespace is read through the file's own statements, before or after it.
-  { text: 'interface I {}\nexport declare namespace N { export { I }; }', spaces: [['N', 'type']] },
-  { text: 'export declare namespace N { export { M }; }\ndeclare namespace M { export { I }; }\ninterface I {}', spaces: [['N', 'type']] },
-  { text: 'declare const a: number;\nexport declare namespace N { export { a }; }', spaces: [['N', 'both']] },
+  { text: "export declare namespace N { import a = M.x; import b from 'm'; export {}; }", spaces: [['N', 'type']] },
+  { text: "export declare namespace N { module 'm' {} global {} }", spaces: [['N', 'type']] },
+  { text: "export declare namespace N { module 'm'; }", spaces: [['N', 'both']] },
+  { text: 'export declare namespace N { function f(): void; }', spaces: [['N', 'both']] },
+  { text: 'export namespace N { ; }', spaces: [['N', 'both']] },
+  // A value of its own settles it, whatever else it names, before or after.
+  { text: 'interface I {}\nexport declare namespace N { export { I }; const a: number; }', spaces: [['N', 'both']] },
+  { text: 'interface I {}\nexport declare namespace N { namespace M { const a: number; } export { I }; }', spaces: [['N', 'both']] },
+];
+
+/** A namespace with no value of its own that names something to follow: null, with what the binder makes of it by following. */
+const NAMESPACES_TO_FOLLOW: readonly { readonly text: string; readonly followed: Space }[] = [
+  { text: 'interface I {}\nexport declare namespace N { export { I }; }', followed: 'type' },
+  { text: 'declare const a: number;\nexport declare namespace N { export { a }; }', followed: 'both' },
+  { text: 'interface I {}\nexport declare namespace N { namespace M { export { I }; } }', followed: 'type' },
+  // Type-only does not settle it: TypeScript follows the name, and a class makes the namespace a value.
+  { text: 'interface I {}\nexport declare namespace N { export type { I }; }', followed: 'type' },
+  { text: 'declare class C {}\nexport declare namespace N { export type { C }; }', followed: 'both' },
+  { text: 'declare class C {}\nexport declare namespace N { export { type C }; }', followed: 'both' },
+  { text: 'export declare namespace N { export import a = M.x; }', followed: 'both' },
+  { text: "export declare namespace N { export * from 'm'; }", followed: 'both' },
+  { text: 'interface I {}\nexport declare namespace N { export default I; }', followed: 'both' },
 ];
 
 const TYPE_ONLY: readonly SpaceCase[] = [
   { text: 'class C {}\nexport type { C };\nexport { type C as D };', spaces: [['C', 'type'], ['D', 'type']] },
   { text: "export type { a } from 'm';\nexport { type b, c } from 'm';", spaces: [['a', 'type'], ['b', 'type'], ['c', null]] },
-  { text: "export type * from 'm';", spaces: [[null, 'type']] },
   { text: "export type * as ns from 'm';", spaces: [['ns', 'type']] },
   { text: "export import type r = require('m');", spaces: [['r', 'type']] },
 ];
@@ -82,7 +103,6 @@ const TYPE_ONLY: readonly SpaceCase[] = [
 const UNKNOWN: readonly SpaceCase[] = [
   { text: 'interface I {}\nconst a = 1;\nexport { I, a as b };', spaces: [['I', null], ['b', null]] },
   { text: "export { a, default } from 'm';", spaces: [['a', null], ['default', null]] },
-  { text: "export * from 'm';", spaces: [[null, null]] },
   { text: "export * as ns from 'm';", spaces: [['ns', null]] },
   { text: "namespace N { export type T = 1; }\nexport import T = N.T;\nexport import r = require('m');", spaces: [['T', null], ['r', null]] },
   { text: 'interface I {}\nexport default I;', spaces: [['default', null]] },
@@ -90,6 +110,12 @@ const UNKNOWN: readonly SpaceCase[] = [
   { text: 'namespace N { export interface I {} }\nexport default N.I;', spaces: [['default', null]] },
   { text: 'interface I {}\nexport = I;', spaces: [[null, null]] },
   { text: 'namespace N { export interface I {} }\nexport = N.I;', spaces: [[null, null]] },
+];
+
+/** The forms the binder gives no symbol of the row's own: a star, and a UMD global. */
+const UNBOUND: readonly SpaceCase[] = [
+  { text: "export * from 'm';", spaces: [[null, null]] },
+  { text: "export type * from 'm';", spaces: [[null, 'type']] },
   { text: 'export as namespace X;\nexport {};', spaces: [['X', null]], variant: 'dts' },
 ];
 
@@ -101,25 +127,25 @@ const EXPRESSIONS: readonly SpaceCase[] = [
   { text: 'export default (a);', spaces: [['default', 'value']] },
   { text: 'export default (class {});', spaces: [['default', 'value']] },
   { text: 'export = { a: 1 };', spaces: [[null, 'value']] },
-  { text: 'export = class {};', spaces: [[null, 'both']] },
+  { text: 'export = class {};', spaces: [[null, 'both']], classExpression: true },
 ];
 
 const JAVASCRIPT: readonly SpaceCase[] = [
   { text: 'exports.a = 1;\nmodule.exports.b = function () {};', spaces: [['a', 'value'], ['b', 'value']], variant: 'js' },
   { text: 'module.exports = { a: 1 };', spaces: [[null, 'value']], variant: 'js' },
-  { text: "module.exports = require('m');", spaces: [[null, 'value']], variant: 'js' },
   // A name can be a class, whose type goes with it: TypeScript makes each of these an alias.
   { text: 'class C {}\nexports.C = C;\nexports.D = N.D;', spaces: [['C', null], ['D', null]], variant: 'js' },
   { text: 'class C {}\nmodule.exports = C;', spaces: [[null, null]], variant: 'js' },
-  { text: 'exports.C = class {};', spaces: [['C', 'both']], variant: 'js' },
-  { text: 'module.exports = class {};', spaces: [[null, 'both']], variant: 'js' },
+  { text: 'exports.C = class {};', spaces: [['C', 'both']], variant: 'js', classExpression: true },
+  { text: 'module.exports = class {};', spaces: [[null, 'both']], variant: 'js', classExpression: true },
   { text: 'exports.a = exports.b = c;', spaces: [['a', 'value'], ['b', null]], variant: 'js' },
   { text: 'export const a = 1;\nexport class C {}\nexport default function () {}', spaces: [['a', 'value'], ['C', 'both'], ['default', 'value']], variant: 'js' },
   // TypeScript-only syntax in a js file is read as written.
   { text: 'export interface I {}', spaces: [['I', 'type']], variant: 'js' },
 ];
 
-const CASES = [...DECLARATIONS, ...AMBIENT, ...NAMESPACES, ...TYPE_ONLY, ...UNKNOWN, ...EXPRESSIONS, ...JAVASCRIPT];
+/** Every case the binder has a symbol for. */
+const BOUND_CASES = [...DECLARATIONS, ...AMBIENT, ...NAMESPACES, ...TYPE_ONLY, ...UNKNOWN, ...EXPRESSIONS, ...JAVASCRIPT];
 
 function spacesOf({ text, variant }: SpaceCase): readonly (readonly [string | null, Space])[] {
   return tsRowsOf(text, variant).exports.map((row) => [row.name, row.space]);
@@ -158,25 +184,64 @@ function mergedSpace(rows: readonly ExtractedTsExport[]): Space {
   return spaces.size === 1 ? rows[0]?.space ?? null : 'both';
 }
 
+/** The space of rows the binder makes an alias: unknown, unless type-only by its own syntax or a class expression. */
+function aliasSpace(one: SpaceCase, rows: readonly ExtractedTsExport[]): Space {
+  if (one.classExpression === true) return 'both';
+  return rows.every((row) => row.typeOnly) ? 'type' : null;
+}
+
 describe('ts__exports.space', () => {
-  it.each(CASES)('$text', (one) => {
+  it.each([...BOUND_CASES, ...UNBOUND])('$text', (one) => {
     expect(spacesOf(one)).toEqual(one.spaces);
   });
 
-  it.each(CASES)('agrees with the binder: $text', (one) => {
+  it.each(BOUND_CASES)('agrees with the binder: $text', (one) => {
+    expect.hasAssertions();
     const bound = boundExportsOf(one);
-    const rows = tsRowsOf(one.text, one.variant).exports.filter((row) => row.kind !== 'star' && row.kind !== 'globalNamespace');
-    const named = Map.groupBy(rows, (row) => row.name ?? 'export=');
+    const named = Map.groupBy(tsRowsOf(one.text, one.variant).exports, (row) => row.name ?? 'export=');
     for (const [name, group] of named) {
-      const space = mergedSpace(group);
       const binding = bound.get(name);
-      if (binding === 'alias') {
-        // An alias may be a type: it is unknown, type-only by its own syntax, or a class expression.
-        expect(space, name).not.toBe('value');
-      } else {
-        expect(space, name).toBe(binding);
-      }
+      expect(mergedSpace(group), name).toBe(binding === 'alias' ? aliasSpace(one, group) : binding);
     }
+  });
+
+  it.each(NAMESPACES_TO_FOLLOW)('leaves a namespace that names something to follow unknown: $text', ({ text, followed }) => {
+    const one: SpaceCase = { text, spaces: [['N', null]] };
+    expect(spacesOf(one)).toEqual(one.spaces);
+    expect(boundExportsOf(one).get('N')).toBe(followed);
+  });
+
+  it('reads a long chain of namespaces, each naming the next, without following it', () => {
+    const count = 5000;
+    const text = Array.from({ length: count }, (_, index) => `export declare namespace N${String(index)} { export { N${String(index + 1)} }; }`).join('\n');
+    const rows = tsRowsOf(text).exports;
+    expect(rows).toHaveLength(count);
+    expect(new Set(rows.map((row) => row.space))).toEqual(new Set([null]));
+  });
+
+  it('sets no parent link on the tree the other rows are read from', () => {
+    const typescript = vendoredTypeScript();
+    const parsed: ts.SourceFile[] = [];
+    const capturing: typeof typescript = {
+      ...typescript,
+      createSourceFile: (...args) => {
+        const file = typescript.createSourceFile(...args);
+        parsed.push(file);
+        return file;
+      },
+    };
+    const text = 'interface I {}\nexport namespace N { export type T = 1; }\nexport declare namespace M { export { I }; }';
+    const extraction = extractTsRows(capturing, { text, variant: 'ts' }, DEFAULT_PARSE_LIMITS);
+    expect(extraction.outcome === 'rows' && extraction.rows.exports.map((row) => row.space)).toEqual(['type', null]);
+    const nodes: ts.Node[] = [...parsed];
+    // The list grows as it is read: every node of the tree, in turn.
+    for (const node of nodes) {
+      typescript.forEachChild(node, (child) => {
+        nodes.push(child);
+      });
+    }
+    expect(nodes.length).toBeGreaterThan(10);
+    expect(nodes.filter((node) => (node as { parent?: ts.Node }).parent !== undefined)).toEqual([]);
   });
 
   it('leaves a whole-module object of shorthand names unknown: TypeScript aliases each name', () => {
@@ -197,17 +262,19 @@ describe('ts__exports.space', () => {
   });
 });
 
-describe('ts__files.globalAugmentation', () => {
+describe('ts__files.globalAugmentation: a `global` block by syntax, accepted there or not', () => {
   it.each<{ text: string; held: boolean; variant?: TsVariant }>([
     { text: 'export {};\ndeclare global { interface Window { a: 1 } }', held: true },
     { text: "declare module 'm' {\n  global { interface Window { a: 1 } }\n}", held: true },
     { text: "declare module 'm' {\n  global { const a: 1; }\n}", held: true, variant: 'dts' },
     { text: 'export {};\nglobal { const a: 1; }', held: true, variant: 'dts' },
     { text: 'export {};\ndeclare global {}', held: true, variant: 'tsx' },
+    // TypeScript refuses one in a file that is not a module (TS2669); it is still held.
+    { text: 'declare global { interface Window { a: 1 } }', held: true },
     { text: "declare module 'm' { const a: 1; }", held: false },
     { text: 'declare namespace global { const a: 1; }', held: false },
     { text: 'global.a = 1;\nconst text = "declare global {}"; // declare global {}', held: false },
-    // Where TypeScript refuses one, it augments nothing.
+    // Inside a namespace is neither place, so it is not reported.
     { text: 'export {};\ndeclare namespace N { global { const a: 1; } }', held: false },
     { text: "declare module 'm' { namespace N { global { const a: 1; } } }", held: false },
   ])('$text ($variant): $held', ({ text, held, variant }) => {

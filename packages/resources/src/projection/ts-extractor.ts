@@ -48,8 +48,9 @@
  * `ts__files`: `moduleSyntax` (TypeScript's `isFileProbablyExternalModule`), `hasJsx` (a JSX
  * element, self-closing element or fragment anywhere in the tree; TypeScript's own
  * `walkTreeForJSXTags` is not exported, so VAT walks the tree itself) and `globalAugmentation` (a
- * `declare global` at top level or directly in a `declare module` body, the two places TypeScript
- * reads one). The walk is one iterative
+ * `global` augmentation block at top level or directly in a `declare module 'm'` body, by syntax:
+ * whether TypeScript accepts it there is a program-level check, which refuses one in a file that is
+ * not a module). The walk is one iterative
  * pass with an explicit stack, in source order, that the other tables' rows are collected on:
  * `ts__imports` by `ts-import-rows.ts`, `ts__import_names` and `ts__exports` by `ts-export-rows.ts`,
  * which point at an import by the ordinal the first assigns. The
@@ -71,7 +72,7 @@ import { loadVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptLack
 import type { RowSetExtraction } from './data-extractor.js';
 import { placedDefect, settleRows } from './data-row-rules.js';
 import { lineStarts } from './line-index.js';
-import { TsExportCollector, type TsExportInternals } from './ts-export-rows.js';
+import { TsExportCollector } from './ts-export-rows.js';
 import { childScope, type ImportScope, TsImportCollector, type TsImportInternals } from './ts-import-rows.js';
 
 /** A row of the instance's tables minus the pair the row-set stage adds: the extractor never sees the content key. */
@@ -131,12 +132,12 @@ export const SYNTHETIC_NAMES: Readonly<Record<TsVariant, string>> = Object.freez
  * The internals the extractor reads, outside TypeScript's public typings: the one typed view of
  * them, checked by {@link internalsOf} before any is called.
  */
-interface TypeScriptParseInternals extends TsImportInternals, TsExportInternals {
+interface TypeScriptParseInternals extends TsImportInternals {
   isFileProbablyExternalModule(sourceFile: ts.SourceFile): ts.Node | undefined;
 }
 
 /** The internals {@link internalsOf} checks, by name. */
-const INTERNAL_NAMES = ['isFileProbablyExternalModule', 'getResolutionModeOverride', 'isExclusivelyTypeOnlyImportOrExport', 'getModuleInstanceState'] as const;
+const INTERNAL_NAMES = ['isFileProbablyExternalModule', 'getResolutionModeOverride', 'isExclusivelyTypeOnlyImportOrExport'] as const;
 
 /** A parsed source file's own diagnostics, a property outside the public typings. */
 interface WithParseDiagnostics {
@@ -273,7 +274,7 @@ export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractIn
   const collector = new TsRowCollector(
     typescript,
     new TsImportCollector(typescript, internals, sourceFile, starts),
-    new TsExportCollector(internals, sourceFile, starts),
+    new TsExportCollector(typescript, sourceFile, starts),
   );
   walkTree(typescript, sourceFile, input.variant === 'js' ? jsDocErrorsOf(sourceFile) : undefined, (node, scope, inJsDoc) => {
     collector.visit(node, scope, inJsDoc);
@@ -475,7 +476,7 @@ export function assertJsDocAttached(typescript: VendoredTypeScript): void {
 class TsRowCollector {
   /** Whether a JSX element, self-closing element or fragment has been visited. */
   hasJsx = false;
-  /** Whether a `declare global` has been visited at top level or directly in a `declare module` body. */
+  /** Whether a `global` augmentation block has been visited at top level or directly in a `declare module` body. */
   globalAugmentation = false;
   /** The `ts__imports` rows. */
   readonly imports: TsImportCollector;

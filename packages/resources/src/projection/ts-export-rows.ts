@@ -26,10 +26,14 @@
  * assigned value when it is a bare identifier. Names and positions are always the name node's own
  * start (`getStart`), never the statement's.
  *
- * `space` is what a row's own syntax says it exports. It is null for a star, a UMD global and
- * wherever TypeScript's binder declares an alias it would have to follow (a specifier, a bare or
- * dotted name), unless the syntax already settles it (type-only, or a class expression):
- * `ts-export-space.test.ts` holds each form that names a symbol to the binder. A type declared only in a JSDoc comment has no row, so nothing here says it.
+ * `space` is what a row's own syntax says it exports, null wherever that names something it would
+ * have to follow: a star, a UMD global, an alias (a specifier, a bare or dotted name), a namespace
+ * with no value of its own that exports a name from elsewhere, and a `module.exports =` whose value
+ * is not said whole by the assignment (an importer has the types of a module handed on by a
+ * `require`, a spread, a call or a name). `ts-export-space.test.ts` holds it to TypeScript's binder,
+ * `ts-export-space-importer.test.ts` the CommonJS forms to its checker. A type only a JSDoc comment
+ * declares has no row, and a JavaScript function used as a constructor is `value` though it is a
+ * type too: neither is detected.
  */
 
 import type { TsExportRow, TsImportNameRow } from '../schemas/projection-ts.js';
@@ -38,15 +42,6 @@ import type { VendoredTypeScript } from '../vendored-typescript.js';
 
 import { positionOf } from './line-index.js';
 import { type CollectedImports, estree, type ImportScope } from './ts-import-rows.js';
-
-/** The TypeScript internals the export rows read, outside the public typings. */
-export interface TsExportInternals {
-  /** TypeScript's `ModuleInstanceState` of a namespace: {@link NON_INSTANTIATED} when it holds only types. */
-  getModuleInstanceState(node: ts.ModuleDeclaration): number;
-}
-
-/** `ModuleInstanceState.NonInstantiated`: the namespace declares no value. */
-const NON_INSTANTIATED = 0;
 
 /** `ts__import_names` minus `blob` and `variant`. */
 type NameRow = Omit<TsImportNameRow, 'blob' | 'variant'>;
@@ -90,14 +85,14 @@ interface CollectedNamesAndExports {
 
 /** Collects `ts__import_names` and `ts__exports` rows as the extractor's walk visits each node. */
 export class TsExportCollector {
-  readonly #typescript: VendoredTypeScript & TsExportInternals;
+  readonly #typescript: VendoredTypeScript;
   readonly #sourceFile: ts.SourceFile;
   readonly #starts: readonly number[];
   readonly #names: PendingBindings[] = [];
   readonly #exports: PendingExport[] = [];
   #scanner: ts.Scanner | undefined;
 
-  constructor(typescript: VendoredTypeScript & TsExportInternals, sourceFile: ts.SourceFile, starts: readonly number[]) {
+  constructor(typescript: VendoredTypeScript, sourceFile: ts.SourceFile, starts: readonly number[]) {
     this.#typescript = typescript;
     this.#sourceFile = sourceFile;
     this.#starts = starts;
@@ -270,10 +265,50 @@ export class TsExportCollector {
     if (typescript.isInterfaceDeclaration(node) || typescript.isTypeAliasDeclaration(node)) return 'type';
     if (typescript.isFunctionDeclaration(node)) return 'value';
     if (!typescript.isModuleDeclaration(node)) return 'both';
-    // An export list inside the namespace is resolved outwards by parent links. TypeScript sets the
-    // ones below the namespace itself; the parse sets none, so the step to the file is set here.
-    (node as { parent: ts.Node }).parent = this.#sourceFile;
-    return typescript.getModuleInstanceState(node) === NON_INSTANTIATED ? 'type' : 'both';
+    return this.#namespaceSpace(node);
+  }
+
+  /**
+   * What a namespace is, by its own statements and those of the namespaces in it: `both` when one
+   * declares or runs a value (an empty statement and a body-less `module 'm'` count, as TypeScript's
+   * binder counts them), else null when one names something to follow, else `type`.
+   */
+  #namespaceSpace(namespace: ts.ModuleDeclaration): ExportRow['space'] {
+    const typescript = this.#typescript;
+    let follows = false;
+    const stack: ts.Node[] = [namespace];
+    for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+      if (typescript.isModuleBlock(node)) {
+        for (const statement of node.statements) stack.push(statement);
+      } else if (typescript.isModuleDeclaration(node) && node.body !== undefined) stack.push(node.body);
+      else if (this.#namesToFollow(node)) follows = true;
+      else if (!this.#declaresNoValue(node)) return 'both';
+    }
+    return follows ? null : 'type';
+  }
+
+  /**
+   * Whether a namespace's statement exports a name declared elsewhere. A type-only list is one:
+   * TypeScript makes the namespace a value when the name it follows is a class.
+   */
+  #namesToFollow(node: ts.Node): boolean {
+    const typescript = this.#typescript;
+    if (typescript.isExportDeclaration(node)) return !this.#isEmptyExportList(node);
+    if (typescript.isImportEqualsDeclaration(node) || typescript.isImportDeclaration(node)) return this.#exportModifiers(node) !== undefined;
+    return typescript.isExportAssignment(node);
+  }
+
+  /** Whether a namespace's statement that names nothing to follow declares no value. */
+  #declaresNoValue(node: ts.Node): boolean {
+    const typescript = this.#typescript;
+    return typescript.isInterfaceDeclaration(node) || typescript.isTypeAliasDeclaration(node) || typescript.isImportDeclaration(node)
+      || typescript.isImportEqualsDeclaration(node) || typescript.isExportDeclaration(node);
+  }
+
+  /** Whether an export declaration is `export {}`. */
+  #isEmptyExportList(node: ts.ExportDeclaration): boolean {
+    const clause = node.exportClause;
+    return node.moduleSpecifier === undefined && clause !== undefined && this.#typescript.isNamedExports(clause) && clause.elements.length === 0;
   }
 
   /** What an exported expression is: null for a bare or dotted name (TypeScript makes it an alias), which can be a type. */
@@ -285,14 +320,29 @@ export class TsExportCollector {
     return typescript.isIdentifier(root) ? null : 'value';
   }
 
-  /** What `module.exports =` assigns: as any expression, but null for an object of shorthand names, each an alias. */
+  /**
+   * What `module.exports =` assigns: `both` for a class expression, `value` for an expression (at the
+   * end of an `=` chain, if any) that says its whole shape itself, else null, since an importer also has every type
+   * of a module the value hands on.
+   */
   #moduleExportsSpace(value: ts.Expression): ExportRow['space'] {
     const typescript = this.#typescript;
     let assigned = value;
     while (typescript.isBinaryExpression(assigned) && assigned.operatorToken.kind === typescript.SyntaxKind.EqualsToken) assigned = assigned.right;
-    const names = typescript.isObjectLiteralExpression(assigned) ? assigned.properties : [];
-    if (names.length > 0 && names.every((property) => typescript.isShorthandPropertyAssignment(property))) return null;
-    return this.#expressionSpace(value);
+    if (typescript.isClassExpression(value)) return 'both';
+    return this.#isSelfContained(assigned) ? 'value' : null;
+  }
+
+  /** Whether an expression is a function, an array, a literal, or an object of members each written out: no spread, no shorthand name. */
+  #isSelfContained(node: ts.Expression): boolean {
+    const typescript = this.#typescript;
+    if (typescript.isObjectLiteralExpression(node)) {
+      return !node.properties.some((property) => typescript.isSpreadAssignment(property) || typescript.isShorthandPropertyAssignment(property));
+    }
+    const { NullKeyword, TrueKeyword, FalseKeyword } = typescript.SyntaxKind;
+    return typescript.isFunctionExpression(node) || typescript.isArrowFunction(node) || typescript.isArrayLiteralExpression(node)
+      || typescript.isLiteralExpression(node) || typescript.isTemplateExpression(node)
+      || node.kind === NullKeyword || node.kind === TrueKeyword || node.kind === FalseKeyword;
   }
 
   /** The identifiers a binding name declares, in source order, by an explicit stack. */
