@@ -12,18 +12,23 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { PROJECT_ROOT } from '../src/common.js';
+import { type PackageJson, resolveWorkspaceDependencies } from '../src/resolve-workspace-deps.js';
 import {
   isTypeScriptProject,
   publishedPackagesInDependencyOrder,
   readWorkspaceGraph,
   topologicalOrder,
   workspaceDependenciesOf,
+  type WorkspaceGraph,
+  type WorkspacePackage,
 } from '../src/workspace-graph.js';
 
 import { cleanupTestTempDir, createTestTempDir } from './test-helpers.js';
 
 const SCOPE = '@scope';
 const WORKSPACE_STAR = 'workspace:*';
+/** What `resolve-workspace-deps` leaves in place of `workspace:*`. */
+const RESOLVED = '9.9.9';
 
 interface FixturePackage {
   dir: string;
@@ -38,13 +43,13 @@ interface FixturePackage {
   rawManifest?: string;
 }
 
-function workspaceBlock(names: string[] | undefined): Record<string, string> | undefined {
+function workspaceBlock(names: string[] | undefined, specifier: string): Record<string, string> | undefined {
   if (names === undefined) return undefined;
-  return Object.fromEntries(names.map((name) => [`${SCOPE}/${name}`, WORKSPACE_STAR]));
+  return Object.fromEntries(names.map((name) => [`${SCOPE}/${name}`, specifier]));
 }
 
 /** Write a `packages/` tree under `root` from a compact description. */
-function writeFixtureTree(root: string, packages: FixturePackage[]): void {
+function writeFixtureTree(root: string, packages: FixturePackage[], specifier = WORKSPACE_STAR): void {
   for (const pkg of packages) {
     const dir = safePath.join(root, 'packages', pkg.dir);
     // eslint-disable-next-line local/no-fs-mkdirSync -- fixture path is a temp dir; realpath is not read back
@@ -56,14 +61,20 @@ function writeFixtureTree(root: string, packages: FixturePackage[]): void {
         version: '0.0.0',
         ...(pkg.isPrivate ? { private: true } : {}),
         ...(pkg.scripts ? { scripts: pkg.scripts } : {}),
-        dependencies: workspaceBlock(pkg.deps),
-        devDependencies: workspaceBlock(pkg.devDeps),
-        peerDependencies: workspaceBlock(pkg.peerDeps),
-        optionalDependencies: workspaceBlock(pkg.optionalDeps),
+        dependencies: workspaceBlock(pkg.deps, specifier),
+        devDependencies: workspaceBlock(pkg.devDeps, specifier),
+        peerDependencies: workspaceBlock(pkg.peerDeps, specifier),
+        optionalDependencies: workspaceBlock(pkg.optionalDeps, specifier),
       });
     writeFileSync(safePath.join(dir, 'package.json'), manifest);
     if (pkg.tsconfig) writeFileSync(safePath.join(dir, 'tsconfig.json'), '{}');
   }
+}
+
+function packageNamed(graph: WorkspaceGraph, dir: string): WorkspacePackage {
+  const pkg = graph.byName.get(`${SCOPE}/${dir}`);
+  if (pkg === undefined) throw new Error(`fixture missing ${dir}`);
+  return pkg;
 }
 
 describe('readWorkspaceGraph', () => {
@@ -86,7 +97,7 @@ describe('readWorkspaceGraph', () => {
     expect(graph.byName.get(`${SCOPE}/a`)?.dir).toBe('a');
   });
 
-  it('splits workspace dependencies by kind and ignores non-workspace specifiers', () => {
+  it('splits workspace dependencies by kind and ignores external packages', () => {
     writeFixtureTree(root, [
       { dir: 'core' },
       { dir: 'peer' },
@@ -99,10 +110,11 @@ describe('readWorkspaceGraph', () => {
     manifest['dependencies'] = { ...manifest['dependencies'], lodash: '^4.0.0' };
     writeFileSync(external, JSON.stringify(manifest));
 
-    const app = readWorkspaceGraph(root).byName.get(`${SCOPE}/app`);
+    const graph = readWorkspaceGraph(root);
+    const app = packageNamed(graph, 'app');
 
-    expect(app?.workspaceDeps.runtime).toEqual([`${SCOPE}/core`, `${SCOPE}/opt`, `${SCOPE}/peer`]);
-    expect(app?.workspaceDeps.dev).toEqual([`${SCOPE}/tooling`]);
+    expect(workspaceDependenciesOf(app, graph, ['runtime']).map((dep) => dep.dir)).toEqual(['core', 'opt', 'peer']);
+    expect(workspaceDependenciesOf(app, graph, ['dev']).map((dep) => dep.dir)).toEqual(['tooling']);
   });
 
   it('throws on a manifest that is present but not JSON, naming the file', () => {
@@ -159,6 +171,19 @@ describe('topologicalOrder', () => {
     expect(order).toEqual(['a-leaf', 'z-leaf', 'mid', 'top']);
   });
 
+  it.each([WORKSPACE_STAR, RESOLVED])('orders every runtime field, and refuses a cycle, when specifiers read %s', (specifier) => {
+    writeFixtureTree(root, [
+      { dir: 'a', deps: ['b'] },
+      { dir: 'b', peerDeps: ['c'] },
+      { dir: 'c', optionalDeps: ['d'] },
+      { dir: 'd' },
+    ], specifier);
+    expect(topologicalOrder(readWorkspaceGraph(root)).map((pkg) => pkg.dir)).toEqual(['d', 'c', 'b', 'a']);
+
+    writeFixtureTree(root, [{ dir: 'd', deps: ['a'] }], specifier);
+    expect(() => topologicalOrder(readWorkspaceGraph(root))).toThrow(/cycle among: a, b, c, d/);
+  });
+
   it('counts only runtime edges by default, so a dev-only dependency does not order', () => {
     writeFixtureTree(root, [{ dir: 'b-tool' }, { dir: 'a-lib', devDeps: ['b-tool'] }]);
     const graph = readWorkspaceGraph(root);
@@ -185,10 +210,8 @@ describe('topologicalOrder', () => {
   it('exposes each package\'s resolved workspace dependencies, sorted by directory', () => {
     writeFixtureTree(root, [{ dir: 'q' }, { dir: 'p' }, { dir: 'app', deps: ['q', 'p'] }]);
     const graph = readWorkspaceGraph(root);
-    const app = graph.byName.get(`${SCOPE}/app`);
-    if (app === undefined) throw new Error('fixture missing app');
 
-    expect(workspaceDependenciesOf(app, graph).map((dep) => dep.dir)).toEqual(['p', 'q']);
+    expect(workspaceDependenciesOf(packageNamed(graph, 'app'), graph).map((dep) => dep.dir)).toEqual(['p', 'q']);
   });
 });
 
@@ -201,20 +224,28 @@ describe('publishedPackagesInDependencyOrder on the real tree', () => {
     expect([...order].sort((a, b) => a.localeCompare(b))).toEqual(expected);
   });
 
-  it('never publishes a package before a runtime dependency', () => {
-    // Asserted as the general property — every runtime dependency publishes
-    // first — so a reordering is caught wherever it lands.
-    const position = new Map(order.map((dir, index) => [dir, index] as const));
-    const violations: string[] = [];
-    for (const dir of order) {
-      const pkg = graph.packages.find((candidate) => candidate.dir === dir);
-      if (pkg === undefined) continue;
-      for (const dep of workspaceDependenciesOf(pkg, graph, ['runtime'])) {
-        if (!position.has(dep.dir)) continue;
-        if ((position.get(dep.dir) ?? 0) > (position.get(dir) ?? 0)) violations.push(`${dir} before ${dep.dir}`);
-      }
+  it('publishes every runtime dependency first, before and after resolve-workspace-deps', () => {
+    const root = createTestTempDir({ prefix: 'workspace-resolved-' });
+    try {
+      writeFixtureTree(root, graph.packages.map((pkg) => {
+        const manifest = structuredClone(pkg.manifest) as unknown as PackageJson;
+        resolveWorkspaceDependencies(manifest, RESOLVED);
+        return { dir: pkg.dir, rawManifest: JSON.stringify(manifest) };
+      }));
+      expect(publishedPackagesInDependencyOrder(root).map((pkg) => pkg.dir)).toEqual(order);
+    } finally {
+      cleanupTestTempDir(root);
     }
-    expect(violations).toEqual([]);
+
+    // Read from the manifests, not from the graph's own edges: a graph that lost its edges would agree with itself.
+    const names = order.map((dir) => graph.packages.find((pkg) => pkg.dir === dir)?.name);
+    const edges = graph.packages.filter((pkg) => !pkg.isPrivate).flatMap((pkg) =>
+      ['dependencies', 'peerDependencies', 'optionalDependencies']
+        .flatMap((field) => Object.keys((pkg.manifest[field] ?? {}) as Record<string, string>))
+        .filter((dep) => names.includes(dep))
+        .map((dep) => ({ from: pkg.name, dep })));
+    expect(edges).not.toEqual([]);
+    expect(edges.filter(({ from, dep }) => names.indexOf(dep) > names.indexOf(from))).toEqual([]);
   });
 
   it('ends with the umbrella package, which depends on the CLI', () => {

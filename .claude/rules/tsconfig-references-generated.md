@@ -9,7 +9,7 @@ paths:
 
 Every package's `tsconfig.json` extends `../../tsconfig.base.json` with `composite: true` (the
 `composite` half is enforced by `tsc --build` for every referenced package; the `extends` half is
-not enforced), and its `references` list is derived from the `workspace:*` dependencies in its
+not enforced), and its `references` list is derived from the workspace packages named in its
 `package.json` by `packages/dev-tools/src/workspace-graph.ts`. A hand-edited list is overwritten
 and, until then, reds the gate. (enforced by: `validate-structure`, for `references` only)
 
