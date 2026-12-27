@@ -63,6 +63,7 @@ import {
   dataStageContentOf,
   declaredTsconfigsOf,
   definesCteNamed,
+  DERIVED_TABLES,
   gitContentListing,
   identifierSpellings,
   instanceDemanded,
@@ -78,6 +79,7 @@ import {
   tsRoutingFor,
   wholeQueryProjection,
   withPopulationRun,
+  type DataValuesSource,
   type LensRefusalCode,
   type PopulationCache,
   type PopulationRun,
@@ -785,7 +787,7 @@ export async function askPopulatedProjection<T>(
   if (data.typescriptVersion !== undefined) logger.info(`${answeredRelationsOf(plan.rowSets)} answered by VAT's vendored TypeScript ${data.typescriptVersion}`);
   // ONE tree, in a database nothing else can reach, built fresh for this call
   // from this run's own rows and only the relations the plan names.
-  const runDatabase = await hydrateRunDatabase({ projection, blobReferences: run.blobReferences, rowSets: data.sources }, plan);
+  const runDatabase = await hydrateRunDatabase({ projection, blobReferences: run.blobReferences, rowSets: data.sources, ...(data.dataValues === undefined ? {} : { dataValues: data.dataValues }) }, plan);
   try {
     // 🚨 The population clock STOPS HERE, before the lens runs, so
     // `populationSecs` never contains `lensSecs`: the two are published side by
@@ -814,6 +816,7 @@ export async function askPopulatedProjection<T>(
     const refusals = new Map<string, LensRefusal>(data.refusals);
     if (unlisted !== undefined) for (const name of GIT_CONTENT_RELATIONS) refusals.set(name, unlisted);
     const absent = new Set(queryableRelationNames().filter((name) => !plan.relations.includes(name)));
+    if (data.dataValues !== undefined) absent.delete(DERIVED_TABLES.dataValues.name);
     await writeDataRelations(runDatabase, gitContent === undefined ? data.derived : { ...data.derived, gitContent }, absent);
     await forEachInOrder(lenses, async (lens) => {
       const evaluation = await evaluateLens(lens, { projection: wholeQueryProjection(projection), root, base: run.base, cache, populationRun: run.populationRun, logger });
@@ -944,7 +947,9 @@ function answeredRelationsOf(demand: RowSetDemand | undefined): string {
 interface StagedData {
   /** Each named row-set table's source; empty when no statement names one. */
   readonly sources: ReadonlyMap<RowSetTableName, RowSetSource>;
-  /** The named derived `data__*`, `ts__routes` and `ts_imports` relations' rows, and the workspace and tsconfig steps' when they answered. */
+  /** What hydration joins `data__values` from, when a statement names it. */
+  readonly dataValues?: DataValuesSource;
+  /** The named derived `data__routes`, `ts__routes` and `ts_imports` relations' rows, and the workspace and tsconfig steps' when they answered. */
   readonly derived: LensRows;
   /** One `DATA_FILE_NO_ROWS` or `TS_FILE_NO_ROWS` finding per routed file that has no rows this run, in route order. */
   readonly findings: readonly ValidationIssue[];
@@ -1007,6 +1012,7 @@ async function stageData(
   const typescriptVersion = staged.tsResolve?.typescript ?? staged.tsconfig?.typescript ?? undefined;
   return {
     sources: staged.sources,
+    ...(staged.dataValues === undefined ? {} : { dataValues: staged.dataValues }),
     derived: { ...staged.derived, ...workspace.rows, ...tsconfig.rows, ...tsResolve.rows },
     findings: rowSetDefectIssues(staged.defects),
     refusals: new Map([...workspace.refusals, ...tsconfig.refusals, ...tsResolve.refusals, ...rowSetRefusals(staged.refusals)]),
@@ -1150,7 +1156,7 @@ const DATA_DERIVED_NAMES: ReadonlyMap<string, string> = new Map(
 );
 
 /**
- * Write the derived relations the row-set stage built (`data__*`, `ts__routes`, `ts_imports`, the
+ * Write the derived relations the row-set stage built (`data__routes`, `ts__routes`, `ts_imports`, the
  * steps' and `git_content`) into the run database, after hydration, and mark each written one held.
  *
  * @param runDatabase - The hydrated run database

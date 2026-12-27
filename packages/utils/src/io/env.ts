@@ -104,9 +104,6 @@ export const TEST_TREE_HASH_FILE_ENV = 'VAT_TEST_TREE_HASH_FILE';
  */
 export const TEST_EVICT_ROW_SET_ENV = 'VAT_TEST_EVICT_ROW_SET';
 
-/** As {@link TEST_EVICT_ROW_SET_ENV}, at the point just before `data__values` reads its nodes. */
-export const TEST_EVICT_ROW_SET_BEFORE_VALUES_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFORE_VALUES';
-
 /** As {@link TEST_EVICT_ROW_SET_ENV}, at the point just before a resolve step's declared read reads the store. */
 export const TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV = 'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ';
 
@@ -194,7 +191,6 @@ export const ENV_NAMES = [
   'VAT_TEST_EVICT_REDUCE_BEFORE_COPY',
   'VAT_TEST_EVICT_ROW_SET',
   'VAT_TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ',
-  'VAT_TEST_EVICT_ROW_SET_BEFORE_VALUES',
   'VAT_TEST_FAIL_REDUCE_WRITE',
   'VAT_TEST_ROOT',
   'VAT_TEST_TREE_HASH_FILE',

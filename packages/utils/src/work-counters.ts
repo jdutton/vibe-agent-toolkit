@@ -168,7 +168,7 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * `hydration.*` counts loading the per-run run database a query's SQL runs on,
  * which I10 does not bound: one write per hydration that filled a relation, and
  * the rows of the relations the run's statements name, inserted (`hydration.rows.written`)
- * or copied from the store inside SQLite (`hydration.rows.copied`). `statement.explained`
+ * or copied from the store or joined inside SQLite (`hydration.rows.copied`). `statement.explained`
  * counts every `EXPLAIN` the SQL gate prepares — one per gated statement, and
  * the four virtual-table reference reads each handle makes when it is opened.
  *

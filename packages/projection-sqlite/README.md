@@ -82,7 +82,7 @@ const [root] = projection.roots;
 if (root === undefined) throw new Error('A projection with no root row has no id to file rows under.');
 const database = hydrateRunDatabase({
   rootId: root.id,
-  relations: new Map([['blobs', projection.blobs]]),
+  relations: new Map([['blobs', { rows: projection.blobs }]]),
 });
 const rows = database.query('SELECT COUNT(*) AS n FROM blobs');
 await database.close();
