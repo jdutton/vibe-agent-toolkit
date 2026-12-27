@@ -11,7 +11,7 @@
  *
  * It now matters much more than it did. The store is **on by default**, so every
  * adopter has one whether or not they asked for it, and it is by far the largest
- * tenant — 71 MB measured for a single 12,602-file repository. A clear that
+ * tenant. A clear that
  * quietly stopped covering it would leave the only user-invocable way to reclaim
  * that space silently not doing so.
  *

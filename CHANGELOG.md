@@ -451,8 +451,8 @@ with a regression test.
   plus `lane` and `extentSource`.
 
 - **VAT now caches that projection to disk, without being asked.** A SQLite file per scanned tree
-  under `<tmpdir>/.vat-cache/<version>/projection-<shape>/projection.db` — expect ~71 MB for a
-  12,600-file repository, bounded at 3 trees per repository, 8 repositories and 50,000 content
+  under `<tmpdir>/.vat-cache/<version>/projection-<shape>/projection.db`
+  (measure yours with `du` after a warm run), bounded at 3 trees per repository, 8 repositories and 50,000 content
   keys (~265 MB), and reclaimed by `vat cache clear`. Turn it off with `VAT_PROJECTION_STORE=off`, or `VAT_CACHE=0` for
   every VAT cache. `VAT_CACHE_DIR` moves it, and concurrent runs may share one.
   A run that finds a cached row lost builds the tree again. `vat resources check` looks at every kind of

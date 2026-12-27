@@ -199,6 +199,20 @@ describe('blobKeyColumn', () => {
   });
 });
 
+describe('a blob table and the one column its ledger row holds', () => {
+  const { blobReferences } = PROJECTION_TABLES;
+
+  it('refuses a table declaring both names for the content key, whose stored rows would lose one of them', () => {
+    const both = { ...blobReferences, columns: [...blobReferences.columns, 'contentKey'] };
+    expect(() => createNumberedTableSql(both)).toThrow(/"blob_references".*"contentKey".*"blob"|"blob_references".*"blob".*"contentKey"/u);
+  });
+
+  it('refuses a table declaring neither, whose rows nothing would name', () => {
+    const neither = { ...blobReferences, columns: blobReferences.columns.filter((column) => column !== 'blob') };
+    expect(() => createNumberedTableSql(neither)).toThrow(TypeError);
+  });
+});
+
 describe('blob-fact statements', () => {
   it('reach the stored rows through the ledger, one placeholder per content key, in the relation\'s own order', () => {
     expect(selectBlobFactsSql(PROJECTION_TABLES.skillTextFacts, 3)).toBe(

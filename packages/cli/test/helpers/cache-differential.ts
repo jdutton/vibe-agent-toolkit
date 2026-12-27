@@ -100,7 +100,7 @@ import {
   surfacedCodesOf,
   type AbsenceMember,
 } from './absence-causes.js';
-import { BLOB_TABLES, blobRowCounts, contributorsCharged, deleteBlobRows, evictStoredBlob, rowsStoredUnder, storeFilesUnder } from './projection-store-probe.js';
+import { blobRowCounts, contributorsCharged, deleteBlobRows, evictStoredBlob, rowsStoredUnder, storeFilesUnder } from './projection-store-probe.js';
 
 // ── Names ───────────────────────────────────────────────────────────────────
 
@@ -892,8 +892,6 @@ function evictBlobKeys(dirs: Pick<ArmDirs, 'store'>, evicted: readonly string[])
     // Every key accounted for before, so it is the eviction that removes one.
     expect(keyed.filter((key) => !accountedFor(database, key)), 'keys the prime left unaccounted for').toEqual([]);
     for (const key of evicted) evictStoredBlob(database, key);
-    const none = Object.fromEntries(BLOB_TABLES.map((spec) => [spec.name, 0]));
-    for (const key of evicted) expect(blobRowCounts(database, key), `evicted ${key}`).toEqual(none);
     expect(held.filter((key) => !accountedFor(database, key)), 'held keys the eviction reached').toEqual([]);
   });
 }

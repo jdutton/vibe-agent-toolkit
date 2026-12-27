@@ -511,9 +511,11 @@ function numberedRowColumns(spec: NumberedTable): readonly string[] {
  * of the columns its ledger row holds, keyed by that number and the rest of the relation's key, so a
  * member's rows lie together.
  *
- * @throws TypeError When a declared column takes the number's name, or the table's tier numbers nothing
+ * @throws TypeError When a declared column takes the number's name, the table's tier numbers nothing,
+ *   or a blob table does not name its content key by exactly one column ({@link blobKeyColumn})
  */
 export function createNumberedTableSql(spec: NumberedTable): string {
+  if (!('instance' in spec)) blobKeyColumn(spec);
   return createLaidOutTableSql(spec, numberedTierOf(spec).layout);
 }
 
@@ -769,18 +771,19 @@ function blobPartitionPredicate(spec: StoredTableSpec): string {
 /**
  * The column a blob-scoped table joins to `blobs.contentKey` through.
  *
- * It is the table's *first* key column in every case — `contentKey` on `blobs`
- * itself and `blob` on the three that hang off it — so it is read from the
- * registry rather than named here, and a renamed column moves this with it.
+ * It is the one column its stored rows leave to the ledger (`STORED_ROW_LAYOUTS.blob.inLedger`):
+ * `contentKey` on `blobs` itself and `blob` on every table that hangs off it. A table declaring both
+ * would have the second dropped from its stored rows and answered with the first's value.
  *
- * @throws TypeError When the table declares no primary key at all
+ * @throws TypeError When the table's tier numbers nothing, or it declares none of those columns or several
  */
 export function blobKeyColumn(spec: StoredTableSpec): string {
-  const [first] = spec.primaryKey;
-  if (first === undefined) {
-    throw new TypeError(`Table "${spec.name}" declares no primary key to join blob facts through`);
+  const { inLedger } = numberedTierOf(spec).layout;
+  const [only, ...others] = spec.columns.filter((column) => Object.hasOwn(inLedger, column));
+  if (only === undefined || others.length > 0) {
+    throw new TypeError(`Table "${spec.name}" must name its content key by one column, and declares ${JSON.stringify(only === undefined ? [] : [only, ...others])}`);
   }
-  return first;
+  return only;
 }
 
 /**

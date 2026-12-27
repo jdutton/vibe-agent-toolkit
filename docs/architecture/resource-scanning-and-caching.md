@@ -658,10 +658,10 @@ selector (`packages/cli/src/utils/projection-store.ts`, `projectionStoreSelected
 `vat resources query "SELECT count(*) FROM resources"`, three runs per arm, store directory outside
 the corpus:
 
-| Corpus | Files | Store OFF | ON, cold | ON, warm | Warm | Store |
-|---|---|---|---|---|---|---|
-| An adopter monorepo | 12,602 | 5,787 / 4,341 / 4,309 ms | 4,895 ms | 1,273 / 1,244 ms | **3.5×** | 71.2 MB |
-| VAT itself | 3,257 | 1,638 / 1,412 / 1,386 ms | 1,597 ms | 600 / 573 ms | **2.4×** | 18.2 MB |
+| Corpus | Files | Store OFF | ON, cold | ON, warm | Warm |
+|---|---|---|---|---|---|
+| An adopter monorepo | 12,602 | 5,787 / 4,341 / 4,309 ms | 4,895 ms | 1,273 / 1,244 ms | **3.5×** |
+| VAT itself | 3,257 | 1,638 / 1,412 / 1,386 ms | 1,597 ms | 600 / 573 ms | **2.4×** |
 
 **The cold arm is never slower than the OFF arm, which is the half a flip can get wrong.**
 `vat resources validate` — a narrower question over the same trees — moves less (adopter

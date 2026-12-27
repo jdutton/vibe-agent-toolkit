@@ -96,16 +96,24 @@ export function deleteBlobRows(database: DatabaseSync, key: string, tables: read
  * its ledger row, in one transaction. On a caller's own connection, so it can run between a read and
  * its copy.
  *
+ * What is left is counted by the number read before the ledger row went: through the ledger, an
+ * evicted key's rows are none whether or not they were deleted.
+ *
  * @param database - The store, open to write
  * @param key - The content key
- * @returns How many rows went, and how many ledger rows
+ * @returns How many rows went
+ * @throws Error When the ledger does not hold the key, or a table still holds a row of its number
  */
-export function evictStoredBlob(database: DatabaseSync, key: string): { readonly rows: number; readonly ledger: number } {
+export function evictStoredBlob(database: DatabaseSync, key: string): number {
+  const number = database.prepare('SELECT "blobId" FROM "blob_keys" WHERE "contentKey" = ?').get(key)?.['blobId'];
+  if (number === undefined) throw new Error(`The store holds no content key ${key} to evict`);
   database.exec('BEGIN IMMEDIATE');
   const rows = deleteBlobRows(database, key, BLOB_TABLES);
-  const ledger = Number(database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key).changes);
+  database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
   database.exec('COMMIT');
-  return { rows, ledger };
+  const left = BLOB_TABLES.filter(({ name }) => database.prepare(`SELECT 1 FROM ${quoteIdentifier(name)} WHERE "blobId" = ? LIMIT 1`).get(number) !== undefined);
+  if (left.length > 0) throw new Error(`Evicting ${key} left rows in ${left.map(({ name }) => name).join(', ')}`);
+  return rows;
 }
 
 /**

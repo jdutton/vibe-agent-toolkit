@@ -494,6 +494,9 @@ describe('warm skills lanes read only the files the store is declared not to ser
       const victim = (database.prepare('SELECT contentKey AS blob FROM skill_text_facts JOIN blob_keys USING (blobId) ORDER BY contentKey LIMIT 1').get() as { blob: string }).blob;
       expect(deleteBlobRows(database, victim, [PROJECTION_TABLES.skillTextFacts])).toBe(1);
       expect(uncoveredBlobs(database).violations).toEqual([`${victim}: 0 skill_text_facts rows`]);
+      // Nor does a `blobs` row leave the count with its ledger row.
+      database.prepare('DELETE FROM blob_keys WHERE contentKey = ?').run(victim);
+      expect(uncoveredBlobs(database).violations).toEqual(['a key the ledger lacks: a blobs row']);
     } finally {
       database.close();
     }
@@ -505,8 +508,8 @@ describe('warm skills lanes read only the files the store is declared not to ser
  * reader: a markdown blob (`blobs` row, key minted for the markdown parser) needs
  * exactly one `skill_text_facts` row, and as many `skill_text_matches` rows as that row's
  * `matchCount` when the row is `held`, none when it is not (a record past the bound);
- * any other blob needs none; and no skill-text row names a blob the
- * `blobs` table does not hold (a parse-refused key has none).
+ * any other blob needs none; no skill-text row names a blob the `blobs`
+ * table does not hold (a parse-refused key has none); and every `blobs` row has a ledger row.
  *
  * @param database - The store, open
  * @returns The violations, and how many blobs of each kind were checked
@@ -519,9 +522,13 @@ function uncoveredBlobs(database: DatabaseSync): { violations: string[]; checked
            (SELECT COUNT(*) FROM skill_text_matches m WHERE m.blobId = b.blobId) AS matches,
            (SELECT MAX(f.matchCount) FROM skill_text_facts f WHERE f.blobId = b.blobId) AS matchCount,
            (SELECT MAX(f.held) FROM skill_text_facts f WHERE f.blobId = b.blobId) AS held
-    FROM blobs b JOIN blob_keys k USING (blobId) ORDER BY k.contentKey`).all() as Array<{ blob: string; markdown: number; facts: number; matches: number; matchCount: number | null; held: number | null }>;
+    FROM blobs b LEFT JOIN blob_keys k USING (blobId) ORDER BY k.contentKey`).all() as Array<{ blob: string | null; markdown: number | null; facts: number; matches: number; matchCount: number | null; held: number | null }>;
   const violations: string[] = [];
   for (const row of rows) {
+    if (row.blob === null) {
+      violations.push('a key the ledger lacks: a blobs row');
+      continue;
+    }
     if (row.markdown === 1 && row.facts !== 1) violations.push(`${row.blob}: ${String(row.facts)} skill_text_facts rows`);
     const heldMatches = row.held === 1 ? row.matchCount : 0;
     if (row.markdown === 1 && row.facts === 1 && row.matches !== heldMatches) {

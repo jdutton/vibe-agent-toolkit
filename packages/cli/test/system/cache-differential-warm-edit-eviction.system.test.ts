@@ -62,9 +62,7 @@ function evictKey(dirs: ArmDirs, key: string): void {
   if (file === undefined || others.length > 0) throw new Error(`expected one projection store under ${dirs.store}`);
   const database = new DatabaseSync(file);
   try {
-    const { rows, ledger } = evictStoredBlob(database, key);
-    expect(rows, `${EVICTED}: the prime held its blob rows`).toBeGreaterThan(0);
-    expect(ledger, `${EVICTED}: the prime held its ledger row`).toBe(1);
+    expect(evictStoredBlob(database, key), `${EVICTED}: the prime held its blob rows`).toBeGreaterThan(0);
   } finally {
     database.close();
   }

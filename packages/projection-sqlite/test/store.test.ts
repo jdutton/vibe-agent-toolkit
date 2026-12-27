@@ -1489,6 +1489,31 @@ describe('the blob tier is bounded', () => {
     expect(new Set(held.blobConditions.map((row) => row.blob))).toEqual(new Set(keys));
   });
 
+  it('clears every stored row of more keys than one statement names, by a replace and by an eviction', async () => {
+    // One more key than `KEY_BATCH_SIZE`. A row left behind carries a number no key will have again.
+    const keys = Array.from({ length: 501 }, (_, index) => contentKey(`batch-${String(index)}`));
+    const many = uncoveredBlobWrite({ ...declinedBlobRows(), blobConditions: keys.flatMap((key) => declinedBlobRows(key).blobConditions) });
+    const evicting = openWithBlobBudget(1);
+    const storedConditions = (): number => {
+      const database = openStoreFile();
+      try {
+        return Number(database.prepare('SELECT COUNT(*) AS n FROM "blob_conditions"').get()?.['n']);
+      } finally {
+        database.close();
+      }
+    };
+    try {
+      await evicting.writeBlobFacts(many);
+      await evicting.writeBlobFacts(many);
+      expect(storedConditions(), 'replaced, each key once').toBe(keys.length);
+
+      await evicting.writeBlobFacts(uncoveredBlobWrite(declinedBlobRows(contentKey('a'))));
+      expect(storedConditions(), 'evicted by the next write, which leaves its own row').toBe(1);
+    } finally {
+      await evicting.close();
+    }
+  });
+
   it('trims back to the budget on the next write, and only then', async () => {
     // The oversized write above holds more than the budget until a later write
     // reclaims the surplus — so the bound is still a bound. Room for the next

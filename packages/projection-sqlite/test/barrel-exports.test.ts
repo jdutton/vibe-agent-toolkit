@@ -30,7 +30,6 @@ const BARREL_EXPORTS = [
   'markLostStore',
   'openProjectionCompileProbe',
   'openSqliteFactStore',
-  'selectBlobFactsSql',
   'storeDatabasePath',
   'storeFaultOf',
   'storeLockPath',

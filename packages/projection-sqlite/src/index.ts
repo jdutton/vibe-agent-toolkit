@@ -59,7 +59,6 @@ export {
   createBookkeepingTableSql,
   createTableSql,
   insertSql,
-  selectBlobFactsSql,
   storedColumns,
   storedPrimaryKey,
 } from './schema-sql.js';

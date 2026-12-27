@@ -46,9 +46,10 @@ const FORMS = ['markdown-link', 'bare-token', 'at-prefixed', 'html-link', 'env-a
 /**
  * One blob's rows with a reference of every form, its references listed in REVERSE ordinal order,
  * so a copy that ordered them any way but the key's (a reversed `ORDER BY`) disagrees with the rows
- * lane. Not a proof that the `ORDER BY` is needed: the copy's `WHERE` reads the store through its
- * primary key index, which already yields key order, so a copy without it answers the same here. It
- * stays because the order is the contract and a plan is SQLite's to change.
+ * lane. Not a proof that the `ORDER BY` is needed: the copy finds each key through the ledger's
+ * `contentKey` index and that key's rows through the table's own key, which already yields the order,
+ * so a copy without it answers the same here. It stays because the order is the contract and a plan is
+ * SQLite's to change.
  *
  * @param key - The content key
  * @returns The blob-scoped rows
