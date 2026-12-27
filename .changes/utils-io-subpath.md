@@ -7,8 +7,8 @@
 - **These 12 names left the `@vibe-agent-toolkit/utils` root barrel for
   `@vibe-agent-toolkit/utils/io`**. Change the import specifier. `normalizePath`, `FsLookupCache` and
   `mkdirSyncReal` also changed signature, the root searches and `normalizedTmpdir` now refuse some
-  cases they used to pass over, and `resolveAssetReference` throws a coded `VatError`: see this
-  release's notes. The names: `dynamicImportPath`, `fileContentHash`, `findConfigFile`,
+  cases they used to pass over, and `resolveAssetReference` throws an error with a code: see
+  this release's notes. The names: `dynamicImportPath`, `fileContentHash`, `findConfigFile`,
   `findNodeWorkspaceRoot`, `findProjectRoot`, `FsLookupCache`, `mkdirSyncReal`, `normalizedTmpdir`,
   `normalizePath`, `resetProjectRootCaches`, `resolveAssetReference` and `resolveFromImportMeta`.
 - **The `@vibe-agent-toolkit/utils/eslint` fixers insert `@vibe-agent-toolkit/utils/io`**, where
