@@ -83,7 +83,7 @@ describe('a store that fails', () => {
   it.each([
     ['damaged', 'The file is damaged: the next run that can have it to itself deletes it and starts an empty one.'],
     ['suspect', 'The file may be damaged: the next run that can have it to itself checks it, and if it is, deletes it and starts an empty one.'],
-    ['readOnly', 'Make the file and its directory writable, or point VAT_CACHE_DIR at a directory that is.'],
+    ['readOnly', 'Make the file, any -wal and -shm beside it, and their directory writable, or point VAT_CACHE_DIR at a directory that is.'],
     ['full', 'Free some space, or point VAT_CACHE_DIR at a directory that has some.'],
     ['defect', 'This is a defect in VAT, not in the file: please report it.'],
     ['lock', 'Make the lock file and its directory writable, or delete the lock file while no vat command is running.'],

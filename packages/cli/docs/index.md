@@ -432,7 +432,8 @@ twice, because its checks run in a process of their own.) What to do about it:
 | The notice says | What happens, and what to do |
 |---|---|
 | `database is locked` | Another `vat` kept the store busy for more than 5 seconds. Nothing: the next run uses it again. |
-| `Make the file and its directory writable` | The store or its directory cannot be written. Do that, or point `VAT_CACHE_DIR` at a directory that is writable. |
+| `unable to open database file`, with no advice after it | The file system allows it, so look at what is at that path: it may be a directory. |
+| `Make the file, any -wal and -shm beside it, and their directory writable` | The store or its directory cannot be written. Do that, or point `VAT_CACHE_DIR` at a directory that is writable. |
 | `Free some space` | The disk is full. Free some space (`vat cache prune` may help), or point `VAT_CACHE_DIR` at a directory that has some. |
 | `The file is damaged` | The next run that can have the file to itself deletes it and starts an empty one, and says `Discarded it`. To do it now, run `vat cache clear` while no `vat` command is running. |
 | `The file may be damaged` | The next run that can have the file to itself checks it. It then says `Discarded it`, or `is sound and was kept`. |

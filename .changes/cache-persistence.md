@@ -25,7 +25,8 @@
   namespace but this build's (older and newer releases), what older releases kept at the root (the link-cache files
   and the root-level `parse/` directory), and projection stores of another shape. It removes only
   names VAT recognises as its own, never anything else in the directory, and leaves (listed under
-  `inUse`) any entry holding a projection store a running VAT has open. It reports what it removed
+  `inUse`) any entry holding a projection store a running VAT has open, or one it cannot show to be free
+  (`vat cache clear` removes that one). It reports what it removed
   (entries, bytes), supports `--dry-run`, and stands behind the same guard as `vat cache clear`. Run
   it before saving a CI cache so the cache stops growing with every release.
 - **CI can persist VAT's caches.** Save and restore `VAT_CACHE_DIR` outside the checkout (in

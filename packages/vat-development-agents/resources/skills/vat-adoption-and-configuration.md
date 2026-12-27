@@ -212,7 +212,10 @@ measure yours with `du` after a warm run. Internals: [where the caches live](htt
 - **A store that fails slows a run and never fails it.** VAT names the file and the error once on stderr
   and goes on without the store. What each notice asks for:
   - `database is locked`: nothing; another `vat` was using it.
-  - `Make the file and its directory writable`: do that, or point `VAT_CACHE_DIR` elsewhere.
+  - `unable to open database file`, with no advice after it: look at what is at that path; it may be a
+    directory.
+  - `Make the file, any -wal and -shm beside it, and their directory writable`: do
+    that, or point `VAT_CACHE_DIR` elsewhere.
   - `Free some space`: do that (`vat cache prune` may help), or point `VAT_CACHE_DIR` elsewhere.
   - `The file is damaged`: nothing; the next run that can have it to itself deletes it and starts an
     empty one (`Discarded it and started an empty one`).

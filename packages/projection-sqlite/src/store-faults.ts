@@ -3,8 +3,10 @@
  * and the errors this package raises for a store file it cannot use.
  */
 
+import { dirname } from 'node:path';
+
 import type { StoreFault } from '@vibe-agent-toolkit/resources';
-import { VatError, fsFaultOf, isReadOnlyFilesystemError, isRetryableShortageError, isVatError } from '@vibe-agent-toolkit/utils';
+import { VatError, fsFaultOf, isPathAbsentError, isReadOnlyFilesystemError, isRetryableShortageError, isVatError } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
 
 /** The code {@link StoreMarkedError} carries. */
@@ -184,7 +186,7 @@ export function isStoreUnavailableNow(error: unknown): boolean {
  * the store raised: a caller's own SQL raises the same codes from the run database.
  *
  * @param error - What was thrown
- * @param databasePath - The store's database file, looked at only when SQLite calls it read-only
+ * @param databasePath - The store's database file, looked at only when a write or an open was refused
  * @returns How the store failed, or nothing when the error is not the store's (a defect in VAT)
  */
 export function storeFaultOf(error: unknown, databasePath: string): StoreFault | undefined {
@@ -194,40 +196,57 @@ export function storeFaultOf(error: unknown, databasePath: string): StoreFault |
     if (isVatError(current, PROJECTION_STORE_NOT_WAL_CODE)) return 'moment';
     // Node refuses to read a stored integer no JavaScript number holds, and VAT stores none.
     if (current instanceof StoredRowUndecodableError || (current as { code?: unknown }).code === 'ERR_OUT_OF_RANGE') return 'damaged';
-    if (isReadOnlyByItsBytes(current, databasePath)) return 'suspect';
     const primary = sqlitePrimaryResultCode(current);
-    if (primary !== undefined) return faultOfResultCode(primary);
+    if (primary !== undefined) return NOT_WRITABLE_HERE_RESULT_CODES.has(primary) ? faultOfUnwritable(current, databasePath) : faultOfResultCode(primary);
   }
-  return faultOfFileSystem(error);
+  return faultOfFileSystem(error, databasePath);
 }
 
 /**
- * Whether SQLite refuses to write a file the file system lets this user write: the file's header
- * then names a format newer than SQLite writes. Only the plain code says so; the extended ones
- * name a directory, a lock or a recovery.
+ * Whether the file system refuses this user a write to the store: to its directory, its database
+ * file, or the `-wal` or `-shm` of a run that did not close it. A file that is not there refuses
+ * nothing. SQLite's own word is not enough: it says the same of a file whose header names a format
+ * newer than SQLite writes, and of a directory in the file's place.
  */
-function isReadOnlyByItsBytes(error: Error, databasePath: string): boolean {
-  if (sqlitePrimaryResultCode(error) === undefined || (error as { errcode?: unknown }).errcode !== 8) return false;
+function isWriteRefused(databasePath: string): boolean {
+  return writeRefusalAt(dirname(databasePath)) !== undefined
+    || ['', '-wal', '-shm'].some((suffix) => {
+      const refusal = writeRefusalAt(`${databasePath}${suffix}`);
+      return refusal !== undefined && !isPathAbsentError(refusal);
+    });
+}
+
+/** Why the file system refuses this user a write to `path`, a path that is not there included. */
+function writeRefusalAt(path: string): unknown {
   try {
-    outside.accessSync('vatState', databasePath, ['write']);
-    return true;
+    outside.accessSync('vatState', path, ['write']);
+    return undefined;
   } catch (refusal) {
     if (fsFaultOf(refusal) === undefined) throw refusal;
-    return false;
+    return refusal;
   }
 }
 
+/**
+ * How a store failed that SQLite would not write, or not open. When the file system refuses nothing,
+ * plain `SQLITE_READONLY` speaks against the file's own bytes; the extended codes name a directory,
+ * a lock or a recovery, and `SQLITE_CANTOPEN` a directory in the file's place, say.
+ */
+function faultOfUnwritable(error: Error, databasePath: string): StoreFault {
+  if (isWriteRefused(databasePath)) return 'readOnly';
+  return (error as { errcode?: unknown }).errcode === 8 ? 'suspect' : 'moment';
+}
+
 /** The directory could not be made, or a damaged file not deleted. */
-function faultOfFileSystem(error: unknown): StoreFault | undefined {
+function faultOfFileSystem(error: unknown, databasePath: string): StoreFault | undefined {
   const fault = fsFaultOf(error);
   if (fault === undefined) return undefined;
-  if (fault.faultClass === 'refused' || isReadOnlyFilesystemError(error)) return 'readOnly';
+  if (isReadOnlyFilesystemError(error) || (fault.faultClass === 'refused' && isWriteRefused(databasePath))) return 'readOnly';
   return fault.faultClass === 'exhausted' && !isRetryableShortageError(error) ? 'full' : 'moment';
 }
 
 function faultOfResultCode(primary: number): StoreFault {
   if (DAMAGED_DATABASE_RESULT_CODES.has(primary)) return 'damaged';
-  if (NOT_WRITABLE_HERE_RESULT_CODES.has(primary)) return 'readOnly';
   if (primary === FULL_RESULT_CODE) return 'full';
   if (VAT_DEFECT_RESULT_CODES.has(primary)) return 'defect';
   return CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary) ? 'moment' : 'suspect';

@@ -594,7 +594,7 @@ function loadStore(backend: Backend, patience: StorePatience | undefined): FactS
       noticeToOperator('store', `The projection store at ${path} was damaged (${reason}). Discarded it and started an empty one; this run populates without a warm cache.`, path);
     },
     onSound: (reason) => {
-      noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run went without it after "${reason}", which is probably a defect in VAT: please report it.`, path);
+      noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run marked it after "${reason}", which is probably a defect in VAT: please report it.`, path);
     },
   });
 }

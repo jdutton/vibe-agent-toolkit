@@ -184,7 +184,7 @@ describe('a marked store file the open checked and kept', () => {
     backend.cleared.push('UNIQUE constraint failed: blobs.contentKey');
     const { opened, written } = await openAfterFailures();
 
-    expect(written).toEqual([`The projection store at ${FAKE_DATABASE_PATH} is sound and was kept. A run went without it after "UNIQUE constraint failed: blobs.contentKey", which is probably a defect in VAT: please report it.\n`]);
+    expect(written).toEqual([`The projection store at ${FAKE_DATABASE_PATH} is sound and was kept. A run marked it after "UNIQUE constraint failed: blobs.contentKey", which is probably a defect in VAT: please report it.\n`]);
     await opened?.close();
   });
 });

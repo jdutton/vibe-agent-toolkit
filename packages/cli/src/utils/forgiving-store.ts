@@ -25,7 +25,7 @@ const ELSEWHERE = `point ${VAT_CACHE_DIR_ENV} at a directory`;
 /** What becomes of the store after each kind of failure, and what the operator can do about it. */
 const WHAT_NEXT: Readonly<Record<StoreFault, string>> = {
   moment: '',
-  readOnly: ` Make the file and its directory writable, or ${ELSEWHERE} that is.`,
+  readOnly: ` Make the file, any -wal and -shm beside it, and their directory writable, or ${ELSEWHERE} that is.`,
   full: ` Free some space, or ${ELSEWHERE} that has some.`,
   defect: ' This is a defect in VAT, not in the file: please report it.',
   damaged: ' The file is damaged: the next run that can have it to itself deletes it and starts an empty one.',

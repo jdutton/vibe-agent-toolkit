@@ -177,6 +177,22 @@ async function lostTo(errcode: number): Promise<void> {
   await store.close();
 }
 
+/** A store holding one extent whose last run was killed: its `-wal` and `-shm` are still there. */
+async function killed(): Promise<void> {
+  const store = openSqliteFactStore(options());
+  await store.writeExtent(KEY, sampleExtentRows(KEY.rootId));
+  const files = [databaseFile(), `${databaseFile()}-wal`, `${databaseFile()}-shm`].map((file) => ({ file, bytes: readFileSync(file) }));
+  await store.close();
+  for (const { file, bytes } of files) writeFileSync(file, bytes);
+}
+
+/** The next open fails as `fault`, deletes nothing, and leaves the marker for the open after it. */
+async function expectKeptAfter(fault: string): Promise<void> {
+  expect(faultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe(fault);
+  expect(existsSync(marker())).toBe(true);
+  expect(discards).toEqual([]);
+}
+
 describe('a warm open', () => {
   it('takes no write lock: it opens and reads while another connection holds it', async () => {
     await primed();
@@ -470,6 +486,67 @@ describe('a store that SQLite calls read-only', () => {
     markLostStore(store, sqliteError(8));
     expect(faultOf(sqliteError(8))).toBe('readOnly');
     expect(existsSync(marker())).toBe(false);
+  });
+
+  describe.skipIf(CANNOT_DENY_READS).each(['-wal', '-shm'])('because its %s cannot be written', (companion) => {
+    beforeEach(async () => {
+      await killed();
+      chmodSync(`${databaseFile()}${companion}`, 0o444);
+    });
+
+    it('is not marked by the run that meets it', async () => {
+      const store = openSqliteFactStore(options());
+      const failure = await thrownBy(() => store.writeExtent({ ...KEY, treeHash: 'tree-bbb' }, sampleExtentRows(KEY.rootId)));
+      markLostStore(store, failure);
+
+      expect(faultOf(failure)).toBe('readOnly');
+      expect(faultOf(await thrownBy(() => store.close())), 'the checkpoint meets it too').toBe('readOnly');
+      expect(existsSync(marker())).toBe(false);
+    });
+
+    it('is kept with its marker by an open that checks it, and served once it can be written', async () => {
+      writeFileSync(marker(), 'suspect\nsqlite 1555');
+
+      expect(faultOf(await thrownBy(() => openSqliteFactStore(options())))).toBe('readOnly');
+      expect(existsSync(marker())).toBe(true);
+      expect(discards).toEqual([]);
+
+      chmodSync(`${databaseFile()}${companion}`, 0o644);
+      expect(await resourcesAtNextOpen()).toBe(1);
+      expect(cleared).toEqual(['sqlite 1555']);
+    });
+  });
+});
+
+describe('a check of a suspect store that the machine cuts short', () => {
+  it('keeps the store and its marker when another connection holds the write lock', async () => {
+    await primed();
+    await lostTo(1555);
+    // An older release's connection, which takes no lock file.
+    const other = otherConnection();
+    other.exec('BEGIN IMMEDIATE');
+    await expectKeptAfter('moment');
+    other.exec('ROLLBACK');
+
+    expect(await resourcesAtNextOpen()).toBe(1);
+  });
+
+  it('keeps the store and its marker when the disk is full', async () => {
+    await primed();
+    await lostTo(1555);
+    const exec = Reflect.get(DatabaseSync.prototype, 'exec') as DatabaseSync['exec'];
+    const spy = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
+      // One page more than it has is one too many, as on a full disk: SQLite itself raises the error.
+      if (sql.includes('trial_write')) exec.call(this, 'PRAGMA max_page_count = 1');
+      exec.call(this, sql);
+    });
+    try {
+      await expectKeptAfter('full');
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await resourcesAtNextOpen()).toBe(1);
   });
 });
 

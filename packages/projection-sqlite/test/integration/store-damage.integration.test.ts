@@ -61,7 +61,7 @@ it('never calls a store it could not open at all (SQLITE_CANTOPEN) damaged: that
   } catch (thrown) {
     error = thrown;
   }
-  expect(storeFaultOf(error, databaseFile())).toBe('readOnly');
+  expect(storeFaultOf(error, databaseFile())).toBe('moment');
   expect(new Set(readdirSync(directory))).toEqual(new Set(['projection.db', 'projection.db.lock']));
 });
 
