@@ -5,10 +5,11 @@
   name the other published subpaths (`./path`, `./process`, `./git`, `./glob`, `./zod`, `./yaml`,
   `./testing`, `./crawl`) exported in 0.1.42 is still exported from the same subpath.
 - **These 12 names left the `@vibe-agent-toolkit/utils` root barrel for
-  `@vibe-agent-toolkit/utils/io`**, with the same signatures and behaviour. Change the import
-  specifier; nothing else changes: `dynamicImportPath`, `fileContentHash`, `findConfigFile`,
-  `findNodeWorkspaceRoot`, `findProjectRoot`, `FsLookupCache`, `mkdirSyncReal`, `normalizedTmpdir`,
-  `normalizePath`, `resetProjectRootCaches`, `resolveAssetReference` and `resolveFromImportMeta`.
+  `@vibe-agent-toolkit/utils/io`**. Change the import specifier; for `normalizePath` also see its new
+  signature, `normalizePath(target, { within })`, in this release's notes: `dynamicImportPath`,
+  `fileContentHash`, `findConfigFile`, `findNodeWorkspaceRoot`, `findProjectRoot`, `FsLookupCache`,
+  `mkdirSyncReal`, `normalizedTmpdir`, `normalizePath`, `resetProjectRootCaches`,
+  `resolveAssetReference` and `resolveFromImportMeta`.
 - **The `@vibe-agent-toolkit/utils/eslint` fixers insert `@vibe-agent-toolkit/utils/io`**, where
   they inserted `@vibe-agent-toolkit/utils/fs`, for `no-os-tmpdir`, `no-fs-mkdirSync`,
   `no-fs-realpathSync`, `no-bare-dynamic-import-path` and `no-url-pathname-for-fs`. A consumer
