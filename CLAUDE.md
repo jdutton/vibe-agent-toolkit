@@ -185,8 +185,9 @@ the coverage job in CI — never in a turbo lane; not on Windows).
   an unbuilt package lint); the root dependency is not enforced)
 - **A green commit is NOT a green PR.** Run `bun run validate` before pushing; CI runs the full
   tier on ubuntu and Windows, split into parts that run side by side (`bun run validate:part <part>`,
-  never a substitute for the gate): a new phase needs a part in `packages/dev-tools/src/gate-parts.ts`.
-  (enforced by: `validate-structure`, `checkGateParts`)
+  never a substitute for the gate). (not enforced)
+- **A new gate phase needs a part** in `packages/dev-tools/src/gate-parts.ts`. (enforced by:
+  `validate-structure`, `checkGateParts`)
 
 **Subagent-driven execution — batch, validate once.** Do not commit per task and do not run
 `bun run validate` mid-flight: every task lands in one uncommitted tree, the gate runs once when

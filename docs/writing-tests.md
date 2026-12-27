@@ -97,7 +97,7 @@ The reporter is **not wired on Windows**: the allowlist is measured on Linux, an
 Windows CI runs 6–9× slower, past the headroom. A Windows seed would enable it there.
 
 **CI splits the system tier in two by file** ([how](build-system.md#the-gate-in-ci)), so a package
-with a system tier needs at least two system files: vitest fails a shard count above the file count.
+with a system tier needs at least two system files (enforced by: `validate-structure`, `checkGateParts`).
 Files of one package can land on different runners, so none may rely on another having run.
 
 **Goldens (`UPDATE_DRIFT_GOLDEN=1`).** The two byte-golden suites — `packaged-output-drift`

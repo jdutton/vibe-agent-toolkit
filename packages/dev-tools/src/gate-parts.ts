@@ -14,7 +14,10 @@
 import { readFileSync } from 'node:fs';
 
 import { appendAll, safePath } from '@vibe-agent-toolkit/utils';
+import picomatch from 'picomatch';
 import { parse as parseYaml } from 'yaml';
+
+import { SYSTEM_TEST_GLOBS } from './test-tier-budget-allowlist.js';
 
 /** The one list of the gate's steps. */
 export const GATE_CONFIG_PATH = 'vibe-validate.config.yaml';
@@ -53,7 +56,6 @@ export const GATE_PART_GROUPS: readonly GatePartGroup[] = [
 /** What one CI job runs. */
 export interface GatePart {
   readonly name: string;
-  readonly group: string;
   readonly phases: readonly string[];
   /** `<index>/<count>`, or `undefined` for a part that runs its phases whole. */
   readonly shard: string | undefined;
@@ -63,10 +65,9 @@ export interface GatePart {
 export function partsOf(groups: readonly GatePartGroup[]): GatePart[] {
   return groups.flatMap<GatePart>(({ name, phases, shards }) =>
     shards === 1
-      ? [{ name, group: name, phases, shard: undefined }]
+      ? [{ name, phases, shard: undefined }]
       : Array.from({ length: shards }, (_, i) => ({
           name: `${name}-${String(i + 1)}`,
-          group: name,
           phases,
           shard: `${String(i + 1)}/${String(shards)}`,
         })),
@@ -93,12 +94,13 @@ export function readGatePhases(repoRoot: string): readonly GatePhase[] {
   return phases as readonly GatePhase[];
 }
 
-/** `names` that occur more than once, with how often. */
-function repeated(names: readonly string[]): Array<[name: string, times: number]> {
-  return [...new Set(names)]
-    .map((name): [string, number] => [name, names.filter((other) => other === name).length])
-    .filter(([, times]) => times > 1);
+/** Each distinct name, with how often it occurs. */
+function tally(names: readonly string[]): Array<[name: string, times: number]> {
+  return [...new Set(names)].map((name) => [name, names.filter((other) => other === name).length]);
 }
+
+/** `names` that occur more than once, with how often. */
+const repeated = (names: readonly string[]): Array<[name: string, times: number]> => tally(names).filter(([, times]) => times > 1);
 
 function findGroupProblems(group: GatePartGroup, phases: readonly GatePhase[]): string[] {
   const { name, shards } = group;
@@ -138,9 +140,21 @@ export function findPartProblems(phases: readonly GatePhase[], groups: readonly 
   return problems;
 }
 
+/**
+ * Every package whose system tier has fewer files than the widest split has shards: vitest refuses
+ * such a shard in CI, where a whole run passes locally. `files` are repo-relative paths.
+ */
+export function findShardFileProblems(files: readonly string[], groups: readonly GatePartGroup[] = GATE_PART_GROUPS): string[] {
+  const shards = Math.max(...groups.map((group) => group.shards));
+  const isSystemTest = picomatch(SYSTEM_TEST_GLOBS.map((glob) => `packages/*/${glob}`));
+  const packages = files.filter((file) => isSystemTest(file)).map((file) => file.slice(0, file.indexOf('/', 'packages/'.length)));
+  return tally(packages)
+    .filter(([, count]) => count < shards)
+    .map(([name, count]) => `${name} has ${String(count)} system test file(s) for ${String(shards)} shards: vitest fails a shard count above the file count.`);
+}
+
 interface WorkflowStep {
   readonly run?: string;
-  readonly env?: Readonly<Record<string, unknown>>;
 }
 
 interface WorkflowJob {
@@ -149,17 +163,11 @@ interface WorkflowJob {
 }
 
 const RUNS_PART = 'bun run validate:part';
-const MATRIX_PART = '${{ matrix.part }}';
+const GATE_RUN = `${RUNS_PART} \${{ matrix.part }}`;
 
-/** The two spellings of "the part of this matrix": interpolated, or through `env:`. */
-function runsItsMatrixPart(step: WorkflowStep): boolean {
-  if (step.run === `${RUNS_PART} ${MATRIX_PART}`) return true;
-  return step.run === `${RUNS_PART} "$PART"` && step.env?.['PART'] === MATRIX_PART;
-}
-
-/** Keys that let GitHub skip a job or step, or pass it when it failed. */
+/** Keys that let GitHub skip a job or step, or pass it when it failed (a `shell` can swallow the exit code). */
 function escapesOf(label: string, node: object): string[] {
-  return ['if', 'continue-on-error']
+  return ['if', 'continue-on-error', 'needs', 'shell']
     .filter((key) => key in node)
     .map((key) => `${label} carries \`${key}\`, so a part could go unrun or fail unseen.`);
 }
@@ -193,7 +201,7 @@ export function findWorkflowPartProblems(text: string, parts: readonly GatePart[
   if (gateSteps.length > 1) problems.push(`The job "${id}" runs \`${RUNS_PART}\` ${String(gateSteps.length)} times.`);
   for (const step of gateSteps) {
     appendAll(problems, escapesOf('The gate step', step));
-    if (!runsItsMatrixPart(step)) problems.push(`The gate step must run the part of its matrix, not \`${String(step.run)}\`.`);
+    if (step.run !== GATE_RUN) problems.push(`The gate step must run the part of its matrix, not \`${String(step.run)}\`.`);
   }
   // A step conditioned on a part that was renamed away would never run again, and nothing would say so.
   for (const [, name] of text.matchAll(/matrix\.part\s*[!=]=\s*'([^']*)'/gu)) {

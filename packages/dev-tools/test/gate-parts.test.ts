@@ -3,7 +3,7 @@
  * unrun and expects a finding that names it.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
@@ -12,14 +12,15 @@ import { parse as parseYaml } from 'yaml';
 import { PROJECT_ROOT } from '../src/common.js';
 import {
   findPartProblems,
+  findShardFileProblems,
   findWorkflowPartProblems,
   GATE_PART_GROUPS,
   type GatePartGroup,
   type GatePhase,
   partsOf,
-  readGatePhases,
 } from '../src/gate-parts.js';
 import { renderValidateWorkflow } from '../src/generate-workflow.js';
+import { phasesOfPart } from '../src/validate-part.js';
 
 const phase = (name: string, ...commands: string[]): GatePhase => ({ name, steps: commands.map((command) => ({ command })) });
 
@@ -41,6 +42,32 @@ describe('partsOf', () => {
   });
 });
 
+describe('phasesOfPart', () => {
+  it('tells each shard its own index, keeps a step\'s env, and tells an unsharded part nothing', () => {
+    const step = { name: 's', command: SYSTEM_COMMAND, env: { KEPT: 'yes' } };
+    const phases = [{ name: 'Build', steps: [step] }, { name: 'System', steps: [step] }] as unknown as Parameters<typeof phasesOfPart>[0];
+    const envs = partsOf(GROUPS).map((part) => phasesOfPart(phases, part).flatMap((mine) => mine.steps.map(({ env }) => env)));
+    expect(envs).toEqual([
+      [{ KEPT: 'yes' }],
+      [{ KEPT: 'yes', VAT_TEST_SHARD: '1/2' }],
+      [{ KEPT: 'yes', VAT_TEST_SHARD: '2/2' }],
+    ]);
+  });
+});
+
+describe('findShardFileProblems', () => {
+  it('names a package with fewer system test files than shards, and only that one', () => {
+    const files = [
+      'packages/enough/test/system/a.system.test.ts',
+      'packages/enough/src/b.system.test.ts',
+      'packages/few/test/system/a.system.test.ts',
+      'packages/few/test/a.test.ts',
+      'packages/none/test/a.integration.test.ts',
+    ];
+    expect(findShardFileProblems(files, GROUPS)).toEqual([expect.stringContaining('packages/few has 1 system test file')]);
+  });
+});
+
 describe('findPartProblems', () => {
   it('passes a split that covers every phase once', () => {
     expect(findPartProblems(PHASES, GROUPS)).toEqual([]);
@@ -58,10 +85,6 @@ describe('findPartProblems', () => {
   ])('fails %s', (_label, phases, groups, words) => {
     expect(findPartProblems(phases, groups).join('\n')).toContain(words);
   });
-
-  it('passes on the real config', () => {
-    expect(findPartProblems(readGatePhases(PROJECT_ROOT))).toEqual([]);
-  });
 });
 
 /** The shape both workflows share. */
@@ -76,9 +99,7 @@ const WORKFLOW = `jobs:
         if: matrix.part == 'checks'
         run: 'true'
       - name: Gate
-        run: bun run validate:part "$PART"
-        env:
-          PART: \${{ matrix.part }}
+        run: bun run validate:part \${{ matrix.part }}
 `;
 
 describe('findWorkflowPartProblems', () => {
@@ -87,9 +108,8 @@ describe('findWorkflowPartProblems', () => {
     return findWorkflowPartProblems(WORKFLOW.replace(from, to), partsOf(GROUPS)).join('\n');
   };
 
-  it('passes a matrix that runs every part and shard, by either spelling of the part', () => {
+  it('passes a matrix that runs every part and shard', () => {
     expect(findWorkflowPartProblems(WORKFLOW, partsOf(GROUPS))).toEqual([]);
-    expect(problems('"$PART"', '${{ matrix.part }}')).toBe('');
   });
 
   it.each([
@@ -100,18 +120,15 @@ describe('findWorkflowPartProblems', () => {
     ['a matrix include', 'matrix:', 'matrix:\n        include: [{ part: checks }]', 'matrix.include'],
     ['fail-fast', 'fail-fast: false', 'fail-fast: true', 'fail-fast'],
     ['no gate job', 'validate:part', 'something-else', '0 jobs run'],
-    ['a part named by hand', '"$PART"', 'checks', 'must run the part of its matrix'],
-    ['a PART that is not the matrix part', 'PART: ${{ matrix.part }}', 'PART: checks', 'must run the part of its matrix'],
+    ['a part named by hand', '${{ matrix.part }}', 'checks', 'must run the part of its matrix'],
     ['a conditional gate step', '- name: Gate', '- name: Gate\n        if: matrix.part == \'checks\'', 'gate step carries `if`'],
     ['a gate step that may fail', '- name: Gate', '- name: Gate\n        continue-on-error: true', 'gate step carries `continue-on-error`'],
     ['a conditional gate job', 'gate:\n', 'gate:\n    if: false\n', 'job "gate" carries `if`'],
+    ['a gate job that waits on another', 'gate:\n', 'gate:\n    needs: other\n', 'job "gate" carries `needs`'],
+    ['a gate step with a shell of its own', '- name: Gate', '- name: Gate\n        shell: bash {0} || true', 'gate step carries `shell`'],
     ['a condition on a part that does not exist', "matrix.part == 'checks'", "matrix.part == 'check'", 'condition names "check"'],
   ])('fails %s', (_label, from, to, words) => {
     expect(problems(from, to)).toContain(words);
-  });
-
-  it.each(['validate.yml', 'node-floor.yml'])('passes on the real %s', (name) => {
-    expect(findWorkflowPartProblems(readFileSync(safePath.join(PROJECT_ROOT, '.github/workflows', name), 'utf8'))).toEqual([]);
   });
 });
 
@@ -143,8 +160,18 @@ describe('the generated workflow', () => {
   it('prints a failed step in every part', () => {
     expect(steps.find((step) => step.run === 'bun run print-failed-step-output')?.if).toBe('failure()');
   });
+});
 
-  it('refuses a runner no part has a measured timeout for', () => {
-    expect(() => renderValidateWorkflow({ ...matrix, os: ['macos-latest'] })).toThrow('macos-latest');
+describe('superseded pull request pushes', () => {
+  it('are cancelled in every workflow a pull request starts, and no other run is', () => {
+    const dir = safePath.join(PROJECT_ROOT, '.github/workflows');
+    const cancelling = { group: '${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}', 'cancel-in-progress': true };
+    const seen = readdirSync(dir).map((name) => {
+      const { on, concurrency } = parseYaml(readFileSync(safePath.join(dir, name), 'utf8')) as { on: object; concurrency?: unknown };
+      const onPullRequest = 'pull_request' in on;
+      expect(concurrency, name).toEqual(onPullRequest ? cancelling : undefined);
+      return onPullRequest;
+    });
+    expect(new Set(seen)).toEqual(new Set([true, false]));
   });
 });

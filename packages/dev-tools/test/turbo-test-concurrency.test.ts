@@ -180,10 +180,9 @@ describe('system tier sharding (one CI job per shard)', () => {
     vi.unstubAllEnvs();
   });
 
-  it('hashes the shard on every test:system task, so one shard never replays another\'s pass', () => {
-    const tasks = Object.entries(readTurboJson().tasks).filter(([id]) => id === 'test:system' || id.endsWith('#test:system'));
-    expect(tasks.map(([id]) => id)).toContain('test:system');
-    for (const [id, { env }] of tasks) expect(env, id).toContain(TEST_SHARD_ENV);
+  // The `<pkg>#test:system` entries are held to this one by `checkBuiltOutputEdges`.
+  it('hashes the shard, so one shard never replays another\'s pass', () => {
+    expect(readTurboJson().tasks['test:system']?.env).toContain(TEST_SHARD_ENV);
   });
 
   it('gives vitest the shard the environment names, and every file when it names none', () => {

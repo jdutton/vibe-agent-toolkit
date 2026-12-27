@@ -41,8 +41,9 @@ describe('runGatePart', () => {
       "import { appendFileSync } from 'node:fs';\n" +
         `appendFileSync(${JSON.stringify(trace)}, process.argv[2] + ' ');\n` +
         "if (process.argv[3] === 'kill') process.kill(process.pid, 'SIGKILL');\n" +
-        "console.log('output of ' + process.argv[2]);\n" +
-        'process.exitCode = Number(process.argv[3] ?? 0);\n',
+        "if (process.argv[3] === 'slow') setTimeout(() => {}, 600_000);\n" +
+        "else process.exitCode = Number(process.argv[3] ?? 0);\n" +
+        "console.log('output of ' + process.argv[2]);\n",
     );
     // Where vibe-validate writes a failed step's output.
     vi.stubEnv('VV_TEMP_DIR', dir);
@@ -82,15 +83,25 @@ describe('runGatePart', () => {
     expect(ran()).toBe('a');
   });
 
-  it('fails when one step of a parallel phase does, with its output where CI prints it from', async () => {
-    const parallel = [{ name: 'Other', parallel: true, steps: [step('x'), step('y', '1')] }, ...phases('0').slice(0, 2)];
+  it('blames the step of a parallel phase that failed, not a sibling it stopped, and keeps its output', async () => {
+    const logged = vi.spyOn(console, 'log');
+    const parallel = [{ name: 'Other', parallel: true, steps: [step('x', 'slow'), step('y', '1')] }, ...phases('0').slice(0, 2)];
     expect(await run('two', parallel)).toBe(ExitCode.FINDINGS);
+    const blamed = logged.mock.calls.join('\n').match(/✗ \w+ \(/gu);
+    logged.mockRestore();
+    expect(blamed).toEqual(['✗ y (']);
     const printed = safeExecResult(
       NODE_EXECUTABLE,
       ['--import', 'tsx', safePath.join(PROJECT_ROOT, 'packages/dev-tools/src/print-failed-step-output.ts')],
       { cwd: PROJECT_ROOT, env: { ...process.env, VV_TEMP_DIR: dir } },
     );
     expect(printed.stdout.toString()).toContain('output of y');
+  });
+
+  it('runs nothing outside CI, where the CI-only steps would be skipped as passed', async () => {
+    vi.stubEnv('CI', undefined);
+    expect(await run('one', phases('0'))).toBe(ExitCode.ERROR);
+    expect(ran()).toBe('');
   });
 
   it('runs nothing for a part that does not exist, or a config the parts do not cover', async () => {

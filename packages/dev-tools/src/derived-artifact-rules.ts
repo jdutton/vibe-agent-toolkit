@@ -38,7 +38,7 @@ import {
 } from './built-output-edges.js';
 import { validateFragments } from './changelog-fragments.js';
 import { checkCommentDensity, nonDeletedGitListing } from './comment-density.js';
-import { findPartProblems, findWorkflowPartProblems, GATE_CONFIG_PATH, readGatePhases } from './gate-parts.js';
+import { findPartProblems, findShardFileProblems, findWorkflowPartProblems, GATE_CONFIG_PATH, readGatePhases } from './gate-parts.js';
 import { GENERATED_DOCUMENTS, regenerateDocument } from './generate-claude-md.js';
 import { findStaleTsconfigs } from './generate-tsconfig-refs.js';
 import { checkValidateWorkflow, WORKFLOW_PATH } from './generate-workflow.js';
@@ -158,8 +158,14 @@ export function checkValidateWorkflowGenerated(repoRoot: string): ValidationErro
 /** The workflows that run the gate split into parts. */
 const PART_WORKFLOWS = [WORKFLOW_PATH, '.github/workflows/node-floor.yml'];
 
-/** Rule: the CI parts run every phase of the gate once, and each workflow runs every part. */
-export function checkGateParts(repoRoot: string): ValidationError[] {
+/**
+ * Rule: the CI parts run every phase of the gate once, each workflow runs every part, and every
+ * package's system tier has a file for each shard.
+ */
+export function checkGateParts(
+  repoRoot: string,
+  files: readonly string[] = nonDeletedGitListing(repoRoot, ['packages'], ['--cached', '--others', '--exclude-standard']),
+): ValidationError[] {
   return [
     ...findPartProblems(readGatePhases(repoRoot)).map((problem) =>
       stale(GATE_CONFIG_PATH, `${problem} The parts are GATE_PART_GROUPS in packages/dev-tools/src/gate-parts.ts.`),
@@ -167,6 +173,7 @@ export function checkGateParts(repoRoot: string): ValidationError[] {
     ...PART_WORKFLOWS.flatMap((path) =>
       findWorkflowPartProblems(readFileSync(safePath.join(repoRoot, path), 'utf8')).map((problem) => stale(path, problem)),
     ),
+    ...findShardFileProblems(files).map((problem) => stale('packages', problem)),
   ];
 }
 

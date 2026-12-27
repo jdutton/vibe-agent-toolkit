@@ -354,7 +354,7 @@ describe('derived-artifact rules on fixture trees', () => {
 });
 
 describe('checkGateParts', () => {
-  it('reads the config and both workflows of the tree it is given', () => {
+  it('reads the config, both workflows and the test files of the tree it is given', () => {
     const root = createTestTempDir({ prefix: 'gate-parts-' });
     try {
       writeWorkspace(root, { dir: 'alpha', scripts: GOOD_SCRIPTS }, {
@@ -362,10 +362,11 @@ describe('checkGateParts', () => {
         '.github/workflows/validate.yml': 'jobs: {}\n',
         '.github/workflows/node-floor.yml': 'jobs: {}\n',
       });
-      const findings = checkGateParts(root);
+      const findings = checkGateParts(root, ['packages/alpha/test/system/a.system.test.ts']);
+      expect(findings.map((finding) => finding.message).join('\n')).toContain('packages/alpha has 1 system test file');
       expect(findings.map((finding) => finding.message).join('\n')).toContain('Phase "Stray" belongs to no part');
       expect(new Set(findings.map((finding) => finding.path))).toEqual(
-        new Set(['vibe-validate.config.yaml', '.github/workflows/validate.yml', '.github/workflows/node-floor.yml']),
+        new Set(['vibe-validate.config.yaml', '.github/workflows/validate.yml', '.github/workflows/node-floor.yml', 'packages']),
       );
     } finally {
       cleanupTestTempDir(root);

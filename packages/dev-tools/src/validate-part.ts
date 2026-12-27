@@ -12,13 +12,14 @@
  * CI only: before pushing, run the whole gate, `bun run validate`.
  *
  * Usage: bun run validate:part <part>
- * Exit 0 = every step passed, 1 = a step failed, 2 = no such part, or the parts do not cover the config.
+ * Exit 0 = every step passed, 1 = a step failed, 2 = no such part, the parts do not cover the config, or
+ * `CI` is unset.
  */
 
 import { ExitCode, type ExitCodeValue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { loadConfigFromFile, type ValidationPhase } from '@vibe-validate/config';
-import { runValidation, stripGitEnv, type ValidationResult } from '@vibe-validate/core';
+import { isOwnStepFailure, runValidation, stripGitEnv, type ValidationResult } from '@vibe-validate/core';
 
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
 import { findPartProblems, GATE_CONFIG_PATH, GATE_PART_GROUPS, type GatePart, type GatePartGroup, partsOf, TEST_SHARD_ENV } from './gate-parts.js';
@@ -36,7 +37,7 @@ export function phasesOfPart(phases: readonly ValidationPhase[], part: GatePart)
 
 function reportFailure(result: ValidationResult): void {
   for (const step of (result.phases ?? []).flatMap((phase) => phase.steps)) {
-    if (step.passed) continue;
+    if (!isOwnStepFailure({ passed: step.passed, stoppedByFailFast: step.stoppedByFailFast === true })) continue;
     log(`\n✗ ${step.name} (${step.command}): ${step.extraction?.summary ?? 'failed'}`, 'red');
     if (step.extraction?.errorSummary !== undefined) console.log(step.extraction.errorSummary);
   }
@@ -49,6 +50,10 @@ export async function runGatePart(
   name: string | undefined,
   groups: readonly GatePartGroup[] = GATE_PART_GROUPS,
 ): Promise<ExitCodeValue> {
+  if (!process.env['CI']) {
+    log('✗ CI is unset: vibe-validate would skip every `runScope: ci` step and count it as passed.', 'red');
+    return ExitCode.ERROR;
+  }
   const { phases } = (await loadConfigFromFile(configPath)).validation;
   const problems = findPartProblems(phases, groups);
   if (problems.length > 0) {

@@ -1188,8 +1188,8 @@ npm) without creating a circular dependency — but the reasoning is specific en
 than take on faith:
 
 - VAT's existing relationship with `vibe-validate` (`@vibe-validate/cli` and `vibe-validate` in this
-  repo's root `package.json`) is **dev-time only** — used to orchestrate `bun run validate` locally,
-  never shipped as a dependency of any published VAT package.
+  repo's root `package.json`, `@vibe-validate/config` and `@vibe-validate/core` in the private
+  `dev-tools`) is **dev-time only** — used to orchestrate the gate, locally and in CI, never shipped as a dependency of any published VAT package.
 - The **umbrella** `vibe-validate` package has a genuine **runtime** dependency back on
   `vibe-agent-toolkit` (in the vibe-validate repository, `packages/vibe-validate/package.json` → `dependencies.vibe-agent-toolkit` — a different repo, not a path in this one).
   Depending on that umbrella package from VAT at runtime would be a real cycle.

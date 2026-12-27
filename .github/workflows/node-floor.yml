@@ -15,8 +15,8 @@
 # full validate has been measured at over an hour. Instead this workflow runs the
 # full gate on ubuntu at the floor, split into the same parts as validate.yml
 # (packages/dev-tools/src/gate-parts.ts; that every part is listed here is enforced
-# by `validate-structure`). publish.yml gates a release on the CI matrix's Node, so
-# a failure only the floor shows is caught here or not at all.
+# by `validate-structure`). publish.yml runs no test tier, so a failure only the floor
+# shows is caught here or in coverage.yml.
 #
 # The floor itself is derived inside `.github/actions/setup` from root
 # `package.json` `engines.node` — this file asks for no version, so it gets the
@@ -31,14 +31,20 @@ on:
     branches:
       - main
 
+# A newer push to a pull request cancels its older run. A push to main has no number, so its run
+# id is its group and nothing cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   floor:
     name: Run the declared Node floor
     runs-on: ubuntu-latest
-    # As validate.yml's Ubuntu ceilings: the phases measure 13 min for checks, 17 for integration and
-    # 12 for a system shard with setup, times 1.4 for a slow runner and about 1.6 so only a hang
-    # reaches it.
-    timeout-minutes: ${{ matrix.part == 'integration' && 45 || 30 }}
+    # As in validate.yml, both.
+    timeout-minutes: 90
+    env:
+      NET_AVAILABLE: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -102,22 +108,14 @@ jobs:
       - name: Embedding model
         uses: ./.github/actions/embedding-model
 
-      # The full gate, at the floor: the PR matrix and publish.yml both run it on the
-      # CI matrix's Node. rc.15's publish, then run at the floor, failed on two tests
-      # that hard-coded Node 24 behaviour (a worker's young generation, and terminating
-      # a worker mid top-level await), both green on every PR before this step existed.
+      # The gate at the floor: the PR matrix runs it on the CI matrix's Node, and publish.yml runs no
+      # test tier. Two tests once hard-coded Node 24 behaviour (a worker's young generation, and
+      # terminating a worker mid top-level await), green on every PR and red only at the floor.
       # Ubuntu only: it runs beside the Windows leg, which is the longer one, so a
-      # PR's wall clock does not move. The part reaches the script through `env:`, as
-      # the floor does above.
-      # NET_AVAILABLE as in validate.yml, where publish sets none: the suites that
-      # embed with the ONNX model (`onnxModelUnreachable`) and the network suites
-      # skip on a cold runner without it. coverage.yml runs them at the floor too,
+      # PR's wall clock does not move. coverage.yml runs the suites at the floor too,
       # serially for its duration ratchet; these parts run them inside the full gate.
       - name: This part of the full gate at the floor
-        run: bun run validate:part "$PART"
-        env:
-          PART: ${{ matrix.part }}
-          NET_AVAILABLE: "1"
+        run: bun run validate:part ${{ matrix.part }}
 
       - name: Print failed step output
         if: failure()

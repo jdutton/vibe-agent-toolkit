@@ -234,8 +234,9 @@ describe.skipIf(process.platform === 'win32')('node-floor.yml + actions/setup', 
 
   describe('no run: script is assembled from `${{ }}` interpolation', () => {
     it('holds for every step, so no PR-controlled value is ever shell source text', () => {
+      // `matrix.part` is a literal of the workflow file itself, held to the known parts by `validate-structure`.
       const offenders = loadSteps()
-        .filter((step) => step.run?.includes('${{') === true)
+        .filter((step) => step.run?.replaceAll('${{ matrix.part }}', '').includes('${{') === true)
         .map((step) => step.name ?? '<unnamed>');
 
       // A value reaching a script through `env:` is a shell VARIABLE, quoted at
