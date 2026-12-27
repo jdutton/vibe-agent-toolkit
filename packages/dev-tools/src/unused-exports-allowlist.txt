@@ -260,10 +260,6 @@ packages/lab/test/capture-fixtures.ts ExpectedStamp dead
 packages/lab/test/git-fixtures.ts COMMIT_CONFIG dead
 packages/lab/test/parse-fixtures.ts defaultHtmlKind dead
 packages/lab/test/parse-fixtures.ts KINDS dead
-packages/rag-lancedb/src/document-helpers.ts DocumentColumnTypeMismatch dead
-packages/rag-lancedb/src/document-helpers.ts MissingDocumentColumn dead
-packages/rag-lancedb/src/schema.ts chunkToLanceRowWithDefaultMetadata dead
-packages/rag-lancedb/src/schema.ts lanceRowToChunkWithDefaultMetadata dead
 packages/rag/src/embedding-providers/onnx-utils.ts BatchTokenizerOutput dead
 packages/rag/src/embedding-providers/onnx-utils.ts SpecialTokenIds dead
 packages/rag/src/embedding-providers/onnx-utils.ts TokenizerOutput dead

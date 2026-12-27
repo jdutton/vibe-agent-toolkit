@@ -7,11 +7,13 @@
 // Interfaces
 export type {
   DocumentResult,
+  RAGMetadataFilter,
   RAGQuery,
   RAGChunk,
   RAGResult,
   RAGStats,
   IndexResult,
+  IndexWarning,
   IndexProgress,
   ProgressCallback,
   RAGQueryProvider,

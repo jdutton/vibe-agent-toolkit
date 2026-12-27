@@ -18,15 +18,19 @@ import { fsFaultOf, RAG_DATABASE_UNREADABLE_CODE, safePath, VatError } from '@vi
 import { outside } from '@vibe-agent-toolkit/utils/io';
 import type { ZodObject, ZodRawShape } from 'zod';
 
-import { TABLE_NAME } from './database-directory.js';
+import { DOCUMENTS_TABLE_NAME, TABLE_NAME } from './database-directory.js';
 import type { RagField, RagTable } from './lancedb-primitives.js';
-import { serializeMetadata, type LanceDBRow } from './schema.js';
+import { type HeldKinds, misreading } from './metadata-type.js';
+import { metadataColumns, type LanceDBRow } from './schema.js';
 
 /** The core columns every chunk row this provider writes carries (`chunkToLanceRow`). */
 const CORE_CHUNK_COLUMNS = [
   'vector', 'chunkid', 'resourceid', 'content', 'contenthash', 'tokencount', 'chunkindex', 'totalchunks',
   'embeddingmodel', 'embeddedat', 'previouschunkid', 'nextchunkid', 'resourcecontenthash',
 ] as const satisfies ReadonlyArray<keyof LanceDBRow>;
+
+/** The core columns of a document record (`createDocumentRecord`). */
+const CORE_DOCUMENT_COLUMNS = ['resourceid', 'filepath', 'content', 'contenthash', 'tokencount', 'totalchunks', 'indexedat'] as const;
 
 /** What this provider expects of the chunk table it reads. */
 export interface ChunkTableShape {
@@ -90,6 +94,51 @@ async function storedColumns(table: RagTable): Promise<StoredColumns> {
   }
 }
 
+/** How a table that does not store a missing field as null is described in a refusal. */
+const STAND_IN_VALUES = 'it does not mark missing metadata, so a stand-in value for it (an empty text, -1, false) would read as a real one';
+
+/** What a column says it holds, as this build writes it; `null` when it says nothing, or in another build's way. */
+function heldBy({ holds }: RagField): HeldKinds | null {
+  try {
+    return holds === null ? null : (JSON.parse(holds) as HeldKinds);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+}
+
+/**
+ * How the metadata columns a table has differ from what `schema` stores in them. Not from their Arrow types,
+ * which a date shares with a boolean, and text with a bigint. A column only one side has is no difference
+ * here, nor is one of `core`, which a metadata field of the same name never writes.
+ */
+function metadataDifferences(fields: readonly RagField[], schema: ZodObject<ZodRawShape>, core: readonly string[]): string[] {
+  const { holds } = metadataColumns(schema);
+  const shared = fields.filter(({ name }) => !core.includes(name) && holds[name] !== undefined);
+  const changed = shared.flatMap((field) => {
+    const difference = misreading(heldBy(field) ?? {}, JSON.parse(holds[field.name] ?? '{}') as HeldKinds);
+    return difference === undefined ? [] : [`its '${field.name}' column holds ${difference}`];
+  });
+  return shared.some((field) => heldBy(field) === null) ? [...changed, STAND_IN_VALUES] : changed;
+}
+
+/**
+ * The refusal for a documents table whose metadata would be misread or lost; undefined when it would not.
+ */
+export function documentsTableRefusal(dbPath: string, fields: readonly RagField[], schema: ZodObject<ZodRawShape>): VatError | undefined {
+  const differences = metadataDifferences(fields, schema, CORE_DOCUMENT_COLUMNS);
+  return differences.length === 0 ? undefined : notThisBuilds(`The '${DOCUMENTS_TABLE_NAME}' table at ${dbPath}`, differences);
+}
+
+function notThisBuilds(table: string, differences: readonly string[], cause?: unknown): VatError {
+  return new VatError(
+    RAG_DATABASE_UNREADABLE_CODE,
+    `${table} is not one this build of vat rag index writes: ${differences.join('; ')}. ` +
+      'Another tool, an earlier build, or a build with another metadata schema or embedding model, wrote it. Remove the database (vat rag clear) and index again.',
+    cause === undefined ? undefined : { cause },
+  );
+}
+
 /**
  * How the table's stored columns differ from the ones this provider writes.
  *
@@ -97,15 +146,13 @@ async function storedColumns(table: RagTable): Promise<StoredColumns> {
  */
 function columnDifferences(fields: readonly RagField[], shape: ChunkTableShape): string[] {
   const present = new Set(fields.map((field) => field.name));
-  // Serializing an empty record yields every metadata column at its sentinel.
-  const metadataColumns = Object.keys(serializeMetadata<Record<string, unknown>>({}, shape.metadataSchema));
-  const missing = [...CORE_CHUNK_COLUMNS, ...metadataColumns].filter((column) => !present.has(column));
+  const missing = [...CORE_CHUNK_COLUMNS, ...Object.keys(metadataColumns(shape.metadataSchema).holds)].filter((column) => !present.has(column));
   const differences = missing.length > 0 ? [`it has no ${missing.join(', ')} column${missing.length === 1 ? '' : 's'}`] : [];
   const listSize = fields.find((field) => field.name === 'vector')?.listSize ?? null;
   if (listSize !== null && listSize !== shape.dimensions) {
     differences.push(`its vectors have ${listSize} dimensions and the embedding model makes ${shape.dimensions}`);
   }
-  return differences;
+  return [...differences, ...metadataDifferences(fields, shape.metadataSchema, CORE_CHUNK_COLUMNS)];
 }
 
 /**
@@ -119,13 +166,7 @@ export function foreignTableRefusal(
   cause?: unknown,
 ): VatError | undefined {
   const differences = columnDifferences(fields, shape);
-  if (differences.length === 0) return undefined;
-  return new VatError(
-    RAG_DATABASE_UNREADABLE_CODE,
-    `The '${TABLE_NAME}' table at ${shape.dbPath} is not one this build of vat rag index writes: ${differences.join('; ')}. ` +
-      'Another tool, or a build with another metadata schema or embedding model, wrote it. Remove the database (vat rag clear) and index again.',
-    cause === undefined ? undefined : { cause },
-  );
+  return differences.length === 0 ? undefined : notThisBuilds(`The '${TABLE_NAME}' table at ${shape.dbPath}`, differences, cause);
 }
 
 /**
@@ -159,4 +200,4 @@ export async function chunkTableReadFailure(shape: ChunkTableShape, cause: unkno
   );
 }
 
-export const __internal = { CORE_CHUNK_COLUMNS } as const;
+export const __internal = { CORE_CHUNK_COLUMNS, CORE_DOCUMENT_COLUMNS } as const;

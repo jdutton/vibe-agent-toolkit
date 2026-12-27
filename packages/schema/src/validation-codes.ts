@@ -1291,6 +1291,7 @@ export type NonOverridableCode =
   // `vat rag index`
   | 'RAG_DOCUMENT_INDEX_FAILED'
   | 'RAG_CHUNKING_CONFIG_ADJUSTED'
+  | 'RAG_METADATA_NOT_STORED'
   // `vat corpus scan`
   | 'CORPUS_ENTRY_INCOMPLETE'
   // `vat claude plugin uninstall`

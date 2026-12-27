@@ -14,6 +14,8 @@ import type { ContentTransformOptions, LinkType, ResourceMetadata } from '@vibe-
 import { computeContentKey, NO_GIT_MEMBERS, parseFileCached, parserKindForPath, RunContentCache } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createTempDirAsync } from '@vibe-agent-toolkit/utils/testing';
+import { expect } from 'vitest';
+import { z, type ZodObject, type ZodRawShape, type ZodTypeAny } from 'zod';
 
 import { LanceDBRAGProvider } from '../src/lancedb-rag-provider.js';
 
@@ -299,4 +301,28 @@ export function setupLanceDBTestSuite(autoCreateProvider = false): {
 export function suiteProvider(suite: { readonly provider: LanceDBRAGProvider | null }): LanceDBRAGProvider {
   if (suite.provider === null) throw new Error('the suite holds no provider: set it up with autoCreateProvider');
   return suite.provider;
+}
+
+/**
+ * A provider over the suite's database that keeps documents, under `metadataSchema` and a runtime-free embedder.
+ *
+ * @param suite - The suite whose database to open
+ * @param metadataSchema - The metadata schema to open it with
+ */
+export function openWithSchema(suite: { readonly dbPath: string }, metadataSchema: ZodObject<ZodRawShape>): Promise<LanceDBRAGProvider> {
+  return LanceDBRAGProvider.create({ dbPath: suite.dbPath, storeDocuments: true, embeddingProvider: createStubEmbeddingProvider(), metadataSchema });
+}
+
+/** Index one document whose metadata is `field`, declared as `type`, then close that provider. */
+export async function indexField(
+  suite: { readonly dbPath: string; readonly tempDir: string; readonly content: RunContentCache },
+  type: ZodTypeAny,
+  value: unknown,
+  id = 'a',
+): Promise<void> {
+  const path = await createTestMarkdownFile(suite.tempDir, `${id}.md`, `# ${id}\n\nprose\n`);
+  const provider = await openWithSchema(suite, z.object({ field: type }));
+  const result = await provider.indexResources([{ ...createBareResource(id, path), frontmatter: { field: value } }], suite.content);
+  await provider.close();
+  expect(result).toMatchObject({ errors: [], resourcesIndexed: 1 });
 }

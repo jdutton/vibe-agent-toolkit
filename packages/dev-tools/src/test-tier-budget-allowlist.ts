@@ -15,7 +15,7 @@
  *     never exemption. Without this bound a listed file had no ceiling
  *     at all: it could take a minute and the reporter said nothing;
  *   - a file listed here runs under `STALE_FRACTION` of its OWN `measuredMs` —
- *     it is five times faster than it measured, the entry is stale and
+ *     it is ten times faster than it measured, the entry is stale and
  *     must be deleted, so the list can only shrink.
  *
  * ⚠️ WHERE a duration is taken decides whether it is a measurement. Under
@@ -95,11 +95,11 @@ export const LISTED_HEADROOM_FACTOR = 3;
 
 /**
  * A LISTED file that runs under this fraction of its own `measuredMs` is a
- * stale entry: the reporter fails the run until the entry is deleted. The fastest
- * a listed file read on a local machine is 0.44 of its lowest CI time, so this line
- * is out of reach of a fast machine and within reach of a real fix.
+ * stale entry: the reporter fails the run until the entry is deleted. On a fast
+ * laptop a subset run read two unchanged files at 0.17 of their lowest CI time
+ * (`parse-failure-classifier`, `eslint-allowlist-ratchets`), so the line is below that.
  */
-export const STALE_FRACTION = 0.2;
+export const STALE_FRACTION = 0.1;
 
 /**
  * The integration-shaped mechanisms a spec file can be slow for. The seed

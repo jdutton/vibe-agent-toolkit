@@ -25,6 +25,17 @@ export type RAGStats = z.infer<typeof RAGStatsSchema>;
 /** A whole, non-negative count — what every `IndexResult` counter is. */
 const count = (description: string) => z.number().int().nonnegative().describe(description);
 
+const IndexWarningSchema = z.object({
+  code: z.enum(['RAG_CHUNKING_CONFIG_ADJUSTED', 'RAG_METADATA_NOT_STORED']).describe('Which finding it is: the provider adjusted or doubts its own configuration, or a document is indexed without a metadata field'),
+  message: z.string().describe('What happened'),
+  resourceId: z.string().optional().describe('Resource ID it is about; absent when it is about the whole run'),
+}).strict();
+
+/**
+ * One entry of `IndexResult.warnings`
+ */
+export type IndexWarning = z.infer<typeof IndexWarningSchema>;
+
 /**
  * IndexResult Schema
  *
@@ -53,7 +64,7 @@ export const IndexResultSchema = z.object({
     resourceId: z.string().describe('Resource ID that failed'),
     error: z.string().describe('Error message'),
   }).strict()).optional().describe('Resources that could not be indexed, with the reason for each'),
-  warnings: z.array(z.string()).optional().describe('What the provider adjusted or doubts about its own configuration (a chunk budget clamped to the model limit); a provider prints nothing itself'),
+  warnings: z.array(IndexWarningSchema).optional().describe('What the caller should know of a run that did its work; a provider prints nothing itself'),
 }).strict();
 
 /**

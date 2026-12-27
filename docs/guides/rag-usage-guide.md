@@ -545,12 +545,12 @@ const provider = await LanceDBRAGProvider.create({
 - When `storeDocuments` is not enabled (default), `getDocument()` returns `null`.
 - Documents are automatically updated/deleted when their resource is updated/deleted.
 - Full document content reflects any `contentTransform` rules applied.
-- A `rag_documents` table written by an earlier build is brought up to this build's column list
-  automatically on the next `indexResources()`. A column the earlier build typed differently
-  (a boolean or date it stored as text, a numeric-looking title it stored as a number) cannot
-  be retyped in place and is not written into — `indexResources()` throws before deleting
-  anything, naming the column, its stored type, the type this build writes, and the remedy:
-  `vat rag clear` (or `clear()`) and re-index.
+- Adding a metadata field to the schema, or changing the type of one, makes the existing index
+  unreadable under the new schema. `indexResources()`, `query()` and `getStats()` refuse it with
+  `RAG_DATABASE_UNREADABLE`, before anything is deleted, and name each field that differs. They
+  refuse an index an earlier build wrote too, because it does not mark missing metadata.
+  `getDocument()` refuses both, except for an added field, which it leaves out. The remedy is
+  `vat rag clear` (or `clear()`), then index again.
 - `close()` releases the connection; a later `indexResources()`, `deleteResource()`,
   `getDocument()`, `query()` or `getStats()` on the same instance reopens it and does the work
   it reports.

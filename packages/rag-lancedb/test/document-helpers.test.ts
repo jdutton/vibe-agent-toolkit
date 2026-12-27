@@ -11,13 +11,14 @@ import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { __internal, documentsTableRefusal } from '../src/chunk-table-failure.js';
 import {
   createDocumentRecord,
-  describeDocumentColumnMismatches,
-  mismatchedDocumentColumns,
+  metadataWarnings,
   missingDocumentColumns,
   overlayChunkMetadata,
 } from '../src/document-helpers.js';
+import type { RagField } from '../src/lancedb-primitives.js';
 
 /** Minimal stub token counter for tests */
 const stubTokenCounter: TokenCounter = {
@@ -144,7 +145,7 @@ describe('createDocumentRecord', () => {
   /**
    * Serialization is the SCHEMA's call, exactly as it is for chunk rows: an
    * array field declared as one is stored comma-joined, and a value that does
-   * not match its declared type is stored as that type's sentinel rather than
+   * not match its declared type is stored as null rather than
    * as a JSON string the reader would then have to guess at.
    */
   it('serializes frontmatter values by their declared type, as chunk rows do', () => {
@@ -170,11 +171,9 @@ describe('createDocumentRecord', () => {
   });
 
   /**
-   * Every schema column is present on every record, sentinel or not. The
-   * documents table's Arrow schema is inferred from the first row written, so
-   * a record that omitted the columns its document lacked gave the table the
-   * first document's shape — and every later document carrying a column the
-   * first did not was refused at insert time.
+   * Every schema column is present on every record, null or not: the
+   * documents table's columns come from the first record written, and LanceDB
+   * refuses a later one with a column the table lacks.
    */
   it('writes every schema column even when the resource has no frontmatter', () => {
     const resource = makeResource({ frontmatter: undefined });
@@ -182,8 +181,7 @@ describe('createDocumentRecord', () => {
 
     expect(record.resourceid).toBe('res-1');
     expect(record.tokencount).toBe(3); // "some text here" = 3 words
-    expect(record['category']).toBe('');
-    expect(record['priority']).toBe(-1);
+    expect(record).toMatchObject({ category: null, priority: null });
   });
 
   it('should lowercase frontmatter field keys', () => {
@@ -198,109 +196,92 @@ describe('createDocumentRecord', () => {
   });
 });
 
-/**
- * The columns a record carries that an older table lacks, each with the
- * sentinel its existing rows are to be filled with. The answer comes from the
- * table's own column list against the schema — no stored version number.
- */
+/** The answer comes from the table's own column list against the schema: no stored version number. */
 describe('missingDocumentColumns', () => {
-  const CORE_COLUMNS = ['resourceid', 'filepath', 'content', 'contenthash', 'tokencount', 'totalchunks', 'indexedat'];
+  it('names every metadata column the table lacks, by its lowercased name, with a value of its type', () => {
+    const missing = missingDocumentColumns([...__internal.CORE_DOCUMENT_COLUMNS, 'category'], testSchema.extend({ Due: z.date().optional() }));
 
-  it('names every metadata column a v0.1.42-shaped table lacks, with the sentinel of its type', () => {
-    // v0.1.42 wrote core columns plus only the frontmatter keys the first document had.
-    const missing = missingDocumentColumns([...CORE_COLUMNS, 'category'], testSchema);
-
-    expect(missing).toEqual([{ name: 'priority', fill: -1 }]);
+    expect(missing).toMatchObject({ samples: { priority: 0, due: 0 }, holds: { priority: '{"column":["number"]}', due: '{"column":["date"]}' } });
+    expect(missing?.samples).not.toHaveProperty('category');
   });
 
-  it('lowercases the schema key before comparing, as the record does', () => {
-    const missing = missingDocumentColumns(CORE_COLUMNS, z.object({ Title: z.string(), Rank: z.number().optional() }));
-
-    expect(missing).toEqual([
-      { name: 'title', fill: '' },
-      { name: 'rank', fill: -1 },
-    ]);
-  });
-
-  it('reports nothing for a table that already has every column', () => {
-    expect(missingDocumentColumns([...CORE_COLUMNS, 'category', 'priority'], testSchema)).toEqual([]);
-  });
-
-  it('does not report a column the table has and the record lacks', () => {
-    expect(missingDocumentColumns([...CORE_COLUMNS, 'category', 'priority', 'retired'], testSchema)).toEqual([]);
+  it('is nothing for a table that has every column, one the schema no longer names included', () => {
+    expect(missingDocumentColumns([...__internal.CORE_DOCUMENT_COLUMNS, 'category', 'priority', 'retired'], testSchema)).toBeUndefined();
   });
 });
 
-/**
- * A column the table HAS can still be wrong: the writer that created it may
- * have typed it differently from what this build serializes. v0.1.42 stored a
- * boolean as `JSON.stringify(true)` in a Utf8 column and a numeric-looking
- * title as Float64; this build writes a boolean as `1`/`0` and a title as a
- * string. LanceDB casts on `add` rather than refusing, so an unchecked write
- * turns `true` into `"1"` and reads back `false`. The comparison is by type,
- * column for column, on the two schemas' own printed types — no version number.
- */
-describe('mismatchedDocumentColumns', () => {
-  const core = [
-    { name: 'resourceid', type: 'Utf8' },
-    { name: 'tokencount', type: 'Float64' },
-  ];
+describe('documentsTableRefusal', () => {
+  /** A column a table was told holds `kind`; `null` is one it was told nothing of. */
+  const field = (name: string, kind: string | null): RagField => ({ name, holds: kind === null ? null : JSON.stringify({ column: [kind] }), listSize: null });
+  const refusal = (...fields: RagField[]): string => String(documentsTableRefusal('/srv/rag/db', fields, testSchema));
 
-  it('names a column stored as text that this build writes as a number', () => {
-    const mismatched = mismatchedDocumentColumns(
-      [...core, { name: 'flag', type: 'Utf8' }],
-      [...core, { name: 'flag', type: 'Float64' }],
-    );
+  it('names every column whose type changed, both types, the table and the remedy', () => {
+    const message = refusal(field('category', 'date'), field('priority', 'bigint'));
 
-    expect(mismatched).toEqual([{ name: 'flag', storedType: 'Utf8', expectedType: 'Float64' }]);
-  });
-
-  it('names a column stored as a number that this build writes as text', () => {
-    const mismatched = mismatchedDocumentColumns(
-      [...core, { name: 'title', type: 'Float64' }],
-      [...core, { name: 'title', type: 'Utf8' }],
-    );
-
-    expect(mismatched).toEqual([{ name: 'title', storedType: 'Float64', expectedType: 'Utf8' }]);
-  });
-
-  it('reports every mismatched column at once, in the expected order', () => {
-    const mismatched = mismatchedDocumentColumns(
-      [{ name: 'when', type: 'Utf8' }, { name: 'flag', type: 'Utf8' }, ...core],
-      [...core, { name: 'flag', type: 'Float64' }, { name: 'when', type: 'Float64' }],
-    );
-
-    expect(mismatched.map((m) => m.name)).toEqual(['flag', 'when']);
-  });
-
-  it('ignores a column only one side has: missing ones are widened, retired ones are stored as null', () => {
-    const mismatched = mismatchedDocumentColumns(
-      [...core, { name: 'retired', type: 'Utf8' }],
-      [...core, { name: 'headingpath', type: 'Utf8' }],
-    );
-
-    expect(mismatched).toEqual([]);
-  });
-
-  it('reports nothing when every shared column agrees', () => {
-    expect(mismatchedDocumentColumns(core, core)).toEqual([]);
-  });
-});
-
-describe('describeDocumentColumnMismatches', () => {
-  it('names the table, every column with both types, and the remedy', () => {
-    const message = describeDocumentColumnMismatches('rag_documents', '/srv/rag/db', [
-      { name: 'flag', storedType: 'Utf8', expectedType: 'Float64' },
-      { name: 'title', storedType: 'Float64', expectedType: 'Utf8' },
-    ]);
-
-    expect(message).toContain("'rag_documents'");
-    expect(message).toContain('/srv/rag/db');
-    expect(message).toMatch(/flag.*Utf8.*Float64/su);
-    expect(message).toMatch(/title.*Float64.*Utf8/su);
+    expect(message).toContain("The 'rag_documents' table at /srv/rag/db");
+    expect(message).toContain("its 'category' column holds date and the metadata schema declares string");
+    expect(message).toContain("its 'priority' column holds bigint and the metadata schema declares number");
     expect(message).toContain('vat rag clear');
-    // The refusal must say nothing was written: a reader who sees this after a
-    // run needs to know the table is exactly as it was.
-    expect(message).toMatch(/nothing was written/iu);
+  });
+
+  it('refuses a column that does not say what it holds, or not as this build does', () => {
+    expect(refusal(field('category', null))).toContain('does not mark missing metadata');
+    expect(refusal({ name: 'category', holds: 'string', listSize: null })).toContain('does not mark missing metadata');
+  });
+
+  it('refuses nothing for a column only one side has, or one a core field owns', () => {
+    const core = __internal.CORE_DOCUMENT_COLUMNS.map((name) => field(name, null));
+
+    expect(documentsTableRefusal('/db', [...core, field('retired', 'date'), field('category', 'string')], testSchema)).toBeUndefined();
+    expect(documentsTableRefusal('/db', core, z.object({ filePath: z.string(), content: z.number() }))).toBeUndefined();
+  });
+
+  it('knows every core column a record has', () => {
+    const record = createDocumentRecord(makeResource(), 'x', 'h', 1, stubTokenCounter, z.object({}));
+    expect(Object.keys(record)).toEqual(__internal.CORE_DOCUMENT_COLUMNS);
+  });
+});
+
+describe('metadataWarnings', () => {
+  const schema = z.object({ rank: z.number().optional(), owner: z.string(), kin: z.string().nullable() });
+  const messages = (frontmatter: Record<string, unknown> | undefined, ...rows: Record<string, unknown>[]): string[] =>
+    metadataWarnings({ id: 'a', frontmatter }, rows, schema).map(({ message }) => message);
+
+  it('is nothing for what is stored, or missing where the schema allows it', () => {
+    expect(messages({ owner: 'me', kin: null }, { rank: null, owner: 'me', kin: null })).toEqual([]);
+  });
+
+  it('names a field once however many rows lack it, a required one that is absent included', () => {
+    const row = { rank: null, owner: null, kin: null };
+    expect(messages({ rank: 'high' }, row, row)).toEqual([
+      "Metadata field 'rank' is not stored: expected number, found \"high\" (Expected number, received string)",
+      "Metadata field 'owner' is not stored: expected string, found nothing",
+      "Metadata field 'kin' is not stored: expected string, found nothing",
+    ]);
+    expect(messages(undefined, row)).toHaveLength(2);
+  });
+
+  it('names a field that one row holds and another lacks', () => {
+    expect(messages({ kin: 'x' }, { owner: 'me', kin: 'x' }, { owner: null, kin: 'x' })).toEqual([
+      "Metadata field 'owner' is not stored: expected string, found nothing",
+    ]);
+  });
+
+  it('says where in the value, and why, when the type alone does not', () => {
+    const nested = z.object({ size: z.number().max(3), at: z.array(z.date()), check: z.string().refine(() => { throw new Error('no answer'); }) });
+    const frontmatter = { size: 5, at: ['2025-01-01', '2025-02-30'], check: 'a' };
+    const row = { size: null, at: null, check: null };
+    expect(metadataWarnings({ id: 'a', frontmatter }, [row], nested).map(({ message }) => message)).toEqual([
+      "Metadata field 'size' is not stored: expected number, found 5 (Number must be less than or equal to 3)",
+      `Metadata field 'at' is not stored: expected array, found ["2025-01-01","2025-02-30"] (1: Invalid date)`,
+      `Metadata field 'check' is not stored: expected string, found "a" (the schema threw: no answer)`,
+    ]);
+  });
+
+  it('quotes a number no column holds, and the start of a long value', () => {
+    const row = { rank: null, owner: null, kin: 'x' };
+    const [rank, owner] = messages({ rank: Number.POSITIVE_INFINITY, owner: ['x'.repeat(100)] }, row);
+    expect(rank).toMatch(/found Infinity$/u);
+    expect(owner).toMatch(/found \["x{58}\.{3} \(/u);
   });
 });

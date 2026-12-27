@@ -49,7 +49,7 @@ async function indexTestChunksWithMetadata<TMetadata extends Record<string, unkn
 ): Promise<void> {
   const doc = await createTestMarkdownFile(tempDir, 'doc.md', TEST_MARKDOWN_CONTENT_FOR_METADATA);
 
-  const { chunkToLanceRow } = await import('../../src/schema.js');
+  const { chunkToLanceRow, tableColumnsFor } = await import('../../src/schema.js');
   const { enrichChunks, chunkResource, generateContentHash } = await import('@vibe-agent-toolkit/rag');
   const { ApproximateTokenCounter } = await import('@vibe-agent-toolkit/rag');
 
@@ -85,7 +85,7 @@ async function indexTestChunksWithMetadata<TMetadata extends Record<string, unkn
   });
 
   if (!provider['table'] && provider['connection']) {
-    provider['table'] = await provider['connection'].createTable('rag_chunks', rows);
+    provider['table'] = await provider['connection'].createTable('rag_chunks', rows, tableColumnsFor(rows[0] ?? {}, schema));
   }
 }
 
@@ -481,7 +481,7 @@ Content for section 4 with even more text.`
       );
 
       // Import chunkToLanceRow to create records with custom metadata
-      const { chunkToLanceRow } = await import('../../src/schema.js');
+      const { chunkToLanceRow, tableColumnsFor } = await import('../../src/schema.js');
       const { enrichChunks, chunkResource, generateContentHash } = await import('@vibe-agent-toolkit/rag');
       const { ApproximateTokenCounter } = await import('@vibe-agent-toolkit/rag');
 
@@ -558,7 +558,7 @@ Content for section 4 with even more text.`
         customProvider['table'] = await customProvider['connection'].createTable('rag_chunks', [
           ...securityRows,
           ...apiRows,
-        ]);
+        ], tableColumnsFor(apiRows[0] ?? {}, CustomSchema));
       } else if (customProvider['table']) {
         await customProvider['table'].add([...securityRows, ...apiRows]);
       }

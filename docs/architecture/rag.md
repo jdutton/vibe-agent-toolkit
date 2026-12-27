@@ -561,10 +561,11 @@ declaring one.
 
 The refusal names its cause, and two causes are not corruption. "The OS refuses <path> (EACCES)"
 is a permissions problem: fix the ownership or mode of the path it names — `vat rag clear` would
-fail on the same files. "Is not one this build of vat rag index writes" names the columns or vector
-size that differ (another tool's table, or an index built with another metadata schema or embedding
-model): clear and rebuild, as for damage. All three verbs check the table's columns and vector size
-before they read or write it, so `vat rag index` refuses such a table without adding or removing a
+fail on the same files. "Is not one this build of vat rag index writes" names what
+differs: missing columns, another vector size, or a metadata field that has changed type (another
+tool's table, or an index built with another metadata schema or embedding model), or that the table
+does not mark missing metadata (an index an earlier build of VAT wrote). Clear and rebuild, as for
+damage. All three verbs check this before they read or write it, so `vat rag index` refuses such a table without adding or removing a
 row.
 
 ### Problem: Query results not relevant

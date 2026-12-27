@@ -51,6 +51,7 @@ vi.mock('@lancedb/lancedb', () => {
     query: () => ({ where: () => ({ toArray: async () => [] }) }),
   };
   return {
+    makeArrowTable: () => ({ schema: { fields: [] } }),
     connect: async () => ({
       listTables: async () => ({ tables: [] }),
       createTable: async () => table,

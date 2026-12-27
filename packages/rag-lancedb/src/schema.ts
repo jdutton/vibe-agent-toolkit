@@ -5,10 +5,12 @@
  * Uses duck typing for Zod v3/v4 compatibility.
  */
 
-import type { CoreRAGChunk, DefaultRAGMetadata, RAGChunk } from '@vibe-agent-toolkit/rag';
-import { DefaultRAGMetadataSchema } from '@vibe-agent-toolkit/rag';
-import { getZodTypeName, unwrapZodType, ZodTypeNames } from '@vibe-agent-toolkit/utils';
+import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
+import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
 import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
+
+import type { TableColumns } from './lancedb-primitives.js';
+import { accepts, asDeclared, columnTypeOf, heldKinds, type HeldKinds, misfitOf } from './metadata-type.js';
 
 /**
  * Helper type: Serializes metadata to Arrow-compatible types with lowercase keys
@@ -17,10 +19,10 @@ import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
  * - Array<T> → string (comma-separated)
  * - Date → number (Unix timestamp)
  * - Object → string (JSON)
- * - Optional fields → sentinel values (empty string, -1)
+ * - Missing field → null, in a column of any type
  */
 export type SerializedMetadata<T extends Record<string, unknown>> = {
-  [K in keyof T as Lowercase<string & K>]: T[K] extends Array<infer _U>
+  [K in keyof T as Lowercase<string & K>]: (T[K] extends Array<infer _U>
     ? string
     : T[K] extends Date
       ? number
@@ -30,7 +32,7 @@ export type SerializedMetadata<T extends Record<string, unknown>> = {
           ? string
           : T[K] extends number | undefined
             ? number
-            : T[K];
+            : T[K]) | null;
 };
 
 /**
@@ -70,239 +72,156 @@ export type LanceDBRow<TMetadata extends Record<string, unknown> = DefaultRAGMet
   _distance?: number; // Distance metric from LanceDB vector search
 } & SerializedMetadata<TMetadata>; // Metadata fields spread at top level (lowercase)
 
-/**
- * Get sentinel value for optional field based on inner type
- *
- * Note: Mixed return type (string | number) is intentional for Arrow serialization.
- * Different Zod types require different sentinel values.
- */
-// eslint-disable-next-line sonarjs/function-return-type -- Arrow serialization requires mixed return type
-function getSentinelForType(innerType: ZodTypeAny): string | number {
-  const typeName = getZodTypeName(innerType);
-  const isStringOrArray = typeName === ZodTypeNames.STRING || typeName === ZodTypeNames.ARRAY;
-  const isNumberOrDate = typeName === ZodTypeNames.NUMBER || typeName === ZodTypeNames.DATE;
+/** What a metadata column holds; `null` is a field the document does not have. */
+type ColumnValue = string | number | null;
 
-  if (isStringOrArray) return '';
-  if (isNumberOrDate) return -1;
-  return '';
+/** How one Zod type is held in a column. */
+interface ColumnFormat {
+  /** How the column is written. Two formats that misread each other's columns never share a name. */
+  readonly holds: string;
+  /** A value of the column's type, which LanceDB infers that type from. */
+  readonly sample: string | number;
+  /** The stored form of a value; `null` when the value is not of the type. */
+  readonly store: (value: unknown) => ColumnValue;
+  readonly read: (stored: never, type: ZodTypeAny) => unknown;
+}
+
+const BIGINT_TAG = 'vat:bigint';
+const DATE_TAG = 'vat:date';
+
+/** JSON text of a value, in which a bigint and a date, wherever they are, say what they are: JSON has neither. */
+export function toJson(value: unknown): string | undefined {
+  return JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
+    // `item` is a date's own JSON text by now; the date is still in `this`.
+    if (this[key] instanceof Date && item !== null) return { [DATE_TAG]: item };
+    return typeof item === 'bigint' ? { [BIGINT_TAG]: String(item) } : item;
+  });
+}
+
+function fromJson(text: string): unknown {
+  return JSON.parse(text, (_key, item: unknown) => {
+    if (typeof item !== 'object' || item === null) return item;
+    const { [BIGINT_TAG]: integer, [DATE_TAG]: date } = item as Record<string, unknown>;
+    if (typeof integer === 'string') return BigInt(integer);
+    return typeof date === 'string' ? new Date(date) : item;
+  });
 }
 
 /**
- * Serialize array to string
- *
- * - Arrays of primitives → comma-separated string
- * - Arrays of objects → JSON string
+ * Comma-joined text when that reads back as the same list, else JSON: a list of anything
+ * but text, or one whose items hold a comma or are empty.
  */
-function serializeArray(value: unknown): string {
-  if (!Array.isArray(value)) return '';
-
-  // Check if array contains objects
-  const hasObjects = value.some((item) => typeof item === 'object' && item !== null);
-
-  if (hasObjects) {
-    return JSON.stringify(value);
-  }
-
-  return value.join(',');
+function storeArray(value: unknown): string | null {
+  if (!Array.isArray(value)) return null;
+  const json = toJson(value);
+  const joined = value.join(',');
+  return toJson(readArray(joined)) === json ? joined : (json ?? null);
 }
 
-/**
- * Serialize date to Unix timestamp
- */
-function serializeDate(value: unknown): number {
-  return value instanceof Date ? value.getTime() : -1;
-}
-
-/**
- * Serialize string value
- */
-function serializeString(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-/**
- * Serialize number value
- */
-function serializeNumber(value: unknown): number {
-  return typeof value === 'number' ? value : -1;
-}
-
-/**
- * Serialize boolean to number (0 or 1)
- */
-function serializeBoolean(value: unknown): number {
-  return (typeof value === 'boolean' && value) ? 1 : 0;
-}
-
-/**
- * Serialize metadata value to Arrow-compatible type
- *
- * Runtime introspection of Zod schema to determine serialization strategy.
- *
- * Note: Mixed return type (string | number) is intentional for Arrow serialization.
- * Arrays, strings, objects → string; numbers, dates, booleans → number.
- */
-// eslint-disable-next-line sonarjs/function-return-type -- Arrow serialization requires mixed return type
-function serializeMetadataValue(value: unknown, zodType: ZodTypeAny): string | number {
-  // Handle optional types by unwrapping
-  const actualType = unwrapZodType(zodType);
-  const typeName = getZodTypeName(actualType);
-
-  // If value is undefined and type is optional, return sentinel
-  if (value === undefined && typeName !== getZodTypeName(zodType)) {
-    return getSentinelForType(actualType as ZodTypeAny);
-  }
-
-  // Type-specific serialization
-  if (typeName === ZodTypeNames.ENUM || typeName === ZodTypeNames.NATIVENUM) return serializeString(value);
-  if (typeName === ZodTypeNames.ARRAY) return serializeArray(value);
-  if (typeName === ZodTypeNames.DATE) return serializeDate(value);
-  if (typeName === ZodTypeNames.OBJECT) return JSON.stringify(value);
-  if (typeName === ZodTypeNames.STRING) return serializeString(value);
-  if (typeName === ZodTypeNames.NUMBER || typeName === ZodTypeNames.BIGINT) return serializeNumber(value);
-  if (typeName === ZodTypeNames.BOOLEAN) return serializeBoolean(value);
-
-  // Fallback: JSON stringify
-  return JSON.stringify(value);
-}
-
-/**
- * Check if value is a sentinel for optional field
- */
-function isSentinel(value: string | number, innerType: ZodTypeAny, isOptional: boolean): boolean {
-  if (!isOptional) return false;
-
-  const typeName = getZodTypeName(innerType);
-  const isStringOrArray = typeName === ZodTypeNames.STRING || typeName === ZodTypeNames.ARRAY;
-  const isNumberOrDate = typeName === ZodTypeNames.NUMBER || typeName === ZodTypeNames.DATE;
-  const isStringSentinel = isStringOrArray && value === '';
-  const isNumberSentinel = isNumberOrDate && value === -1;
-
-  return isStringSentinel || isNumberSentinel;
-}
-
-/**
- * Deserialize array from string
- *
- * Handles both:
- * - Comma-separated strings → array of strings
- * - JSON strings → parsed array
- */
-function deserializeArray(value: string | number, isOptional: boolean): unknown[] | undefined {
-  const isEmptyOrInvalid = typeof value !== 'string' || value === '';
-  if (isEmptyOrInvalid) {
-    return isOptional ? undefined : [];
-  }
-
-  // Try JSON parsing first (for arrays of objects). `serializeArray` writes
-  // JSON only for arrays holding objects; a comma-joined list of primitives
-  // whose first item happens to begin with `[` is the one legitimate way a
-  // `[`-led value fails to parse, and that is the fall-through. JSON.parse
-  // throws nothing but SyntaxError, so anything else here is a bug.
-  if (value.startsWith('[')) {
+function readArray(stored: string): unknown[] {
+  if (stored === '') return [];
+  // A comma-joined list whose first item begins with `[` is the one `[`-led text that is not
+  // JSON. JSON.parse throws nothing but SyntaxError, so anything else here is a bug.
+  if (stored.startsWith('[')) {
     try {
-      return JSON.parse(value);
+      return fromJson(stored) as unknown[];
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }
   }
-
-  // Comma-separated strings
-  return value.split(',');
+  return stored.split(',');
 }
 
-/**
- * Deserialize date from Unix timestamp
- */
-function deserializeDate(value: string | number, isOptional: boolean): Date | undefined {
-  const isInvalid = typeof value !== 'number' || value === -1;
-  if (isInvalid) {
-    return isOptional ? undefined : new Date(0);
-  }
-  return new Date(value);
-}
-
-/**
- * Deserialize object from JSON string
- */
-function deserializeObject(value: string | number, isOptional: boolean): Record<string, unknown> | undefined {
-  const isEmptyOrInvalid = typeof value !== 'string' || value === '';
-  if (isEmptyOrInvalid) {
-    return isOptional ? undefined : {};
-  }
-  return JSON.parse(value);
-}
-
-/**
- * Deserialize string value
- */
-function deserializeString(value: string | number, isOptional: boolean): string | undefined {
-  if (typeof value === 'string') return value;
-  return isOptional ? undefined : '';
-}
-
-/**
- * Deserialize number value
- */
-function deserializeNumber(value: string | number, isOptional: boolean): number | undefined {
-  if (typeof value === 'number') return value;
-  return isOptional ? undefined : 0;
-}
-
-/**
- * Deserialize boolean from number (0 or 1)
- */
-function deserializeBoolean(value: string | number): boolean {
-  return typeof value === 'number' && value === 1;
-}
-
-/**
- * Deserialize fallback (parse JSON if string, else return value)
- */
-function deserializeFallback(value: string | number): unknown {
-  if (typeof value !== 'string') return value;
-
+function readJson(stored: string): unknown {
   try {
-    return JSON.parse(value);
+    return fromJson(stored);
   } catch (error) {
-    // A column whose Zod type this mapping does not model (a union, a literal)
-    // was stored as-is when it was not JSON; the raw string IS the value.
     if (!(error instanceof SyntaxError)) throw error;
-    return value;
+    return stored;
   }
 }
 
+const STRING_FORMAT: ColumnFormat = {
+  holds: 'string',
+  sample: '',
+  store: (value) => (typeof value === 'string' ? value : null),
+  read: (stored: string) => stored,
+};
+
+const ENUM_FORMAT: ColumnFormat = {
+  ...STRING_FORMAT,
+  store: (value) => (typeof value === 'string' || typeof value === 'number' ? String(value) : null),
+  // The enum itself says whether a member stored as `1` was the text or the number.
+  read: (stored: string, type) => (!type.safeParse(stored).success && type.safeParse(Number(stored)).success ? Number(stored) : stored),
+};
+
+/** A type with no format of its own (an object, a union, a literal, a record). */
+const JSON_FORMAT: ColumnFormat = { holds: 'JSON', sample: '', store: (value) => toJson(value) ?? null, read: readJson };
+
+const COLUMN_FORMATS: ReadonlyMap<string | undefined, ColumnFormat> = new Map<string | undefined, ColumnFormat>([
+  [ZodTypeNames.STRING, STRING_FORMAT],
+  // Finite only: a row is read through JSON, which has no infinity.
+  [ZodTypeNames.NUMBER, { holds: 'number', sample: 0, store: (value) => (Number.isFinite(value) ? (value as number) : null), read: (stored: number) => stored }],
+  // As text: a column of numbers holds an integer past 2^53 only nearly.
+  [ZodTypeNames.BIGINT, {
+    holds: 'bigint',
+    sample: '',
+    store: (value) => (typeof value === 'bigint' ? String(value) : null),
+    read: BigInt,
+  }],
+  [ZodTypeNames.BOOLEAN, { holds: 'boolean', sample: 0, store: (value) => (typeof value === 'boolean' ? Number(value) : null), read: (stored: number) => stored === 1 }],
+  [ZodTypeNames.DATE, { holds: 'date', sample: 0, store: (value) => (value instanceof Date ? value.getTime() : null), read: (stored: number) => new Date(stored) }],
+  [ZodTypeNames.ARRAY, { holds: 'array', sample: '', store: storeArray, read: readArray }],
+  [ZodTypeNames.ENUM, ENUM_FORMAT],
+  [ZodTypeNames.NATIVENUM, ENUM_FORMAT],
+]);
+
+function columnFormatOf(columnType: ZodTypeAny): ColumnFormat {
+  return COLUMN_FORMATS.get(getZodTypeName(columnType)) ?? JSON_FORMAT;
+}
+
 /**
- * Deserialize metadata value from Arrow type to TypeScript type
+ * The stored form of one metadata value: what its column holds, and what a filter compares with.
  *
- * Runtime introspection of Zod schema to determine deserialization strategy.
+ * @returns `null` for a missing value, for one its schema does not accept, and for one no column holds (Infinity)
  */
-function deserializeMetadataValue(value: string | number, zodType: ZodTypeAny): unknown {
-  // Handle optional types by unwrapping
-  const actualType = unwrapZodType(zodType);
-  const typeName = getZodTypeName(actualType);
-  const isOptional = getZodTypeName(zodType) === ZodTypeNames.OPTIONAL;
+export function serializeMetadataValue(value: unknown, zodType: ZodTypeAny): ColumnValue {
+  if (value === undefined || value === null) return null;
+  const declared = asDeclared(zodType, value);
+  return misfitOf(zodType, declared) === undefined ? columnFormatOf(columnTypeOf(zodType)).store(declared) : null;
+}
 
-  // Check for sentinel values
-  if (isSentinel(value, actualType as ZodTypeAny, isOptional)) {
-    return undefined;
+/** The value a column's stored form was made from; `undefined` when the document has none. */
+function deserializeMetadataValue(stored: ColumnValue | undefined, zodType: ZodTypeAny): unknown {
+  if (stored === null || stored === undefined) {
+    // A field that takes null but not absence was null; one that takes both reads as absent.
+    return !accepts(zodType, undefined) && accepts(zodType, null) ? null : undefined;
   }
+  const columnType = columnTypeOf(zodType);
+  const { sample, read } = columnFormatOf(columnType);
+  return typeof stored === typeof sample ? read(stored as never, columnType) : undefined;
+}
 
-  // Type-specific deserialization
-  if (typeName === ZodTypeNames.ENUM || typeName === ZodTypeNames.NATIVENUM) {
-    return deserializeString(value, isOptional);
-  }
-  if (typeName === ZodTypeNames.ARRAY) return deserializeArray(value, isOptional);
-  if (typeName === ZodTypeNames.DATE) return deserializeDate(value, isOptional);
-  if (typeName === ZodTypeNames.OBJECT) return deserializeObject(value, isOptional);
-  if (typeName === ZodTypeNames.STRING) return deserializeString(value, isOptional);
-  if (typeName === ZodTypeNames.NUMBER || typeName === ZodTypeNames.BIGINT) {
-    return deserializeNumber(value, isOptional);
-  }
-  if (typeName === ZodTypeNames.BOOLEAN) return deserializeBoolean(value);
+/** What a column is told it holds: how it is written and, where that does not say it all, the shape inside. */
+function columnRecord(zodType: ZodTypeAny, { holds }: ColumnFormat): HeldKinds {
+  const { '': whole, ...inside } = heldKinds(zodType);
+  if (holds === JSON_FORMAT.holds) return { column: [holds], '': whole ?? [], ...inside };
+  return { column: [holds], ...inside };
+}
 
-  // Fallback
-  return deserializeFallback(value);
+/** The metadata columns of a table: a value of each one's type, and what the table is told each holds. */
+export function metadataColumns(schema: ZodObject<ZodRawShape>): TableColumns {
+  const columns = Object.entries(schema.shape).map(([key, zodType]) => ({ name: key.toLowerCase(), zodType, format: columnFormatOf(columnTypeOf(zodType)) }));
+  return {
+    samples: Object.fromEntries(columns.map(({ name, format }) => [name, format.sample])),
+    holds: Object.fromEntries(columns.map(({ name, zodType, format }) => [name, JSON.stringify(columnRecord(zodType, format))])),
+  };
+}
+
+/** The columns of a new table for `record`, whose own values type the columns that are not metadata. */
+export function tableColumnsFor(record: Record<string, unknown>, schema: ZodObject<ZodRawShape>): TableColumns {
+  const { samples, holds } = metadataColumns(schema);
+  return { samples: { ...samples, ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null)) }, holds };
 }
 
 /**
@@ -314,7 +233,7 @@ export function serializeMetadata<TMetadata extends Record<string, unknown>>(
   metadata: TMetadata,
   schema: ZodObject<ZodRawShape>,
 ): SerializedMetadata<TMetadata> {
-  const serialized: Record<string, string | number> = {};
+  const serialized: Record<string, ColumnValue> = {};
 
   for (const [key, zodType] of Object.entries(schema.shape)) {
     const value = metadata[key];
@@ -339,8 +258,7 @@ export function deserializeMetadata<TMetadata extends Record<string, unknown>>(
   for (const [key, zodType] of Object.entries(schema.shape)) {
     // Lookup using lowercase key (database column name)
     const value = serialized[key.toLowerCase() as keyof SerializedMetadata<TMetadata>];
-    // Type narrowing: value is always string | number from SerializedMetadata
-    const deserialized = deserializeMetadataValue(value as string | number, zodType);
+    const deserialized = deserializeMetadataValue(value as ColumnValue | undefined, zodType);
     if (deserialized !== undefined) {
       // Return with original case preserved (camelCase)
       metadata[key] = deserialized;
@@ -460,11 +378,11 @@ export function lanceRowToChunk<TMetadata extends Record<string, unknown>>(
 
   // Extract serialized metadata from top-level row fields
   // Row has lowercase column names, so use lowercase to lookup
-  const serializedMetadata: Record<string, string | number> = {};
+  const serializedMetadata: Record<string, ColumnValue> = {};
   for (const key of Object.keys(metadataSchema.shape)) {
     const lowercaseKey = key.toLowerCase();
     if (lowercaseKey in row) {
-      serializedMetadata[lowercaseKey] = row[lowercaseKey as keyof typeof row] as string | number;
+      serializedMetadata[lowercaseKey] = row[lowercaseKey as keyof typeof row] as ColumnValue;
     }
   }
 
@@ -475,34 +393,4 @@ export function lanceRowToChunk<TMetadata extends Record<string, unknown>>(
   );
 
   return { ...coreChunk, ...metadata };
-}
-
-/**
- * Backward-compatible wrapper: Convert RAGChunk to LanceDB row format
- *
- * Uses DefaultRAGMetadata schema automatically for existing code.
- * New code should use the generic chunkToLanceRow<TMetadata>() directly.
- *
- * @param chunk - RAGChunk (CoreRAGChunk + DefaultRAGMetadata)
- * @param resourceContentHash - Hash of the full resource content
- * @returns LanceDB row with default metadata
- */
-export function chunkToLanceRowWithDefaultMetadata(
-  chunk: RAGChunk,
-  resourceContentHash: string,
-): LanceDBRow<DefaultRAGMetadata> {
-  return chunkToLanceRow(chunk, resourceContentHash, DefaultRAGMetadataSchema);
-}
-
-/**
- * Backward-compatible wrapper: Convert LanceDB row to RAGChunk
- *
- * Uses DefaultRAGMetadata schema automatically for existing code.
- * New code should use the generic lanceRowToChunk<TMetadata>() directly.
- *
- * @param row - LanceDB row with default metadata
- * @returns RAGChunk (CoreRAGChunk + DefaultRAGMetadata)
- */
-export function lanceRowToChunkWithDefaultMetadata(row: LanceDBRow<DefaultRAGMetadata>): RAGChunk {
-  return lanceRowToChunk(row, DefaultRAGMetadataSchema);
 }

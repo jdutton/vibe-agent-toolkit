@@ -90,7 +90,10 @@ Output:
   when it failed to chunk or embed, RESOURCE_UNREADABLE / RESOURCE_PARSE_* when
   the crawl could not read or parse it. Its content is not searchable.
   A chunk budget clamped to the embedding model's limit is a
-  RAG_CHUNKING_CONFIG_ADJUSTED warning (exit unaffected). Findings also go to stderr.
+  RAG_CHUNKING_CONFIG_ADJUSTED warning, and a metadata field a document is indexed
+  without, because the schema does not accept its value or a required one is absent,
+  is a RAG_METADATA_NOT_STORED warning at the document's path (exit unaffected by
+  either). Findings also go to stderr.
 
 Exit Codes:
   0 - Every submitted file indexed (or skipped as unchanged)
@@ -100,14 +103,13 @@ Exit Codes:
       anything but a RAG database; INPUT_UNREADABLE, also for a project
       .rag-db that is a file or holds anything else, and for a chunk table that
       cannot be read — files the OS refuses (the message names the path and
-      errno: fix the permissions), a table another tool or build wrote, or
+      errno: fix the permissions), a table another tool or build wrote or
+      whose metadata fields have changed type since, or
       damaged files (vat rag clear removes either); RUN_INCOMPLETE when the
       database directory cannot be examined, listed, created or written;
       CONFIG_INVALID;
       BACKEND_UNAVAILABLE when the RAG backend is not installed; INTERNAL_ERROR
-      for a database error such as a rag_documents table whose columns an
-      earlier build typed differently — the message names the columns, and
-      vat rag clear is the remedy)
+      for any other database error)
 
 Requirements:
   projectRoot: optional (tolerates absence — use --db to specify path)
