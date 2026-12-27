@@ -2,12 +2,12 @@
 
 - **An index built with an earlier version is refused: run `vat rag clear`, then `vat rag index`.**
   Missing metadata is now stored as null; the stand-in values earlier versions stored cannot be told from real ones.
-  An index is also refused, with the same remedy, once a metadata field in your schema is added or changes type, list items and object properties included.
+  An index is also refused, with the same remedy, once your schema adds a metadata field or changes the type it was created with.
 
 ### Added
 
 - **`vat rag index` warns when a document is indexed without a metadata field**, because the schema does not
-  accept the value or a required one is absent (`RAG_METADATA_NOT_STORED`). Fix the value it names; the exit code is unaffected.
+  accept the value or a required one is absent (`RAG_METADATA_NOT_STORED`). A `z.preprocess()` field must accept the value as written. Fix the value it names; the exit code is unaffected.
 
 ### Fixed
 

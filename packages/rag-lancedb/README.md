@@ -138,7 +138,7 @@ What does not come back exactly as given:
 - A `Map` or a `Set` is not kept.
 - An object keeps properties its schema does not name.
 
-**Changing a field's type** makes the existing index unreadable under the new schema, so every operation refuses it with `RAG_DATABASE_UNREADABLE`. That includes the type of a list's items, an object's property or a union's members. A change that reads every old value as it was is not refused: a wrapper such as `.optional()`, a string that becomes an enum, a new union member (in a field that already is a union), an object property added or removed. After a refusal, clear the index, then index again. Adding a field to the metadata schema needs the same.
+**Changing a field's type** makes the existing index unreadable under the new schema, so every operation refuses it with `RAG_DATABASE_UNREADABLE`. That includes the type of a list's items, an object's property or a union's members. A change that reads every old value as it was is not refused: a wrapper such as `.optional()`, a string that becomes an enum, a new union member (in a field that already is a union), an object property added or removed. The comparison is with the schema the index was created under, so a property or union member added since then is not checked: clear the index before you change the type of one of those. After a refusal, clear the index, then index again. Adding a field to the metadata schema needs the same.
 
 ### Filtering
 
