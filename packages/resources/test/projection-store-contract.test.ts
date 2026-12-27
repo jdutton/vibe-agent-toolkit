@@ -15,8 +15,8 @@ import { scalarColumn } from '../src/projection/column-kinds.js';
 import { isProjectionTable, storedRelationSpecs } from '../src/projection/derived-table-registry.js';
 import type { Projection } from '../src/projection/projection.js';
 import { quoteIdentifier } from '../src/projection/sql-identifiers.js';
-import { BLOB_BYTE_MEASURE, STORE_BOOKKEEPING_TABLES, type StoreBookkeepingTables } from '../src/projection/store-bookkeeping.js';
-import { projectionShapeDigest, shapeDigestOf, splitProjectionByScope, STORED_REDUCE_DOCUMENTS, STORED_REDUCE_RELATIONS, storedReduceSpecs } from '../src/projection/store.js';
+import { BLOB_BYTE_MEASURE, STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, type BookkeepingTable, type StoreBookkeepingTables, type StoredRowLayout } from '../src/projection/store-bookkeeping.js';
+import { projectionShapeDigest, projectionStoreDirectoryName, shapeDigestOf, splitProjectionByScope, STORED_REDUCE_DOCUMENTS, STORED_REDUCE_RELATIONS, storedReduceSpecs } from '../src/projection/store.js';
 import { PROJECTION_TABLES, type ProjectionTableName } from '../src/projection/table-registry.js';
 import { BlobRowSchema } from '../src/schemas/projection-blobs.js';
 import { DataFileRowSchema, DataNodeRowSchema } from '../src/schemas/projection-data.js';
@@ -24,6 +24,9 @@ import { HarnessBlobFactsRowSchema } from '../src/schemas/projection-harness.js'
 
 /** The specifier both the digest harness and the no-constant test reach for. */
 const TABLE_REGISTRY_MODULE = '../src/projection/table-registry.js';
+
+/** The module declaring the store's bookkeeping tables. */
+const BOOKKEEPING_MODULE = '../src/projection/store-bookkeeping.js';
 
 /** Every projection table's registry entry, in declaration order, from the one list. */
 const PROJECTION_SPECS = storedRelationSpecs().filter(isProjectionTable);
@@ -320,9 +323,31 @@ function withBlobKeysColumn(column: string, replacement: { name: string; type: '
   };
 }
 
+/**
+ * The store directory a build with another bookkeeping declaration would open, asked as
+ * {@link digestUnderRegistry} asks: the module graph is reset and `store.js` read afresh.
+ *
+ * @param tables - The declaration that build holds
+ * @returns Its store directory's name
+ */
+async function directoryUnderBookkeeping(tables: StoreBookkeepingTables): Promise<string> {
+  vi.resetModules();
+  vi.doMock(BOOKKEEPING_MODULE, async () => ({
+    ...(await vi.importActual<Record<string, unknown>>(BOOKKEEPING_MODULE)),
+    STORE_BOOKKEEPING_TABLES: tables,
+  }));
+  try {
+    const { projectionStoreDirectoryName: directoryOf } = await import('../src/projection/store.js');
+    return directoryOf();
+  } finally {
+    vi.doUnmock(BOOKKEEPING_MODULE);
+    vi.resetModules();
+  }
+}
+
 /** The digest of this build's real declarations. */
 function realDigest(): string {
-  return shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
+  return shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
 }
 
 describe('shapeDigestOf: the store bookkeeping tables are part of the shape', () => {
@@ -331,19 +356,46 @@ describe('shapeDigestOf: the store bookkeeping tables are part of the shape', ()
   });
 
   it('moves when a bookkeeping column changes its type', () => {
-    expect(shapeDigestOf(storedRelationSpecs(), withBlobKeysColumn('bytes', { name: 'bytes', type: 'TEXT' }), BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS))
+    expect(shapeDigestOf(storedRelationSpecs(), withBlobKeysColumn('bytes', { name: 'bytes', type: 'TEXT' }), STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS))
       .not.toBe(realDigest());
   });
 
   it('moves when a bookkeeping column is renamed', () => {
-    expect(shapeDigestOf(storedRelationSpecs(), withBlobKeysColumn('bytes', { name: 'byteCount', type: 'INTEGER' }), BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS))
+    expect(shapeDigestOf(storedRelationSpecs(), withBlobKeysColumn('bytes', { name: 'byteCount', type: 'INTEGER' }), STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS))
       .not.toBe(realDigest());
   });
 
-  it('moves when the row-set ledger\'s key changes', () => {
+  it.each<[string, Partial<BookkeepingTable>]>([
+    ['key', { primaryKey: ['contentKey', 'variant'] }],
+    ['identity', { unique: ['contentKey', 'variant'] }],
+    ['numbering', { autoIncrement: false }],
+  ])('moves when the row-set ledger\'s %s changes', (_, change) => {
+    const bookkeeping = { ...STORE_BOOKKEEPING_TABLES, rowSetKeys: { ...STORE_BOOKKEEPING_TABLES.rowSetKeys, ...change } };
+    expect(shapeDigestOf(storedRelationSpecs(), bookkeeping, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+  });
+
+  it.each((Object.keys(STORED_ROW_LAYOUTS) as (keyof typeof STORED_ROW_LAYOUTS)[]).flatMap((tier) => {
+    const { leading, inLedger, key, withoutRowid } = STORED_ROW_LAYOUTS[tier];
+    const changes: [string, Partial<StoredRowLayout>][] = [
+      ['a leading column', { leading: [...leading, { name: 'extra', type: 'TEXT' }] }],
+      ['a column left to the ledger', { inLedger: { ...inLedger, extra: 'extra' } }],
+      ['the key', { key: key === 'leading' ? 'leading-then-own' : 'leading' }],
+      ['the rowid', { withoutRowid: !withoutRowid }],
+    ];
+    return changes.map(([what, change]) => [tier, what, change] as const);
+  }))('moves when the %s tier\'s row layout changes %s', (tier, _, change) => {
+    const layouts = { ...STORED_ROW_LAYOUTS, [tier]: { ...STORED_ROW_LAYOUTS[tier], ...change } };
+    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, layouts, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+  });
+
+  it('names another store directory for a build with another ledger declaration, so an old store is never opened', async () => {
     const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
-    const bookkeeping = { ...STORE_BOOKKEEPING_TABLES, rowSetKeys: { ...rowSetKeys, primaryKey: ['contentKey', 'variant'] } };
-    expect(shapeDigestOf(storedRelationSpecs(), bookkeeping, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    const textKeyed = {
+      ...STORE_BOOKKEEPING_TABLES,
+      rowSetKeys: { ...rowSetKeys, columns: rowSetKeys.columns.slice(1), primaryKey: rowSetKeys.unique, autoIncrement: false, unique: [] },
+    };
+    expect(await directoryUnderBookkeeping(STORE_BOOKKEEPING_TABLES), 'the control: the real declaration through the mock').toBe(projectionStoreDirectoryName());
+    expect(await directoryUnderBookkeeping(textKeyed)).not.toBe(projectionStoreDirectoryName());
   });
 
   // `blob_keys.bytes` is recorded in this measure, so a store written under one
@@ -353,7 +405,7 @@ describe('shapeDigestOf: the store bookkeeping tables are part of the shape', ()
     ['a null', { ...BLOB_BYTE_MEASURE, nullBytes: 1 }],
     ['a string', { ...BLOB_BYTE_MEASURE, stringEncoding: 'utf16le' as const }],
   ])('moves when the byte measure of %s changes', (_, measure) => {
-    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, measure, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, measure, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 });
 
@@ -371,7 +423,7 @@ function withRowSetSpec(name: string, perturb: Record<string, unknown>): ReturnT
 describe('shapeDigestOf: the row-set tables are part of the shape', () => {
   it('folds the row-set tables at all, so a store from before them is never served after', () => {
     const projectionOnly = storedRelationSpecs().filter((spec) => spec.kind === 'projection');
-    expect(shapeDigestOf(projectionOnly, STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(projectionOnly, STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it.each([
@@ -381,20 +433,20 @@ describe('shapeDigestOf: the row-set tables are part of the shape', () => {
     ['a primary key changes', 'data__nodes', { primaryKey: ['blob', 'variant', 'ordinal'] }],
     ['the variants change', 'data__files', { variants: ['json'] }],
   ])('moves when %s', (_, name, perturb) => {
-    expect(shapeDigestOf(withRowSetSpec(name, perturb), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(withRowSetSpec(name, perturb), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it('moves when a row-set row schema gains a column', () => {
     const schema = DataFileRowSchema.extend({ extra: z.string() });
     const perturbed = withRowSetSpec('data__files', { schema, columns: Object.keys(schema.shape) });
-    expect(shapeDigestOf(perturbed, STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(perturbed, STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it('moves when a scalar column names other companions, which the JSON Schema of its union cannot see', () => {
     const value = scalarColumn({ type: 'type', lexeme: 'pointer' });
     const schema = DataNodeRowSchema.extend({ value });
     const perturbed = withRowSetSpec('data__nodes', { schema });
-    expect(shapeDigestOf(perturbed, STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(perturbed, STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 });
 
@@ -411,31 +463,31 @@ describe('quoteIdentifier', () => {
 
 describe('shapeDigestOf: the reduce tier is part of the shape', () => {
   it('folds the stored reduce relations at all, so a store from before them is never served after', () => {
-    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, [], STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, [], STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it('moves when a stored relation gains a column', () => {
     const [first, ...rest] = storedReduceSpecs();
     if (first === undefined) throw new Error('no stored reduce relation');
     const widened = { ...first, columns: [...first.columns, 'extra'], schema: (first.schema as z.AnyZodObject).extend({ extra: z.string() }) };
-    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, [widened, ...rest], STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, [widened, ...rest], STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it('moves when a reduce ledger column is renamed', () => {
     const { reduceKeys } = STORE_BOOKKEEPING_TABLES;
     const renamed = { ...STORE_BOOKKEEPING_TABLES, reduceKeys: { ...reduceKeys, columns: reduceKeys.columns.map((each) => (each.name === 'anchor' ? { ...each, name: 'origin' } : each)) } };
-    expect(shapeDigestOf(storedRelationSpecs(), renamed, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    expect(shapeDigestOf(storedRelationSpecs(), renamed, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it('moves when the reduce ledger loses its lookup index', () => {
     const { reduceKeys } = STORE_BOOKKEEPING_TABLES;
-    const bare = { ...STORE_BOOKKEEPING_TABLES, reduceKeys: { name: reduceKeys.name, columns: reduceKeys.columns, primaryKey: reduceKeys.primaryKey } };
-    expect(shapeDigestOf(storedRelationSpecs(), bare, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
+    const bare = { ...STORE_BOOKKEEPING_TABLES, reduceKeys: { ...reduceKeys, indexes: [] } };
+    expect(shapeDigestOf(storedRelationSpecs(), bare, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
   it.each(Object.keys(STORED_REDUCE_DOCUMENTS))('moves when the %s document schema gains a field', (name) => {
     const documents = { ...STORED_REDUCE_DOCUMENTS, [name]: z.object({ extra: z.string() }).strict() };
-    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), documents)).not.toBe(realDigest());
+    expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), documents)).not.toBe(realDigest());
   });
 
   it('keeps a document schema for every reduce the tier stores', () => {

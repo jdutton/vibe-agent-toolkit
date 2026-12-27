@@ -161,6 +161,7 @@ import {
   REDUCE_KEYS_TABLE,
   REDUCE_LEDGER_KEY_COLUMN,
   REDUCE_LOOKUP_COLUMNS,
+  ROW_SET_ID_COLUMN,
   ROW_SET_KEYS_TABLE,
   ROW_SET_KEY_COLUMNS,
   TIER_BYTES_COLUMN,
@@ -172,14 +173,15 @@ import {
   createBookkeepingIndexSql,
   createBookkeepingTableSql,
   createGroupRowTableSql,
-  createRowSetTableSql,
+  createStoredRowSetTableSql,
+  createStoredBlobTableSql,
   createStoredReduceTableSql,
-  createTableSql,
   deleteBlobFactsSql,
   deleteBlobPartitionSql,
-  deleteRowSetSql,
+  deleteStoredRowSetSql,
   deleteStoredReduceSql,
-  insertRowSetSql,
+  insertInto,
+  insertStoredRowSetSql,
   insertStoredReduceSql,
   insertSql,
   rowSetSpecs,
@@ -187,7 +189,9 @@ import {
   selectBlobFactsWhereSql,
   selectBlobKeysPresentSql,
   selectBlobPartitionSql,
-  selectRowSetSql,
+  selectStoredRowSetSql,
+  STORED_ROW_SET_PARAMETERS,
+  storedRowSetTypes,
   selectStoredReduceSql,
   tierPastBudgetSql,
 } from './schema-sql.js';
@@ -282,16 +286,21 @@ export const DEFAULT_BLOB_TIER_BUDGET_BYTES = 190_000_000;
  * The row-set tier's budget in logical bytes (`storedRowBytes`, recorded in
  * `row_set_keys.bytes`), as the CLI opens the store.
  *
- * Set equal to {@link DEFAULT_BLOB_TIER_BUDGET_BYTES}. Measured after a cold
- * `data__nodes` query under the default routing: this repository holds 38 row
- * sets in 0.26 MB of ledger bytes, and the largest adopter tree measured holds
- * 369 in 2.15 MB. Scaling this repository's figure by the blob tier's headroom
- * rule (a 1.375 file-to-ledger ratio) would give a budget the adopter's one
- * tree overruns, so the bound is the blob tier's instead: about 88 times that
- * adopter, and room for many corpora on one machine.
+ * Set equal to {@link DEFAULT_BLOB_TIER_BUDGET_BYTES}. The bytes are those of
+ * the stored rows, each row set's number included (8 a row); the content key
+ * and variant sit once in the ledger row and are not counted, so the budget
+ * admits more row sets than one counting them in every row.
  *
- * ⚠️ A SECOND budget on top of the blob tier's, not a share of it; its
- * page-to-ledger ratio is unmeasured, so no page figure is claimed.
+ * Measured on a store one cold `vat resources check` of this repository filled,
+ * after `wal_checkpoint(TRUNCATE)`: 3,924 row sets of 81,116 rows, 7,382,699
+ * ledger bytes; `dbstat` put the eight tables and `row_set_keys`, its index
+ * included, at 5,562,368 bytes, 0.75 file bytes per ledger byte; a store about
+ * 14 times larger measured 0.79. Below one, because a small integer takes a
+ * byte or two on disk and is counted as 8. At 0.79 a full tier is about 150 MB
+ * of pages. A measured ratio and not a bound: a ledger row and its index entry
+ * are not counted, so a tier of many tiny row sets can exceed it.
+ *
+ * ⚠️ A SECOND budget on top of the blob tier's, not a share of it.
  *
  * **Global** and independent of the blob tier's: a large data corpus evicts
  * row sets, never blob facts, and the reverse.
@@ -905,18 +914,17 @@ function sleepBriefly(milliseconds: number): void {
 function createSchema(database: DatabaseSync): void {
   // Built from the declaration the shape digest hashes: a store written before a
   // bookkeeping column existed lives under another digest, so `IF NOT EXISTS`
-  // never meets a bookkeeping table of another shape. The two columns a group's
-  // rows lead with are not in that digest: a change to them, within one VAT
-  // version, needs the cache cleared.
+  // never meets a bookkeeping table of another shape. The same digest covers
+  // the layout each tier's rows are stored in.
   for (const table of Object.values(STORE_BOOKKEEPING_TABLES)) {
     database.exec(createBookkeepingTableSql(table));
     for (const statement of createBookkeepingIndexSql(table)) database.exec(statement);
   }
   for (const spec of allSpecs()) {
-    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createTableSql(spec));
+    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createStoredBlobTableSql(spec));
   }
   for (const spec of rowSetSpecs()) {
-    database.exec(createRowSetTableSql(spec));
+    database.exec(createStoredRowSetTableSql(spec));
   }
   for (const spec of storedReduceSpecs()) {
     database.exec(createStoredReduceTableSql(spec));
@@ -937,8 +945,8 @@ interface Retention {
 
 /**
  * One byte-budgeted tier: its ledger's past-budget statement ({@link tierPastBudgetSql}), the
- * ledger columns naming a member in the order a held tuple lists them, and its budget. The blob
- * tier and the row-set tier are two of these, evicted by the one {@link evictPastBudget}.
+ * ledger columns naming a member in the order a held tuple lists them, and its budget. The blob,
+ * row-set and reduce tiers are these, evicted by the one {@link evictPastBudget}.
  */
 interface StoreTier {
   readonly pastBudget: StatementSync;
@@ -948,12 +956,14 @@ interface StoreTier {
 
 /**
  * One row-set table's prepared statements. Prepared once, for {@link TablePlan}'s reason; every
- * statement binds one row set as `(blob, variant)`, the instance being the table's own.
+ * statement binds one row set by the number its ledger row carries.
  */
 interface RowSetPlan {
   readonly spec: RowSetTableEntry;
-  /** Each declared column paired with what it holds, in registry order. */
+  /** Each declared column paired with what it holds, in registry order: a row as it is read. */
   readonly columns: RowColumns;
+  /** Those of them a stored row holds, in the order `insert` binds them after the number. */
+  readonly storedColumns: RowColumns;
   readonly insert: StatementSync;
   readonly select: StatementSync;
   readonly remove: StatementSync;
@@ -1008,13 +1018,15 @@ interface StoreTables {
   /** The row-set tables' statements, in registry order. */
   readonly rowSetPlans: readonly RowSetPlan[];
   /**
-   * The row-set tier's ledger statements — see {@link ROW_SET_KEYS_TABLE}, each bound by the
-   * ledger's key `(contentKey, instance, variant)` first. A replaced row set is recorded with the
-   * bytes this write inserted; a covered one still in the ledger is re-stamped with its own.
+   * The row-set tier's ledger statements — see {@link ROW_SET_KEYS_TABLE}, each binding the row
+   * set by {@link ROW_SET_KEY_COLUMNS}. `recordRowSet` answers the row set's number, which the rows it
+   * is recorded ahead of carry; it and `restampRowSet` update a row in place, never by `REPLACE`,
+   * which would give the row set another number and orphan its rows. A re-stamp of a row set gone
+   * from the ledger changes nothing. `rowSetNumber` is the presence lookup.
    */
   readonly recordRowSet: StatementSync;
   readonly restampRowSet: StatementSync;
-  readonly rowSetPresent: StatementSync;
+  readonly rowSetNumber: StatementSync;
   readonly forgetRowSet: StatementSync;
   readonly rowSetTier: StoreTier;
   /** The stored reduce relations' statements, in {@link STORED_REDUCE_RELATIONS} order. */
@@ -1099,7 +1111,7 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
       `SELECT 1 FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?`,
     ),
     blobTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, [BLOB_KEY_COLUMN])),
+      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, [BLOB_KEY_COLUMN], 'insertion')),
       identity: [BLOB_KEY_COLUMN],
       budgetBytes: retention.blobTierBudgetBytes,
     },
@@ -1109,21 +1121,21 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     rowSetPlans: rowSetSpecs().map((spec) => ({
       spec,
       columns: projectionColumnTypes(spec),
-      insert: database.prepare(insertRowSetSql(spec)),
-      select: database.prepare(selectRowSetSql(spec)),
-      remove: database.prepare(deleteRowSetSql(spec)),
+      storedColumns: storedRowSetTypes(spec),
+      insert: database.prepare(insertStoredRowSetSql(spec)),
+      select: database.prepare(selectStoredRowSetSql(spec)),
+      remove: database.prepare(deleteStoredRowSetSql(spec)),
     })),
-    recordRowSet: database.prepare(`${RECORD_ROW_SET_SQL} VALUES (?, ?, ?, ?, ?)`),
-    // The sub-select reads the row the `REPLACE` is about to delete, as `restampBlobKey`'s does;
-    // run only for a row set whose ledger row the same transaction just found.
+    recordRowSet: database.prepare(RECORD_ROW_SET_SQL),
     restampRowSet: database.prepare(
-      `${RECORD_ROW_SET_SQL} VALUES (?, ?, ?, ?, (SELECT ${quoteIdentifier(TIER_BYTES_COLUMN)}`
-      + ` FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_KEY_PREDICATE}))`,
+      `UPDATE ${quoteIdentifier(ROW_SET_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ? WHERE ${ROW_SET_KEY_PREDICATE}`,
     ),
-    rowSetPresent: database.prepare(`SELECT 1 FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_KEY_PREDICATE}`),
+    rowSetNumber: database.prepare(
+      `SELECT ${quoteIdentifier(ROW_SET_ID_COLUMN)} FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_KEY_PREDICATE}`,
+    ),
     forgetRowSet: database.prepare(`DELETE FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_KEY_PREDICATE}`),
     rowSetTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_KEY_COLUMNS)),
+      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_KEY_COLUMNS, 'identity')),
       identity: ROW_SET_KEY_COLUMNS,
       budgetBytes: retention.rowSetTierBudgetBytes,
     },
@@ -1155,7 +1167,7 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     forgetReduceKey: database.prepare(`DELETE FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
     forgetReduceDocument: database.prepare(`DELETE FROM ${quoteIdentifier(REDUCE_DOCUMENTS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
     reduceTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.reduceKeys, [REDUCE_LEDGER_KEY_COLUMN])),
+      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.reduceKeys, [REDUCE_LEDGER_KEY_COLUMN], 'insertion')),
       identity: [REDUCE_LEDGER_KEY_COLUMN],
       budgetBytes: retention.reduceTierBudgetBytes,
     },
@@ -1183,28 +1195,37 @@ const RECORD_REDUCE_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(REDUCE_K
 const RECORD_BLOB_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(BLOB_KEYS_TABLE)}`
   + ` (${[BLOB_KEY_COLUMN, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => quoteIdentifier(column)).join(', ')})`;
 
-/** The ledger insert both row-set statements share: the key columns, then `writtenAt`, then `bytes`. */
-const RECORD_ROW_SET_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(ROW_SET_KEYS_TABLE)}`
-  + ` (${[...ROW_SET_KEY_COLUMNS, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => quoteIdentifier(column)).join(', ')})`;
+/** Record one row set, bound as its key columns, `writtenAt` and `bytes`: a new row, or the one it has updated in place. */
+const RECORD_ROW_SET_SQL = `${insertInto(ROW_SET_KEYS_TABLE, [...ROW_SET_KEY_COLUMNS, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN])}`
+  + ` ON CONFLICT (${ROW_SET_KEY_COLUMNS.map((column) => quoteIdentifier(column)).join(', ')}) DO UPDATE SET `
+  + [WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')
+  + ` RETURNING ${quoteIdentifier(ROW_SET_ID_COLUMN)}`;
 
-/** One row set's ledger row by primary key, bound as {@link rowSetKeyValues}. */
+/** One row set's ledger row by its identity, bound as {@link rowSetKeyValues}. */
 const ROW_SET_KEY_PREDICATE = ROW_SET_KEY_COLUMNS.map((column) => `${quoteIdentifier(column)} = ?`).join(' AND ');
 
 /**
  * One row set's ledger key, in {@link ROW_SET_KEY_COLUMNS} order: read off the ledger's declared
- * key, so a reordered declaration reorders every binding with it.
+ * identity, so a reordered declaration reorders every binding with it.
  *
  * @param id - The row set
  * @returns Its key values
  * @throws TypeError When the ledger's key names a column a row-set id does not carry
  */
 function rowSetKeyValues(id: RowSetId): readonly string[] {
+  return ROW_SET_KEY_COLUMNS.map((column) => rowSetKeyValue(id, column));
+}
+
+/**
+ * One identity column of a row set's ledger row, by the column's name.
+ *
+ * @throws TypeError When a row-set id carries no such field
+ */
+function rowSetKeyValue(id: RowSetId, column: string): string {
   const fields: Readonly<Record<string, string>> = { contentKey: id.contentKey, instance: id.instance, variant: id.variant };
-  return ROW_SET_KEY_COLUMNS.map((column) => {
-    const value = fields[column];
-    if (value === undefined) throw new TypeError(`${ROW_SET_KEYS_TABLE} keys on '${column}', which a row-set id does not carry`);
-    return value;
-  });
+  const value = fields[column];
+  if (value === undefined) throw new TypeError(`${ROW_SET_KEYS_TABLE} keys on '${column}', which a row-set id does not carry`);
+  return value;
 }
 
 /** A table bundle seen structurally: table key to rows. */
@@ -1423,11 +1444,12 @@ function rowSetIdOfRow(spec: RowSetTableEntry, row: Readonly<Record<string, unkn
  * Write row sets: the row writer behind `FactStore.writeRowSets`, the row-set tier's twin of
  * {@link writeBlobRows}. Inside one `BEGIN IMMEDIATE` transaction:
  *
- * 1. every held row set not covered at read is replaced: its rows deleted from every table of its
- *    instance, the write's inserted, and its ledger row recorded with their `storedRowBytes`;
- * 2. every covered one is looked up in the ledger by primary key. One still there is re-stamped
- *    with its recorded bytes; one gone since the read is left absent, since the write carries
- *    only its head row and inserting that would store it partially;
+ * 1. every held row set not covered at read is replaced: its ledger row recorded with the
+ *    `storedRowBytes` of the write's rows, its old rows deleted from every table of its instance and
+ *    the write's inserted under the number the ledger row carries;
+ * 2. every covered one still in the ledger is re-stamped, its number and its recorded bytes kept; one
+ *    gone since the read is left absent, since the write carries only its head row and inserting that
+ *    would store it partially;
  * 3. the tier is evicted past its budget, never a held row set ({@link evictPastBudget}).
  *
  * A write holding no row set writes nothing and counts nothing.
@@ -1447,18 +1469,14 @@ function writeRowSetRows(tables: StoreTables, write: RowSetWrite): readonly RowS
     const writtenAt = new Date().toISOString();
     for (const [text, set] of held) {
       if (covered.has(text)) continue;
-      const inserted = replaceRowSet(tables, set);
-      tables.recordRowSet.run(...rowSetKeyValues(set.id), writtenAt, inserted.bytes);
-      written += inserted.rows;
+      written += replaceRowSet(tables, set, writtenAt);
       replaced.push(text);
     }
     // EVERY held row set still in the ledger, AFTER the rows and BEFORE the eviction, as
     // `writeBlobRows` re-stamps every held key: one left at its old place would be the next
     // write's victim while this one holds it.
     for (const [text, set] of held) {
-      if (!covered.has(text)) continue;
-      const key = rowSetKeyValues(set.id);
-      if (tables.rowSetPresent.get(...key) !== undefined) tables.restampRowSet.run(...key, writtenAt, ...key);
+      if (covered.has(text)) tables.restampRowSet.run(writtenAt, ...rowSetKeyValues(set.id));
     }
     evicted = evictPastBudget(tables.rowSetTier, [...held.values()].map((set) => rowSetKeyValues(set.id)), (victims) => {
       forgetRowSets(tables, victims);
@@ -1471,26 +1489,43 @@ function writeRowSetRows(tables: StoreTables, write: RowSetWrite): readonly RowS
 }
 
 /**
- * Replace one row set's rows: delete them from every table of its instance, then insert the
- * write's, measuring each as it is bound.
+ * Replace one row set: record it with the bytes of the write's rows, delete the rows it had from
+ * every table of its instance, and insert the write's under its number. The rows are encoded and
+ * measured first, because the ledger row must exist, bytes and all, before a row can carry its number.
  *
  * @param tables - The connection's statements
  * @param set - The row set
- * @returns How many rows it inserted, and their `storedRowBytes`
+ * @param writtenAt - The write's stamp
+ * @returns How many rows it inserted
+ * @throws Error When recording it answered no number
  */
-function replaceRowSet(tables: StoreTables, set: HeldRowSet): { rows: number; bytes: number } {
-  let rows = 0;
+function replaceRowSet(tables: StoreTables, set: HeldRowSet, writtenAt: string): number {
+  const plans = rowSetPlansOf(tables, set.id.instance).map((plan) => ({
+    plan,
+    encoded: (set.rows[plan.spec.key] ?? []).map((row) => encodeRow(plan.storedColumns, row)),
+  }));
+  const rows = plans.flatMap(({ encoded }) => encoded);
   let bytes = 0;
-  for (const plan of rowSetPlansOf(tables, set.id.instance)) {
-    plan.remove.run(set.id.contentKey, set.id.variant);
-    for (const row of set.rows[plan.spec.key] ?? []) {
-      const values = encodeRow(plan.columns, row);
-      plan.insert.run(...values);
-      bytes += storedRowBytes(values);
-      rows += 1;
-    }
+  // The 0 stands for the row set's number, which is not known yet: every number measures alike.
+  for (const values of rows) bytes += storedRowBytes([0, ...values]);
+  const number = rowSetNumberOf(tables.recordRowSet.get(...rowSetKeyValues(set.id), writtenAt, bytes));
+  if (number === undefined) throw new Error(`${ROW_SET_KEYS_TABLE} recorded a row set and answered no number`);
+  for (const { plan, encoded } of plans) {
+    plan.remove.run(number);
+    for (const values of encoded) plan.insert.run(number, ...values);
   }
-  return { rows, bytes };
+  return rows.length;
+}
+
+/**
+ * The number a row-set ledger statement answered. Good only in the transaction that read it, and for
+ * naming rows in this file: never return it, throw it, log it or order by it.
+ *
+ * @param row - The statement's row
+ * @returns The number, or `undefined` when the ledger holds no such row set
+ */
+function rowSetNumberOf(row: Record<string, SqliteResultValue> | undefined): number | undefined {
+  return row === undefined ? undefined : Number(row[ROW_SET_ID_COLUMN]);
 }
 
 /**
@@ -1502,8 +1537,9 @@ function replaceRowSet(tables: StoreTables, set: HeldRowSet): { rows: number; by
  */
 function forgetRowSets(tables: StoreTables, keys: readonly (readonly string[])[]): void {
   for (const key of keys) {
-    const fields = Object.fromEntries(ROW_SET_KEY_COLUMNS.map((column, index) => [column, key[index]]));
-    for (const plan of rowSetPlansOf(tables, String(fields['instance']))) plan.remove.run(String(fields['contentKey']), String(fields['variant']));
+    const number = rowSetNumberOf(tables.rowSetNumber.get(...key));
+    if (number === undefined) continue;
+    for (const plan of rowSetPlansOf(tables, String(key[ROW_SET_KEY_COLUMNS.indexOf('instance')]))) plan.remove.run(number);
     tables.forgetRowSet.run(...key);
   }
 }
@@ -1532,7 +1568,7 @@ function rowSetLedgerEntry(text: RowSetIdText): string {
 /**
  * Read some row sets' requested tables and which of them the ledger holds: the row reader behind
  * `FactStore.readRowSets`. One read transaction: each id's presence is its ledger row, looked up
- * by primary key in the rows' snapshot, and only a present id's rows are read. The ids are read
+ * in the rows' snapshot, and only a present id's rows are read, by the number that row carries. The ids are read
  * once each, in {@link compareRowSetIds} order, each table's rows in primary-key order.
  *
  * @param tables - The connection's statements
@@ -1557,11 +1593,14 @@ function readRowSetRows<Table extends RowSetTableName>(
   let decoded = 0;
   inReadTransaction(tables.database, () => {
     for (const id of ordered) {
-      if (tables.rowSetPresent.get(...rowSetKeyValues(id)) === undefined) continue;
+      const number = rowSetNumberOf(tables.rowSetNumber.get(...rowSetKeyValues(id)));
+      if (number === undefined) continue;
       const text = rowSetIdText(id);
       present.add(text);
+      const bound: Record<string, string | number> = { [ROW_SET_ID_COLUMN]: number };
+      for (const column of STORED_ROW_SET_PARAMETERS) bound[column] = rowSetKeyValue(id, column);
       for (const plan of plans.filter((candidate) => candidate.spec.instance === id.instance)) {
-        const raw = plan.select.all(id.contentKey, id.variant);
+        const raw = plan.select.all(bound);
         decoded += raw.length;
         // One at a time, never spread: a spread of a large read overflows the stack.
         for (const row of decodeRows(plan, raw)) result[plan.spec.key]?.push(row);
@@ -1988,8 +2027,8 @@ function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): 
 }
 
 /**
- * Drop the members of one tier past its budget: the one eviction routine, for the blob tier and
- * the row-set tier alike. The members the write holds are named by identity and never selected —
+ * Drop the members of one tier past its budget: the one eviction routine of every
+ * byte-budgeted tier. The members the write holds are named by identity and never selected —
  * see {@link tierPastBudgetSql} — and `forget` deletes each victim's rows and ledger row, inside
  * the write's transaction.
  *

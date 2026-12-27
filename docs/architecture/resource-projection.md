@@ -92,9 +92,10 @@ generated JSON Schema — `packages/resources/src/schemas/projection-blobs.ts` a
 digest of the row schemas' shape instead (`projectionShapeDigest()` in `projection/store.ts`), over
 every stored relation (`storedRelationSpecs()`: the projection tables and the row-set tables, each
 with its column kinds, a `scalar` column's companions included). The
-digest also covers the store's bookkeeping tables (`extents`, `blob_keys`, `row_set_keys`), declared as data in
-`projection/store-bookkeeping.ts` and built into SQL from that declaration, so a bookkeeping column
-change moves the store to a new directory too.
+digest also covers the store's bookkeeping tables (`extents`, `blob_keys`, `row_set_keys` and the rest) and
+the layout each tier's rows are stored in (`STORED_ROW_LAYOUTS`), declared as data in
+`projection/store-bookkeeping.ts` and built into SQL from that declaration, so a change to either
+moves the store to a new directory too.
 
 **Population is ✅ real for the shipped tables.** `populate()` derives rows from `ParseFacts`
 and `ResourceRegistry` at runtime. What remains 🔷 proposed is the REMAINDER described below:
@@ -733,14 +734,18 @@ and the config of both are in
 - **Identity.** A row set is one `(contentKey, instance, variant)`, three key columns and no hash
   (`RowSetId`, `row-set-id.ts`). Its tables are a registry of their own, `ROW_SET_TABLES`
   (`row-set-table-registry.ts`), each belonging to one instance and carrying `blob` and `variant` at
-  the head of its primary key; exactly one table per instance is its head (`data__files`, `ts__files`), one row
+  the head of its primary key. The store keeps neither in a row: a stored row leads with the number of
+  its `row_set_keys` row, in a `WITHOUT ROWID` table, and a read or a copy answers the two columns
+  from the ledger. Exactly one table per instance is its head (`data__files`, `ts__files`), one row
   per stored row set. `storedRelationSpecs()` (projection plus row-set tables) and
   `queryableRelationSpecs()` (those plus derived relations) are the only ways to iterate the
   registries (`local/registry-iteration`). Rejected: row sets as partitioned blob tables, which
   would share the blob tier's ledger and budget, so one large data corpus would evict markdown
   facts and the blob coverage predicate would have to read them.
-- **Ledger and budget.** `row_set_keys` (`contentKey`, `instance`, `variant`, `writtenAt`, `bytes`),
-  its bytes measured by `storedRowBytes`, the measure `blob_keys` uses. The budget is
+- **Ledger and budget.** `row_set_keys` (`rowSetId`, `contentKey`, `instance`, `variant`, `writtenAt`, `bytes`),
+  its bytes measured by `storedRowBytes`, the measure `blob_keys` uses, over every value of the stored
+  rows, their number included (8 bytes a row). The content key and variant, held once in the ledger row
+  itself, are not counted. The budget is
   `openSqliteFactStore`'s required `rowSetTierBudgetBytes` (the CLI passes
   `DEFAULT_ROW_SET_TIER_BUDGET_BYTES`), independent of the blob tier's: filling either tier evicts
   nothing from the other. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
@@ -748,9 +753,9 @@ and the config of both are in
   its ledger row, in one transaction.
 - **Writer.** `FactStore.writeRowSets({ rows, coveredAtRead })`, both required. `rows` carries the
   complete row sets the run extracted and the head row of every row set it found covered; the held
-  set is the head table's ids. In one `BEGIN IMMEDIATE`: (1) a primary-key lookup in the ledger of
-  each `coveredAtRead` id; (2) delete-then-insert every held row set not covered at read; (3)
-  re-stamp every held row set still in the ledger; (4) evict past the budget, never a held row set.
+  set is the head table's ids. In one `BEGIN IMMEDIATE`: (1) every held row set not covered at read is recorded in the ledger,
+  which answers its number, then its old rows are deleted and the write's inserted under it; (2) every
+  covered one still in the ledger is re-stamped in place; (3) evict past the budget, never a held row set.
   Only successes are stored (I6). The row-set writer contract (`@vibe-agent-toolkit/resources/testing`)
   runs against the SQLite store and the test double.
   **Amendment to the design:** the design had the writer replace a covered row set evicted between
@@ -787,7 +792,7 @@ and the config of both are in
   `ts_imports`, the resolve steps) read only through the reader, so a cold run decodes what it just
   wrote at most once.
 - **Write, then copy.** With a store open, every named row-set table is copied inside SQLite
-  (`StoredRows` with `tier: 'rowSet'`), filtered by `(blob, variant)` as a pair, never by two
+  (`StoredRows` with `tier: 'rowSet'`), found through the ledger by `(contentKey, variant)` as a pair, never by two
   independent sets, which would admit the same bytes' row set under another variant; the ledger is
   checked in the copy's transaction. With no store, the tables hydrate from the run's own rows. A
   relation never mixes the two in one attempt. Copy eligibility is derived from the spec

@@ -30,6 +30,8 @@ import {
   type ProjectionTableName,
   NO_GIT_MEMBERS,
   rowSetIdText,
+  STORED_ROW_LAYOUTS,
+  storedReduceSpecs,
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
 import {
@@ -53,7 +55,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { hydrateRunDatabase } from '../src/run-database.js';
 import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
-import { holdLockShared, isStoreInUse, markStoreAfter, settleMarkedStore } from '../src/store-file.js';
+import { holdLockShared, isStoreInUse, markStoreAfter, settleMarkedStore, storeDatabasePath, storeLockPath } from '../src/store-file.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -74,6 +76,7 @@ import {
   sampleBlobRows,
   sampleExtentRows,
   sampleProjection,
+  storedRowSetRows,
   storedRowSetText,
 } from './fixtures.js';
 
@@ -109,7 +112,13 @@ beforeEach(() => {
 
 afterEach(async () => {
   await store.close();
+  // What a test left open would only fail on Windows, at the removal. The lock shows a store; with
+  // the lock gone the database itself is asked, which shows a bare connection that has read the file.
+  const storeOpen = isStoreInUse(directory);
+  rmSync(storeLockPath(storeDatabasePath(directory)), { force: true });
+  const connectionOpen = isStoreInUse(directory);
   rmSync(directory, { recursive: true, force: true });
+  expect({ storeOpen, connectionOpen }, 'left open by the test').toEqual({ storeOpen: false, connectionOpen: false });
 });
 
 /**
@@ -1774,6 +1783,15 @@ const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBy
       evictRowSetForTest(opened, id);
       return Promise.resolve();
     },
+    ageStamps: () => {
+      const database = new DatabaseSync(safePath.join(at, 'projection.db'));
+      try {
+        database.exec(`UPDATE "row_set_keys" SET "writtenAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "writtenAt", '-1 hour')`);
+      } finally {
+        database.close();
+      }
+      return Promise.resolve();
+    },
     ledgerBytes: () => Promise.resolve(rowSetLedgerBytes(at)),
     storedBytes: () => Promise.resolve(rowSetStoredBytes(at)),
   });
@@ -1806,8 +1824,7 @@ function rowSetStoredBytes(at: string = directory): Record<string, number> {
   try {
     const bytes: Record<string, number> = {};
     for (const spec of rowSetSpecs()) {
-      for (const row of database.prepare(`SELECT * FROM "${spec.name}"`).all() as Record<string, SqliteResultValue>[]) {
-        const text = storedRowSetText(row['blob'], spec.instance, row['variant']);
+      for (const { text, row } of storedRowSetRows(database, spec)) {
         bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
       }
     }
@@ -1845,6 +1862,33 @@ describe('the extent writer contract', () => {
       await expect(contractCase.run(openForExtentContract), contractCase.mutant).resolves.toBeUndefined();
     });
   }
+});
+
+describe('the stored tables', () => {
+  it.each(Object.keys(STORED_ROW_LAYOUTS) as (keyof typeof STORED_ROW_LAYOUTS)[])('of the %s tier are laid out as its declared layout says', (tier) => {
+    const layout = STORED_ROW_LAYOUTS[tier];
+    const leading = layout.leading.map(({ name }) => name);
+    const specs = {
+      blob: allSpecs().filter(({ scope }) => scope === 'blob'),
+      extent: allSpecs().filter(({ scope }) => scope === 'extent'),
+      rowSet: rowSetSpecs(),
+      reduce: storedReduceSpecs(),
+    }[tier];
+    expect(specs).not.toEqual([]);
+    const database = openStoreFile();
+    try {
+      for (const spec of specs) {
+        const own = (columns: readonly string[]): string[] => columns.filter((column) => !Object.hasOwn(layout.inLedger, column));
+        const columns = database.prepare(`PRAGMA table_info("${spec.name}")`).all() as { name: string; pk: number }[];
+        const key = columns.filter(({ pk }) => pk > 0).toSorted((left, right) => left.pk - right.pk).map(({ name }) => name);
+        expect(columns.map(({ name }) => name), spec.name).toEqual([...leading, ...own(spec.columns)]);
+        expect(key, spec.name).toEqual(layout.key === 'leading' ? leading : [...leading, ...own(spec.primaryKey)]);
+        expect(database.prepare('SELECT "wr" FROM pragma_table_list(?)').get(spec.name)?.['wr'], spec.name).toBe(layout.withoutRowid ? 1 : 0);
+      }
+    } finally {
+      database.close();
+    }
+  });
 });
 
 describe('the row-set writer contract', () => {

@@ -40,7 +40,7 @@ import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-ag
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
-import { sampleExtentRows, storedRowSetText } from '../fixtures.js';
+import { sampleExtentRows, storedRowSetRows, storedRowSetText } from '../fixtures.js';
 
 import { expectKilled, runWriterChild } from './run-writer-child.js';
 
@@ -406,22 +406,25 @@ function storeFile(readOnly: boolean): DatabaseSync {
 }
 
 /**
- * The row-set ledger's row sets with their rowids, and per row-set table each row set's row count,
- * read from the file.
+ * The row-set ledger's row sets with their numbers and stamps, and per row-set table each row set's
+ * row count, read from the file. A row whose number the ledger lacks throws.
  *
- * @returns Ledger row set text to rowid; table name to row set text to rows
+ * @returns Ledger row set text to number, and to stamp; table name to row set text to rows
  */
-function rowSetLedgerAndRows(): { ledger: Map<string, number>; rows: Map<string, Map<string, number>> } {
+function rowSetLedgerAndRows(): { ledger: Map<string, number>; stamps: Map<string, string>; rows: Map<string, Map<string, number>> } {
   const database = storeFile(true);
   try {
-    const ledger = new Map((database.prepare('SELECT "contentKey", "instance", "variant", "rowid" AS id FROM "row_set_keys"').all() as Record<string, string | number>[])
-      .map((row) => [storedRowSetText(row['contentKey'], row['instance'], row['variant']), Number(row['id'])] as const));
+    const tracked = (database.prepare('SELECT * FROM "row_set_keys"').all() as Record<string, string | number>[])
+      .map((row) => ({ text: storedRowSetText(row['contentKey'], row['instance'], row['variant']), row }));
+    const ledger = new Map(tracked.map(({ text, row }) => [text, Number(row['rowSetId'])] as const));
+    const stamps = new Map(tracked.map(({ text, row }) => [text, String(row['writtenAt'])] as const));
     const rows = new Map<string, Map<string, number>>();
     for (const spec of storedRelationSpecs().filter((candidate) => isRowSetTable(candidate))) {
-      const counted = database.prepare(`SELECT "blob", "variant", COUNT(*) AS n FROM "${spec.name}" GROUP BY "blob", "variant"`).all() as Record<string, string | number>[];
-      rows.set(spec.name, new Map(counted.map((row) => [storedRowSetText(row['blob'], spec.instance, row['variant']), Number(row['n'])] as const)));
+      const counted = new Map<string, number>();
+      for (const { text } of storedRowSetRows(database, spec)) counted.set(text, (counted.get(text) ?? 0) + 1);
+      rows.set(spec.name, counted);
     }
-    return { ledger, rows };
+    return { ledger, stamps, rows };
   } finally {
     database.close();
   }
@@ -451,8 +454,9 @@ describe('two writers sharing one store\'s row-set tier', () => {
 
     await runTwoWriters((writer) =>
       [writer, 'covering-rowsets', String(windowBytes), barrier, '2', ROW_SET_COVERED_BY[writer].join(','), extractedBy(writer).join(',')]);
-    const { ledger, rows } = rowSetLedgerAndRows();
+    const { ledger, stamps, rows } = rowSetLedgerAndRows();
     const markerText = (writer: Writer): string => rowSetIdText(contractRowSetId(ROW_SET_MARKER_OF[writer]));
+    // Only its own writer writes a marker, so the marker numbered last is the later writer's.
     const later = laterWriter(ledger, { A: markerText('A'), B: markerText('B') });
 
     // A contract row set is one file, one document and one node: every ledger row set has them
@@ -466,8 +470,8 @@ describe('two writers sharing one store\'s row-set tier', () => {
     }
     const laterHeld = heldBy(later).map((seed) => rowSetIdText(contractRowSetId(seed)));
     expect(laterHeld.filter((text) => !ledger.has(text)), `writer ${later} (later) lost held row sets`).toEqual([]);
-    const newest = [...ledger].sort(([, left], [, right]) => right - left).slice(0, laterHeld.length).map(([text]) => text);
-    expect(new Set(newest), 'the newest ledger stamps are not the later writer\'s held set').toEqual(new Set(laterHeld));
+    expect(laterHeld.filter((text) => stamps.get(text) !== stamps.get(markerText(later))), 'held row sets the later writer did not stamp').toEqual([]);
+    expect(new Set(ledger.values()).size, 'two row sets share a number').toBe(ledger.size);
   });
 });
 
@@ -492,9 +496,10 @@ function committedRows(table: string): number {
 }
 
 describe('a row-set writer killed mid-write', () => {
-  it('leaves no partial row set: each one stored is whole and in the ledger, and the next write lands', async () => {
+  // Halfway through the rows, and once a ledger row is recorded and before its rows are.
+  it.each(['INSERT INTO "data__nodes"', 'INSERT INTO "row_set_keys"'])('leaves no partial row set when killed at %s: each one stored is whole and in the ledger, and the next write lands', async (statement) => {
     const texts = (name: string): string[] => [0, 1, 2, 3].map((slot) => rowSetIdText(contractRowSetId(`K-${name}-${String(slot)}`)));
-    expectKilled(await runWriterChild(WRITER, directory, ['K', 'rowsets-killed', String(KILL_ARM_NODES), 'INSERT INTO "data__nodes"'], running));
+    expectKilled(await runWriterChild(WRITER, directory, ['K', 'rowsets-killed', String(KILL_ARM_NODES), statement], running));
     // Writable first, so the killed writer's WAL is recovered before anything is counted.
     storeFile(false).close();
     const { ledger, rows } = rowSetLedgerAndRows();

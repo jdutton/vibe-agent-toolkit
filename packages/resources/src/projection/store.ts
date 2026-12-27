@@ -90,8 +90,10 @@ import type { RowSetRows, RowSetTableName } from './row-set-table-registry.js';
 import {
   BLOB_BYTE_MEASURE,
   STORE_BOOKKEEPING_TABLES,
+  STORED_ROW_LAYOUTS,
   type BlobByteMeasure,
   type StoreBookkeepingTables,
+  type StoredRowLayouts,
 } from './store-bookkeeping.js';
 import { type PROJECTION_TABLES, type ProjectionRow, type ProjectionTableName } from './table-registry.js';
 
@@ -267,14 +269,8 @@ export const STORED_REDUCE_DOCUMENTS: Readonly<Record<StoredReduceName, ZodTypeA
   dataSchemaVerdict: StoredDataVerdictSchema,
 };
 
-/** The column a stored reduce row set is filed under. */
-export const REDUCE_KEY_COLUMN = 'reduceKey';
-
-/**
- * The column that keeps a stored subject's rows in the order the step wrote them: a row's index in
- * its relation's list. Not `ordinal`, which five of the nine relations carry as a column of their own.
- */
-export const REDUCE_ORDINAL_COLUMN = 'rowOrdinal';
+/** The columns every stored reduce row leads with, which are its key: its answer, then its place in it. */
+const REDUCE_LEADING_COLUMNS = STORED_ROW_LAYOUTS.reduce.leading.map((column) => column.name);
 
 /** The derived relation column a stored row never carries. */
 const REDUCE_ROOT_COLUMN = 'root';
@@ -295,7 +291,7 @@ export interface StoredReduceSpec extends ProjectionColumnTypeSource {
 /**
  * Every stored reduce relation, in {@link STORED_REDUCE_RELATIONS} order: the three tables the tier
  * adds beside the projection and row-set tables. The shape digest, the backend's DDL and its
- * statements read this and nothing else.
+ * statements read this and the tier's row layout ({@link STORED_ROW_LAYOUTS}), and nothing else.
  *
  * @throws TypeError When a listed relation is not a derived relation or has no `root` column
  */
@@ -305,7 +301,7 @@ export function storedReduceSpecs(): readonly StoredReduceSpec[] {
     const derived = derivedByName.get(relation);
     if (derived === undefined) throw new TypeError(`${relation} is not a derived relation`);
     if (!derived.columns.includes(REDUCE_ROOT_COLUMN)) throw new TypeError(`${relation} has no root column to leave out`);
-    for (const reserved of [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN]) {
+    for (const reserved of REDUCE_LEADING_COLUMNS) {
       if (derived.columns.includes(reserved)) throw new TypeError(`${relation} has a column named ${reserved}, which the tier keys its rows by`);
     }
     return {
@@ -313,7 +309,7 @@ export function storedReduceSpecs(): readonly StoredReduceSpec[] {
       relation,
       name: `stored_${relation}`,
       schema: derived.schema,
-      primaryKey: [REDUCE_KEY_COLUMN, REDUCE_ORDINAL_COLUMN],
+      primaryKey: REDUCE_LEADING_COLUMNS,
       columns: derived.columns.filter((column) => column !== REDUCE_ROOT_COLUMN),
     };
   }));
@@ -728,10 +724,13 @@ export interface FactStore {
  * - its **partition column** (the harness tables' `harness`), which decides
  *   what a lazy blob-tier write replaces, for the same reason;
  * - the store's **bookkeeping tables** (`STORE_BOOKKEEPING_TABLES`: `extents`,
- *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key and the indexes), which a
+ *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key,
+ *   whether SQLite assigns it, the unique columns and the indexes), which a
  *   backend builds its DDL from. A store written before a bookkeeping column
  *   existed cannot be written by a build that records it, so it must be cold
  *   rather than adopted;
+ * - each tier's **row layout** (`STORED_ROW_LAYOUTS`): the columns its stored rows lead with or leave
+ *   to the ledger, its key and whether it has a rowid, none of which a relation's own spec shows;
  * - the reduce tier's **stored relations** (`storedReduceSpecs()`): each derived relation's columns
  *   but `root`, their kinds and the row schema's shape, under the tier's own key;
  * - each stored answer's **document schema** (`STORED_REDUCE_DOCUMENTS`), which a served document is
@@ -751,18 +750,19 @@ export interface FactStore {
  * safePath.join(vatCacheNamespaceRoot(), projectionStoreDirectoryName())
  */
 export function projectionShapeDigest(): string {
-  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
+  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
   return memoizedShapeDigest;
 }
 
 /**
- * The shape digest of the stored relations, a bookkeeping declaration and a
+ * The shape digest of the stored relations, a bookkeeping declaration, the row layouts and a
  * byte measure — the pure function {@link projectionShapeDigest} memoizes over
  * the real ones. Exported so a test can ask what a perturbed declaration hashes to.
  */
 export function shapeDigestOf(
   specs: readonly StoredRelationSpec[],
   bookkeeping: StoreBookkeepingTables,
+  layouts: StoredRowLayouts,
   measure: BlobByteMeasure,
   reduceSpecs: readonly StoredReduceSpec[],
   documents: Readonly<Record<StoredReduceName, ZodTypeAny>>,
@@ -775,8 +775,11 @@ export function shapeDigestOf(
   for (const table of Object.values(bookkeeping)) {
     const columns = table.columns.map((column) => `${column.name} ${column.type}`).join(',');
     const indexes = (table.indexes ?? []).map((index) => index.join(',')).join(';');
-    hash.update(`\0bookkeeping\0${table.name}\0${columns}\0${table.primaryKey.join(',')}\0${indexes}`);
+    hash.update(`\0bookkeeping\0${table.name}\0${columns}\0${table.primaryKey.join(',')}`
+      + `\0${String(table.autoIncrement)}\0${table.unique.join(',')}\0${indexes}`);
   }
+  // Every field, so one added to a layout is digested with no edit here.
+  hash.update(`\0layouts\0${JSON.stringify(layouts)}`);
   // The reduce tier's tables, which a stored relation's own spec cannot describe: each holds a
   // derived relation's columns under its own key, so a column added to the relation moves this.
   for (const spec of reduceSpecs) {

@@ -8,7 +8,7 @@
  * a SQLite error message that names none of these decisions.
  */
 
-import { EXTENT_KEY_COLUMNS, PROJECTION_TABLES, ROW_SET_TABLES, STORE_BOOKKEEPING_TABLES } from '@vibe-agent-toolkit/resources';
+import { EXTENT_KEY_COLUMNS, PROJECTION_TABLES, ROW_SET_TABLES, type RowSetTableEntry, STORE_BOOKKEEPING_TABLES } from '@vibe-agent-toolkit/resources';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -16,18 +16,20 @@ import {
   blobKeyColumn,
   createBookkeepingTableSql,
   createRowSetTableSql,
+  createStoredRowSetTableSql,
   createGroupRowTableSql,
   createTableSql,
   deleteBlobFactsSql,
-  deleteRowSetSql,
+  deleteStoredRowSetSql,
   insertRowSetSql,
+  insertStoredRowSetSql,
   insertSql,
   queryableSpecs,
   rowSetSpecs,
   selectBlobFactsSql,
   selectBlobFactsWhereSql,
   selectExtentSql,
-  selectRowSetSql,
+  selectStoredRowSetSql,
   storedColumns,
   storedPrimaryKey,
   tierPastBudgetSql,
@@ -112,6 +114,19 @@ describe('createTableSql', () => {
 });
 
 describe('createBookkeepingTableSql', () => {
+  it('numbers the row-set ledger without ever reusing a number, and keeps its identity unique', () => {
+    expect(createBookkeepingTableSql(STORE_BOOKKEEPING_TABLES.rowSetKeys)).toBe(
+      'CREATE TABLE IF NOT EXISTS "row_set_keys" ("rowSetId" INTEGER PRIMARY KEY AUTOINCREMENT, "contentKey" TEXT NOT NULL,'
+      + ' "instance" TEXT NOT NULL, "variant" TEXT NOT NULL, "writtenAt" TEXT NOT NULL, "bytes" INTEGER NOT NULL,'
+      + ' UNIQUE ("contentKey", "instance", "variant"))',
+    );
+  });
+
+  it('refuses to number a table keyed on anything but one INTEGER column', () => {
+    expect(() => createBookkeepingTableSql({ ...STORE_BOOKKEEPING_TABLES.blobKeys, autoIncrement: true })).toThrow(TypeError);
+    expect(() => createBookkeepingTableSql({ ...STORE_BOOKKEEPING_TABLES.rowSetKeys, primaryKey: ['rowSetId', 'bytes'] })).toThrow(TypeError);
+  });
+
   it('builds blob_keys from the declaration the shape digest hashes', () => {
     expect(createBookkeepingTableSql(STORE_BOOKKEEPING_TABLES.blobKeys)).toBe(
       'CREATE TABLE IF NOT EXISTS "blob_keys" ("contentKey" TEXT NOT NULL, "writtenAt" TEXT NOT NULL,'
@@ -259,14 +274,31 @@ describe('the row-set tables', () => {
     expect(sql).not.toMatch(/"value" [A-Z]/u);
   });
 
-  it('read, insert and delete one row set by its (blob, variant) pair, in primary-key order', () => {
-    const spec = ROW_SET_TABLES.dataDocuments;
-    expect(selectRowSetSql(spec)).toBe(
-      'SELECT "blob", "variant", "doc", "rootType", "nodeCount", "maxDepth" FROM "data__documents"'
-      + ' WHERE "blob" = ? AND "variant" = ? ORDER BY "blob", "variant", "doc"',
+  it('are stored under the row set\'s number, which stands for its content key and variant', () => {
+    expect(createStoredRowSetTableSql(ROW_SET_TABLES.dataDocuments)).toBe(
+      'CREATE TABLE IF NOT EXISTS "data__documents" ("rowSetId" INTEGER NOT NULL, "doc" INTEGER NOT NULL, "rootType" TEXT NOT NULL,'
+      + ' "nodeCount" INTEGER NOT NULL, "maxDepth" INTEGER NOT NULL, PRIMARY KEY ("rowSetId", "doc")) WITHOUT ROWID',
     );
-    expect(deleteRowSetSql(spec)).toBe('DELETE FROM "data__documents" WHERE "blob" = ? AND "variant" = ?');
+    expect(createStoredRowSetTableSql(ROW_SET_TABLES.dataFiles)).toMatch(/PRIMARY KEY \("rowSetId"\)\) WITHOUT ROWID$/u);
+  });
+
+  it('read, insert and delete one stored row set by its number, answering whole rows in primary-key order', () => {
+    const spec = ROW_SET_TABLES.dataDocuments;
+    expect(selectStoredRowSetSql(spec)).toBe(
+      'SELECT $contentKey AS "blob", $variant AS "variant", "doc", "rootType", "nodeCount", "maxDepth" FROM "data__documents"'
+      + ' WHERE "rowSetId" = $rowSetId ORDER BY "doc"',
+    );
+    expect(selectStoredRowSetSql(ROW_SET_TABLES.dataFiles)).toMatch(/ WHERE "rowSetId" = \$rowSetId$/u);
+    expect(deleteStoredRowSetSql(spec)).toBe('DELETE FROM "data__documents" WHERE "rowSetId" = ?');
+    expect(insertStoredRowSetSql(spec)).toBe(
+      'INSERT INTO "data__documents" ("rowSetId", "doc", "rootType", "nodeCount", "maxDepth") VALUES (?, ?, ?, ?, ?)',
+    );
     expect(occurrences(insertRowSetSql(spec), '?')).toBe(spec.columns.length);
+  });
+
+  it('refuse a relation declaring a column by the number\'s name', () => {
+    const spec = { ...ROW_SET_TABLES.dataDocuments, columns: [...ROW_SET_TABLES.dataDocuments.columns, 'rowSetId'] };
+    expect(() => createStoredRowSetTableSql(spec as unknown as RowSetTableEntry)).toThrow(/"data__documents" declares a column named "rowSetId"/u);
   });
 
   it('are queryable relations with their own DDL and no extent key', () => {
@@ -281,14 +313,27 @@ describe('the row-set tables', () => {
 
 describe('a tier\'s past-budget statement', () => {
   it('names held members by every identity column, as a tuple bound in one JSON array', () => {
-    const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ['contentKey', 'instance', 'variant']);
+    const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ['contentKey', 'instance', 'variant'], 'identity');
     expect(sql).toContain('("contentKey", "instance", "variant") IN (SELECT json_extract("value", \'$[0]\'),'
       + ' json_extract("value", \'$[1]\'), json_extract("value", \'$[2]\') FROM json_each(?))');
     expect(sql).toContain('FROM "row_set_keys"');
     expect(occurrences(sql, '?')).toBe(2);
   });
 
+  it('breaks a tie by insertion or by identity, as its tier asks', () => {
+    const { reduceKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    expect(tierPastBudgetSql(reduceKeys, ['reduceKey'], 'insertion')).toContain('"writtenAt" DESC, "position" DESC ROWS');
+    const byIdentity = tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'identity');
+    expect(byIdentity).toContain('"writtenAt" DESC, "contentKey", "instance", "variant" ROWS');
+    expect(byIdentity).not.toMatch(/rowid|rowSetId/u);
+  });
+
+  it('refuses to break a tie by insertion where the rowid is the ledger\'s declared number', () => {
+    const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    expect(() => tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'insertion')).toThrow(/"row_set_keys" numbers its rows/u);
+  });
+
   it('refuses an identity column its ledger does not declare', () => {
-    expect(() => tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, ['contentKey', 'variant'])).toThrow(TypeError);
+    expect(() => tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, ['contentKey', 'variant'], 'insertion')).toThrow(TypeError);
   });
 });

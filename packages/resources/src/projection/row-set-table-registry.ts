@@ -9,7 +9,8 @@
  * partitioned blob-scoped tables (the harness precedent): those share the blob tier's ledger.
  *
  * Every table belongs to one instance, so its rows carry `blob` and `variant` and the instance is
- * the table's. Every primary key starts `(blob, variant)`. Exactly one table per instance is the
+ * the table's. Every primary key starts `(blob, variant)`. That is the relation a statement names; a
+ * store may keep the two columns in its ledger instead (`STORED_ROW_LAYOUTS`). Exactly one table per instance is the
  * **head** (`head: true`): one row per stored row set, so a row set's presence and coverage are read
  * from its head row alone.
  *

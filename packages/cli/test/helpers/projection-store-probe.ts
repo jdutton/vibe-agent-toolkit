@@ -77,7 +77,7 @@ export function rowsStoredUnder(root: string): number {
     const database = new DatabaseSync(file, { readOnly: true });
     try {
       for (const { name } of database
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'")
         .all() as { name: string }[]) {
         total += (database.prepare(`SELECT COUNT(*) AS total FROM "${name}"`).get() as { total: number }).total;
       }

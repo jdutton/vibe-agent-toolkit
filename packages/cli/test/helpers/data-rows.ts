@@ -394,7 +394,7 @@ function storeFileUnder(cacheDir: string): string {
 }
 
 /**
- * Every row set the store holds of the `data` instance, by its head rows, sorted.
+ * Every row set the store holds of the `data` instance, by its ledger rows, sorted.
  *
  * @param cacheDir - The arm's cache root
  * @returns The ids
@@ -402,7 +402,7 @@ function storeFileUnder(cacheDir: string): string {
 export function storedDataRowSets(cacheDir: string): RowSetId[] {
   const database = new DatabaseSync(storeFileUnder(cacheDir));
   try {
-    const rows = database.prepare(`SELECT "blob", "variant" FROM ${quoteIdentifier('data__files')} ORDER BY "blob", "variant"`).all() as unknown as Array<{ blob: string; variant: string }>;
+    const rows = database.prepare(`SELECT "contentKey" AS "blob", "variant" FROM "row_set_keys" WHERE "instance" = 'data' ORDER BY "contentKey", "variant"`).all() as unknown as Array<{ blob: string; variant: string }>;
     return rows.map((row) => {
       const contentKey = parseContentKey(row.blob);
       if (contentKey === undefined) throw new Error(`not a content key: ${row.blob}`);

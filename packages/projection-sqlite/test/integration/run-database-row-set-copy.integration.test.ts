@@ -191,9 +191,10 @@ function storedSource(ids: readonly RowSetId[]): RelationSource {
 function evictFromAnotherConnection(id: RowSetId, options: { readonly keepRows: boolean }): void {
   const evictor = new DatabaseSync(safePath.join(directory, 'projection.db'));
   try {
-    evictor.prepare('DELETE FROM "row_set_keys" WHERE "contentKey" = ? AND "instance" = ? AND "variant" = ?').run(id.contentKey, id.instance, id.variant);
+    const gone = evictor.prepare('DELETE FROM "row_set_keys" WHERE "contentKey" = ? AND "instance" = ? AND "variant" = ? RETURNING "rowSetId"')
+      .get(id.contentKey, id.instance, id.variant) as { rowSetId: number };
     if (!options.keepRows) {
-      for (const relation of ROW_SET_RELATIONS) evictor.prepare(`DELETE FROM "${relation}" WHERE "blob" = ? AND "variant" = ?`).run(id.contentKey, id.variant);
+      for (const relation of ROW_SET_RELATIONS) evictor.prepare(`DELETE FROM "${relation}" WHERE "rowSetId" = ?`).run(gone.rowSetId);
     }
   } finally {
     evictor.close();

@@ -34,17 +34,20 @@ describe('storedRowBytes', () => {
 });
 
 describe('STORE_BOOKKEEPING_TABLES', () => {
-  it('declares the row-set ledger, keyed by the three fields of a row-set id', () => {
+  it('declares the row-set ledger, numbered by SQLite and unique by the three fields of a row-set id', () => {
     expect(STORE_BOOKKEEPING_TABLES.rowSetKeys).toStrictEqual({
       name: 'row_set_keys',
       columns: [
+        { name: 'rowSetId', type: 'INTEGER' },
         { name: 'contentKey', type: 'TEXT' },
         { name: 'instance', type: 'TEXT' },
         { name: 'variant', type: 'TEXT' },
         { name: 'writtenAt', type: 'TEXT' },
         { name: 'bytes', type: 'INTEGER' },
       ],
-      primaryKey: ['contentKey', 'instance', 'variant'],
+      primaryKey: ['rowSetId'],
+      autoIncrement: true,
+      unique: ['contentKey', 'instance', 'variant'],
     });
   });
 
@@ -60,12 +63,16 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
         { name: 'bytes', type: 'INTEGER' },
       ],
       primaryKey: ['reduceKey'],
+      autoIncrement: false,
+      unique: [],
       indexes: [['reduce', 'subject', 'anchor', 'writtenAt']],
     });
     expect(STORE_BOOKKEEPING_TABLES.reduceDocuments).toStrictEqual({
       name: 'reduce_documents',
-      columns: [{ name: 'reduceKey', type: 'TEXT' }, { name: 'calls', type: 'TEXT' }, { name: 'document', type: 'TEXT' }],
+      columns: ['reduceKey', 'calls', 'document'].map((name) => ({ name, type: 'TEXT' })),
       primaryKey: ['reduceKey'],
+      autoIncrement: false,
+      unique: [],
     });
   });
 

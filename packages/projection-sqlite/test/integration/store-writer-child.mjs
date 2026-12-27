@@ -235,15 +235,18 @@ function wideRowSet(id, nodes) {
 function killerOf(statement) {
   let runs = 0;
   let killAt = Infinity;
-  const { run } = StatementSync.prototype;
-  StatementSync.prototype.run = function counted(...values) {
-    const result = run.apply(this, values);
-    if (this.sourceSQL.startsWith(statement)) {
-      runs += 1;
-      if (runs >= killAt) process.kill(process.pid, 'SIGKILL');
-    }
-    return result;
-  };
+  // `get` too: a write that answers a row (`RETURNING`) runs through it.
+  for (const method of ['run', 'get']) {
+    const original = StatementSync.prototype[method];
+    StatementSync.prototype[method] = function counted(...values) {
+      const result = original.apply(this, values);
+      if (this.sourceSQL.startsWith(statement)) {
+        runs += 1;
+        if (runs >= killAt) process.kill(process.pid, 'SIGKILL');
+      }
+      return result;
+    };
+  }
   return {
     reset: () => { runs = 0; },
     killAtHalf: () => {
