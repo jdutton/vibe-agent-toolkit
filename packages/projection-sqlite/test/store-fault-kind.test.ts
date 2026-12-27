@@ -10,7 +10,7 @@ function sqliteError(errcode: number): Error {
   return Object.assign(new Error(`sqlite ${String(errcode)}`), { code: 'ERR_SQLITE_ERROR', errcode });
 }
 
-/** How the store failed; the path is asked about only when SQLite calls the file read-only. */
+/** How the store failed. The path is asked about when a write or an open is refused; `/absent` is not there, which counts as a refusal. */
 function faultOf(error: unknown): ReturnType<typeof storeFaultOf> {
   return storeFaultOf(error, '/absent/projection.db');
 }
