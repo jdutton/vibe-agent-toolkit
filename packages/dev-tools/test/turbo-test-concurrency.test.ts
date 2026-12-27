@@ -185,6 +185,12 @@ describe('system tier sharding (one CI job per shard)', () => {
     expect(readTurboJson().tasks['test:system']?.env).toContain(TEST_SHARD_ENV);
   });
 
+  // `bun run validate` is the whole gate: a shard left in the caller's shell would run half the tier and pass.
+  it('is cleared by the whole gate, whatever the shell carries', () => {
+    const { scripts } = JSON.parse(readFileSync(safePath.join(PROJECT_ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> };
+    expect(scripts['validate']?.split(' ')).toContain(`${TEST_SHARD_ENV}=`);
+  });
+
   it('gives vitest the shard the environment names, and every file when it names none', () => {
     vi.stubEnv(TEST_SHARD_ENV, '2/2');
     expect(createSystemTestConfig()).toMatchObject({ shard: '2/2' });

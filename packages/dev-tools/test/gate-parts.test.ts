@@ -126,6 +126,8 @@ describe('findWorkflowPartProblems', () => {
     ['a conditional gate job', 'gate:\n', 'gate:\n    if: false\n', 'job "gate" carries `if`'],
     ['a gate job that waits on another', 'gate:\n', 'gate:\n    needs: other\n', 'job "gate" carries `needs`'],
     ['a gate step with a shell of its own', '- name: Gate', '- name: Gate\n        shell: bash {0} || true', 'gate step carries `shell`'],
+    ['a gate job with a default shell', 'gate:\n', 'gate:\n    defaults: { run: { shell: "bash {0} || true" } }\n', 'job "gate" carries `defaults`'],
+    ['a workflow with a default shell', 'jobs:\n', 'defaults: { run: { shell: "bash {0} || true" } }\njobs:\n', 'workflow carries `defaults`'],
     ['a condition on a part that does not exist', "matrix.part == 'checks'", "matrix.part == 'check'", 'condition names "check"'],
   ])('fails %s', (_label, from, to, words) => {
     expect(problems(from, to)).toContain(words);

@@ -11,12 +11,12 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
 import type * as resources from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { IMPORTS_PAST_THE_ROW_CAP } from '../../../resources/test/helpers/past-default-caps.js';
 import { claudeContextCommand } from '../../src/commands/claude/context.js';
 import type * as configLoader from '../../src/utils/config-loader.js';
 
@@ -59,9 +59,6 @@ vi.mock('../../src/utils/config-loader.js', async (importOriginal) => {
   };
 });
 
-/** One import more than the default `outputRows` cap (`DEFAULT_PARSE_LIMITS.outputRows`) allows a single read. */
-const PAST_THE_CAP = Array.from({ length: DEFAULT_PARSE_LIMITS.outputRows + 1 }, (_, index) => `@a${index}.md`).join('\n');
-
 /** Run the command over a project whose scoped rule is refused; return what reached stdout. */
 async function runOverRefusedRule(roots: string[]): Promise<string> {
   const root = safePath.resolve(mkdtempSync(safePath.join(normalizedTmpdir(), 'context-one-document-')));
@@ -71,7 +68,7 @@ async function runOverRefusedRule(roots: string[]): Promise<string> {
   writeFileSync(safePath.join(root, 'vibe-agent-toolkit.config.yaml'), '{}\n');
   writeFileSync(safePath.join(root, 'CLAUDE.md'), '# Root\n');
   writeFileSync(safePath.join(root, 'docs', 'readme.md'), '# Readme\n');
-  writeFileSync(safePath.join(root, '.claude', 'rules', 'scoped.md'), `---\npaths: ['src/**/*.ts']\n---\n\n${PAST_THE_CAP}\n`);
+  writeFileSync(safePath.join(root, '.claude', 'rules', 'scoped.md'), `---\npaths: ['src/**/*.ts']\n---\n\n${IMPORTS_PAST_THE_ROW_CAP}`);
 
   vi.spyOn(process, 'cwd').mockReturnValue(root);
   vi.spyOn(process.stderr, 'write').mockReturnValue(true);
