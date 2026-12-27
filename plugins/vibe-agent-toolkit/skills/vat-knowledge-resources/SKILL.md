@@ -380,10 +380,13 @@ Read only when a statement names one. Every git-content `.ts`, `.mts`, `.cts`, `
 `.jsx`, `.mjs` and `.cjs` file outside `**/node_modules/**` is routed by extension (case-sensitive;
 declaration files as `dts`), and parsed by the TypeScript VAT ships, never a program and never the
 project's own. Route files away with `resources.extractors.ts.exclude`; there is no `include`.
-Stored, keyed by `blob` and `variant`: `ts__files` (`moduleSyntax`, `hasJsx`), `ts__imports` (one
-row per module reference: `ordinal`, `kind`, `specifier`, `scope`, `typeOnly`, `line`, `column`,
-`nodeLine`, `nodeColumn`, ...), `ts__import_names` (one row per local binding: `import`, `imported`,
-`local`) and `ts__exports` (top-level statements only: `name`, `kind`, `local`, ...). Computed per
+Stored, keyed by `blob` and `variant`: `ts__files` (`moduleSyntax`, `hasJsx`,
+`globalAugmentation`), `ts__imports` (one row per module reference: `ordinal`, `kind`, `specifier`,
+`scope`, `typeOnly`, `line`, `column`, `nodeLine`, `nodeColumn`, ...), `ts__import_names` (one row
+per local binding: `import`, `imported`, `local`) and `ts__exports` (top-level statements only:
+`name`, `kind`, `local`, `space`, ...). `space` is `type`, `value`, `both`, or null when the file's
+syntax does not say (`export { x }`, a re-export, `export default x`): follow a null row, never read
+it as `value`. Computed per
 run: `ts__routes` (`root`, `path`, `blob`, `variant`, `state`, `code`) and **`ts_imports`, the one a
 check reads**: every `ts__imports` column per routed path, plus `package` (a bare specifier's package
 name), `builtin` (by the running Node) and `lexicalTarget` (a relative specifier folded against the
@@ -535,7 +538,9 @@ Three consequences worth knowing:
 
 - Severity moves through the **code**, not through `CUSTOM:<name>`:
   `resources.validation.severity.CLAUDE_RULE_GLOB_INERT: ignore` (or `warning` / `error`).
-- `--check <name>` takes a built-in name exactly as it takes a config key.
+- `--check <name>` takes a built-in name exactly as it takes a config key. It costs what that check
+  costs, so use it to iterate. Broken files the check does not read are not reported: gate on a full
+  run, not on one `--check`.
 - `data.checksRun` counts built-ins too, and each built-in's entry in `data.checks` carries
   `builtin: true`. A run that declares no checks of its own is **not** a refusal any more — you get
   a stderr warning, and `checksRun: 0` now means not even a built-in ran.

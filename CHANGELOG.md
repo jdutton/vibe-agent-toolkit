@@ -454,10 +454,10 @@ with a regression test.
   under `<tmpdir>/.vat-cache/<version>/projection-<shape>/projection.db` — expect ~71 MB for a
   12,600-file repository, bounded at 3 trees per repository, 8 repositories and 50,000 content
   keys (~265 MB), and reclaimed by `vat cache clear`. Turn it off with `VAT_PROJECTION_STORE=off`, or `VAT_CACHE=0` for
-  every VAT cache. Set `VAT_PROJECTION_STORE_DIR` per CI job, or concurrent jobs write into one file.
+  every VAT cache. `VAT_CACHE_DIR` moves it, and concurrent runs may share one.
   A run that finds a cached row lost builds the tree again. `vat resources check` looks at every kind of
-  row; a `vat resources query` that names only relations about paths (`resource_realizations` is one)
-  skips the heading, link, skill-text and `blob_conditions` rows its answer cannot depend on. No run
+  row; a `vat resources query` or `vat resources check --check <name>` that names only relations about
+  paths (`resource_realizations` is one) skips the heading, link, skill-text and `blob_conditions` rows its answer cannot depend on. No run
   notices a lost `@` import or bare-text reference; `vat cache clear` restores it.
 
 - **`vat resources query <sql> [path]`** — runs one read-only SQL statement (`SELECT`, `WITH` or
@@ -473,8 +473,9 @@ with a regression test.
   `resources.validation.severity` can downgrade. A check that could not run is
   `RESOURCE_CHECK_BROKEN`, which nothing can silence. ⚠️ **Checks run over the TRACKED TREE, not
   your configured resource set** — `resources.include`/`exclude` do not scope the projection;
-  narrow with the check's own `WHERE`. Stopping it (or `vat validate`) also stops the child process
-  that runs the checks; what each signal does on each platform is in `vat resources check --help`.
+  narrow with the check's own `WHERE`. `--check <name>` runs one check and computes only what it
+  names; it does not report broken inputs that check does not read, so gate on a run without it.
+  Stopping it (or `vat validate`) also stops the child process that runs the checks; what each signal does on each platform is in `vat resources check --help`.
 
 - **The link graph is queryable** — `lens_contexts`, `edges` and `edge_resolutions` join
   `vat resources query` and `check`, alongside `claude_context_chains` and `claude_context_loads`
