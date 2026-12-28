@@ -85,6 +85,9 @@ export {
   writeUserState,
 } from './install/plugin-registry.js';
 export type { RegistryEdit } from './install/registry-edit.js';
+export { isLinkedStraightIn } from './install/linked-package.js';
+export type { PluginStateLockWait } from './install/plugin-state-lock.js';
+export { pluginStateLockPath, withPluginStateLock } from './install/plugin-state-lock.js';
 export type { PackageInstallOptions, PackageInstallPlan, PackageMarketplaceInstall, PackagePluginInstall } from './install/package-install.js';
 export { planPackageInstall } from './install/package-install.js';
 export type { DevSkillLink } from './install/dev-skill-links.js';

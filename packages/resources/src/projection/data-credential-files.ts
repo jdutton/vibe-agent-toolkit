@@ -65,6 +65,7 @@ const CREDENTIAL_FILE_KINDS: readonly CredentialFileKind[] = [
   { globs: ['**/.cargo/credentials', '**/.cargo/credentials.toml'], what: 'crates.io tokens', stance: 'refuse' },
   { globs: ['**/.gem/credentials'], what: 'RubyGems API keys', stance: 'refuse' },
   { globs: ['**/.terraformrc', '**/terraform.rc'], what: 'Terraform registry tokens', stance: 'refuse' },
+  { globs: ['**/*.tfvars', '**/*.tfvars.json'], what: 'Terraform variable values, which often hold secrets', stance: 'refuse' },
   { globs: ['**/.ssh/**'], what: 'SSH keys and host settings', stance: 'refuse' },
   { globs: ['**/auth.json'], what: 'Composer registry and GitHub credentials', stance: 'refuse' },
   { globs: ['**/local.settings.json'], what: 'Azure Functions local settings, which hold connection strings', stance: 'refuse' },

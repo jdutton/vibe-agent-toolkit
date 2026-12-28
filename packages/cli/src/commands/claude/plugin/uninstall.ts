@@ -24,6 +24,7 @@ import { reportFindings } from '../../../utils/issue-rendering.js';
 import { createLogger } from '../../../utils/logger.js';
 import { readInputFile } from '../../../utils/project-root-policy.js';
 
+import { announcedWait } from './helpers.js';
 import { keptForSiblingFindings } from './kept-findings.js';
 import type { PluginUninstallData, PluginUninstallReport } from './uninstall-schema.js';
 
@@ -53,7 +54,8 @@ Description:
   installed plugin of a marketplace, the marketplace's directory and its
   known_marketplaces entry together. With --all, finds all plugins installed
   from the npm package in the current directory. Every key is uninstalled in one
-  transaction.
+  transaction, once any other install or uninstall of plugins has finished (it
+  waits up to 30 s).
 
   VAT removes only what it can show it installed: the plugin's marketplace
   directory must hold VAT's .vat-marketplace marker (with --all, naming this
@@ -97,8 +99,8 @@ Exit Codes:
       --all over a package.json that is unreadable or not JSON, or a Claude
       registry that is, or that holds a key of the package that is not
       <plugin>@<marketplace> — refused before anything is removed
-      (INPUT_UNREADABLE); a removal or registry rewrite the OS refused
-      (RUN_INCOMPLETE). Refused before the registry was rewritten, everything it
+      (INPUT_UNREADABLE); a removal or registry rewrite the OS refused, or
+      another install or uninstall still at work after 30 s (RUN_INCOMPLETE). Refused before the registry was rewritten, everything it
       touched is put back and nothing is uninstalled; a directory the OS will not
       delete after it leaves the plugins uninstalled — listed as finished — and
       names the leftover in a TREE_CLEANUP_INCOMPLETE warning
@@ -202,7 +204,7 @@ async function pluginUninstallCommand(
     const pluginKeys = [...new Set(request.pluginKeys)];
     // One transaction for every key: `--all` uninstalls them all, or (refused before the registry
     // was rewritten) none.
-    const { results, changes, leftover } = await uninstallPlugins({ pluginKeys, paths, authority: request.authority, dryRun });
+    const { results, changes, leftover } = await uninstallPlugins({ pluginKeys, paths, authority: request.authority, dryRun, wait: announcedWait(logger) });
     if (dryRun) for (const line of changes) logger.info(`   [dry-run] ${line}`);
     for (const [index, result] of results.entries()) {
       outcomes.push({ key: pluginKeys[index] as string, removed: result.removed, warning: result.warning, notVats: result.notVats, keptForSibling: result.keptForSibling });

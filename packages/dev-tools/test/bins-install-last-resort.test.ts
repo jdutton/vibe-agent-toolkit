@@ -7,11 +7,16 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { binSourceOf, findBinsWithoutLastResort } from '../src/validate-repo-structure.js';
+import { binSourceOf, findBinsNpmRewrites, findBinsWithoutLastResort } from '../src/validate-repo-structure.js';
 
 describe('binSourceOf', () => {
   it('maps a dist/ target to the TypeScript that builds it', () => {
     expect(binSourceOf('packages/cli', './dist/bin/vat.js')).toBe('packages/cli/src/bin/vat.ts');
+  });
+
+  it('maps a target written as npm publishes it, with no leading ./', () => {
+    expect(binSourceOf('packages/cli', 'dist/bin/vat.js')).toBe('packages/cli/src/bin/vat.ts');
+    expect(binSourceOf('packages/vibe-agent-toolkit', 'bin/vat')).toBe('packages/vibe-agent-toolkit/bin/vat');
   });
 
   it('keeps a hand-written bin file as written', () => {
@@ -34,5 +39,17 @@ describe('findBinsWithoutLastResort', () => {
     const findings = findBinsWithoutLastResort([{ path: 'packages/x/bin/gone', text: undefined }]);
     expect(findings.map((f) => f.path)).toEqual(['packages/x/bin/gone']);
     expect(findings[0]?.message).toContain('could not be read');
+  });
+});
+
+describe('findBinsNpmRewrites', () => {
+  it('passes a target written as npm publishes it', () => {
+    expect(findBinsNpmRewrites([{ path: 'packages/x/package.json', bin: { x: 'dist/bin/x.js' } }])).toEqual([]);
+  });
+
+  it('fails a target npm rewrites, naming the manifest, the bin and what to write', () => {
+    const findings = findBinsNpmRewrites([{ path: 'packages/x/package.json', bin: { x: './dist/bin/x.js', y: 'bin/y' } }]);
+    expect(findings.map((f) => [f.path, f.severity])).toEqual([['packages/x/package.json', 'error']]);
+    expect(findings[0]?.message).toContain('"x": "dist/bin/x.js"');
   });
 });

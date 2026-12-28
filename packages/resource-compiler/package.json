@@ -6,7 +6,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "vat-compile-resources": "./bin/vat-compile-resources"
+    "vat-compile-resources": "bin/vat-compile-resources"
   },
   "exports": {
     ".": {

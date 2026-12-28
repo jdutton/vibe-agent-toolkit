@@ -240,7 +240,7 @@ export function writeTestFile(filePath: string, content: string): void {
  * This function builds the merged env so that each case-insensitive key appears
  * exactly once, with the override value winning.
  */
-function mergeEnvWithOverrides(overrides: Record<string, string>): NodeJS.ProcessEnv {
+export function mergeEnvWithOverrides(overrides: Record<string, string>): NodeJS.ProcessEnv {
   // Start with process.env and then apply overrides, removing any existing
   // case-insensitive duplicate before setting each override value.
   const merged: NodeJS.ProcessEnv = { ...process.env };

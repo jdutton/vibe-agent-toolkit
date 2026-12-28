@@ -151,7 +151,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { VatError, compareCodeUnits, countWork, promised, safePath, appendAll, workCountsObserved } from '@vibe-agent-toolkit/utils';
 import { markVatCacheRoot, mkdirSyncRealAs } from '@vibe-agent-toolkit/utils/io';
-import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
+import { isSqliteContended, openDatabase, sqlitePrimaryResultCode } from '@vibe-agent-toolkit/utils/sqlite';
 
 import { dropUnlistedGroups, encodeExtentRows, prepareExtentGroupTables, readTree, treeIsWhole, writeTree, type ExtentGroupTables, type ExtentTablePlan, type StoredTree } from './extent-groups.js';
 import {
@@ -195,7 +195,7 @@ import {
   tierPastBudgetSql,
 } from './schema-sql.js';
 import { readOnlyDatabaseUri } from './sqlite-uri.js';
-import { StoreMarkedError, isContended, notInWalError, sqlitePrimaryResultCode, storeFaultOf } from './store-faults.js';
+import { StoreMarkedError, notInWalError, storeFaultOf } from './store-faults.js';
 import { NO_BUSY_WAIT_SQL, holdLockShared, markStoreAfter, settleMarkedStore, storeDatabasePath, storeFilePresent, storeMarkOf } from './store-file.js';
 import { decodeStoredRows, encodeKeyValue, encodeRow, type RowColumns, type SqliteResultValue, type SqliteValue } from './values.js';
 
@@ -762,7 +762,7 @@ function unlessContended(work: () => void): void {
   try {
     work();
   } catch (error) {
-    if (!isContended(error)) throw error;
+    if (!isSqliteContended(error)) throw error;
   }
 }
 
@@ -865,7 +865,7 @@ function enableWal(database: DatabaseSync, busyTimeoutMs: number): void {
         database.exec('PRAGMA journal_mode = WAL');
         if (journalMode(database) !== 'wal') throw notInWalError();
       } catch (error) {
-        if (left === 0 || !isContended(error)) throw error;
+        if (left === 0 || !isSqliteContended(error)) throw error;
         sleepBriefly(Math.min(WAL_SWITCH_BACKOFF_MS, remaining()));
       }
     }

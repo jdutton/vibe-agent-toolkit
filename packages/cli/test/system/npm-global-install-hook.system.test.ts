@@ -53,7 +53,7 @@ function npm(args: string[], cwd: string, home: string): void {
 }
 
 /** Write one package and pack it. A package with a plugin runs the install hook and logs what it said. */
-function pack(name: string, options: { readonly plugin?: string; readonly dependsOn?: string } = {}): string {
+function pack(name: string, options: { readonly plugin?: string; readonly marketplace?: string; readonly dependsOn?: string } = {}): string {
   const file = name.replace('@', '').replace('/', '-');
   const dir = at('src', file);
   mkdirSyncReal(dir, { recursive: true });
@@ -63,7 +63,7 @@ function pack(name: string, options: { readonly plugin?: string; readonly depend
     name, version: '1.0.0', dependencies, ...(options.plugin === undefined ? {} : { scripts: { postinstall: hook } }),
   }));
   if (options.plugin !== undefined) {
-    const plugin = safePath.join(dir, 'dist', '.claude', 'plugins', 'marketplaces', 'probe', 'plugins', options.plugin);
+    const plugin = safePath.join(dir, 'dist', '.claude', 'plugins', 'marketplaces', options.marketplace ?? 'probe', 'plugins', options.plugin);
     mkdirSyncReal(safePath.join(plugin, '.claude-plugin'), { recursive: true });
     mkdirSyncReal(safePath.join(plugin, 'skills', 'hello'), { recursive: true });
     writeTestFile(safePath.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: options.plugin, description: 'Probe', author: { name: 'Probe' } }));
@@ -75,13 +75,13 @@ function pack(name: string, options: { readonly plugin?: string; readonly depend
 
 const tarballOf = (name: string): string => at('packed', `${name.replace('@', '').replace('/', '-')}-1.0.0.tgz`);
 
-/** `npm install -g <spec>` into a new prefix and home; what it left in Claude Code's plugin registry. */
-function installGlobally(label: string, spec: string, globally = '-g'): { readonly plugins: readonly string[]; readonly said: (...place: string[]) => string } {
+/** `npm install -g <specs>` into a new prefix and home; what it left in Claude Code's plugin registry. */
+function installGlobally(label: string, specs: string | readonly string[], globally = '-g'): { readonly plugins: readonly string[]; readonly said: (...place: string[]) => string } {
   const home = at(label, 'home');
   const prefix = at(label, 'prefix');
   mkdirSyncReal(home, { recursive: true });
   mkdirSyncReal(prefix, { recursive: true });
-  npm(['install', globally, '--prefix', prefix, spec], root, home);
+  npm(['install', globally, '--prefix', prefix, ...[specs].flat()], root, home);
   const registry = safePath.join(home, '.claude', 'plugins', 'installed_plugins.json');
   const modules = process.platform === 'win32' ? safePath.join(prefix, 'node_modules') : safePath.join(prefix, 'lib', 'node_modules');
   return {
@@ -101,6 +101,7 @@ describe('the plugin install hook under a real `npm install -g`', () => {
     pack(PLUGIN_PACKAGE, { plugin: 'toolkit' });
     pack(UMBRELLA_PACKAGE, { dependsOn: PLUGIN_PACKAGE });
     orgSource = pack(ORG_PACKAGE, { plugin: 'acme', dependsOn: UMBRELLA_PACKAGE });
+    pack('spices', { plugin: 'spices', marketplace: 'kitchen' });
     pack('uses-toolkit', { dependsOn: UMBRELLA_PACKAGE });
     pack('uses-acme', { dependsOn: ORG_PACKAGE });
   });
@@ -134,5 +135,13 @@ describe('the plugin install hook under a real `npm install -g`', () => {
 
   it('of a package\'s own directory, which npm links into place', () => {
     expect(installGlobally('directory', orgSource).plugins).toEqual(['acme@probe']);
+  });
+
+  it('of a package\'s own directory under an alias, which npm links into place under the alias', () => {
+    expect(installGlobally('aliased-directory', `mine@file:${orgSource}`).plugins).toEqual(['acme@probe']);
+  });
+
+  it('of two packages with a plugin each adds both, though npm runs their hooks at once', () => {
+    expect(installGlobally('two', [tarballOf(ORG_PACKAGE), tarballOf('spices')]).plugins.toSorted((a, b) => a.localeCompare(b))).toEqual(['acme@probe', 'spices@kitchen']);
   });
 });

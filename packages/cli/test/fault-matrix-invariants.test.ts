@@ -2,6 +2,8 @@
  * `violations`: each invariant fires on exactly one constructed violation, so none is
  * vacuous. Pure — hand-built snapshots, no fs.
  */
+import { createHash } from 'node:crypto';
+
 import { FsFaultError, type FsFaultClass, type FsSide, type SourceOrigin } from '@vibe-agent-toolkit/utils';
 import type { FsCall } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
@@ -132,6 +134,12 @@ describe('violations', () => {
 
   it('I6: anything left in TMPDIR', () => {
     expect(violations({ ...base(), tmpAfter: snap({ 'vat-x': dir() }) })).toEqual(only('I6'));
+  });
+
+  it('I6: the lock an install takes stays, empty; one with anything in it is residue, as any other name is', () => {
+    const lock = 'vat-plugin-install-0123456789abcdef.lock';
+    expect(violations({ ...base(), tmpAfter: snap({ [lock]: file(createHash('sha256').digest('hex')) }) })).toEqual([]);
+    expect(violations({ ...base(), tmpAfter: snap({ [lock]: file('1'), [`${lock}-journal`]: file('2') }) })).toEqual([...only(`I6: ${lock} was left`), ...only(`I6: ${lock}-journal was left`)]);
   });
 
   // `vat cache clear` works on a tree that lives in TMPDIR: what it failed to remove was there before the run.

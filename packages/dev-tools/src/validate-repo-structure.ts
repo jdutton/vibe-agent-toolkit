@@ -1473,14 +1473,14 @@ async function readManifest(path: string): Promise<ManifestRead> {
  *
  * The exit-code contract ends every VAT process on 0/1/2, and Node's default
  * for an uncaught throw is 1 — FINDINGS. `installLastResortExit()` from
- * `@vibe-agent-toolkit/schema` is what turns a crash into ERROR. The source behind each `bin` entry (`./dist/x.js` → `src/x.ts`; a hand-
- * written `./bin/name` as is) must call it by name.
+ * `@vibe-agent-toolkit/schema` is what turns a crash into ERROR. The source behind each `bin` entry (`dist/x.js` → `src/x.ts`; a hand-written
+ * `bin/name` as is) must call it by name.
  */
 const LAST_RESORT_CALL = 'installLastResortExit(';
 
-/** The source file behind a `bin` target, repo-relative: `./dist/bin/vat.js` → `src/bin/vat.ts`, anything else as written. */
+/** The source file behind a `bin` target, repo-relative: `dist/bin/vat.js` → `src/bin/vat.ts`, anything else as written. */
 export function binSourceOf(packageDir: string, target: string): string {
-  const built = /^\.\/dist\/(.+)\.js$/.exec(target);
+  const built = /^(?:\.\/)?dist\/(.+)\.js$/.exec(target);
   const inPackage = built?.[1] === undefined ? target.replace(/^\.\//, '') : `src/${built[1]}.ts`;
   return `${packageDir}/${inPackage}`;
 }
@@ -1500,6 +1500,23 @@ export function findBinsWithoutLastResort(
           : `A bin that does not call installLastResortExit() from @vibe-agent-toolkit/schema — an uncaught throw then exits 1 (FINDINGS) instead of 2 (ERROR). Call it before anything else runs.`,
       severity: 'error',
     }));
+}
+
+/** One finding per manifest whose `bin` npm would rewrite at publish, which it reports as an error it corrected. */
+export function findBinsNpmRewrites(
+  manifests: readonly { readonly path: string; readonly bin: Readonly<Record<string, string>> }[],
+): ValidationError[] {
+  return manifests.flatMap(({ path, bin }) => {
+    const rewritten = Object.entries(bin).filter(([, target]) => target.startsWith('./'));
+    if (rewritten.length === 0) return [];
+    const fixed = rewritten.map(([name, target]) => `"${name}": "${target.slice(2)}"`).join(', ');
+    return [{
+      type: ERROR_TYPES.STRUCTURAL_VIOLATION,
+      path,
+      message: `A "bin" target starts with ./, which npm removes with a warning at every publish. Write ${fixed}.`,
+      severity: 'error' as const,
+    }];
+  });
 }
 
 /**
@@ -1525,7 +1542,7 @@ async function readBinSource(path: string): Promise<{ path: string; text: string
   }
 }
 
-async function validateBinsInstallLastResortExit(): Promise<void> {
+async function validateBins(): Promise<void> {
   const packagesDir = safePath.join(REPO_ROOT, 'packages');
   const packageDirs = (await readdir(packagesDir, { withFileTypes: true }))
     .filter((entry) => direntKindFollowingSync(packagesDir, entry, packagesDir) === 'directory');
@@ -1534,12 +1551,16 @@ async function validateBinsInstallLastResortExit(): Promise<void> {
     packageDirs.map(async (entry) => {
       const read = await readManifest(safePath.join(packagesDir, entry.name, PACKAGE_MANIFEST_FILENAME));
       if (read.kind !== 'ok') return []; // absent is not a package; unreadable breaks the engine-floor-agreement check in vibe-agent-toolkit.config.yaml
-      return allInInputOrder(
-        Object.values(read.manifest.bin ?? {}).map((target) => readBinSource(binSourceOf(`packages/${entry.name}`, target))),
+      const { bin = {} } = read.manifest;
+      const sources = await allInInputOrder(
+        Object.values(bin).map((target) => readBinSource(binSourceOf(`packages/${entry.name}`, target))),
       );
+      return [{ path: `packages/${entry.name}/${PACKAGE_MANIFEST_FILENAME}`, bin, sources }];
     }),
   );
-  appendAll(errors, findBinsWithoutLastResort(perPackage.flat()));
+  const manifests = perPackage.flat();
+  appendAll(errors, findBinsWithoutLastResort(manifests.flatMap(({ sources }) => sources)));
+  appendAll(errors, findBinsNpmRewrites(manifests));
 }
 
 /**
@@ -1571,7 +1592,7 @@ async function validate(): Promise<void> {
   validateNothingTrackedUnderNeverCommittedDirs();
   await validateVendorClaimFreshness();
   await validateSeverityCountsRatchet();
-  await validateBinsInstallLastResortExit();
+  await validateBins();
 
   // One owner per fact: every committed artifact that is DERIVED from another
   // file (tsconfig references, CLAUDE.md lists, the CI workflow, the lockfile's

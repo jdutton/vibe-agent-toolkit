@@ -26,6 +26,7 @@ import {
   type RegistryFiles,
   requirePluginPathSegment,
 } from './plugin-registry.js';
+import { type PluginStateLockWait, withPluginStateLock } from './plugin-state-lock.js';
 import { type RegistryEdit, registryEdit, type RegistryFileChange } from './registry-edit.js';
 
 /**
@@ -48,6 +49,8 @@ export interface UninstallPluginOptions {
   /** Required: no caller removes a plugin without deciding on whose word it is VAT's. */
   authority: UninstallAuthority;
   dryRun?: boolean;
+  /** How to wait for another install or uninstall. */
+  wait?: PluginStateLockWait;
 }
 
 export interface UninstallPluginResult {
@@ -366,15 +369,21 @@ export async function planPluginUninstall(opts: UninstallPluginOptions): Promise
  * file back, for every key, and is thrown. A failure after it (a moved-aside
  * directory the OS will not delete) cannot be undone and is not a refusal of the
  * uninstall: every key IS uninstalled, and the failure is returned as `leftover`,
- * naming what is left. Idempotent — a key not found is reported `removed: false`. A
- * dry run plans and stops.
+ * naming what is left. Idempotent — a key not found is reported `removed: false`. It
+ * waits for another install or uninstall ({@link withPluginStateLock}). A dry run plans and stops.
  *
  * @returns One result per distinct key in the order given, the plan's lines, and any leftover
  */
 export async function uninstallPlugins(opts: UninstallPluginOptions): Promise<UninstallPluginsOutcome> {
+  if (opts.dryRun !== true) return withPluginStateLock(opts.paths.claudeDir, () => uninstallNow(opts), opts.wait);
+  const { plan, results } = await planPluginUninstall(opts);
+  return { results, changes: plan.describe() };
+}
+
+/** {@link uninstallPlugins} once no other run is at work on the plugins. */
+async function uninstallNow(opts: UninstallPluginOptions): Promise<UninstallPluginsOutcome> {
   const { plan, registry, results } = await planPluginUninstall(opts);
   const changes = plan.describe();
-  if (opts.dryRun === true) return { results, changes };
   const { leftover } = await applyTreePlanOrLeftover(plan, { afterSwap: () => registry.apply() });
   return leftover === undefined ? { results, changes } : { results, changes, leftover };
 }

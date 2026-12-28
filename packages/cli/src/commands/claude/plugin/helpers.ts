@@ -10,6 +10,7 @@
 
 import { basename, dirname } from 'node:path';
 
+import { isLinkedStraightIn, type PluginStateLockWait } from '@vibe-agent-toolkit/claude-marketplace';
 import { everywhere, type FsSide, safePath, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { canonicalPath, outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -20,6 +21,11 @@ import { requireInputPath } from '../../../utils/project-root-policy.js';
 
 import { packNpmPackage } from './npm-pack.js';
 
+
+/** Say so when another install or uninstall of plugins holds this one up. */
+export function announcedWait(logger: { info: (message: string) => void }): PluginStateLockWait {
+  return { onWait: () => logger.info('   Waiting for another install or uninstall of Claude Code plugins to finish...') };
+}
 
 export type SkillSource = 'npm' | 'local' | 'zip' | 'tgz' | 'npm-postinstall' | 'dev';
 
@@ -270,6 +276,7 @@ export async function isUserInstall(packageDir: string): Promise<boolean> {
   return withFsFaultSync({ side: 'source', action: 'locate the package npm is installing', path: packageDir }, () => {
     const own = canonicalPath(packageDir, packageDir);
     return globalModules(prefix).some((modules) => isStraightIn(canonicalPath(modules, prefix), own))
-      || placesOfUserInstall(prefix, name).some((place) => canonicalPath(place, prefix) === own);
+      || placesOfUserInstall(prefix, name).some((place) => canonicalPath(place, prefix) === own)
+      || globalModules(prefix).some((modules) => isLinkedStraightIn(modules, own, prefix));
   });
 }

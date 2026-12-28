@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 import type { StoreFault } from '@vibe-agent-toolkit/resources';
 import { VatError, fsFaultOf, isPathAbsentError, isReadOnlyFilesystemError, isRetryableShortageError, isVatError } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
+import { isSqliteContended, sqlitePrimaryResultCode } from '@vibe-agent-toolkit/utils/sqlite';
 
 /** The code {@link StoreMarkedError} carries. */
 const PROJECTION_STORE_MARKED_CODE = 'PROJECTION_STORE_MARKED';
@@ -32,12 +33,6 @@ const PROJECTION_STORE_NOT_WAL_CODE = 'PROJECTION_STORE_NOT_WAL';
  * full disk), and a fresh file would fail the same way.
  */
 const DAMAGED_DATABASE_RESULT_CODES: ReadonlySet<number> = new Set([11, 26]);
-
-/**
- * SQLite's primary result codes that say another connection holds the
- * database: `SQLITE_BUSY` (5) and `SQLITE_LOCKED` (6). The moment, not the file.
- */
-const CONTENDED_RESULT_CODES: ReadonlySet<number> = new Set([5, 6]);
 
 /**
  * SQLite's primary result codes that say this connection may not use the store
@@ -120,7 +115,7 @@ export function messageOf(error: unknown): string {
  */
 export function lockFaultOf(error: unknown): unknown {
   const primary = sqlitePrimaryResultCode(error);
-  if (primary === undefined || CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary) || primary === FULL_RESULT_CODE) return error;
+  if (primary === undefined || isSqliteContended(error) || MACHINE_RESULT_CODES.has(primary) || primary === FULL_RESULT_CODE) return error;
   return new StoreLockError(error);
 }
 
@@ -143,25 +138,6 @@ export function notInWalError(): VatError {
 }
 
 /**
- * @param error - Anything thrown
- * @returns SQLite's primary result code when `error` itself is a SQLite error, else `undefined`
- */
-export function sqlitePrimaryResultCode(error: unknown): number | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const { code, errcode } = error as Error & { code?: unknown; errcode?: unknown };
-  return code === 'ERR_SQLITE_ERROR' && typeof errcode === 'number' ? errcode & 0xff : undefined;
-}
-
-/**
- * @param error - Anything thrown
- * @returns Whether `error` itself is SQLite's word that another connection holds the database
- */
-export function isContended(error: unknown): boolean {
-  const primary = sqlitePrimaryResultCode(error);
-  return primary !== undefined && CONTENDED_RESULT_CODES.has(primary);
-}
-
-/**
  * Whether `error`, or any error in its `cause` chain, is a SQLite failure that
  * says the store cannot answer now: another connection holds it
  * (`SQLITE_BUSY`, `SQLITE_LOCKED`), this one may not write it
@@ -176,7 +152,7 @@ export function isContended(error: unknown): boolean {
 export function isStoreUnavailableNow(error: unknown): boolean {
   for (let current = error; current instanceof Error; current = current.cause) {
     const primary = sqlitePrimaryResultCode(current);
-    if (primary !== undefined && (CONTENDED_RESULT_CODES.has(primary) || NOT_WRITABLE_HERE_RESULT_CODES.has(primary))) return true;
+    if (primary !== undefined && (isSqliteContended(current) || NOT_WRITABLE_HERE_RESULT_CODES.has(primary))) return true;
   }
   return false;
 }
@@ -197,7 +173,7 @@ export function storeFaultOf(error: unknown, databasePath: string): StoreFault |
     // Node refuses to read a stored integer no JavaScript number holds, and VAT stores none.
     if (current instanceof StoredRowUndecodableError || (current as { code?: unknown }).code === 'ERR_OUT_OF_RANGE') return 'damaged';
     const primary = sqlitePrimaryResultCode(current);
-    if (primary !== undefined) return NOT_WRITABLE_HERE_RESULT_CODES.has(primary) ? faultOfUnwritable(current, databasePath) : faultOfResultCode(primary);
+    if (primary !== undefined) return NOT_WRITABLE_HERE_RESULT_CODES.has(primary) ? faultOfUnwritable(current, databasePath) : faultOfResultCode(primary, isSqliteContended(current));
   }
   return faultOfFileSystem(error, databasePath);
 }
@@ -245,9 +221,9 @@ function faultOfFileSystem(error: unknown, databasePath: string): StoreFault | u
   return fault.faultClass === 'exhausted' && !isRetryableShortageError(error) ? 'full' : 'moment';
 }
 
-function faultOfResultCode(primary: number): StoreFault {
+function faultOfResultCode(primary: number, contended: boolean): StoreFault {
   if (DAMAGED_DATABASE_RESULT_CODES.has(primary)) return 'damaged';
   if (primary === FULL_RESULT_CODE) return 'full';
   if (VAT_DEFECT_RESULT_CODES.has(primary)) return 'defect';
-  return CONTENDED_RESULT_CODES.has(primary) || MACHINE_RESULT_CODES.has(primary) ? 'moment' : 'suspect';
+  return contended || MACHINE_RESULT_CODES.has(primary) ? 'moment' : 'suspect';
 }

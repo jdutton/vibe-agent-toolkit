@@ -46,6 +46,6 @@
   },
   "license": "MIT",
   "bin": {
-    "vat-lab": "./dist/bin/vat-lab.js"
+    "vat-lab": "dist/bin/vat-lab.js"
   }
 }

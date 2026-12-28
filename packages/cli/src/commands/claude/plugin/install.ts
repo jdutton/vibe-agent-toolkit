@@ -30,6 +30,7 @@ import {
   type PackageMarketplaceInstall,
   type RegistryEdit,
   requirePluginInstallNames,
+  withPluginStateLock,
 } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   buildReport,
@@ -54,6 +55,7 @@ import { resolveVatBinPath } from '../../../utils/vat-bin-path.js';
 import { declaredNameOrRefuse } from '../../skills/skill-discovery.js';
 
 import {
+  announcedWait,
   detectSource,
   downloadNpmPackage,
   hookPackageName,
@@ -356,7 +358,8 @@ Description:
 
   One transaction: the marketplace copy, each plugin's cache, each skill, the
   registry files and everything vat.replaces removes change together, or not at
-  all. --dry-run prints the plan, one line per change ([dry-run] create|replace|
+  all. An install waits for another install or uninstall of plugins to finish, up
+  to 30 s. --dry-run prints the plan, one line per change ([dry-run] create|replace|
   remove|keep|subsumed <what> <path>), and changes nothing.
 
   Supported sources:
@@ -398,7 +401,8 @@ Exit Codes:
       its download included (EXTERNAL_API_FAILED); --build whose vat build failed,
       a staging copy under $TMPDIR it could not create or extract into (full,
       read-only, out of descriptors), a destination under ~/.claude (or -s) it
-      cannot examine or write (RUN_INCOMPLETE). Every such refusal changes
+      cannot examine or write, another install or uninstall of plugins still at
+      work after 30 s (RUN_INCOMPLETE). Every such refusal changes
       nothing under ~/.claude. Only a tree vat.replaces removes that the OS will
       not delete once the registry is written refuses after the install
       (RUN_INCOMPLETE naming it), and then lists the installed skills. A plugin
@@ -857,9 +861,14 @@ function leftover(run: InstallRun, issue: ValidationIssue): void {
   run.issues.push(issue);
 }
 
-/** Plan and execute `input`: every lane's last step. */
+/**
+ * Plan and execute `input`: every lane's last step. A plugin's plan reads the registry its execution
+ * writes, so both happen while no other install or uninstall is at work on it.
+ */
 async function install(run: InstallRun, input: InstallInput, mode: 'copy' | 'dev'): Promise<void> {
-  await executeInstall(run, await planInstall(run, input, mode));
+  const planned = async (): Promise<void> => executeInstall(run, await planInstall(run, input, mode));
+  if (input.kind !== PLUGIN_TREE || run.dryRun) await planned();
+  else await withPluginStateLock(getClaudeUserPaths().claudeDir, planned, announcedWait(run.logger));
 }
 
 /** Run `work` in a fresh `$TMPDIR` staging directory (VAT's own: `environment`), disposed of after: see {@link inStaging}. */
