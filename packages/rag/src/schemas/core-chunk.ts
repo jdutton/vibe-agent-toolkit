@@ -12,7 +12,7 @@ import { z } from 'zod';
  * Zod schema for core RAG chunk fields.
  * These fields are required for all RAG implementations.
  */
-export const CoreRAGChunkSchema = z.object({
+export const CoreRAGChunkSchema = z.strictObject({
   // Identity
   chunkId: z.string().describe('Unique chunk identifier (uuid)'),
   resourceId: z.string().describe('Source resource ID from ResourceRegistry'),
@@ -38,7 +38,7 @@ export const CoreRAGChunkSchema = z.object({
   // Search result metrics (optional, only present in query results)
   _distance: z.number().optional().describe('Raw distance metric from vector search (lower is more similar)'),
   score: z.number().optional().describe('Computed similarity score 0-1 (higher is more similar)'),
-}).strict();
+});
 
 /**
  * CoreRAGChunk TypeScript type (inferred from schema)

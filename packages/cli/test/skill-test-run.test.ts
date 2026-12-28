@@ -96,7 +96,7 @@ function parseBaselineFlag(argv: string[]): unknown {
 }
 
 /**
- * The `summary` subschema as PUBLISHED, wherever zodToJsonSchema nested it (named
+ * The `summary` subschema as PUBLISHED, wherever toJsonSchema nested it (named
  * generation puts the root under `definitions`, anonymous generation inlines it).
  * Tolerating both means a change in that layout surfaces as the "publishes a summary
  * subschema at all" control failing, rather than as the invariant assertions
@@ -2270,7 +2270,7 @@ describe('HarnessLockBusyError is a preflight condition, not an internal failure
   });
 });
 
-// zodToJsonSchema DISCARDS `.refine()`, so the published JSON Schema accepted
+// toJsonSchema DISCARDS `.refine()`, so the published JSON Schema accepted
 // `{passed: 9, total: 3}` — the exact shape the Zod validator rejects, and the exact
 // shape that produced a confident `delta: -8`. JSON Schema cannot express a
 // cross-property comparison in any draft, so the emitted artifact must at minimum

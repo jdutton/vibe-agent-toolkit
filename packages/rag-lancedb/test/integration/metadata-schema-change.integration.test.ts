@@ -7,7 +7,7 @@
 
 import { forEachInOrder, RAG_DATABASE_UNREADABLE_CODE } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { z, type ZodTypeAny } from 'zod';
+import { z, type ZodType } from 'zod';
 
 import type { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
 import { indexField, openWithSchema, setupLanceDBTestSuite } from '../test-helpers.js';
@@ -24,13 +24,13 @@ const VERBS: ReadonlyArray<readonly [string, (provider: LanceDBRAGProvider) => P
 ];
 
 /** Open the suite's database with `field` declared as `type`, kept on the suite. */
-async function reopen(type: ZodTypeAny): Promise<LanceDBRAGProvider> {
+async function reopen(type: ZodType): Promise<LanceDBRAGProvider> {
   suite.provider = await openWithSchema(suite, z.object({ field: type }));
   return suite.provider;
 }
 
 describe('a metadata field whose type changed', () => {
-  it.each<{ was: string; before: ZodTypeAny; now: string; after: ZodTypeAny; value: unknown }>([
+  it.each<{ was: string; before: ZodType; now: string; after: ZodType; value: unknown }>([
     { was: 'string', before: z.string(), now: 'boolean', after: z.boolean(), value: 'yes' },
     { was: 'number', before: z.number(), now: 'string', after: z.string(), value: 2024 },
     { was: 'string', before: z.string(), now: 'date', after: z.date(), value: 'soon' },
@@ -50,7 +50,7 @@ describe('a metadata field whose type changed', () => {
 });
 
 describe('a list or an object whose contents changed type', () => {
-  it.each<[string, ZodTypeAny, ZodTypeAny, unknown]>([
+  it.each<[string, ZodType, ZodType, unknown]>([
     ["string at '[]' and the metadata schema declares number", z.array(z.string()), z.array(z.number()), ['1']],
     ["string at '.k' and the metadata schema declares number", z.object({ k: z.string() }), z.object({ k: z.number() }), { k: 'a' }],
   ])('is refused: %s', async (difference, before, after, value) => {
@@ -62,12 +62,12 @@ describe('a list or an object whose contents changed type', () => {
 });
 
 describe('an index that is still this build\'s', () => {
-  it.each<[string, ZodTypeAny, ZodTypeAny, unknown, unknown]>([
+  it.each<[string, ZodType, ZodType, unknown, unknown]>([
     ['whole numbers, then a fraction', z.number(), z.number(), 1, 1.5],
     ['nothing but nulls, then a value', z.boolean().optional(), z.boolean().optional(), undefined, true],
     ['a string, now one of a list', z.string(), z.enum(['a', 'b']), 'a', 'b'],
     ['an object, now with one more optional property', z.object({ k: z.string() }), z.object({ n: z.number().optional(), k: z.string().optional() }), { k: 'a' }, { k: 'b', n: 1 }],
-    ['a number, now optional', z.number(), z.number().int().optional(), 1, 2],
+    ['a number, now optional', z.number(), z.int().optional(), 1, 2],
   ])('is read and added to: %s', async (_what, before, after, first, second) => {
     await indexField(suite, before, first);
 

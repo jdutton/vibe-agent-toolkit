@@ -78,9 +78,9 @@ import { SkillTextFactsSchema } from './skill-text-facts.js';
  * byte count separately.
  */
 export const ContentMeasuresSchema = z.object({
-  wordCount: z.number().int().nonnegative().describe('Whitespace-delimited words outside code blocks. Inline code spans are NOT excluded — `measureContent` is passed only the fence ranges'),
-  proseCodeUnits: z.number().int().nonnegative().describe('UTF-16 code units outside code blocks — NOT characters and NOT bytes; an astral character counts as two. Inline code spans are NOT excluded — `measureContent` is passed only the fence ranges, so a `` `token` `` counts as prose'),
-  codeBlockCodeUnits: z.number().int().nonnegative().describe('UTF-16 code units inside code blocks — NOT characters and NOT bytes; an astral character counts as two. Fenced AND indented blocks, since both are one `code` AST node. Excludes inline code spans'),
+  wordCount: z.int().nonnegative().describe('Whitespace-delimited words outside code blocks. Inline code spans are NOT excluded — `measureContent` is passed only the fence ranges'),
+  proseCodeUnits: z.int().nonnegative().describe('UTF-16 code units outside code blocks — NOT characters and NOT bytes; an astral character counts as two. Inline code spans are NOT excluded — `measureContent` is passed only the fence ranges, so a `` `token` `` counts as prose'),
+  codeBlockCodeUnits: z.int().nonnegative().describe('UTF-16 code units inside code blocks — NOT characters and NOT bytes; an astral character counts as two. Fenced AND indented blocks, since both are one `code` AST node. Excludes inline code spans'),
 }).strip().describe('Code-unit and word accounting for one blob, split by code context'); // .strip(): an ELEMENT, see "Nested schemas are NOT strict, on purpose" above
 
 export type ContentMeasures = z.infer<typeof ContentMeasuresSchema>;
@@ -100,11 +100,11 @@ export const LexicalSyntacticFormSchema = z.enum(['at-prefixed', 'env-anchored',
 /** A reference candidate the markdown AST does not produce. */
 export const LexicalReferenceSchema = z.object({
   raw: z.string().describe('The token as authored, with trailing sentence punctuation stripped'),
-  line: z.number().int().positive().describe('1-based line'),
-  column: z.number().int().positive().describe("1-based column of the token's first character"),
-  startOffset: z.number().int().nonnegative()
+  line: z.int().positive().describe('1-based line'),
+  column: z.int().positive().describe("1-based column of the token's first character"),
+  startOffset: z.int().nonnegative()
     .describe("0-based UTF-16 code-unit offset of the token's first character — the same unit `ContentMeasures` counts in, so an astral character advances it by two"),
-  endOffset: z.number().int().nonnegative()
+  endOffset: z.int().nonnegative()
     .describe("0-based UTF-16 code-unit offset one past the token's last character"),
   syntacticForm: LexicalSyntacticFormSchema,
   ...LEXICAL_FEATURE_COLUMNS,
@@ -123,10 +123,10 @@ export type LexicalReference = z.infer<typeof LexicalReferenceSchema>;
  *
  * `.strict()` is load-bearing — see this module's docstring.
  */
-export const ParseFactsSchema = z.object({
+export const ParseFactsSchema = z.strictObject({
   links: z.array(ResourceLinkSchema),
   headings: z.array(HeadingNodeSchema),
-  estimatedTokenCount: z.number().int().nonnegative(),
+  estimatedTokenCount: z.int().nonnegative(),
   anchors: z.array(z.string()).optional(),
   parseErrors: z.array(HtmlParseErrorSchema).optional(),
   unresolvedReferences: z.array(UnresolvedReferenceSchema).optional(),
@@ -159,7 +159,7 @@ export const ParseFactsSchema = z.object({
   frontmatterError: z.string().optional(),
   /** See `ParseResult.frontmatterNotAMapping`. */
   frontmatterNotAMapping: z.literal(true).optional(),
-}).strict().describe('The parse facts one cache entry may hold');
+}).describe('The parse facts one cache entry may hold');
 
 export type ParseFacts = z.infer<typeof ParseFactsSchema>;
 
@@ -188,16 +188,13 @@ function withoutProse(value: unknown): unknown {
 /**
  * A schema's structure, serialized so it can be hashed.
  *
- * `$refStrategy: 'root'` is load-bearing, not a preference. `toJsonSchema`'s
- * default of `'none'` cannot inline `HeadingNode`'s recursion: it logs a warning
- * to the console on every call and emits `{}` for `children`, which would make
- * the whole recursive branch invisible to whatever consumes this.
+ * `HeadingNode`'s recursion is a `$ref` in it, so the recursive branch is part of the shape.
  *
  * @param schema - Any Zod schema
  * @returns Canonical JSON of its shape, prose stripped
  */
-export function schemaShapeSource(schema: z.ZodTypeAny): string {
-  return JSON.stringify(withoutProse(toJsonSchema(schema, { $refStrategy: 'root' })));
+export function schemaShapeSource(schema: z.ZodType): string {
+  return JSON.stringify(withoutProse(toJsonSchema(schema)));
 }
 
 /**
@@ -214,7 +211,7 @@ export function schemaShapeSource(schema: z.ZodTypeAny): string {
  *   state, so `tsc --build` cannot move it.
  * - **Deterministic across processes**: same build, same string, on any
  *   machine. Pinned by a test. "Same build" includes the lockfile: bumping
- *   `zod-to-json-schema` can change how a schema is emitted.
+ *   `zod` can change how a schema is emitted.
  *
  * @returns Canonical JSON of the schema's shape, prose stripped
  */

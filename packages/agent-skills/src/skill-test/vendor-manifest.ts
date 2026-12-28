@@ -19,8 +19,7 @@ import { z } from 'zod';
 
 /** Maps forward-slash relative path → sha256 hex. */
 export const VendoredManifestSchema = z
-  .object({ files: z.record(z.string(), z.string()) })
-  .strict();
+  .strictObject({ files: z.record(z.string(), z.string()) });
 
 export type VendoredManifest = z.infer<typeof VendoredManifestSchema>;
 

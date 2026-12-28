@@ -14,7 +14,7 @@
 import { countWork, mapInOrder } from '@vibe-agent-toolkit/utils';
 import { callsDigest, decodeCalls, firstChangedCall, type CallAnswer, type CallAnswers, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { ROOT_DEPENDENCE_ORDER, SUBJECT_OUTCOMES } from '@vibe-agent-toolkit/utils/reduce-outcomes';
-import type { ZodType, ZodTypeDef } from 'zod';
+import type { ZodType } from 'zod';
 
 import type { RootDependence, SubjectOutcome } from '../schemas/reduce-outcomes.js';
 import type { RootlessRows } from '../schemas/stored-reduce.js';
@@ -142,7 +142,7 @@ function decodedCalls<Kind extends string>(text: string, kinds: readonly Kind[])
  * @param schema - Its strict schema; its input may differ from what it reads to
  * @returns The document, or undefined when the text is not JSON the schema accepts
  */
-export function parsedDocument<Doc>(text: string, schema: ZodType<Doc, ZodTypeDef, unknown>): Doc | undefined {
+export function parsedDocument<Doc>(text: string, schema: ZodType<Doc, unknown>): Doc | undefined {
   try {
     const parsed = schema.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : undefined;

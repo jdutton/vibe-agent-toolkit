@@ -254,7 +254,7 @@ describe('metadataWarnings', () => {
   it('names a field once however many rows lack it, a required one that is absent included', () => {
     const row = { rank: null, owner: null, kin: null };
     expect(messages({ rank: 'high' }, row, row)).toEqual([
-      "Metadata field 'rank' is not stored: expected number, found \"high\" (Expected number, received string)",
+      "Metadata field 'rank' is not stored: expected number, found \"high\" (Invalid input: expected number, received string)",
       "Metadata field 'owner' is not stored: expected string, found nothing",
       "Metadata field 'kin' is not stored: expected string, found nothing",
     ]);
@@ -272,8 +272,8 @@ describe('metadataWarnings', () => {
     const frontmatter = { size: 5, at: ['2025-01-01', '2025-02-30'], check: 'a' };
     const row = { size: null, at: null, check: null };
     expect(metadataWarnings({ id: 'a', frontmatter }, [row], nested).map(({ message }) => message)).toEqual([
-      "Metadata field 'size' is not stored: expected number, found 5 (Number must be less than or equal to 3)",
-      `Metadata field 'at' is not stored: expected array, found ["2025-01-01","2025-02-30"] (1: Invalid date)`,
+      "Metadata field 'size' is not stored: expected number, found 5 (Too big: expected number to be <=3)",
+      `Metadata field 'at' is not stored: expected array, found ["2025-01-01","2025-02-30"] (1: Invalid input: expected date, received Date)`,
       `Metadata field 'check' is not stored: expected string, found "a" (the schema threw: no answer)`,
     ]);
   });
@@ -281,7 +281,7 @@ describe('metadataWarnings', () => {
   it('quotes a number no column holds, and the start of a long value', () => {
     const row = { rank: null, owner: null, kin: 'x' };
     const [rank, owner] = messages({ rank: Number.POSITIVE_INFINITY, owner: ['x'.repeat(100)] }, row);
-    expect(rank).toMatch(/found Infinity$/u);
+    expect(rank).toMatch(/found Infinity \(/u);
     expect(owner).toMatch(/found \["x{58}\.{3} \(/u);
   });
 });

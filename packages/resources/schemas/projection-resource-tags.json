@@ -13,11 +13,11 @@
           "minLength": 1
         },
         "value": {
+          "description": "Null for a boolean-presence tag with no associated value",
           "type": [
             "string",
             "null"
-          ],
-          "description": "Null for a boolean-presence tag with no associated value"
+          ]
         },
         "source": {
           "type": "string",

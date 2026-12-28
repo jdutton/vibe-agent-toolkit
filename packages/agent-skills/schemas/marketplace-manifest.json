@@ -5,8 +5,8 @@
       "type": "object",
       "properties": {
         "$schema": {
-          "type": "string",
-          "description": "JSON Schema reference"
+          "description": "JSON Schema reference",
+          "type": "string"
         },
         "name": {
           "type": "string",
@@ -14,12 +14,12 @@
           "description": "Marketplace identifier"
         },
         "description": {
-          "type": "string",
-          "description": "Human-readable description of the marketplace"
+          "description": "Human-readable description of the marketplace",
+          "type": "string"
         },
         "version": {
-          "type": "string",
-          "description": "Marketplace manifest version"
+          "description": "Marketplace manifest version",
+          "type": "string"
         },
         "owner": {
           "type": "object",

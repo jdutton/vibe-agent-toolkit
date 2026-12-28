@@ -1,17 +1,16 @@
-import { SKILL_NAME_REGEX, SKILL_NAME_REGEX_MESSAGE } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, SKILL_NAME_REGEX, SKILL_NAME_REGEX_MESSAGE, textUpTo, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 /**
  * Agent Skill Frontmatter Schema
  *
  * Accepts both agentskills.io specification fields and Claude Code skill fields.
- * Uses `.passthrough()` to allow unknown fields from future spec versions.
+ * Uses `z.looseObject()` to allow unknown fields from future spec versions.
  *
  * @see https://agentskills.io/specification — portable skill spec
  * @see https://code.claude.com/docs/en/skills — Claude Code skill frontmatter
  */
-export const AgentSkillFrontmatterSchema = z.object({
+export const AgentSkillFrontmatterSchema = z.looseObject({
   // --- agentskills.io fields ---
 
   name: z.string()
@@ -21,9 +20,8 @@ export const AgentSkillFrontmatterSchema = z.object({
     .optional()
     .describe('Skill identifier — defaults to parent directory name if omitted. Supports plugin:skill format.'),
 
-  description: z.string()
+  description: textUpTo(1024, 'Description must be 1024 characters or less')
     .min(1)
-    .max(1024, 'Description must be 1024 characters or less')
     .optional()
     .describe('What the skill does and when to use it'),
 
@@ -31,12 +29,11 @@ export const AgentSkillFrontmatterSchema = z.object({
     .optional()
     .describe('License applied to this skill'),
 
-  compatibility: z.string()
-    .max(500, 'Compatibility must be 500 characters or less')
+  compatibility: textUpTo(500, 'Compatibility must be 500 characters or less')
     .optional()
     .describe('Environment requirements (e.g., "Requires git, docker, jq")'),
 
-  metadata: z.record(z.string())
+  metadata: keyedRecord(z.string(), z.string())
     .optional()
     .describe('Additional properties not defined by the spec'),
 
@@ -70,10 +67,10 @@ export const AgentSkillFrontmatterSchema = z.object({
     .optional()
     .describe('Agent identity for multi-agent workflows'),
 
-  hooks: z.record(z.unknown())
+  hooks: keyedRecord(z.string(), z.unknown())
     .optional()
     .describe('Lifecycle hooks (e.g., PostToolUse)'),
-}).passthrough(); // Accept unknown fields for forward compatibility
+}); // Accept unknown fields for forward compatibility
 
 export type AgentSkillFrontmatter = z.infer<typeof AgentSkillFrontmatterSchema>;
 
@@ -82,9 +79,9 @@ export type AgentSkillFrontmatter = z.infer<typeof AgentSkillFrontmatterSchema>;
  *
  * Useful for external tooling that consumes JSON Schema directly.
  */
-export const AgentSkillFrontmatterJsonSchema = zodToJsonSchema(
+export const AgentSkillFrontmatterJsonSchema = toJsonSchema(
   AgentSkillFrontmatterSchema,
-  { name: 'AgentSkillFrontmatter', $refStrategy: 'none' },
+  { name: 'AgentSkillFrontmatter', target: 'draft-07' },
 );
 
 /**
@@ -104,15 +101,14 @@ export const VATAgentSkillFrontmatterSchema = AgentSkillFrontmatterSchema.extend
     .regex(SKILL_NAME_REGEX, SKILL_NAME_REGEX_MESSAGE)
     .describe('Skill identifier (required by this schema). Supports plugin:skill format.'),
 
-  description: z.string()
+  description: textUpTo(1024, 'Description must be 1024 characters or less')
     .min(1, 'Description is required')
-    .max(1024, 'Description must be 1024 characters or less')
     .describe('What the skill does and when to use it'),
 
-  metadata: z.object({
+  metadata: z.looseObject({
     version: z.string()
       .describe('Semantic version of this skill'),
-  }).passthrough(), // Allow additional metadata fields
+  }), // Allow additional metadata fields
 });
 
 export type VATAgentSkillFrontmatter = z.infer<typeof VATAgentSkillFrontmatterSchema>;

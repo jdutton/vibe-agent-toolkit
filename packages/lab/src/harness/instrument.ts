@@ -171,10 +171,9 @@ function isConcreteCommit(value: string): boolean {
  * rule. We need `version` and do not care what else is in there.
  */
 const PackageManifestSchema = z
-  .object({
+  .looseObject({
     version: z.string().min(1),
-  })
-  .passthrough();
+  });
 
 /** The standing reason no resolution failure is ever softened into a fallback. */
 const NO_FALLBACK_NOTE =

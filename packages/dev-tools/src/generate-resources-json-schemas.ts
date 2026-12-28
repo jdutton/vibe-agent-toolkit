@@ -42,8 +42,8 @@ export const RESOURCES_SCHEMAS_DIR = `${PROJECT_ROOT}/packages/resources/schemas
  * generated here alongside the projection schemas because the mechanism is the
  * same — Zod is the single source of truth, the `.json` sibling is committed —
  * but it belongs to a different category, and the categories must stay visible:
- * a projection schema is `.strict()` because VAT writes those rows, and this one
- * is `.passthrough()` because an adopter writes it and OKF §4.1 forbids
+ * a projection schema is a `z.strictObject` because VAT writes those rows, and this one
+ * is a `z.looseObject` because an adopter writes it and OKF §4.1 forbids
  * rejecting unknown keys. Filing it with the rows would invite someone to
  * "tighten it for consistency".
  *
@@ -87,7 +87,7 @@ function nodeAt(node: SchemaNode, path: readonly string[]): SchemaNode {
 
 /**
  * Emit the two `resources.checks` refusals `ProjectConfigSchema` states as Zod refinements, which
- * `zod-to-json-schema` drops: a key equal to a built-in check's name (`propertyNames`), and
+ * `toJsonSchema` drops: a key equal to a built-in check's name (`propertyNames`), and
  * `allowEmpty` without `examined` (`presenceImplies`, the one spelling of a dependent requirement).
  * Without them the published artifact accepts a config `loadConfig` refuses.
  */

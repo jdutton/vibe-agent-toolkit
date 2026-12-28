@@ -2,344 +2,371 @@
   "$ref": "#/definitions/claude-plugin-list",
   "definitions": {
     "claude-plugin-list": {
-      "anyOf": [
+      "oneOf": [
         {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "ok"
-            },
-            "examined": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "summary": {
-              "type": "object",
-              "properties": {
-                "errors": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "warnings": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "info": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "errors",
-                "warnings",
-                "info"
-              ],
-              "additionalProperties": false
-            },
-            "gate": {
-              "type": "object",
-              "properties": {
-                "strict": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "strict"
-              ],
-              "additionalProperties": false
-            },
-            "durationMs": {
-              "type": "number",
-              "minimum": 0
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "location": {
-                    "type": "string",
-                    "description": "The file to open to fix this: a non-empty relative path with / separators inside the root, in its normalised form (not the root itself; no leading / or \\, no drive, no UNC path, no climbing .., no . or .. segment and no doubled /, and no \\ where \\ is the platform separator)"
-                  },
-                  "line": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0
-                  },
-                  "column": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0
-                  },
-                  "field": {
-                    "type": "string"
-                  },
-                  "link": {
-                    "type": "string"
-                  },
-                  "fix": {
-                    "type": "string"
-                  },
-                  "reference": {
-                    "type": "string"
-                  },
-                  "suggestion": {
-                    "type": "string"
-                  },
-                  "severity": {
-                    "type": "string",
-                    "enum": [
-                      "error",
-                      "warning",
-                      "info"
-                    ]
-                  }
-                },
-                "required": [
-                  "code",
-                  "message",
-                  "severity"
-                ],
-                "additionalProperties": false,
-                "allOf": [
-                  {
-                    "anyOf": [
-                      {
-                        "not": {
-                          "required": [
-                            "column"
-                          ]
-                        }
-                      },
-                      {
-                        "required": [
-                          "line"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              "maxItems": 0
-            },
-            "data": {
-              "type": "object",
-              "properties": {
-                "target": {
-                  "type": "string",
-                  "const": "code"
-                },
-                "sources": {
-                  "type": "object",
-                  "properties": {
-                    "pluginRegistry": {
-                      "type": "string"
-                    },
-                    "legacySkillsDir": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "pluginRegistry",
-                    "legacySkillsDir"
-                  ],
-                  "additionalProperties": false
-                },
-                "plugins": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string"
-                      },
-                      "marketplace": {
-                        "type": "string"
-                      },
-                      "version": {
-                        "type": "string"
-                      },
-                      "installedAt": {
-                        "type": "string"
-                      },
-                      "source": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "marketplace",
-                      "version",
-                      "installedAt",
-                      "source"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "legacySkills": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string"
-                      },
-                      "path": {
-                        "type": "string"
-                      },
-                      "type": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "path",
-                      "type"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "target",
-                "sources",
-                "plugins",
-                "legacySkills"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "data"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/__schema0"
         },
         {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "findings"
-            },
-            "examined": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/examined"
-            },
-            "summary": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/summary"
-            },
-            "gate": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/gate"
-            },
-            "durationMs": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/durationMs"
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/findings/items"
-              },
-              "minItems": 1
-            },
-            "data": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/data"
-            }
-          },
-          "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "data"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/__schema7"
         },
         {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "error"
-            },
-            "examined": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/examined"
-            },
-            "summary": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/summary"
-            },
-            "gate": {
-              "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/gate"
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/findings/items"
-              }
-            },
-            "error": {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string",
-                  "enum": [
-                    "USAGE_INVALID",
-                    "CONFIG_INVALID",
-                    "INPUT_UNREADABLE",
-                    "BACKEND_UNAVAILABLE",
-                    "EXTERNAL_API_FAILED",
-                    "NOT_IMPLEMENTED",
-                    "RUN_INCOMPLETE",
-                    "INTERNAL_ERROR",
-                    "RESOURCE_CHECK_BROKEN",
-                    "RESOURCE_CHECK_EXAMINED_NOTHING",
-                    "ARD_NOT_CONFIGURED",
-                    "ARD_DERIVATION_FAILED"
-                  ]
-                },
-                "message": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "code",
-                "message"
-              ],
-              "additionalProperties": false
-            },
-            "data": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/claude-plugin-list/anyOf/0/properties/data"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "error",
-            "data"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/__schema8"
         }
       ]
+    },
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ok"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "durationMs": {
+          "$ref": "#/definitions/__schema4"
+        },
+        "findings": {
+          "maxItems": 0,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "data": {
+          "$ref": "#/definitions/__schema6"
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "info"
+      ],
+      "additionalProperties": false
+    },
+    "__schema3": {
+      "type": "object",
+      "properties": {
+        "strict": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "strict"
+      ],
+      "additionalProperties": false
+    },
+    "__schema4": {
+      "type": "number",
+      "minimum": 0
+    },
+    "__schema5": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string",
+          "description": "The file to open to fix this: a non-empty relative path with / separators inside the root, in its normalised form (not the root itself; no leading / or \\, no drive, no UNC path, no climbing .., no . or .. segment and no doubled /, and no \\ where \\ is the platform separator)"
+        },
+        "line": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "field": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "suggestion": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "severity"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "not": {
+                "required": [
+                  "column"
+                ]
+              }
+            },
+            {
+              "required": [
+                "line"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "__schema6": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "const": "code"
+        },
+        "sources": {
+          "type": "object",
+          "properties": {
+            "pluginRegistry": {
+              "type": "string"
+            },
+            "legacySkillsDir": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pluginRegistry",
+            "legacySkillsDir"
+          ],
+          "additionalProperties": false
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "marketplace": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "installedAt": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "marketplace",
+              "version",
+              "installedAt",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "legacySkills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "target",
+        "sources",
+        "plugins",
+        "legacySkills"
+      ],
+      "additionalProperties": false
+    },
+    "__schema7": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "findings"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "durationMs": {
+          "$ref": "#/definitions/__schema4"
+        },
+        "findings": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "data": {
+          "$ref": "#/definitions/__schema6"
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "__schema8": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "error"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "USAGE_INVALID",
+                "CONFIG_INVALID",
+                "INPUT_UNREADABLE",
+                "BACKEND_UNAVAILABLE",
+                "EXTERNAL_API_FAILED",
+                "NOT_IMPLEMENTED",
+                "RUN_INCOMPLETE",
+                "INTERNAL_ERROR",
+                "RESOURCE_CHECK_BROKEN",
+                "RESOURCE_CHECK_EXAMINED_NOTHING",
+                "ARD_NOT_CONFIGURED",
+                "ARD_DERIVATION_FAILED"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/__schema6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "error",
+        "data"
+      ],
+      "additionalProperties": false
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

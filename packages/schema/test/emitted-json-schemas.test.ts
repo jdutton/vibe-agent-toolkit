@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
-import type { ZodTypeAny } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import type { ZodType } from 'zod';
 
 import { JSON_SCHEMA_TARGETS } from '../src/json-schema-targets.js';
+import { toJsonSchema } from '../src/schema-utils.js';
 import { ValidationConfigSchema } from '../src/validation-config.js';
 import { customCheckCode } from '../src/validation-issue.js';
 
@@ -18,7 +18,7 @@ import { customCheckCode } from '../src/validation-issue.js';
  * Nothing in this suite used to look at `schemas/*.json`, which is the only
  * reason this shipped: `SeverityOverrideCodeSchema` was widened from the
  * registry enum to a union (correctly — `CUSTOM:<name>` keys used to fail
- * `loadConfig` and brick every command), and `zod-to-json-schema` has no case
+ * `loadConfig` and brick every command), and the converter of the day had no case
  * for a UNION record key, so the emitted `severity` silently lost its
  * `propertyNames` entirely while `allow`, in the same published file, kept its
  * full enum. One shipped artifact disagreed with itself about what a code is,
@@ -89,8 +89,7 @@ function resolvePointer(root: JsonNode, ref: string): JsonNode | undefined {
 /**
  * Resolve `$ref` indirection so a walk pairs Zod nodes with real schema nodes.
  *
- * `zod-to-json-schema` emits a `$ref` for any Zod instance it has already
- * serialized, so the same record can be reached under several pointers.
+ * A schema that contains itself is emitted as a `$ref`.
  *
  * @param root - The whole document
  * @param node - The node to resolve
@@ -130,13 +129,13 @@ function childNode(root: JsonNode, node: JsonNode | undefined, keys: string[]): 
 
 /** One Zod node and the emitted node it produced. */
 interface Site {
-  zod: ZodTypeAny;
+  zod: ZodType;
   json: JsonNode | undefined;
   path: string;
 }
 
 interface ZodDef {
-  typeName?: string;
+  type?: string;
   [key: string]: unknown;
 }
 
@@ -152,56 +151,51 @@ interface ZodDef {
  * @returns The child sites
  */
 function childrenOf(site: Site, root: JsonNode): Site[] {
-  const def = (site.zod as unknown as { _def: ZodDef })._def;
+  const def = site.zod.def as unknown as ZodDef;
   const step = (keys: string[]): JsonNode | undefined => childNode(root, site.json, keys);
   const inner = (schema: unknown, json: JsonNode | undefined, suffix = ''): Site[] =>
-    [{ zod: schema as ZodTypeAny, json, path: site.path + suffix }];
+    [{ zod: schema as ZodType, json, path: site.path + suffix }];
 
-  switch (def.typeName ?? '') {
-    case 'ZodObject': {
-      const shape = (def['shape'] as () => Record<string, ZodTypeAny>)();
-      return Object.entries(shape).map(([key, schema]) => ({
+  switch (def.type ?? '') {
+    case 'object':
+      return Object.entries(def['shape'] as Record<string, ZodType>).map(([key, schema]) => ({
         zod: schema,
         json: step(['properties', key]),
         path: `${site.path}.${key}`,
       }));
-    }
-    case 'ZodRecord':
+    case 'record':
       return inner(def['valueType'], step(['additionalProperties']), '[*]');
-    case 'ZodArray':
-      return inner(def['type'], step(['items']), '[]');
-    case 'ZodTuple':
-      return (def['items'] as ZodTypeAny[]).map((schema, index) => ({
+    case 'array':
+      return inner(def['element'], step(['items']), '[]');
+    case 'tuple':
+      return (def['items'] as ZodType[]).map((schema, index) => ({
         zod: schema,
         json: step(['items', String(index)]),
         path: `${site.path}[${index}]`,
       }));
-    case 'ZodUnion':
-    case 'ZodDiscriminatedUnion':
-      return [...(def['options'] as ZodTypeAny[])].map((schema, index) => ({
+    case 'union':
+      return [...(def['options'] as ZodType[])].map((schema, index) => ({
         zod: schema,
-        json: step(['anyOf', String(index)]),
+        json: step(['anyOf', String(index)]) ?? step(['oneOf', String(index)]),
         path: `${site.path}|${index}`,
       }));
-    case 'ZodIntersection':
+    case 'intersection':
       return [
-        { zod: def['left'] as ZodTypeAny, json: step(['allOf', '0']), path: `${site.path}&0` },
-        { zod: def['right'] as ZodTypeAny, json: step(['allOf', '1']), path: `${site.path}&1` },
+        { zod: def['left'] as ZodType, json: step(['allOf', '0']), path: `${site.path}&0` },
+        { zod: def['right'] as ZodType, json: step(['allOf', '1']), path: `${site.path}&1` },
       ];
-    case 'ZodNullable':
+    case 'nullable':
       return inner(def['innerType'], step(['anyOf', '0']) ?? site.json);
-    case 'ZodOptional':
-    case 'ZodDefault':
-    case 'ZodCatch':
-    case 'ZodReadonly':
+    case 'optional':
+    case 'default':
+    case 'catch':
+    case 'readonly':
+    case 'promise':
       return inner(def['innerType'], site.json);
-    case 'ZodEffects':
-      return inner(def['schema'], site.json);
-    case 'ZodBranded':
-    case 'ZodPromise':
-      return inner(def['type'], site.json);
-    case 'ZodLazy':
-      return inner((def['getter'] as () => ZodTypeAny)(), site.json);
+    case 'pipe':
+      return inner(def['in'], site.json);
+    case 'lazy':
+      return inner((def['getter'] as () => ZodType)(), site.json);
     default:
       return [];
   }
@@ -218,8 +212,7 @@ interface RecordSite {
 /**
  * Whether a record's key schema promises anything beyond "some string".
  *
- * `z.record(value)` defaults its key to a bare `z.string()` — a deliberately
- * open key space (resource names, LLM names) with nothing to emit. Anything
+ * A bare `z.string()` key is a deliberately open key space (resource names, LLM names) with nothing to emit. Anything
  * else — an enum, a union, a string carrying checks, a refinement — is a
  * NARROWING the adopter's copy of the contract has to be told about.
  *
@@ -227,10 +220,10 @@ interface RecordSite {
  * @returns True when the key space is narrowed
  */
 function keyIsNarrowed(keyType: unknown): boolean {
-  const def = (keyType as { _def?: ZodDef } | undefined)?._def;
+  const def = (keyType as { def?: ZodDef } | undefined)?.def;
   if (def === undefined) return false;
   const checks = def['checks'];
-  return def.typeName !== 'ZodString' || (Array.isArray(checks) && checks.length > 0);
+  return def.type !== 'string' || (Array.isArray(checks) && checks.length > 0);
 }
 
 /**
@@ -240,9 +233,9 @@ function keyIsNarrowed(keyType: unknown): boolean {
  * @param root - The document generated from it
  * @returns One entry per reachable record
  */
-function walkRecords(schema: ZodTypeAny, root: JsonNode): RecordSite[] {
+function walkRecords(schema: ZodType, root: JsonNode): RecordSite[] {
   const found: RecordSite[] = [];
-  const seen = new Set<ZodTypeAny>();
+  const seen = new Set<ZodType>();
   const rootRef = root['$ref'];
   const start = typeof rootRef === 'string' ? resolvePointer(root, rootRef) : root;
   const stack: Site[] = [{ zod: schema, json: start, path: '' }];
@@ -251,8 +244,8 @@ function walkRecords(schema: ZodTypeAny, root: JsonNode): RecordSite[] {
     const site = stack.pop();
     if (site === undefined || seen.has(site.zod)) continue;
     seen.add(site.zod);
-    const def = (site.zod as unknown as { _def: ZodDef })._def;
-    if (def.typeName === 'ZodRecord') {
+    const def = site.zod.def as unknown as ZodDef;
+    if (def.type === 'record') {
       found.push({ path: site.path, keyNarrowed: keyIsNarrowed(def['keyType']), json: site.json });
     }
     stack.push(...childrenOf(site, root));
@@ -305,7 +298,7 @@ describe.each(JSON_SCHEMA_TARGETS.map((target) => [target.name, target] as const
     it('is committed in the state the generator produces', () => {
       // Both halves of "commit the .ts and the .schema.json" (CLAUDE.md) — an
       // artifact regenerated but not committed, or edited by hand, fails here.
-      expect(readCommitted(name)).toEqual(zodToJsonSchema(target.schema, name));
+      expect(readCommitted(name)).toEqual(toJsonSchema(target.schema, { name, target: 'draft-07' }));
     });
 
     it('constrains the key space of every record whose Zod key is not a bare string', () => {

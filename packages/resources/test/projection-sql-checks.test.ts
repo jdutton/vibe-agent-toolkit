@@ -566,7 +566,7 @@ describe('ResourceCheckSchema — examined and allowEmpty', () => {
   });
 
   it('describes the examined statement by the same contract it is held to', () => {
-    expect(ResourceCheckSchema.innerType().shape.examined.description).toContain(EXAMINED_ALLOWED);
+    expect(ResourceCheckSchema.in.shape.examined.description).toContain(EXAMINED_ALLOWED);
   });
 
   it('accepts only `true` for allowEmpty — `false` is the absence of the key', () => {

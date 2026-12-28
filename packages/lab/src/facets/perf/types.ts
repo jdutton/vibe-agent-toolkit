@@ -55,19 +55,18 @@ export interface PerfStats {
  * read at exit.
  */
 export const PerfProcessDumpSchema = z
-  .object({
-    pid: z.number().int(),
-    ppid: z.number().int(),
+  .strictObject({
+    pid: z.int(),
+    ppid: z.int(),
     startMs: z.number().nonnegative(),
     endMs: z.number().nonnegative(),
     userCpuUs: z.number().nonnegative(),
     systemCpuUs: z.number().nonnegative(),
     /** Worker threads this process started, one that has since ended included. */
-    threads: z.number().int().nonnegative(),
+    threads: z.int().nonnegative(),
     /** Every `Surface:` banner this process wrote to stderr, in order; empty for a process that wrote none. */
-    banners: z.array(z.object({ name: z.string().min(1), atMs: z.number().nonnegative() }).strict()),
-  })
-  .strict();
+    banners: z.array(z.strictObject({ name: z.string().min(1), atMs: z.number().nonnegative() })),
+  });
 
 /** One vat process's record. */
 export type PerfProcessDump = z.infer<typeof PerfProcessDumpSchema>;
@@ -83,10 +82,10 @@ export type PerfProcessDump = z.infer<typeof PerfProcessDumpSchema>;
  * by the cli's own condition and route types, through the real dump writer and parses it here.
  */
 export const GateDeclinedBySchema = z.discriminatedUnion('condition', [
-  z.object({ condition: z.enum(['debug', 'cores', 'not-hit', 'limits', 'disarmed', 'not-settled']) }).strict(),
+  z.strictObject({ condition: z.enum(['debug', 'cores', 'not-hit', 'limits', 'disarmed', 'not-settled']) }),
   /** What a `rejected` judgment failed with, as the build words it. */
-  z.object({ condition: z.literal('rejected'), error: z.string() }).strict(),
-  z.object({ condition: z.literal('member'), member: z.string(), route: z.enum(['storedRoute', 'readRoute']) }).strict(),
+  z.strictObject({ condition: z.literal('rejected'), error: z.string() }),
+  z.strictObject({ condition: z.literal('member'), member: z.string(), route: z.enum(['storedRoute', 'readRoute']) }),
 ]);
 
 /** The condition that declined the overlap. */
@@ -105,14 +104,13 @@ export type GateDeclinedBy = z.infer<typeof GateDeclinedBySchema>;
  * `test/system/validate-debug-facts.system.test.ts` also parses a built vat's real dumps.
  */
 export const ValidateDebugFactsSchema = z
-  .object({
+  .strictObject({
     checksOverlapped: z.union([z.literal(0), z.literal(1)]),
     gateDeclinedBy: GateDeclinedBySchema.nullable(),
-    childStderrBytesAtTurn: z.number().int().nonnegative(),
-    parentStoreWritesUntilChildExit: z.number().int().nonnegative(),
-    parentParseCacheWritesUntilChildExit: z.number().int().nonnegative(),
-  })
-  .strict();
+    childStderrBytesAtTurn: z.int().nonnegative(),
+    parentStoreWritesUntilChildExit: z.int().nonnegative(),
+    parentParseCacheWritesUntilChildExit: z.int().nonnegative(),
+  });
 
 /** What a validate run says about its own mode. */
 export type ValidateDebugFacts = z.infer<typeof ValidateDebugFactsSchema>;
@@ -220,46 +218,33 @@ export interface PerfBody {
 }
 
 const PerfStatsSchema = z
-  .object({
+  .strictObject({
     medianMs: z.number().nonnegative(),
     minMs: z.number().nonnegative(),
     maxMs: z.number().nonnegative(),
     iqrMs: z.number().nonnegative(),
-  })
-  .strict();
+  });
 
-/**
- * Runtime schema for {@link PerfBody}.
- *
- * The envelope reader deliberately does not validate bodies — it does not know
- * their shapes. Each facet validates its own after confirming the header names
- * it, which is why this lives here rather than beside the envelope.
- *
- * Strict, not passthrough: this validates data *we* wrote. An unrecognised
- * field means a producer this build does not model, and reading it as a `perf`
- * body would be a guess.
- */
+/** Runtime schema for {@link PerfBody}, checked by the facet and not by the envelope reader. Strict: it validates data *we* wrote. */
 export const PerfBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
           medianMs: z.number().nonnegative(),
           minMs: z.number().nonnegative(),
           maxMs: z.number().nonnegative(),
           iqrMs: z.number().nonnegative(),
           samplesMs: z.array(z.number().nonnegative()),
-          exitCode: z.number().int().nullable(),
+          exitCode: z.int().nullable(),
           surfaces: z.record(z.string(), PerfStatsSchema),
           cpuMs: PerfStatsSchema.nullable(),
           processes: z.array(z.array(PerfProcessDumpSchema)),
-          threadsPerRepeat: z.array(z.number().int().nonnegative()),
+          threadsPerRepeat: z.array(z.int().nonnegative()),
           checksOverlapped: z.union([z.literal(0), z.literal(1)]).nullable(),
           gateDeclinedBy: GateDeclinedBySchema.nullable(),
-        })
-        .strict(),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });

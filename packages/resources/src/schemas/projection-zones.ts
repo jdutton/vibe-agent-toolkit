@@ -77,7 +77,7 @@ export type TreeRole = z.infer<typeof TreeRoleSchema>;
  * An extent is its own base, so it points at nothing. A lens is always over
  * an extent, so it always points at one. Both directions are enforced.
  */
-export const ResolutionContextRowSchema = z.object({
+export const ResolutionContextRowSchema = z.strictObject({
   contextId: z.string().min(1).describe('Stable identifier for this context, unique within a federated query'),
   species: ZoneSpeciesSchema,
   kind: ZoneKindSchema,
@@ -85,25 +85,25 @@ export const ResolutionContextRowSchema = z.object({
   extentContextId: z.string().min(1).nullable()
     .describe('For a lens, the contextId of the extent it reads over. Null for an extent, which is its own base.'),
   role: TreeRoleSchema.nullable().describe('Null unless kind is "tree"'),
-}).strict().describe('A row of the path-dependent `resolution_contexts` table. Note: the species/extentContextId correspondence and the tree/role gate are enforced by the Zod schema but not encoded in the generated JSON Schema.')
+}).describe('A row of the path-dependent `resolution_contexts` table. Note: the species/extentContextId correspondence and the tree/role gate are enforced by the Zod schema but not encoded in the generated JSON Schema.')
   .superRefine((row, ctx) => {
     if (row.species === 'extent' && row.extentContextId !== null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'extentContextId must be null for an extent — an extent is its own base',
         path: ['extentContextId'],
       });
     }
     if (row.species === 'lens' && row.extentContextId === null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'a lens must name the extent it reads over',
         path: ['extentContextId'],
       });
     }
     if (row.kind !== 'tree' && row.role !== null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'role is only meaningful when kind is "tree"',
         path: ['role'],
       });
@@ -125,13 +125,13 @@ export type ResolutionContextRow = z.infer<typeof ResolutionContextRowSchema>;
  * `ancestry` may legitimately be empty: a directory with no context file
  * anywhere above it inherits nothing.
  */
-export const LensEntryPointRowSchema = z.object({
+export const LensEntryPointRowSchema = z.strictObject({
   entryPointId: z.string().min(1).describe('Stable identifier for this entry point'),
   contextId: z.string().min(1).describe('Foreign key to resolution_contexts.contextId, species "lens"'),
   parameter: z.string().min(1).describe('The entry parameter — a root-relative directory for claude-context'),
   ancestry: z.array(z.string().min(1))
     .describe('Resource ids this entry point inherits, nearest ancestor first. May be empty.'),
-}).strict().describe('A row of the path-dependent `lens_entry_points` table');
+}).describe('A row of the path-dependent `lens_entry_points` table');
 
 export type LensEntryPointRow = z.infer<typeof LensEntryPointRowSchema>;
 
@@ -154,12 +154,12 @@ export type LensEntryPointRow = z.infer<typeof LensEntryPointRowSchema>;
  * that contributor does not get a provenance row and its extent is not
  * declarable by any check — which is the loud failure the design wants.
  */
-export const ZoneProvenanceRowSchema = z.object({
+export const ZoneProvenanceRowSchema = z.strictObject({
   contextId: z.string().min(1).describe('Foreign key to resolution_contexts.contextId'),
   contributorId: z.string().min(1).describe('Identity of the contributor that produced these memberships'),
   parameterSet: JsonValueSchema.describe('The parameters this contributor ran under, verbatim'),
   extentDigest: z.string().min(1)
     .describe('Digest over the membership set this contributor produced — what makes two runs comparable'),
-}).strict().describe('A row of the path-dependent `zone_provenance` table');
+}).describe('A row of the path-dependent `zone_provenance` table');
 
 export type ZoneProvenanceRow = z.infer<typeof ZoneProvenanceRowSchema>;

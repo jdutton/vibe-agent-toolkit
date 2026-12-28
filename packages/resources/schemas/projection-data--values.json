@@ -34,11 +34,11 @@
           "description": "RFC 6901 JSON Pointer of the node; the empty string at the root"
         },
         "key": {
+          "description": "The member key, or null for an array element or the root",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The member key, or null for an array element or the root"
+          ]
         },
         "depth": {
           "type": "integer",
@@ -58,20 +58,20 @@
           "description": "The node's type as the source wrote it"
         },
         "value": {
+          "description": "A scalar node's value: the string, number or boolean; null for null, an object or an array",
           "type": [
             "string",
             "number",
             "boolean",
             "null"
-          ],
-          "description": "A scalar node's value: the string, number or boolean; null for null, an object or an array"
+          ]
         },
         "lexeme": {
+          "description": "A number's source text, or null for any other type",
           "type": [
             "string",
             "null"
-          ],
-          "description": "A number's source text, or null for any other type"
+          ]
         },
         "line": {
           "type": "integer",

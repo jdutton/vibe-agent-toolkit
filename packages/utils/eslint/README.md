@@ -167,7 +167,7 @@ The table is **generated** from each rule's `meta.docs` by `bun run generate:cla
 |---|---|---|---|---|---|
 | `commands-import-boundary` | Disallow filesystem and internal-module imports and directory listings in command modules — a command calls a declared enumeration lane, it does not become one | — | — |  | — |
 | `dirent-type-needs-symlink-check` | Require an isSymbolicLink() check on a Dirent before isFile()/isDirectory() — both are false for a symlink, so an unchecked walk drops links silently | — | — |  | — |
-| `explicit-zod-strictness` | Require every z.object({...}) to declare its unknown-key policy in the same chain — .strict(), .passthrough(), .loose() or an explicit .strip() — because the default silently strips keys | — | — |  | — |
+| `explicit-zod-strictness` | Require every z.object({...}) to declare its unknown-key policy — z.strictObject(), z.looseObject(), or .strict(), .loose() or .strip() in the same chain — because the default silently strips keys | — | — |  | — |
 | `fact-store-access-boundary` | Disallow reaching the FactStore port's stored-fact members outside the files the config names — a run reads stored rows through one reader | — | — |  | — |
 | `no-decaying-referent` | Disallow issue/PR numbers, ISO dates and named people in src comments — they decay in place; the rule belongs in the comment and the history in the commit, CHANGELOG or docs | — | — |  | — |
 | `no-dotdot-containment` | Disallow startsWith('..') / includes('..') / split-and-hunt as a path containment check — use the realpath-based isUnderRoot() helper | — | — |  | — |

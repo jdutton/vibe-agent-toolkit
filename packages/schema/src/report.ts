@@ -72,8 +72,7 @@ export type ReportStatus = z.infer<typeof ReportStatusSchema>;
 
 export const FindingSchema = ValidationIssueObjectSchema
   .omit({ severity: true })
-  .extend({ severity: SeveritySchema })
-  .strict();
+  .extend({ severity: SeveritySchema });
 
 /**
  * One published finding. Structurally a {@link ValidationIssue} whose severity
@@ -90,14 +89,14 @@ export interface Finding extends Omit<ValidationIssue, 'severity' | 'code'> {
   severity: Severity;
 }
 
-export const SeverityCountsSchema = z.object({
-  errors: z.number().int().nonnegative(),
-  warnings: z.number().int().nonnegative(),
-  info: z.number().int().nonnegative(),
-}).strict();
+export const SeverityCountsSchema = z.strictObject({
+  errors: z.int().nonnegative(),
+  warnings: z.int().nonnegative(),
+  info: z.int().nonnegative(),
+});
 
 /** The gate the run was judged by. `strict`: warnings fail it, as errors always do. */
-export const GateSchema = z.object({ strict: z.boolean() }).strict();
+export const GateSchema = z.strictObject({ strict: z.boolean() });
 
 /** The gate the run was judged by — recorded in the document so its exit code derives from it. */
 export interface Gate {
@@ -105,10 +104,10 @@ export interface Gate {
 }
 
 /** Why a run did not finish: a registered refusal code and the words for a human. */
-const ReportErrorSchema = z.object({
+const ReportErrorSchema = z.strictObject({
   code: RefusalCodeSchema,
   message: z.string().min(1),
-}).strict();
+});
 
 /** Why a run did not finish. `code` is a refusal — a finding code is never an `error.code`. */
 export interface ReportError {
@@ -171,13 +170,12 @@ export type Report<T> = OkReport<T> | FindingsReport<T> | ErrorReport<T>;
 type FindingCoordinates = Parameters<typeof columnRequiresLine>[0];
 
 /** The one shape a finding schema must produce: a severity the summary can count, and the coordinates a column needs. */
-type FindingZodSchema = z.ZodType<Pick<Finding, 'severity'> & FindingCoordinates>;
+export type FindingZodSchema = z.ZodType<Pick<Finding, 'severity'> & FindingCoordinates>;
 
 /**
  * Every published finding's severity, counted, must equal `summary`.
  *
- * On the WHOLE union rather than per branch: a `ZodEffects` cannot be a
- * `discriminatedUnion` option, and zod throws at construction if it is.
+ * On the WHOLE union rather than per branch, so the rule is stated once.
  */
 function summaryMatchesFindings(
   report: { findings: readonly Pick<Finding, 'severity'>[]; summary: SeverityCounts },
@@ -187,7 +185,7 @@ function summaryMatchesFindings(
   const { summary } = report;
   if (counted.errors !== summary.errors || counted.warnings !== summary.warnings || counted.info !== summary.info) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['summary'],
       message: `summary ${JSON.stringify(summary)} disagrees with the findings, which count ${JSON.stringify(counted)}`,
     });
@@ -207,7 +205,7 @@ function summaryMatchesFindings(
  *   narrower finding passes it rather than widening {@link FindingSchema}
  * @returns The per-status union, refined so `summary` agrees with `findings`
  */
-export function reportSchema<T extends z.ZodTypeAny, F extends FindingZodSchema>(
+export function reportSchema<T extends z.ZodType, F extends FindingZodSchema>(
   dataSchema: T,
   findingSchema: F,
 ): ReportZodSchema<T, F> {
@@ -217,22 +215,22 @@ export function reportSchema<T extends z.ZodTypeAny, F extends FindingZodSchema>
     throw new TypeError('reportSchema: a finding schema is required');
   }
   const base = {
-    examined: z.number().int().nonnegative(),
+    examined: z.int().nonnegative(),
     summary: SeverityCountsSchema,
     gate: GateSchema,
   };
   // Only a completed run is timed: the error branch refuses `durationMs`.
   const durationMs = z.number().nonnegative().optional();
   return z.discriminatedUnion('status', [
-    z.object({ status: z.literal('ok'), ...base, durationMs, findings: z.array(findingSchema).max(0), data: dataSchema }).strict(),
-    z.object({ status: z.literal('findings'), ...base, durationMs, findings: z.array(findingSchema).min(1), data: dataSchema }).strict(),
-    z.object({
+    z.strictObject({ status: z.literal('ok'), ...base, durationMs, findings: z.array(findingSchema).max(0), data: dataSchema }),
+    z.strictObject({ status: z.literal('findings'), ...base, durationMs, findings: z.array(findingSchema).min(1), data: dataSchema }),
+    z.strictObject({
       status: z.literal('error'),
       ...base,
       findings: z.array(findingSchema),
       error: ReportErrorSchema,
       data: dataSchema.nullable(),
-    }).strict(),
+    }),
   ]).superRefine((report, context) => {
     summaryMatchesFindings(report, context);
     findingsCarryTheirLine(report.findings, context);
@@ -246,7 +244,7 @@ function findingsCarryTheirLine(findings: readonly FindingCoordinates[], context
 
 /**
  * The fields every branch of {@link reportSchema} shares. A type alias, not an
- * interface: a zod shape must satisfy `ZodRawShape`'s string index signature,
+ * interface: a zod shape must satisfy a string index signature,
  * which an alias gets implicitly and an interface does not.
  */
 type ReportZodBase<F extends FindingZodSchema> = {
@@ -260,18 +258,16 @@ type ReportZodBase<F extends FindingZodSchema> = {
 type ReportZodDuration = { durationMs: z.ZodOptional<z.ZodNumber> };
 
 /** The union {@link reportSchema} returns, spelled out so the shape is nameable. */
-export type ReportZodSchema<T extends z.ZodTypeAny, F extends FindingZodSchema> = z.ZodEffects<
-  z.ZodDiscriminatedUnion<
-    'status',
-    [
-      z.ZodObject<ReportZodBase<F> & ReportZodDuration & { status: z.ZodLiteral<'ok'>; data: T }, 'strict'>,
-      z.ZodObject<ReportZodBase<F> & ReportZodDuration & { status: z.ZodLiteral<'findings'>; data: T }, 'strict'>,
-      z.ZodObject<
-        ReportZodBase<F> & { status: z.ZodLiteral<'error'>; error: typeof ReportErrorSchema; data: z.ZodNullable<T> },
-        'strict'
-      >,
-    ]
-  >
+export type ReportZodSchema<T extends z.ZodType, F extends FindingZodSchema> = z.ZodDiscriminatedUnion<
+  [
+    z.ZodObject<ReportZodBase<F> & ReportZodDuration & { status: z.ZodLiteral<'ok'>; data: T }, z.core.$strict>,
+    z.ZodObject<ReportZodBase<F> & ReportZodDuration & { status: z.ZodLiteral<'findings'>; data: T }, z.core.$strict>,
+    z.ZodObject<
+      ReportZodBase<F> & { status: z.ZodLiteral<'error'>; error: typeof ReportErrorSchema; data: z.ZodNullable<T> },
+      z.core.$strict
+    >,
+  ],
+  'status'
 >;
 
 /**

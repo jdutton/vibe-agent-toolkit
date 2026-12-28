@@ -110,7 +110,7 @@ function lost(error: NetError): Refusal {
 }
 
 /** The service's own document, of which only the code is read. */
-const ErrorBodySchema = z.object({ error: z.object({ code: z.string().regex(/^\w{1,64}$/u) }).passthrough() }).passthrough();
+const ErrorBodySchema = z.looseObject({ error: z.looseObject({ code: z.string().regex(/^\w{1,64}$/u) }) });
 
 /** A body as JSON; `undefined` when it is none. */
 function jsonOf(body: Uint8Array | null): unknown {
@@ -142,7 +142,7 @@ function refused({ status, headers, body }: NetResponse, key: string): Refusal {
 }
 
 /** The service's own document, of which only the vectors are read. */
-const AnswerSchema = z.object({ data: z.array(z.object({ embedding: z.string() }).passthrough()) }).passthrough();
+const AnswerSchema = z.looseObject({ data: z.array(z.looseObject({ embedding: z.string() })) });
 
 /** One vector: 32-bit little-endian floats in base64; `undefined` when it is anything else. */
 function decoded(text: string): number[] | undefined {

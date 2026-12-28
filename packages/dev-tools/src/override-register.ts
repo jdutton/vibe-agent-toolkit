@@ -80,6 +80,11 @@ export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
         'NOT safe: an adopter installing rag-lancedb resolves sharp 0.33.5 through @lancedb/lancedb and @huggingface/transformers 3.0.2; see known-defects.md "An adopter installing rag-lancedb resolves sharp 0.33.5"',
     },
   },
+  zod: {
+    reach: 'published',
+    reason: `GHSA-mrhx-c7xc-m3w5, fixed in 4.6.6; every workspace declares ^4.6.6. The pin is for the @vibe-validate packages (development only), which declare ^3.25.76 through 0.20.2 and would bring zod 3 back. Its cost there: an invalid vibe-validate.config.yaml still exits 1, but as "YAML syntax error: Cannot read properties of undefined (reading 'map')" with advice to check the YAML, which is not what is wrong; a config that leaves out hooks no longer gets the schema defaults for baseBranchSync and trackingBranchSync; and its exported types resolve to any, so validate-part.ts keeps hand-written copies that no typecheck holds to vibe-validate. Drop the pin and those copies at the first @vibe-validate release that declares zod 4`,
+    outsideRanges: {},
+  },
   'source-map-js': { reach: 'dev-only', reason: 'GHSA-68fv-2mgg-jv7q, fixed in 1.2.2' },
   'vibe-agent-toolkit': { reach: 'dev-only', reason: 'resolves the umbrella package to its workspace, never the registry' },
 };

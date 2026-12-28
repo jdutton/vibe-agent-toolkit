@@ -260,14 +260,20 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ### Nothing holds a lock across an install's plan and its apply
 
-- **Severity:** Minor · **Effort:** M · **User-visible:** yes
+- **Severity:** Important · **Effort:** M · **User-visible:** yes, as a plugin that is missing after an
+  install that reported success
 - **Mechanism:** an install or uninstall plans against the trees and registry files it reads, then
   stages, swaps and rewrites them, with no lock across the plan and its apply. The apply re-examines
   each destination before it parks or creates it, and the registry edit re-reads each registry file
   and refuses when its bytes are no longer what the plan read — so a writer that lands BEFORE those
   checks is refused, not overwritten. What is left is the instant between a check and the rename or
   write it guards, and the fact that a second run is refused (`RUN_INCOMPLETE`, "changed by another
-  program … re-run") rather than made to wait. Traced, not run.
+  program … re-run") rather than made to wait. npm runs the install hooks of one command side by
+  side, so two plugin packages in one command meet it.
+- **Reproduce:** `npm install -g @acme/one @acme/two`, two packages that each ship a plugin through
+  VAT, with npm 10. Every run tried kept one registration of the two in `installed_plugins.json`. In
+  most, both hooks reported success; in the rest, the loser was refused, in output npm does not show.
+  npm exited 0 each time. Until this is fixed, install one plugin package per command.
 - **Where:** `requireUnchanged` in
   [`registry-edit.ts`](../../packages/claude-marketplace/src/install/registry-edit.ts),
   `requireAsPlanned` in [`apply.ts`](../../packages/utils/src/io/fs/tree-change/apply.ts)
@@ -1804,20 +1810,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   can find (or a declared list per suite), not a path literal.
 
 ## Dependencies
-
-### zod 3 carries an advisory fixed only in zod 4, and 18 workspaces declare zod `^3.25`
-
-- **Severity:** Important · **Effort:** L · **User-visible:** not today
-- **Mechanism:** GHSA-mrhx-c7xc-m3w5: zod through 4.6.5 holds one issue per failing element of an
-  unbounded array schema, so a large enough input exhausts memory. There is no fixed 3.x release.
-  18 of VAT's 25 workspaces declare `zod ^3.25`, and so do `@vibe-validate/*`, so the lockfile
-  holds `zod@3.25.76`. The nested zod 4 copies already resolve to a fixed 4.6.x. Exposure: VAT
-  validates the operator's own config and files with zod; no schema parses remote input. The
-  advisory is in `osv-scanner.toml`'s register, held to `zod@3.25.76` by `check:osv-ignores`.
-- **Reproduce:** `osv-scanner scan --lockfile=bun.lock` with the register entry removed
-- **Where:** every `packages/*/package.json` that declares `zod`
-- **Fix:** migrate those workspaces to zod ≥ 4.6.6 (a Breaking change to every exported schema),
-  as its own PR, and delete the register entry with it.
 
 ### An adopter installing rag-lancedb resolves sharp 0.33.5
 

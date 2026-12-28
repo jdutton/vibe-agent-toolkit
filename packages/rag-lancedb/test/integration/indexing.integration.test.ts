@@ -28,7 +28,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { computeContentKey } from '@vibe-agent-toolkit/resources';
 import { RAG_DATABASE_UNREADABLE_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type ZodObject, type ZodRawShape, z } from 'zod';
+import { type ZodObject, z } from 'zod';
 
 import { onnxModelUnreachable } from '../../../rag/test/onnx-model-gate.js';
 import { resolveChunkingConfig } from '../../src/chunking-config.js';
@@ -44,7 +44,7 @@ const TEST_MARKDOWN_CONTENT_FOR_METADATA = '# Test\n\nContent here.';
 async function indexTestChunksWithMetadata<TMetadata extends Record<string, unknown>>(
   provider: LanceDBRAGProvider<TMetadata>,
   tempDir: string,
-  schema: ZodObject<ZodRawShape>,
+  schema: ZodObject,
   metadataValues: TMetadata
 ): Promise<void> {
   const doc = await createTestMarkdownFile(tempDir, 'doc.md', TEST_MARKDOWN_CONTENT_FOR_METADATA);

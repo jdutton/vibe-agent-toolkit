@@ -72,7 +72,7 @@ const EDGES = {
   primaryKey: ['id'],
   schema: z.object({
     id: z.string(),
-    count: z.number().int(),
+    count: z.int(),
     ratio: z.number(),
     at: z.date(),
     flag: z.boolean(),

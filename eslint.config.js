@@ -383,7 +383,6 @@ export const NO_UNSAFE_BACKLOG = [
   'packages/resource-compiler/src/language-service/utils.ts', // 65
   'packages/resources/src/link-auth/expand-macro.ts', // 1
   'packages/utils/src/yaml/surgical-yaml.ts', // 2
-  'packages/utils/src/zod-introspection.ts', // 9
 ];
 
 /**
@@ -1054,9 +1053,9 @@ export default [
   // Contracts, over `src/` only.
   //
   // `explicit-zod-strictness`: every `z.object(…)` says what it does with a key
-  // it does not declare — `.strict()` (the default here; the reader's strict
+  // it does not declare — `z.strictObject(…)` (the default here; the reader's strict
   // schema is what CLAUDE.md retired every version integer in favour of) or
-  // `.passthrough()` with a comment naming the external owner of the shape
+  // `z.looseObject(…)` with a comment naming the external owner of the shape
   // (a Claude settings file, a plugin manifest, an npm `package.json`, an
   // adopter config sub-tree that once silently stripped keys and cannot be
   // made strict without bricking those adopters). Zod's silent-strip default

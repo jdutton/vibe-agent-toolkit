@@ -143,13 +143,12 @@ interface ReduceReplayOptions extends CommitReplayOptions {
 }
 
 /** One row of the replay's query. */
-const QueryRowSchema = z.object({ relation: z.string(), row_json: z.string() }).passthrough();
+const QueryRowSchema = z.looseObject({ relation: z.string(), row_json: z.string() });
 type QueryRow = z.infer<typeof QueryRowSchema>;
 
 /** The least of a `resources query --format json` document this arm reads. */
 const QueryDocumentSchema = z
-  .object({ data: z.object({ rows: z.array(QueryRowSchema) }).passthrough() })
-  .passthrough();
+  .looseObject({ data: z.looseObject({ rows: z.array(QueryRowSchema) }) });
 
 /** One query run, as far as comparing it needs. */
 interface QueryRun {
@@ -325,20 +324,20 @@ export function reducesOf(counters: readonly WorkCounterReading[], commit: strin
 }
 
 /** The outcome dump, as the build writes it (the lab does not import the build's schema, but shares its two enumerations from utils). */
-const COUNT = z.number().int().nonnegative();
-const SubjectSchema = z.object({
+const COUNT = z.int().nonnegative();
+const SubjectSchema = z.strictObject({
   subject: z.string(),
   outcome: z.enum(SUBJECT_OUTCOMES),
   rootDependence: z.enum(ROOT_DEPENDENCE_ORDER).nullable(),
   callsValidated: COUNT,
   walkedFiles: COUNT.nullable(),
-  outsideAsked: z.object({ first: z.array(z.string()), total: COUNT }).strict().nullable(),
-}).strict();
-const RootSchema = z.object({ root: z.string(), subjects: z.array(SubjectSchema) }).strict();
-const OutcomesDumpSchema = z.object({
-  pid: z.number().int(),
-  runs: z.array(z.object({ tsconfig: z.array(RootSchema), tsResolve: z.array(RootSchema) }).strict()),
-}).strict();
+  outsideAsked: z.strictObject({ first: z.array(z.string()), total: COUNT }).nullable(),
+});
+const RootSchema = z.strictObject({ root: z.string(), subjects: z.array(SubjectSchema) });
+const OutcomesDumpSchema = z.strictObject({
+  pid: z.int(),
+  runs: z.array(z.strictObject({ tsconfig: z.array(RootSchema), tsResolve: z.array(RootSchema) })),
+});
 type OutcomesDump = z.infer<typeof OutcomesDumpSchema>;
 
 /**
@@ -483,7 +482,7 @@ export function parseRelationListing(stdout: string): RelationColumns[] | null {
     if (error instanceof SyntaxError) return null;
     throw error;
   }
-  const parsed = z.array(z.object({ name: z.string(), columns: z.array(z.string()), producer: z.string().nullable() }).strict()).safeParse(document);
+  const parsed = z.array(z.strictObject({ name: z.string(), columns: z.array(z.string()), producer: z.string().nullable() })).safeParse(document);
   return parsed.success ? parsed.data : null;
 }
 

@@ -1,7 +1,7 @@
 /**
  * OKF (Open Knowledge Format) v0.2 concept-document frontmatter.
  *
- * ## Why this one is `.passthrough()` and not `.strict()`
+ * ## Why this one is a `z.looseObject` and not `.strict()`
  *
  * `.claude/rules/schema-strictness.md` splits schemas by direction: strict for
  * what VAT emits, liberal for what VAT reads. An adopter's bundle is read, and
@@ -36,6 +36,7 @@
  * Modelling them would be describing a moving target for no reader.
  */
 
+import { numberOrInfinity } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 /**
@@ -62,40 +63,40 @@ const OkfActorSchema = z.string().min(1)
   .describe('Actor (§7): `<producer>/<version>`, `human:<id>`, or `process:<id>`');
 
 /** A `{ from, to }` window framing every `usage_count` beneath it (§5.1). */
-const OkfUsageWindowSchema = z.object({
+const OkfUsageWindowSchema = z.looseObject({
   from: OkfDatetimeSchema.optional().describe('Start of the usage window'),
   to: OkfDatetimeSchema.optional().describe('End of the usage window'),
-}).passthrough().describe('Datetime range framing the usage_count values (§5.1)');
+}).describe('Datetime range framing the usage_count values (§5.1)');
 
 /** One entry in `sources`: a material the concept derives from (§5.1). */
-export const OkfSourceSchema = z.object({
+export const OkfSourceSchema = z.looseObject({
   resource: z.string().min(1)
     .describe('REQUIRED (§5.1). A followable artifact — URL, bundle-relative path, references/ path — or a scope descriptor such as "all queries in BigQuery project X"'),
   id: z.string().optional()
     .describe('Stable key used as a markdown footnote label to attribute individual claims'),
   title: z.string().optional().describe('Human-readable label for the source'),
   author: OkfActorSchema.optional().describe('Credibility signal: who or what produced the source'),
-  usage_count: z.number().optional()
+  usage_count: numberOrInfinity().optional()
     .describe('Credibility signal: how often the resource was exercised over usage_window. Liveness and trend, never a score'),
   last_modified: OkfDatetimeSchema.optional()
     .describe('Credibility signal: when the source itself last changed (distinct from generated.at)'),
   usage_window: OkfUsageWindowSchema.optional()
     .describe('Per-entry override of the sibling-level usage_window'),
-}).passthrough().describe('One provenance source (§5.1)');
+}).describe('One provenance source (§5.1)');
 
 export type OkfSource = z.infer<typeof OkfSourceSchema>;
 
 /** How the current content was produced (§5.2). */
-const OkfGeneratedSchema = z.object({
+const OkfGeneratedSchema = z.looseObject({
   by: OkfActorSchema.describe('REQUIRED within generated (§5.2)'),
   at: OkfDatetimeSchema.optional().describe('When the content last meaningfully changed'),
-}).passthrough().describe('Production record (§5.2)');
+}).describe('Production record (§5.2)');
 
 /** One verification event (§5.2). */
-const OkfVerificationSchema = z.object({
+const OkfVerificationSchema = z.looseObject({
   by: OkfActorSchema.describe('Who or what confirmed the content'),
   at: OkfDatetimeSchema.optional().describe('When the verification happened'),
-}).passthrough().describe('One verification event (§5.2)');
+}).describe('One verification event (§5.2)');
 
 /**
  * OKF v0.2 concept-document frontmatter.
@@ -103,7 +104,7 @@ const OkfVerificationSchema = z.object({
  * Every non-reserved `.md` file beneath a bundle root carries one of these
  * (§3.1, §11.1). See the module docstring for why it is permissive.
  */
-export const OkfConceptFrontmatterSchema = z.object({
+export const OkfConceptFrontmatterSchema = z.looseObject({
   // 🪤 `.regex(/\S/)` rather than `.trim().min(1)`. Both refuse a whitespace-only
   // value in Zod, but `.trim()` is a TRANSFORM: it vanishes from the generated
   // JSON Schema, leaving the committed `.json` sibling — the artifact an adopter
@@ -131,6 +132,6 @@ export const OkfConceptFrontmatterSchema = z.object({
     .describe('Lifecycle (§5.4). Conventionally draft | stable | deprecated; absent means stable. Left open because §11 makes values beyond those three soft guidance'),
   stale_after: OkfDatetimeSchema.optional()
     .describe('Lifecycle (§5.5). An absolute instant: the concept is stale when now >= stale_after'),
-}).passthrough().describe('OKF v0.2 concept-document frontmatter — permissive by specification (§4.1, §11)');
+}).describe('OKF v0.2 concept-document frontmatter — permissive by specification (§4.1, §11)');
 
 export type OkfConceptFrontmatter = z.infer<typeof OkfConceptFrontmatterSchema>;

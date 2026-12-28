@@ -4,7 +4,8 @@
  * capture ({@link captureSkillTextGolden}) run on a BUILT copy of the commit the
  * golden pins ({@link PINNED_COMMIT}), over this tree's corpus. The golden is
  * what that commit reported; it is never written from this tree's code, which
- * is what it tests.
+ * is what it tests. One sentence is restated ({@link inZod4Words}): that commit ran Zod 3, whose
+ * wording of a wrong type a finding quotes.
  *
  * Adding a case: add its files to the corpus (a file with a NUL byte goes in
  * `writeSkillTextGolden`'s UTF-16LE table instead), then re-capture, from this
@@ -60,6 +61,11 @@ function buildPinnedCommit(): void {
   execFileSync(bun, ['x', 'tsc', '--build', 'packages/agent-skills', 'packages/cli'], { cwd: CHECKOUT, stdio: 'inherit' });
 }
 
+/** Zod 3's sentence for a wrong type, in the words Zod 4 has for it. */
+function inZod4Words(golden: string): string {
+  return golden.replaceAll(/"Expected (\w+), received (\w+)"/g, '"Invalid input: expected $1, received $2"');
+}
+
 buildPinnedCommit();
 
 /** A module of the pinned build: another tree's, typed by none of this one's declarations. */
@@ -108,7 +114,7 @@ try {
   const { text } = await captureSkillTextGolden(lane, [root, scratch], PINNED_COMMIT);
   if (/\/Users\/|\/home\/|\/private\/|\/var\/folders|[A-Z]:\\\\/.test(text)) throw new Error('an absolute path leaked into the golden');
   const out = safePath.join(SKILL_TEXT_GOLDEN_DIR, 'golden.json');
-  writeFileSync(out, text);
+  writeFileSync(out, inZod4Words(text));
   console.log(`wrote ${out} from ${PINNED_COMMIT}`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });

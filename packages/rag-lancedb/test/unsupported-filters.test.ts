@@ -173,14 +173,14 @@ describe('unsupported filters refuse rather than widen', () => {
       // The shape the old `/tags/` + `/type/` message match also accepted: a strict
       // schema that DECLARES both keys and refuses their values. Same field names in the
       // message, the opposite verdict about whether the key is supported.
-      const neighbour = z.object({ tags: z.string(), type: z.string() }).strict().safeParse({ tags: 1, type: 2 });
+      const neighbour = z.strictObject({ tags: z.string(), type: z.string() }).safeParse({ tags: 1, type: 2 });
       expect(neighbour.success).toBe(false);
       const error = neighbour.error;
       expect(error?.message).toMatch(/tags/);
       expect(error?.message).toMatch(/type/);
       expect(() => expectUnrecognizedKeys(error, ['tags', 'type'], [])).toThrow();
       // And an unknown-key refusal naming only ONE of them is not "every offender".
-      const partial = z.object({ type: z.string() }).strict().safeParse({ tags: ['auth'], type: 'guide' });
+      const partial = z.strictObject({ type: z.string() }).safeParse({ tags: ['auth'], type: 'guide' });
       expect(() => expectUnrecognizedKeys(partial.error, ['tags', 'type'], [])).toThrow();
     });
   });

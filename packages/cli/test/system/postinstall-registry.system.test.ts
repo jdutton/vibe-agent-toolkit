@@ -18,11 +18,12 @@ import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
-  createPackageAndHomeContext,
+  createInstalledPackageContext,
   createTempDirTracker,
   executeCli,
   fakeHomeEnv,
   getBinPath,
+  npmPostinstallEnv,
   writeTestFile,
 } from './test-common.js';
 
@@ -37,13 +38,6 @@ const SKILL_NAME = 'acme-skill';
 const PACKAGE_JSON_FILE = 'package.json';
 const PLUGIN_JSON_FILE = 'plugin.json';
 const CLAUDE_PLUGIN_SUBDIR = '.claude-plugin';
-
-/** npm env vars that mimic a real global npm postinstall context */
-const NPM_POSTINSTALL_ENV: Record<string, string> = {
-  npm_config_global: 'true',
-  npm_lifecycle_event: 'postinstall',
-  npm_command: 'install',
-};
 
 /**
  * Minimal SKILL.md content — enough to satisfy the postinstall install path.
@@ -152,7 +146,7 @@ function setupPostinstallRegistryTestSuite() {
    */
   const createTestContext = (): RegistryTestContext => {
     const tempDir = createTempDir();
-    return createPackageAndHomeContext(tempDir);
+    return createInstalledPackageContext(tempDir, PACKAGE_NAME);
   };
 
   /**
@@ -176,7 +170,7 @@ function setupPostinstallRegistryTestSuite() {
   const runPostinstall = async (packageDir: string, fakeHome: string, extraArgs: string[] = []) => {
     return executeCli(binPath, ['claude', 'plugin', 'install', '--npm-postinstall', ...extraArgs], {
       cwd: packageDir,
-      env: { ...NPM_POSTINSTALL_ENV, ...fakeHomeEnv(fakeHome) },
+      env: { ...npmPostinstallEnv(packageDir, PACKAGE_NAME), ...fakeHomeEnv(fakeHome) },
     });
   };
 
@@ -188,6 +182,20 @@ describe('claude plugin install --npm-postinstall plugin registry (system test)'
 
   afterEach(() => {
     suite.cleanup();
+  });
+
+  it('installs nothing under bun, which tells a hook neither the install nor the package, and names the package from its package.json', async () => {
+    const { packageDir, fakeHome } = suite.createFullPackageContext();
+    const npmTellsNothing = { npm_config_global: '', npm_lifecycle_event: '', npm_command: '', npm_package_name: '' };
+
+    const result = await executeCli(suite.binPath, ['claude', 'plugin', 'install', '--npm-postinstall'], {
+      cwd: packageDir,
+      env: { ...npmTellsNothing, ...fakeHomeEnv(fakeHome) },
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`npx vibe-agent-toolkit claude plugin install npm:${PACKAGE_NAME}\n`);
+    expect(existsSync(safePath.join(fakeHome, '.claude', 'plugins'))).toBe(false);
   });
 
   describe('when dist/.claude/plugins/marketplaces/ exists', () => {
@@ -330,8 +338,7 @@ describe('claude plugin install --npm-postinstall plugin registry (system test)'
       expect(existsSync(safePath.join(pluginSkillsDir, EXTRA_SKILL))).toBe(true);
 
       // v2: package with only SKILL_NAME — EXTRA_SKILL has been removed
-      const v2Dir = safePath.join(fakeHome, '..', 'v2-package');
-      mkdirSyncReal(v2Dir, { recursive: true });
+      const { packageDir: v2Dir } = createInstalledPackageContext(safePath.join(fakeHome, '..', 'v2'), PACKAGE_NAME);
       createFakeNpmPackage(v2Dir, {
         packageName: PACKAGE_NAME,
         version: '2.0.0',

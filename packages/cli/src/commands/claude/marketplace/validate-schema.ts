@@ -28,18 +28,18 @@ export const MARKETPLACE_VALIDATE_EXAMINED: ExaminedDeclaration = {
 };
 
 /** The manifest's own facts, once it validated against the marketplace schema. */
-const MarketplaceSchema = z.object({
+const MarketplaceSchema = z.strictObject({
   name: z.string().optional(),
   description: z.string().optional(),
   version: z.string().optional(),
   /** Every entry the manifest's `plugins` list declares, remote and local. */
-  pluginEntries: z.number().int().nonnegative().optional(),
+  pluginEntries: z.int().nonnegative().optional(),
   /** The entries whose `source` is a relative path — plugins this marketplace ships itself. */
-  localPluginSources: z.array(z.object({ name: z.string(), source: z.string() }).strict()).optional(),
-}).strict();
+  localPluginSources: z.array(z.strictObject({ name: z.string(), source: z.string() })).optional(),
+});
 
 /** One declared local plugin the run walked, keyed by the manifest entry it satisfies. */
-const PluginRowSchema = z.object({
+const PluginRowSchema = z.strictObject({
   /** The manifest entry's `name`. */
   name: z.string(),
   /** The manifest entry's `source`, as the manifest wrote it. */
@@ -55,9 +55,9 @@ const PluginRowSchema = z.object({
   status: z.enum(['ok', 'findings']),
   /** The findings the plugin's own validator published, by severity. */
   summary: SeverityCountsSchema,
-}).strict();
+});
 
-const MarketplaceValidateDataSchema = z.object({
+const MarketplaceValidateDataSchema = z.strictObject({
   /** The marketplace directory — the ONE base every `location` and path below is relative to. */
   root: z.string(),
   /** The manifest's facts; `null` when it is missing or does not validate. */
@@ -68,7 +68,7 @@ const MarketplaceValidateDataSchema = z.object({
   undeclared: z.array(z.string()),
   /** Paths inside a walked plugin the run would not open: each resolves outside the root. */
   refused: z.array(z.string()),
-}).strict();
+});
 
 export type MarketplaceValidateData = z.infer<typeof MarketplaceValidateDataSchema>;
 

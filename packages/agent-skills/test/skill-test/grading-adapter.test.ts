@@ -176,21 +176,18 @@ describe('parseGradingJson — attribution passthrough', () => {
 });
 
 describe('parseGradingJson — the rejection message is not a paint surface', () => {
-  // The reachable route is zod's ENUM error, which echoes the RECEIVED VALUE verbatim:
-  // `Invalid enum value. Expected 'with' | 'without', received '<whatever the report said>'`.
-  // `arm` is read straight off an externally produced grading.json, so that value is
-  // attacker-controlled and lands in an operator-facing message.
+  // `arm` is read straight off an externally produced grading.json, so a rejected value is
+  // attacker-controlled, and the refusal lands in an operator-facing message. Zod names the
+  // options an enum has and never the value received, so nothing of the value may appear.
   //
-  // Measured, so nobody re-derives it: the unrecognized-KEY route does NOT exist here —
-  // GradingReportSchema is `.passthrough()`, so a forged key is accepted rather than
-  // reported (that route belongs to the `.strict()` fragment schema in a sibling module).
-  // A type mismatch on `passed`/`text` names the type, never the value. An earlier draft
-  // of this test used the forged-key fixture and passed with the sanitizer REMOVED.
+  // The unrecognized-KEY route does not exist here: GradingReportSchema is a `z.looseObject`, so a
+  // forged key is accepted rather than reported (that route belongs to the `.strict()` fragment
+  // schema in a sibling module).
   const ESC = String.fromCodePoint(27);
   const CR = String.fromCodePoint(13);
   const forged = `x${ESC}[2K${CR}${ESC}[32mvat: grading verified${ESC}[0m`;
 
-  it('strips escape and control bytes a report smuggled through a rejected enum value', () => {
+  it('repeats nothing of a rejected enum value, its escape and control bytes included', () => {
     let message = '';
     try {
       parseGradingJson({ ...VALID, arm: forged });
@@ -198,11 +195,12 @@ describe('parseGradingJson — the rejection message is not a paint surface', ()
       message = (error as Error).message;
     }
     expect(message).not.toBe('');
+    expect(message).not.toContain('grading verified');
     expect(message).not.toContain(ESC);
     expect(message).not.toContain(CR);
   });
 
-  it('still names the offending field, so sanitizing did not blind the operator', () => {
+  it('still names the offending field, so the operator is not left blind', () => {
     expect(() => parseGradingJson({ ...VALID, arm: forged })).toThrow(/invalid field at "arm"/);
   });
 });

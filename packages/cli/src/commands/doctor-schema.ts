@@ -49,14 +49,14 @@ export const DOCTOR_EXAMINED: ExaminedDeclaration = {
   whenZero: 'Doctor ran no check at all, which is a defect in VAT — report it with the output of vat doctor --debug.',
 };
 
-const DoctorCheckSchema = z.object({
+const DoctorCheckSchema = z.strictObject({
   name: z.string(),
   outcome: z.enum(DOCTOR_OUTCOMES),
   message: z.string(),
   suggestion: z.string().optional(),
-}).strict();
+});
 
-const DoctorDataSchema = z.object({
+const DoctorDataSchema = z.strictObject({
   /** The working directory doctor ran from — what the checks and the project context are relative to. */
   currentDir: z.string(),
   /** The project root found from the working directory, or `null` outside any project. */
@@ -65,7 +65,7 @@ const DoctorDataSchema = z.object({
   configPath: z.string().nullable(),
   /** Every check that ran, in run order — the concise stderr view's filter never applies here. */
   checks: z.array(DoctorCheckSchema),
-}).strict();
+});
 
 /** Result of a single doctor check — one row of `data.checks`. */
 export type DoctorCheckResult = z.infer<typeof DoctorCheckSchema>;

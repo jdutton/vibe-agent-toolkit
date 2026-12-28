@@ -2904,7 +2904,7 @@
           {
             "severity": "error",
             "code": "SKILL_NAME_INVALID",
-            "message": "Expected string, received number",
+            "message": "Invalid input: expected string, received number",
             "field": "frontmatter.name",
             "fix": "Change name to lowercase alphanumeric with hyphens (e.g., \"my-skill\")",
             "location": "name-number/SKILL.md"
@@ -6456,7 +6456,7 @@
           {
             "severity": "error",
             "code": "SKILL_NAME_INVALID",
-            "message": "Expected string, received number",
+            "message": "Invalid input: expected string, received number",
             "field": "frontmatter.name",
             "fix": "Change name to lowercase alphanumeric with hyphens (e.g., \"my-skill\")",
             "location": "name-number/SKILL.md"

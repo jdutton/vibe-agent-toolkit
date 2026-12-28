@@ -45,28 +45,28 @@ import {
  * halves of `baseline.json` now reject it, so no reader has to decide which of two
  * blocks to believe.
  */
-const ArmTotalsSchema = z.object({
-  passed: z.number().int().nonnegative(),
-  total: z.number().int().nonnegative(),
-}).strict().refine((s) => s.passed <= s.total, {
-  message: 'passed cannot exceed total — a count above its own denominator is a grader or merge bug',
+const ArmTotalsSchema = z.strictObject({
+  passed: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+}).refine((s) => s.passed <= s.total, {
+  error: 'passed cannot exceed total — a count above its own denominator is a grader or merge bug',
 });
 
-export const EvalDeltaSchema = z.object({
+export const EvalDeltaSchema = z.strictObject({
   evalId: z.string().min(1),
-  withPassed: z.number().int().nonnegative(),
-  withTotal: z.number().int().nonnegative(),
-  withoutPassed: z.number().int().nonnegative(),
-  withoutTotal: z.number().int().nonnegative(),
+  withPassed: z.int().nonnegative(),
+  withTotal: z.int().nonnegative(),
+  withoutPassed: z.int().nonnegative(),
+  withoutTotal: z.int().nonnegative(),
   /**
    * `withPassed − withoutPassed`, or `null` when THIS eval's two arms were graded to
    * different depths. Signed: a negative delta means the control outscored the
    * treatment, which is a real observed outcome and is never clamped to zero.
    */
-  delta: z.number().int().nullable(),
-}).strict()
+  delta: z.int().nullable(),
+})
   .refine((e) => e.withPassed <= e.withTotal && e.withoutPassed <= e.withoutTotal, {
-    message: 'passed cannot exceed total on either arm',
+    error: 'passed cannot exceed total on either arm',
   })
   // The ARITHMETIC, checked rather than assumed. Nothing else in the codebase
   // asserts that the number in this field is the subtraction the field's own name
@@ -75,7 +75,7 @@ export const EvalDeltaSchema = z.object({
   // `evalDelta` that returned the wrong difference would have been invisible to
   // both. `null` is exempt — it means "not subtractable", not "subtracted wrong".
   .refine((e) => e.delta === null || e.delta === e.withPassed - e.withoutPassed, {
-    message: 'delta must equal withPassed − withoutPassed (or be null when the arms are not comparable)',
+    error: 'delta must equal withPassed − withoutPassed (or be null when the arms are not comparable)',
   });
 
 export type EvalDelta = z.infer<typeof EvalDeltaSchema>;
@@ -94,16 +94,16 @@ export type EvalDelta = z.infer<typeof EvalDeltaSchema>;
  * helping, so a WITH-arm failure is the EXPECTED state of an interesting baseline run
  * — the truncated shape is the common one, not the corner case.
  */
-export const DeltaTruncationSchema = z.object({
+export const DeltaTruncationSchema = z.strictObject({
   /** The (lower) tier whose gating failure stopped the run. */
-  gatedByTier: z.number().int(),
+  gatedByTier: z.int(),
   /** The lowest tier that never ran. */
-  firstSkippedTier: z.number().int(),
+  firstSkippedTier: z.int(),
   /** How many evals were never run on EITHER arm. */
-  totalSkipped: z.number().int().positive(),
+  totalSkipped: z.int().positive(),
   /** Their ids, flattened across the skipped tiers in ascending tier order. */
   evalIds: z.array(z.string().min(1)),
-}).strict();
+});
 
 export type DeltaTruncation = z.infer<typeof DeltaTruncationSchema>;
 
@@ -113,7 +113,7 @@ export type DeltaTruncation = z.infer<typeof DeltaTruncationSchema>;
  * comparison is trustworthy, this says what the comparison IS, and a reader who
  * wants only the number should not have to reconstruct it from two summaries.
  */
-export const BaselineDeltaSchema = z.object({
+export const BaselineDeltaSchema = z.strictObject({
   with: ArmTotalsSchema,
   without: ArmTotalsSchema,
   /**
@@ -124,7 +124,7 @@ export const BaselineDeltaSchema = z.object({
    * difference between the two numbers printed beside it — which is precisely the
    * kind of "close enough" number that gets quoted without its caveat.
    */
-  delta: z.number().int().nullable(),
+  delta: z.int().nullable(),
   perEval: z.array(EvalDeltaSchema),
   /**
    * Control-arm evals that produced no grade at all, so there was nothing to
@@ -145,13 +145,13 @@ export const BaselineDeltaSchema = z.object({
    * makes `baselineIntegrity` unconditional.
    */
   truncated: DeltaTruncationSchema.nullable(),
-}).strict()
+})
   // Same arithmetic check as {@link EvalDeltaSchema}, at the level the operator
   // actually quotes. `formatBaselineDeltaLine` prints the lift and the two arms
   // side by side, so a `delta` that is not their difference is a self-contradicting
   // sentence on stderr — and the schema was the only place that could have said so.
   .refine((d) => d.delta === null || d.delta === d.with.passed - d.without.passed, {
-    message: 'delta must equal with.passed − without.passed (or be null when the arms are not comparable)',
+    error: 'delta must equal with.passed − without.passed (or be null when the arms are not comparable)',
   });
 
 export type BaselineDelta = z.infer<typeof BaselineDeltaSchema>;
@@ -161,15 +161,15 @@ export type BaselineDelta = z.infer<typeof BaselineDeltaSchema>;
  * caller, which owns that schema) carrying vat's two extra blocks.
  *
  * Exists so the post-merge fail-closed gate can validate the file it just wrote.
- * `.passthrough()` because the grading fields ride alongside and are checked by
+ * `z.looseObject` because the grading fields ride alongside and are checked by
  * `GradingReportSchema`; the two blocks below are what THIS schema is for, and
  * both are REQUIRED — an absent `baselineIntegrity` is precisely the "written
  * before the check existed" state the block was made unconditional to rule out.
  */
-export const BaselineArtifactSchema = z.object({
+export const BaselineArtifactSchema = z.looseObject({
   baselineIntegrity: BaselineIntegritySchema,
   baselineDelta: BaselineDeltaSchema,
-}).passthrough();
+});
 
 /** Sum one arm's per-eval grades into the totals that arm's summary reports. */
 function armTotals(arm: readonly ArmEvalGrade[]): { passed: number; total: number } {

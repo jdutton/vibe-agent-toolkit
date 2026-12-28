@@ -11,25 +11,26 @@
           "description": "REQUIRED (§4.1). A short, self-explanatory kind — \"BigQuery Table\", \"Playbook\", \"Metric\". NOT centrally registered: an unknown value is legal and consumers must tolerate it"
         },
         "title": {
-          "type": "string",
-          "description": "Recommended. Human-readable display name"
+          "description": "Recommended. Human-readable display name",
+          "type": "string"
         },
         "description": {
-          "type": "string",
-          "description": "Recommended. One sentence summarizing the concept"
+          "description": "Recommended. One sentence summarizing the concept",
+          "type": "string"
         },
         "resource": {
-          "type": "string",
-          "description": "Recommended. URI uniquely identifying the underlying asset; absent for abstract concepts"
+          "description": "Recommended. URI uniquely identifying the underlying asset; absent for abstract concepts",
+          "type": "string"
         },
         "tags": {
+          "description": "Recommended. Short strings for cross-cutting categorization",
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "description": "Recommended. Short strings for cross-cutting categorization"
+          }
         },
         "sources": {
+          "description": "Provenance: the materials this concept derives from (§5.1)",
           "type": "array",
           "items": {
             "type": "object",
@@ -40,23 +41,24 @@
                 "description": "REQUIRED (§5.1). A followable artifact — URL, bundle-relative path, references/ path — or a scope descriptor such as \"all queries in BigQuery project X\""
               },
               "id": {
-                "type": "string",
-                "description": "Stable key used as a markdown footnote label to attribute individual claims"
+                "description": "Stable key used as a markdown footnote label to attribute individual claims",
+                "type": "string"
               },
               "title": {
-                "type": "string",
-                "description": "Human-readable label for the source"
+                "description": "Human-readable label for the source",
+                "type": "string"
               },
               "author": {
+                "description": "Credibility signal: who or what produced the source",
                 "type": "string",
-                "minLength": 1,
-                "description": "Credibility signal: who or what produced the source"
+                "minLength": 1
               },
               "usage_count": {
-                "type": "number",
-                "description": "Credibility signal: how often the resource was exercised over usage_window. Liveness and trend, never a score"
+                "description": "Credibility signal: how often the resource was exercised over usage_window. Liveness and trend, never a score",
+                "type": "number"
               },
               "last_modified": {
+                "description": "Credibility signal: when the source itself last changed (distinct from generated.at)",
                 "anyOf": [
                   {
                     "type": "string"
@@ -65,23 +67,38 @@
                     "type": "string",
                     "format": "date-time"
                   }
-                ],
-                "description": "Credibility signal: when the source itself last changed (distinct from generated.at)"
+                ]
               },
               "usage_window": {
+                "description": "Per-entry override of the sibling-level usage_window",
                 "type": "object",
                 "properties": {
                   "from": {
-                    "$ref": "#/definitions/okf-concept-frontmatter/properties/sources/items/properties/last_modified",
-                    "description": "Start of the usage window"
+                    "description": "Start of the usage window",
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    ]
                   },
                   "to": {
-                    "$ref": "#/definitions/okf-concept-frontmatter/properties/sources/items/properties/last_modified",
-                    "description": "End of the usage window"
+                    "description": "End of the usage window",
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    ]
                   }
                 },
-                "additionalProperties": true,
-                "description": "Per-entry override of the sibling-level usage_window"
+                "additionalProperties": true
               }
             },
             "required": [
@@ -89,14 +106,41 @@
             ],
             "additionalProperties": true,
             "description": "One provenance source (§5.1)"
-          },
-          "description": "Provenance: the materials this concept derives from (§5.1)"
+          }
         },
         "usage_window": {
-          "$ref": "#/definitions/okf-concept-frontmatter/properties/sources/items/properties/usage_window",
-          "description": "Datetime range framing every usage_count in sources (§5.1)"
+          "description": "Datetime range framing every usage_count in sources (§5.1)",
+          "type": "object",
+          "properties": {
+            "from": {
+              "description": "Start of the usage window",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            },
+            "to": {
+              "description": "End of the usage window",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true
         },
         "generated": {
+          "description": "Trust: how the current content was produced (§5.2)",
           "type": "object",
           "properties": {
             "by": {
@@ -105,17 +149,25 @@
               "description": "REQUIRED within generated (§5.2)"
             },
             "at": {
-              "$ref": "#/definitions/okf-concept-frontmatter/properties/sources/items/properties/last_modified",
-              "description": "When the content last meaningfully changed"
+              "description": "When the content last meaningfully changed",
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              ]
             }
           },
           "required": [
             "by"
           ],
-          "additionalProperties": true,
-          "description": "Trust: how the current content was produced (§5.2)"
+          "additionalProperties": true
         },
         "verified": {
+          "description": "Trust: verification events. A bare mapping MUST be read as a one-element list (§5.2)",
           "anyOf": [
             {
               "type": "object",
@@ -126,8 +178,16 @@
                   "description": "Who or what confirmed the content"
                 },
                 "at": {
-                  "$ref": "#/definitions/okf-concept-frontmatter/properties/sources/items/properties/last_modified",
-                  "description": "When the verification happened"
+                  "description": "When the verification happened",
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -139,19 +199,50 @@
             {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/okf-concept-frontmatter/properties/verified/anyOf/0"
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Who or what confirmed the content"
+                  },
+                  "at": {
+                    "description": "When the verification happened",
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "by"
+                ],
+                "additionalProperties": true,
+                "description": "One verification event (§5.2)"
               }
             }
-          ],
-          "description": "Trust: verification events. A bare mapping MUST be read as a one-element list (§5.2)"
+          ]
         },
         "status": {
-          "type": "string",
-          "description": "Lifecycle (§5.4). Conventionally draft | stable | deprecated; absent means stable. Left open because §11 makes values beyond those three soft guidance"
+          "description": "Lifecycle (§5.4). Conventionally draft | stable | deprecated; absent means stable. Left open because §11 makes values beyond those three soft guidance",
+          "type": "string"
         },
         "stale_after": {
-          "$ref": "#/definitions/okf-concept-frontmatter/properties/sources/items/properties/last_modified",
-          "description": "Lifecycle (§5.5). An absolute instant: the concept is stale when now >= stale_after"
+          "description": "Lifecycle (§5.5). An absolute instant: the concept is stale when now >= stale_after",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string",
+              "format": "date-time"
+            }
+          ]
         }
       },
       "required": [

@@ -2,7 +2,7 @@
  * The PUBLISHED `project-config.json` refuses what `loadConfig` refuses about `resources.checks`.
  *
  * Two of the config's refusals are Zod refinements — a check named like a built-in, and
- * `allowEmpty` without `examined` — and `zod-to-json-schema` drops every refinement. An editor or
+ * `allowEmpty` without `examined` — and `toJsonSchema` drops every refinement. An editor or
  * CI step validating against the committed artifact then accepted a config `loadConfig` refused.
  * These cases validate the COMMITTED file with a real JSON Schema validator, so they fail the day
  * the generator stops emitting either constraint.

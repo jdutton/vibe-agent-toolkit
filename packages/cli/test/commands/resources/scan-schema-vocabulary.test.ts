@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RESOURCES_SCAN_REPORT_SCHEMA } from '../../../src/commands/resources/scan-schema.js';
 
-const DATA = RESOURCES_SCAN_REPORT_SCHEMA.innerType().options[0].shape.data.shape;
+const DATA = RESOURCES_SCAN_REPORT_SCHEMA.options[0].shape.data.shape;
 
 describe('vat resources scan vocabulary', () => {
   it('publishes exactly the crawl source kinds', () => {

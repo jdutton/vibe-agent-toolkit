@@ -38,8 +38,7 @@
   ],
   "dependencies": {
     "picomatch": "^4.0.3",
-    "zod": "^3.25.0",
-    "zod-to-json-schema": "^3.24.5"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@vibe-agent-toolkit/utils": "workspace:*"

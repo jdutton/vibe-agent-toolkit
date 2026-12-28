@@ -1,5 +1,5 @@
+import { isoTimestamp, keyedRecord, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 import {
   isRecord,
@@ -14,7 +14,7 @@ export type { RegistryShapeDrift } from './registry-drift.js';
 /**
  * `installed_plugins.json` is written and owned by Claude Code — VAT only reads it.
  * Per VAT's Postel's Law rule (CLAUDE.md: "Reading outside world → liberal"), these
- * schemas `.passthrough()` and keep `scope` open: an unrecognized field or install
+ * schemas loose and keep `scope` open: an unrecognized field or install
  * scope is drift in someone else's file, not an error in the user's setup.
  *
  * Modelling it strictly turned every shape Claude Code added — the `project` scope,
@@ -42,7 +42,7 @@ const KNOWN_SCOPE_SET: ReadonlySet<string> = new Set(KNOWN_INSTALLATION_SCOPES);
  * Single plugin installation entry
  */
 const PluginInstallationSchema = z
-  .object({
+  .looseObject({
     scope: z
       .string()
       .describe(
@@ -62,14 +62,10 @@ const PluginInstallationSchema = z
       .string()
       .describe('Installed version (semver or commit SHA)'),
 
-    installedAt: z
-      .string()
-      .datetime()
+    installedAt: isoTimestamp()
       .describe('ISO 8601 timestamp when plugin was first installed'),
 
-    lastUpdated: z
-      .string()
-      .datetime()
+    lastUpdated: isoTimestamp()
       .describe('ISO 8601 timestamp when plugin was last updated'),
 
     gitCommitSha: z
@@ -83,8 +79,7 @@ const PluginInstallationSchema = z
       .describe(
         'Whether plugin is installed locally (not from marketplace). Current Claude Code no longer writes this field.',
       ),
-  })
-  .passthrough();
+  });
 
 /**
  * Schema for installed_plugins.json registry
@@ -95,7 +90,7 @@ const PluginInstallationSchema = z
  * A single plugin can have multiple installations (e.g., both user and project scope).
  */
 export const InstalledPluginsRegistrySchema = z
-  .object({
+  .looseObject({
     // Claude Code's file, Claude Code's number: `installed_plugins.json` is
     // written by another vendor and declares its own format version. Reading
     // it is an external fact, like `ANTHROPIC_VERSION`, not a VAT version
@@ -104,16 +99,14 @@ export const InstalledPluginsRegistrySchema = z
     // eslint-disable-next-line local/no-version-literal -- external format version declared by Claude Code's own file, not a VAT constant
     version: z.literal(2).describe('Registry format version as Claude Code writes it (currently 2)'),
 
-    plugins: z
-      .record(
-        z
-          .string()
-          .regex(/^[^@]+@[^@]+$/, 'Key must be in format "plugin@marketplace"'),
-        z.array(PluginInstallationSchema).min(1),
-      )
+    plugins: keyedRecord(
+      z
+        .string()
+        .regex(/^[^@]+@[^@]+$/, 'Key must be in format "plugin@marketplace"'),
+      z.array(PluginInstallationSchema).min(1),
+    )
       .describe('Map of plugin@marketplace to installation entries'),
   })
-  .passthrough()
   .describe('Installed plugins registry structure');
 
 export type InstalledPluginsRegistry = z.infer<
@@ -121,9 +114,9 @@ export type InstalledPluginsRegistry = z.infer<
 >;
 export type PluginInstallation = z.infer<typeof PluginInstallationSchema>;
 
-export const InstalledPluginsRegistryJsonSchema = zodToJsonSchema(
+export const InstalledPluginsRegistryJsonSchema = toJsonSchema(
   InstalledPluginsRegistrySchema,
-  { name: 'InstalledPluginsRegistry', $refStrategy: 'none' },
+  { name: 'InstalledPluginsRegistry', target: 'draft-07' },
 );
 
 const KNOWN_REGISTRY_KEYS: ReadonlySet<string> = new Set(['version', 'plugins']);
@@ -175,7 +168,7 @@ function collectEntryDrift(
 }
 
 /**
- * Report what `.passthrough()` absorbed: fields and scope values in an
+ * Report what the loose schemas absorbed: fields and scope values in an
  * installed-plugins registry that VAT's model does not recognize.
  *
  * Deduplicated by message — the point is "Claude Code writes something new",

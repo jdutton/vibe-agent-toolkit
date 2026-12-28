@@ -82,7 +82,7 @@ const IO_SET = {
       'onnxruntime-web', '@lancedb/lancedb', 'eslint',
     ],
     pure: [
-      'picomatch', 'zod', 'zod-to-json-schema', 'commander', 'semver', 'yaml', 'github-slugger', 'ajv', 'ajv-formats',
+      'picomatch', 'zod', 'commander', 'semver', 'yaml', 'github-slugger', 'ajv', 'ajv-formats',
       'handlebars', 'ignore', 'ini', 'jsonc-parser', 'marked', 'mdast-util-to-string', 'micromark', 'parse5',
       'remark-frontmatter', 'remark-gfm', 'remark-parse', 'unified', 'unist-util-visit', 'gpt-tokenizer', 'apache-arrow',
     ],

@@ -11,7 +11,7 @@
 import * as lancedb from '@lancedb/lancedb';
 import type { ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { z, type ZodObject, type ZodRawShape } from 'zod';
+import { z, type ZodObject } from 'zod';
 
 import { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
 import {
@@ -32,7 +32,7 @@ afterEach(suite.afterEach);
  * @param metadataSchema - The metadata schema to open with (default: the default schema)
  * @returns A provider over the suite's database with document storage on and a runtime-free embedder
  */
-function openWithDocuments(metadataSchema?: ZodObject<ZodRawShape>): Promise<LanceDBRAGProvider> {
+function openWithDocuments(metadataSchema?: ZodObject): Promise<LanceDBRAGProvider> {
   return LanceDBRAGProvider.create({
     dbPath: suite.dbPath,
     storeDocuments: true,
@@ -42,7 +42,7 @@ function openWithDocuments(metadataSchema?: ZodObject<ZodRawShape>): Promise<Lan
 }
 
 /** Index one resource under `schema`, then close that provider. */
-async function indexUnder(schema: ZodObject<ZodRawShape>, resource: ResourceMetadata): Promise<void> {
+async function indexUnder(schema: ZodObject, resource: ResourceMetadata): Promise<void> {
   const provider = await openWithDocuments(schema);
   expect((await provider.indexResources([resource], suite.content)).errors).toEqual([]);
   await provider.close();

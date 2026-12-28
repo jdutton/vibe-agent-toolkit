@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { __internal as publishInternal } from '../../src/commands/claude/marketplace/publish.js';
 import { __internal as buildInternal } from '../../src/commands/claude/plugin/build.js';
-import { detectSource, isGlobalNpmInstall } from '../../src/commands/claude/plugin/helpers.js';
+import { detectSource, isGlobalNpmInstall, isStraightIn, placesOfUserInstall } from '../../src/commands/claude/plugin/helpers.js';
 import { __internal as installInternal } from '../../src/commands/claude/plugin/install.js';
 import { __internal as uninstallInternal } from '../../src/commands/claude/plugin/uninstall.js';
 import { __internal as supervisorInternal } from '../../src/commands/resources/check-supervisor.js';
@@ -51,7 +51,7 @@ describe('install source strings', () => {
 
 describe('isGlobalNpmInstall', () => {
   const npmEnv = (global: string, event: string, command: string): void => {
-    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_lifecycle_event', 'NPM_LIFECYCLE_EVENT', 'npm_command', 'NPM_COMMAND']) vi.stubEnv(name, undefined as never);
+    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_config_location', 'NPM_CONFIG_LOCATION', 'npm_lifecycle_event', 'NPM_LIFECYCLE_EVENT', 'npm_command', 'NPM_COMMAND']) vi.stubEnv(name, undefined as never);
     vi.stubEnv('npm_config_global', global);
     vi.stubEnv('npm_lifecycle_event', event);
     vi.stubEnv('npm_command', command);
@@ -59,6 +59,12 @@ describe('isGlobalNpmInstall', () => {
 
   it('is true only for the postinstall of a global `npm install`', () => {
     npmEnv('true', 'postinstall', 'install');
+    expect(isGlobalNpmInstall()).toBe(true);
+  });
+
+  it('is true for `--location=global`, which sets no other setting', () => {
+    npmEnv('', 'postinstall', 'install');
+    vi.stubEnv('npm_config_location', 'global');
     expect(isGlobalNpmInstall()).toBe(true);
   });
 
@@ -77,6 +83,39 @@ describe('isGlobalNpmInstall', () => {
     vi.stubEnv('NPM_LIFECYCLE_EVENT', 'postinstall');
     vi.stubEnv('NPM_COMMAND', 'install');
     expect(isGlobalNpmInstall()).toBe(true);
+  });
+});
+
+describe('placesOfUserInstall', () => {
+  const PLUGIN = '@vibe-agent-toolkit/vat-development-agents';
+
+  it('is where npm puts a package the user named, on POSIX and on Windows', () => {
+    expect(placesOfUserInstall('/usr/local', '@acme/tools')).toEqual(['/usr/local/lib/node_modules/@acme/tools', '/usr/local/node_modules/@acme/tools']);
+  });
+
+  it('is also directly beneath vibe-agent-toolkit for the plugin that package brings', () => {
+    expect(placesOfUserInstall('/usr/local', PLUGIN)).toEqual([
+      `/usr/local/lib/node_modules/${PLUGIN}`,
+      `/usr/local/lib/node_modules/vibe-agent-toolkit/node_modules/${PLUGIN}`,
+      `/usr/local/node_modules/${PLUGIN}`,
+      `/usr/local/node_modules/vibe-agent-toolkit/node_modules/${PLUGIN}`,
+    ]);
+  });
+});
+
+describe('isStraightIn', () => {
+  const MODULES = '/usr/local/lib/node_modules';
+
+  it.each([
+    ['a package', `${MODULES}/tools`, true],
+    ['a package in a scope', `${MODULES}/@acme/tools`, true],
+    ['a dependency', `${MODULES}/other/node_modules/tools`, false],
+    ['a dependency in a scope', `${MODULES}/other/node_modules/@acme/tools`, false],
+    ['a directory of a package', `${MODULES}/other/tools`, false],
+    ['the directory itself', MODULES, false],
+    ['another place', '/home/me/tools', false],
+  ])('%s: %s is %s', (_what, directory, expected) => {
+    expect(isStraightIn(MODULES, directory)).toBe(expected);
   });
 });
 

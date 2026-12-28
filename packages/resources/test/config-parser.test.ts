@@ -365,7 +365,7 @@ claude:
   });
 
   it('WARNS about a typo nested under a resources collection, not silently strips it', async () => {
-    // The six sub-schemas under `resources:` were `.passthrough()` on the
+    // The six sub-schemas under `resources:` were loose on the
     // premise that strictness would refuse an adopter's config. It would not:
     // every loader parses through `parseConfigAllowingUnknownKeys`, which
     // downgrades an unrecognized key at ANY depth to this warning. With

@@ -12,6 +12,12 @@ describe('GradingSummarySchema hardening', () => {
     expect(r.success).toBe(true);
   });
 
+  // An external grader's numbers, read as liberally as its fields.
+  it('accepts a count past the safe integers and an infinite pass_rate', () => {
+    const r = GradingSummarySchema.safeParse({ passed: 0, total: 2 ** 53, pass_rate: Number.POSITIVE_INFINITY });
+    expect(r.success).toBe(true);
+  });
+
   it('rejects a negative count', () => {
     expect(GradingSummarySchema.safeParse({ passed: -1, total: 2 }).success).toBe(false);
   });
@@ -34,7 +40,7 @@ describe('GradingSummarySchema hardening', () => {
  * `arm` and `evalId` are the two fields that make the pair of `--baseline`
  * artifacts (grading.json = WITH, baseline.json = WITHOUT) tellable apart and
  * lineable up per eval. Both are OPTIONAL — an externally produced grading.json
- * carries neither — but both schemas are `.passthrough()`, so declaring them is
+ * carries neither — but both schemas are loose objects, so declaring them is
  * only load-bearing in one way: a value of the WRONG type must now be rejected
  * where an undeclared field would have sailed through untouched. These pin that.
  */

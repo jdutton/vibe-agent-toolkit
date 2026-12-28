@@ -28,7 +28,7 @@ export const AGENT_SKILLS_SCHEMAS_DIR = safePath.join(dirname(fileURLToPath(impo
 /**
  * Post-process marketplace-manifest schema to add path traversal constraint.
  *
- * zodToJsonSchema cannot encode Zod's .refine() calls, so we manually inject
+ * toJsonSchema cannot encode Zod's .refine() calls, so we manually inject
  * a JSON Schema `not: { pattern }` constraint onto the string source option.
  *
  * Pattern "\.\." rejects any string containing literal ".." (directory traversal).

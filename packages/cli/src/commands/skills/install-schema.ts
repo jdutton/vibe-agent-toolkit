@@ -29,7 +29,7 @@ export const SKILLS_INSTALL_EXAMINED: ExaminedDeclaration = {
   whenZero: 'Unreachable: a source holding no skill is refused (USAGE_INVALID) before any skill is counted.',
 };
 
-const SkillsInstallDataSchema = z.object({
+const SkillsInstallDataSchema = z.strictObject({
   /** `npm:<pkg>` as typed, otherwise the resolved source path. */
   source: z.string(),
   target: z.string(),
@@ -37,13 +37,13 @@ const SkillsInstallDataSchema = z.object({
   /** `true` for `--dry-run`: the plan, with nothing written. */
   dryRun: z.boolean(),
   /** Installed (or, under `--dry-run`, planned); empty when validation stopped the batch. */
-  skills: z.array(z.object({
+  skills: z.array(z.strictObject({
     name: z.string(),
     installPath: z.string(),
     /** `--dry-run` only: something is already at `installPath`, which the run replaces (only under `--force`: without it the plan is refused). */
     alreadyInstalled: z.boolean().optional(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export type SkillsInstallData = z.infer<typeof SkillsInstallDataSchema>;
 

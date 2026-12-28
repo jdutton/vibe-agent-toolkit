@@ -23,22 +23,21 @@ export const FRONTMATTER_FENCES = [none, unclosed, closed] as const;
 export type FrontmatterFence = (typeof FRONTMATTER_FENCES)[number];
 
 const SkillTextMatchSchema = z
-  .object({
+  .strictObject({
     /** The record's position in `matches`: the order the detectors emit in. */
-    ordinal: z.number().int().nonnegative(),
+    ordinal: z.int().nonnegative(),
     family: z.enum(SKILL_TEXT_FAMILIES as [SkillTextFamily, ...SkillTextFamily[]]),
     patternId: z.enum(SKILL_TEXT_PATTERN_IDS as [PatternId, ...PatternId[]]),
     /** 1-based, in the string the family scans (the parser body for the `*Body` families). */
-    line: z.number().int().positive(),
+    line: z.int().positive(),
     /** What matched, raw: a constructor trims, truncates or formats it as today's message does. */
     matchText: z.string(),
   })
-  .strict()
   .superRefine((match, context) => {
     const allowed: readonly PatternId[] = SKILL_TEXT_FAMILY_PATTERNS[match.family];
     if (!allowed.includes(match.patternId)) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: `pattern ${match.patternId} is not one of family ${match.family}'s`,
         path: ['patternId'],
       });
@@ -53,9 +52,9 @@ const FAMILY_RANK = new Map(SKILL_TEXT_FAMILIES.map((family, rank) => [family, r
  * matches' families never go back in {@link SKILL_TEXT_FAMILIES} order.
  */
 export const SkillTextFactsSchema = z
-  .object({
+  .strictObject({
     /** The text's line count, split on the line separator. */
-    lineCount: z.number().int().positive(),
+    lineCount: z.int().positive(),
     /** The first H1's raw capture (untrimmed; a CRLF file keeps its CR), or `null`. */
     h1: z.string().nullable(),
     /**
@@ -67,13 +66,12 @@ export const SkillTextFactsSchema = z
     frontmatterFence: z.enum(FRONTMATTER_FENCES),
     matches: z.array(SkillTextMatchSchema),
   })
-  .strict()
   .superRefine((facts, context) => {
     let rank = 0;
     for (const [index, match] of facts.matches.entries()) {
       if (match.ordinal !== index) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `match ${index} carries ordinal ${match.ordinal}`,
           path: ['matches', index, 'ordinal'],
         });
@@ -81,7 +79,7 @@ export const SkillTextFactsSchema = z
       const matchRank = FAMILY_RANK.get(match.family) ?? rank;
       if (matchRank < rank) {
         context.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `match ${index} of family ${match.family} comes after a later family`,
           path: ['matches', index, 'family'],
         });

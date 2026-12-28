@@ -15,11 +15,11 @@
           "description": "Lines in the decoded text, split on \"\\n\" alone: a CRLF file counts its CRs into the lines, not as separators"
         },
         "h1": {
+          "description": "The rest of the first line that starts with \"#\" and a space or tab, raw (untrimmed; a CRLF file keeps its CR), anywhere in the text — frontmatter and code blocks included — or null when there is none",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The rest of the first line that starts with \"#\" and a space or tab, raw (untrimmed; a CRLF file keeps its CR), anywhere in the text — frontmatter and code blocks included — or null when there is none"
+          ]
         },
         "frontmatterFence": {
           "type": "string",

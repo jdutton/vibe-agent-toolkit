@@ -180,6 +180,8 @@ function pluginRegistryNames(r: CaseRoot, flatSkills: readonly string[], folds =
 
 /** Where a lane's package lives: a directory for local / dev / postinstall, an archive for the rest. */
 const packageDir = (r: CaseRoot): string => safePath.join(r.root, 'input', 'pkg');
+/** The postinstall lane's package, where `npm install -g` puts one the user named: under the input as its prefix. */
+const installedDir = (r: CaseRoot): string => safePath.join(r.root, 'input', 'lib', 'node_modules', PACKAGE);
 const inputDir = (r: CaseRoot): string => safePath.join(r.root, 'input');
 const tgzPath = (r: CaseRoot): string => safePath.join(inputDir(r), 'fx-pkg-1.0.0.tgz');
 
@@ -223,7 +225,7 @@ function writeLaneInput(lane: PluginLane, r: CaseRoot, files: readonly TreeFile[
     writeFileSync(tgzPath(r), tarFixture(prefixed('package', files).map(([name, data]) => ({ name, data }))));
     return;
   }
-  writeTree(packageDir(r), files);
+  writeTree(lane === 'npm-postinstall' ? installedDir(r) : packageDir(r), files);
 }
 
 function laneArgv(lane: PluginLane, r: CaseRoot): string[] {
@@ -257,8 +259,10 @@ function npmMocks(r: CaseRoot): void {
 }
 
 /** The postinstall lane only runs inside a global `npm install`, which these variables say it is. */
-function postinstallMocks(): void {
+function postinstallMocks(r: CaseRoot): void {
   vi.stubEnv('npm_config_global', 'true');
+  vi.stubEnv('npm_config_global_prefix', inputDir(r));
+  vi.stubEnv('npm_package_name', PACKAGE);
   vi.stubEnv('npm_lifecycle_event', 'postinstall');
   vi.stubEnv('npm_command', 'install');
 }
@@ -285,7 +289,7 @@ export function pluginInstallCase(lane: PluginLane, variant: PluginVariant): Ver
     ...(variant === 'replaces-case-alias' ? { statRewrites: simulatedAlias.statRewrites } : {}),
   };
   if (lane === 'npm') return { ...base, mocks: npmMocks };
-  if (lane === 'npm-postinstall') return { ...base, mocks: postinstallMocks, cwd: packageDir };
+  if (lane === 'npm-postinstall') return { ...base, mocks: postinstallMocks, cwd: installedDir };
   return base;
 }
 

@@ -65,9 +65,9 @@ import { SUPERVISED_RUN_NOUN, type SupervisedChild, type SupervisedVerb } from '
  * ABSENCE is what {@link unitInFlight} reads as `startup` — a run killed before
  * it could say anything at all.
  */
-const StartedEntrySchema = z.object({
+const StartedEntrySchema = z.strictObject({
   kind: z.literal('started'),
-}).strict();
+});
 
 /**
  * The population finished — how it was obtained, what it cost, and how much of
@@ -79,7 +79,7 @@ const StartedEntrySchema = z.object({
  * parent distinguishes those two endings by this line's presence and nothing
  * else, so it must never be written early or optimistically.
  */
-const PopulationEntrySchema = z.object({
+const PopulationEntrySchema = z.strictObject({
   kind: z.literal('population'),
   population: z.enum(POPULATION_ORIGINS),
   // Carried across for the reason `lensMs` is: an interrupted run's document is
@@ -100,7 +100,7 @@ const PopulationEntrySchema = z.object({
   // The TypeScript that answered a `tsconfig_*` relation, carried for the reason every field here
   // is: an interrupted run's document is rebuilt from these lines alone.
   typescriptVersion: z.string().optional(),
-}).strict();
+});
 
 /**
  * The files the population enumerated and did not admit, each routed data or ts file with no rows
@@ -114,12 +114,12 @@ const PopulationEntrySchema = z.object({
  * Written immediately BEFORE the population line, never after it: the population line is what says
  * a kill has a projection to report on, so whatever rides with it must already be on disk.
  */
-const NotAdmittedEntrySchema = z.object({
+const NotAdmittedEntrySchema = z.strictObject({
   kind: z.literal('not-admitted'),
   // Validated by the issue schema, typed as the issue the child built: zod's own
   // inference widens every optional field to `| undefined`, which no issue carries.
   findings: z.array(z.custom<ValidationIssue>((value) => ValidationIssueSchema.safeParse(value).success)),
-}).strict();
+});
 
 /**
  * A check's statement is ABOUT to run.
@@ -129,10 +129,10 @@ const NotAdmittedEntrySchema = z.object({
  * flight but not which one — and "one of your forty rules hangs" is not an
  * actionable report.
  */
-const StartEntrySchema = z.object({
+const StartEntrySchema = z.strictObject({
   kind: z.literal('start'),
   name: z.string(),
-}).strict();
+});
 
 /**
  * A check completed — the same fields `CheckCost` publishes.
@@ -144,7 +144,7 @@ const StartEntrySchema = z.object({
  * a completed run uses, rather than growing a second payload builder that could
  * drift from it.
  */
-const CheckEntrySchema = z.object({
+const CheckEntrySchema = z.strictObject({
   kind: z.literal('check'),
   name: z.string(),
   durationMs: z.number(),
@@ -155,15 +155,15 @@ const CheckEntrySchema = z.object({
   // disagrees the day a project declares a check of the same name.
   builtin: z.literal(true).optional(),
   // 🪤 Must be declared: the strict schema DROPS an unknown line, and the check vanishes.
-  examined: z.number().int().nonnegative().optional(),
+  examined: z.int().nonnegative().optional(),
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
   // 🔑 A broken check's RESOURCE_CHECK_BROKEN as published, so a killed run rebuilds it word for word.
-  refusal: z.object({ message: z.string(), location: z.string().optional(), reason: CHECK_REFUSAL_REASON_SCHEMA.optional() }).strict().optional(),
-}).strict();
+  refusal: z.strictObject({ message: z.string(), location: z.string().optional(), reason: CHECK_REFUSAL_REASON_SCHEMA.optional() }).optional(),
+});
 
 /** 🚨 `examined` is about to run; without this line a kill here reads as the violations statement hanging. */
-const ExaminingEntrySchema = z.object({
+const ExaminingEntrySchema = z.strictObject({
   kind: z.literal('examining'),
   name: z.string(),
   durationMs: z.number(),
@@ -171,18 +171,18 @@ const ExaminingEntrySchema = z.object({
   // 🔑 Every field the cost record carries, so a kill rebuilds the entry a completed run publishes.
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
-}).strict();
+});
 
 /** 🚨 A declared statement's rows are about to convert; without this a kill reads as a hung statement. */
-const ConvertingEntrySchema = z.object({
+const ConvertingEntrySchema = z.strictObject({
   kind: z.literal('converting'),
   name: z.string(),
   durationMs: z.number(),
   rows: z.number(),
-  examined: z.number().int().nonnegative().optional(),
+  examined: z.int().nonnegative().optional(),
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
-}).strict();
+});
 
 /**
  * Every statement has returned — every check has filed its cost, or a query's
@@ -206,9 +206,9 @@ const ConvertingEntrySchema = z.object({
  * check's row-to-issue conversion — that window has its own state,
  * {@link ConvertingEntrySchema}, and the check's cost is filed after it.
  */
-const StatementsCompleteEntrySchema = z.object({
+const StatementsCompleteEntrySchema = z.strictObject({
   kind: z.literal('statements-complete'),
-}).strict();
+});
 
 const ProgressEntrySchema = z.discriminatedUnion('kind', [
   StartedEntrySchema,

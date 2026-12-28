@@ -25,32 +25,32 @@ export const PLUGIN_BUILD_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No marketplace was built — declare one under claude.marketplaces in vibe-agent-toolkit.config.yaml.',
 };
 
-const PluginBuildDataSchema = z.object({
+const PluginBuildDataSchema = z.strictObject({
   /** Marketplaces whose every plugin was assembled and whose marketplace.json was written. */
-  marketplacesBuilt: z.number().int().nonnegative(),
-  pluginsBuilt: z.number().int().nonnegative(),
+  marketplacesBuilt: z.int().nonnegative(),
+  pluginsBuilt: z.int().nonnegative(),
   /** Plugins entered by `externalSource`: listed in marketplace.json, never built. */
-  pluginsReferenced: z.number().int().nonnegative(),
+  pluginsReferenced: z.int().nonnegative(),
   /** Pool skills copied into the built plugins. */
-  skillsPackaged: z.number().int().nonnegative(),
-  marketplaces: z.array(z.object({
+  skillsPackaged: z.int().nonnegative(),
+  marketplaces: z.array(z.strictObject({
     name: z.string(),
     status: z.enum(['ok', 'findings']),
     /** Why the marketplace stopped short of its marketplace.json — a plugin failed the build gate. */
     reason: z.string().optional(),
-    plugins: z.array(z.object({
+    plugins: z.array(z.strictObject({
       name: z.string(),
       outputPath: z.string(),
       skills: z.array(z.string()),
-    }).strict()),
-    externalPlugins: z.array(z.object({
+    })),
+    externalPlugins: z.array(z.strictObject({
       name: z.string(),
       version: z.string().optional(),
       /** The same object marketplace.json carries as this entry's `source`. */
       source: ExternalPluginSourceSchema,
-    }).strict()),
-  }).strict()),
-}).strict();
+    })),
+  })),
+});
 
 export type PluginBuildData = z.infer<typeof PluginBuildDataSchema>;
 

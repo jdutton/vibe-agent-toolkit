@@ -88,7 +88,7 @@ export interface RowSetTableSpec<
   /** Whether this is the instance's head table: one row per stored row set. */
   readonly head: Head;
   /** The Zod schema one row validates against. */
-  readonly schema: z.ZodType<Row, z.ZodTypeDef, unknown>;
+  readonly schema: z.ZodType<Row, unknown>;
   /** The columns that identify a row, in comparison order; always `blob, variant, ...`. */
   readonly primaryKey: readonly ColumnOf<Row>[];
   /** Every column, in the order the row schema declares it. */
@@ -165,7 +165,7 @@ function rowSetTable<Name extends RowSetTableName, Instance extends RowSetInstan
   name: string,
   instance: Instance,
   head: Head,
-  schema: z.ZodType<RowSetRowTypes[Name], z.ZodTypeDef, unknown>,
+  schema: z.ZodType<RowSetRowTypes[Name], unknown>,
   primaryKey: readonly ColumnOf<RowSetRowTypes[Name]>[],
   columnRoles: ColumnRoles<ColumnOf<RowSetRowTypes[Name]>>,
 ): RowSetTableSpec<Name, RowSetRowTypes[Name], Head, Instance> {

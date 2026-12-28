@@ -22,20 +22,20 @@ export const SKILL_TEST_RUN_EXAMINED: ExaminedDeclaration = {
   whenZero: "Declare at least one eval in the skill's evals.json (or the suite --evals names).",
 };
 
-const SkillTestRunDataSchema = z.object({
+const SkillTestRunDataSchema = z.strictObject({
   /** The skill reference as passed — a declared name or a path. */
   skill: z.string(),
   /** The harness's human verdict line (`PASS 3/3`, the dry-run preview), also on stderr as `Summary:`. */
   description: z.string(),
   /** Every eval the run graded, with its composite verdict (output expectations and tool verdict). */
-  evals: z.array(z.object({ id: z.string(), passed: z.boolean() }).strict()),
-  artifacts: z.object({
+  evals: z.array(z.strictObject({ id: z.string(), passed: z.boolean() })),
+  artifacts: z.strictObject({
     /** The `friction.json` the run wrote, or `null` when it wrote none (a dry run). */
     frictionReport: z.string().nullable(),
     /** The harness root (`--out`). On a default run only its `results/` child survives. */
     outputDir: z.string(),
-  }).strict(),
-}).strict();
+  }),
+});
 
 /** The document this command publishes. */
 export const SKILL_TEST_RUN_REPORT_SCHEMA = reportSchema(SkillTestRunDataSchema, FindingSchema);

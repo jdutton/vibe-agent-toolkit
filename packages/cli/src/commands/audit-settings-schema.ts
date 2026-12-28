@@ -31,7 +31,7 @@ export const AUDIT_SETTINGS_EXAMINED: ExaminedDeclaration = {
 const root = z.string();
 
 /** `--file <path>`: the one settings file named. */
-const FileModeSchema = z.object({
+const FileModeSchema = z.strictObject({
   mode: z.literal('file'),
   root,
   /** The file, relative to `root`. */
@@ -40,14 +40,14 @@ const FileModeSchema = z.object({
   /** How `detectedType` was arrived at: `declared` (--type), `inferred`, `ambiguous`, or `undetermined` (not JSON; an unreadable file is refused, never reported). */
   typeConfidence: z.enum(['declared', 'inferred', 'ambiguous', 'undetermined']),
   /** `null` when the file is not a JSON object, so there are no fields to list — not the same answer as `[]`. */
-  fields: z.array(z.object({ key: z.string(), value: z.string().optional(), count: z.number().int().optional() }).strict()).nullable(),
-}).strict();
+  fields: z.array(z.strictObject({ key: z.string(), value: z.string().optional(), count: z.int().optional() })).nullable(),
+});
 
 /** `--show-paths`: every settings path Claude Code reads, probed. */
-const PathsModeSchema = z.object({
+const PathsModeSchema = z.strictObject({
   mode: z.literal('paths'),
   root,
-  paths: z.array(z.object({
+  paths: z.array(z.strictObject({
     label: z.string(),
     path: z.string(),
     /** `undetermined` when the probe itself failed — not the same answer as `false`. */
@@ -55,19 +55,19 @@ const PathsModeSchema = z.object({
     readable: z.union([z.boolean(), z.literal('undetermined')]),
     level: z.string(),
     accessError: z.string().optional(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 /** The default mode: the settings the layers merge into, from the working directory. */
-const EffectiveModeSchema = z.object({
+const EffectiveModeSchema = z.strictObject({
   mode: z.literal('effective'),
   root,
   /** Every settings file loaded, highest precedence first. */
-  layers: z.array(z.object({ level: z.string(), file: z.string() }).strict()),
+  layers: z.array(z.strictObject({ level: z.string(), file: z.string() })),
   /** Merged values, each with its source; keys are Claude Code's settings keys. */
   effectiveSettings: z.record(z.string(), z.unknown()),
   /** Rules that can never take effect, and what shadows each. The findings say the same thing, one per rule. */
-  conflicts: z.array(z.object({
+  conflicts: z.array(z.strictObject({
     kind: z.string(),
     rule: z.string(),
     ruleSource: z.string(),
@@ -77,8 +77,8 @@ const EffectiveModeSchema = z.object({
     shadowedBySource: z.string(),
     shadowedByLevel: z.string(),
     shadowedByList: z.string(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 const AuditSettingsDataSchema = z.discriminatedUnion('mode', [FileModeSchema, PathsModeSchema, EffectiveModeSchema]);
 

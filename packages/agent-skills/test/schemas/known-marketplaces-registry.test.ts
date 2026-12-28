@@ -268,7 +268,7 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'source',
-				'Required'
+				'received undefined'
 			);
 		});
 
@@ -284,7 +284,7 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'installLocation',
-				'Required'
+				'received undefined'
 			);
 		});
 
@@ -300,7 +300,7 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'lastUpdated',
-				'Required'
+				'received undefined'
 			);
 		});
 
@@ -315,7 +315,7 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'source',
-				'Expected object'
+				'expected object'
 			);
 		});
 
@@ -330,7 +330,7 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'source.source',
-				'Expected string'
+				'expected string'
 			);
 		});
 
@@ -345,7 +345,7 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'installLocation',
-				'Expected string'
+				'expected string'
 			);
 		});
 
@@ -399,8 +399,21 @@ describe('KnownMarketplacesRegistrySchema', () => {
 				KnownMarketplacesRegistrySchema,
 				invalid,
 				'',
-				'String must contain at least 1 character'
+				'expected string to have >=1 characters'
 			);
 		});
+	});
+});
+
+describe('KnownMarketplacesRegistrySchema timestamps', () => {
+	it.each([
+		['2026-01-04T12:00Z', true],
+		['2026-01-04T12:00:00+0200', true],
+		['2026-01-04T12:00:00+02:00', true],
+		['2026-01-04T12:00:00', false],
+		['2026-01-04T25:00:00Z', false],
+	])('%s: accepted is %s', (lastUpdated, accepted) => {
+		const registry = registryWithEntry({ source: TEST_GITHUB_SOURCE, installLocation: TEST_INSTALL_LOCATION, lastUpdated });
+		expect(KnownMarketplacesRegistrySchema.safeParse(registry).success).toBe(accepted);
 	});
 });

@@ -21,19 +21,19 @@ export const PLUGIN_LIST_EXAMINED: ExaminedDeclaration = {
   whenZero: 'Neither Claude Code registry was consulted — check that HOME (or CLAUDE_CONFIG_DIR) names the Claude configuration to list.',
 };
 
-const PluginListDataSchema = z.object({
+const PluginListDataSchema = z.strictObject({
   target: z.literal('code'),
   /** Where each registry was read from: `installed_plugins.json`, and the legacy `skills/` directory. */
-  sources: z.object({ pluginRegistry: z.string(), legacySkillsDir: z.string() }).strict(),
-  plugins: z.array(z.object({
+  sources: z.strictObject({ pluginRegistry: z.string(), legacySkillsDir: z.string() }),
+  plugins: z.array(z.strictObject({
     name: z.string(),
     marketplace: z.string(),
     version: z.string(),
     installedAt: z.string(),
     source: z.string(),
-  }).strict()),
-  legacySkills: z.array(z.object({ name: z.string(), path: z.string(), type: z.string() }).strict()),
-}).strict();
+  })),
+  legacySkills: z.array(z.strictObject({ name: z.string(), path: z.string(), type: z.string() })),
+});
 
 export type PluginListData = z.infer<typeof PluginListDataSchema>;
 

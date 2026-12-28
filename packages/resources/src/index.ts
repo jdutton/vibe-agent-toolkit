@@ -1349,7 +1349,7 @@ export {
 // that matched fewer files would let VAT certify a bundle while a file it never
 // read broke conformance. §11's "a consumer MUST NOT reject ..." binds
 // consumers; VAT is tooling for publishers, so findings default to `error`.
-// The frontmatter schema is `.passthrough()` for the mirror-image reason: an
+// The frontmatter schema is a `z.looseObject` for the mirror-image reason: an
 // adopter's bundle is EXTERNAL data, and §4.1 forbids rejecting unknown keys.
 // See docs/concepts/knowledge-interop-formats.md.
 export {

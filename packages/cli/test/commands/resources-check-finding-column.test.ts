@@ -15,6 +15,6 @@ describe('the finding column coordinate', () => {
   });
 
   it('is the same declaration in vat resources check\'s finding schema', () => {
-    expect(CHECK_FINDING_SCHEMA.innerType().shape.column).toBe(ValidationIssueObjectSchema.shape.column);
+    expect(CHECK_FINDING_SCHEMA.shape.column).toBe(ValidationIssueObjectSchema.shape.column);
   });
 });

@@ -15,13 +15,12 @@ import {
   projectionColumnTypes,
   projectionRowShape,
   scalarColumn,
-  ZodScalar,
 } from '../src/projection/column-kinds.js';
 import { isProjectionTable, storedRelationSpecs } from '../src/projection/derived-table-registry.js';
 import { PROJECTION_TABLES } from '../src/projection/table-registry.js';
 
 /** Classify one ad-hoc column, which is what every case below needs. */
-function classify(schema: z.ZodTypeAny): { kind: string; nullable: boolean } {
+function classify(schema: z.ZodType): { kind: string; nullable: boolean } {
   return projectionColumnType('column', schema);
 }
 
@@ -32,7 +31,7 @@ describe('projectionColumnType', () => {
   });
 
   it('separates an integer from a real, since only one can be stored exactly', () => {
-    expect(classify(z.number().int()).kind).toBe('integer');
+    expect(classify(z.int()).kind).toBe('integer');
     expect(classify(z.number()).kind).toBe('real');
   });
 
@@ -51,7 +50,7 @@ describe('projectionColumnType', () => {
 
   it('sees through refinements to the type underneath', () => {
     expect(classify(z.string().min(1).describe('x')).kind).toBe('text');
-    expect(classify(z.number().int().superRefine(() => undefined)).kind).toBe('integer');
+    expect(classify(z.int().superRefine(() => undefined)).kind).toBe('integer');
   });
 
   it('reports nullability from the wrapper chain', () => {
@@ -77,12 +76,15 @@ describe('projectionColumnType', () => {
 });
 
 describe('projectionRowShape', () => {
-  it('unwraps a row schema wrapped in superRefine', () => {
-    // Two of the thirteen are; a caller reading `.shape` directly sees nothing.
+  it('reads a row schema that carries a superRefine', () => {
     expect(Object.keys(projectionRowShape(PROJECTION_TABLES.resourceRealizations.schema)))
       .toContain('symlinkResolves');
     expect(Object.keys(projectionRowShape(PROJECTION_TABLES.resolutionContexts.schema)))
       .toContain('extentContextId');
+  });
+
+  it('unwraps a wrapped row schema', () => {
+    expect(Object.keys(projectionRowShape(z.object({ a: z.string() }).nullable().optional()))).toStrictEqual(['a']);
   });
 
   it('refuses a schema that is not an object underneath', () => {
@@ -119,9 +121,9 @@ describe('the scalar kind', () => {
       .toStrictEqual({ kind: 'scalar', nullable: true, companions });
   });
 
-  it('keeps the class through .describe(), which rebuilds the schema through its constructor', () => {
+  it('stays a scalar through .describe(), which makes another schema', () => {
     const described = scalarColumn(companions).describe('a value');
-    expect(described).toBeInstanceOf(ZodScalar);
+    expect(described).not.toBe(scalarColumn(companions));
     expect(classify(described).kind).toBe('scalar');
   });
 
@@ -132,7 +134,7 @@ describe('the scalar kind', () => {
 
   it('admits exactly a string, a number, a boolean and null', () => {
     const schema = scalarColumn(companions);
-    for (const value of ['1', 1, true, null]) expect(schema.safeParse(value).success, String(value)).toBe(true);
+    for (const value of ['1', 1, Number.POSITIVE_INFINITY, true, null]) expect(schema.safeParse(value).success, String(value)).toBe(true);
     for (const value of [{}, [], undefined]) expect(schema.safeParse(value).success, typeof value).toBe(false);
   });
 

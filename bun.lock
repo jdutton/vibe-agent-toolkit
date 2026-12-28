@@ -45,8 +45,7 @@
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
         "picomatch": "^4.0.3",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "ajv": "^8.17.1",
@@ -62,8 +61,7 @@
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "ignore": "^7.0.5",
@@ -87,7 +85,7 @@
         "picomatch": "^4.0.3",
         "semver": "^7.8.6",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@vibe-agent-toolkit/dev-tools": "workspace:*",
@@ -124,8 +122,7 @@
         "typescript": "6.0.3",
         "which": "^5.0.0",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@types/markdown-it": "^14.1.2",
@@ -153,7 +150,7 @@
         "commander": "^12.1.0",
         "semver": "^7.8.6",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
@@ -172,11 +169,11 @@
       "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
+        "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
         "gpt-tokenizer": "^2.6.0",
         "onnxruntime-web": "^1.27.0",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
     },
     "packages/rag-lancedb": {
@@ -188,7 +185,7 @@
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
         "apache-arrow": "^18.1.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
     },
     "packages/resource-compiler": {
@@ -230,7 +227,7 @@
         "unified": "^11.0.5",
         "unist-util-visit": "^5.0.0",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@types/mdast": "^4.0.4",
@@ -242,8 +239,7 @@
       "version": "0.2.0-rc.22",
       "dependencies": {
         "picomatch": "^4.0.3",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@vibe-agent-toolkit/utils": "workspace:*",
@@ -266,7 +262,7 @@
       "devDependencies": {
         "@types/adm-zip": "^0.5.8",
         "@types/which": "^3.0.4",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "peerDependencies": {
         "eslint": ">=9.0.0",
@@ -322,6 +318,7 @@
     "vitest": "4.1.12",
     "ws": "8.21.1",
     "yaml": "2.9.0",
+    "zod": "4.6.7",
   },
   "packages": {
     "@azu/format-text": ["@azu/format-text@1.0.2", "", {}, "sha512-Swi4N7Edy1Eqq82GxgEECXSSLyn6GOb5htRFPzBDdUkECGXtlf12ynO5oJSpWKPwCaUssOu7NfhDcCWpIC6Ywg=="],
@@ -1910,7 +1907,7 @@
 
     "yocto-queue": ["yocto-queue@0.1.0", "", {}, "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="],
 
-    "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
+    "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "zod-to-json-schema": ["zod-to-json-schema@3.25.2", "", { "peerDependencies": { "zod": "^3.25.28 || ^4" } }, "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA=="],
 
@@ -1985,8 +1982,6 @@
     "is-expression/acorn": ["acorn@7.4.1", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-nQyp0o1/mNdbTO1PO6kHkwSrmgZ0MT/jCCpNiwbUjGoRN4dlBhqJtoQuCnEOKzgTVwg0ZWiCoQy6SxMebQVh8A=="],
 
     "jscpd/commander": ["commander@15.0.0", "", {}, "sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg=="],
-
-    "knip/zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "mdast-util-find-and-replace/escape-string-regexp": ["escape-string-regexp@5.0.0", "", {}, "sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw=="],
 

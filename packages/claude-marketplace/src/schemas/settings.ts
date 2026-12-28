@@ -1,3 +1,4 @@
+import { keyedRecord, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import { HooksConfigSchema } from './hooks-config.js';
@@ -6,11 +7,11 @@ import { PermissionsConfigSchema } from './permissions.js';
 import { SandboxConfigSchema } from './sandbox-config.js';
 
 /** The fields of the kinds whose fields VAT checks. */
-const CHECKED_SOURCES = new Map<string, z.ZodTypeAny>([
-  ['github', z.object({ repo: z.string(), ref: z.string().optional(), sha: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
-  ['url', z.object({ url: z.string(), ref: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
-  ['npm', z.object({ package: z.string(), version: z.string().optional(), registry: z.string().optional() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
-  ['hostPattern', z.object({ hostPattern: z.string() }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+const CHECKED_SOURCES = new Map<string, z.ZodType>([
+  ['github', z.looseObject({ repo: z.string(), ref: z.string().optional(), sha: z.string().optional() }) /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+  ['url', z.looseObject({ url: z.string(), ref: z.string().optional() }) /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+  ['npm', z.looseObject({ package: z.string(), version: z.string().optional(), registry: z.string().optional() }) /* Claude Code settings — Anthropic owns the marketplace-source shape */],
+  ['hostPattern', z.looseObject({ hostPattern: z.string() }) /* Claude Code settings — Anthropic owns the marketplace-source shape */],
 ]);
 
 /**
@@ -19,9 +20,9 @@ const CHECKED_SOURCES = new Map<string, z.ZodTypeAny>([
  *
  * @see https://code.claude.com/docs/en/plugins/marketplace-reference#marketplace-sources - every kind, with its fields
  */
-export const MarketplaceSourceSchema = z.object({ source: z.string().min(1) }).passthrough() /* Claude Code settings — Anthropic owns the marketplace-source shape */
+export const MarketplaceSourceSchema = z.looseObject({ source: z.string().min(1) }) /* Claude Code settings — Anthropic owns the marketplace-source shape */
   .superRefine((value, ctx) => {
-    for (const issue of CHECKED_SOURCES.get(value.source)?.safeParse(value).error?.issues ?? []) ctx.addIssue(issue);
+    for (const issue of CHECKED_SOURCES.get(value.source)?.safeParse(value).error?.issues ?? []) ctx.addIssue({ ...issue });
   });
 
 export type MarketplaceSource = z.infer<typeof MarketplaceSourceSchema>;
@@ -32,11 +33,10 @@ export type MarketplaceSource = z.infer<typeof MarketplaceSourceSchema>;
  * @see https://code.claude.com/docs/en/settings — "Git & Attribution" section
  */
 const AttributionConfigSchema = z
-  .object({
+  .looseObject({
     commit: z.string().optional(),
     pr: z.string().optional(),
-  })
-  .passthrough();
+  });
 
 /**
  * Spinner customization.
@@ -44,28 +44,25 @@ const AttributionConfigSchema = z
  * @see https://code.claude.com/docs/en/settings — "UI & Display" section
  */
 const SpinnerVerbsSchema = z
-  .object({
+  .looseObject({
     mode: z.enum(['append', 'replace']).optional(),
     verbs: z.array(z.string()).optional(),
-  })
-  .passthrough();
+  });
 
 const SpinnerTipsOverrideSchema = z
-  .object({
+  .looseObject({
     excludeDefault: z.boolean().optional(),
     tips: z.array(z.string()).optional(),
-  })
-  .passthrough();
+  });
 
 /**
  * Status line or file suggestion command configuration.
  */
 const CommandConfigSchema = z
-  .object({
+  .looseObject({
     type: z.literal('command'),
     command: z.string(),
-  })
-  .passthrough();
+  });
 
 /**
  * Fields valid at ALL settings levels (user + project + managed).
@@ -73,7 +70,7 @@ const CommandConfigSchema = z
  * @see https://code.claude.com/docs/en/settings
  */
 const SharedSettingsSchema = z
-  .object({
+  .looseObject({
     // Model
     model: z.string().optional(),
     alwaysThinkingEnabled: z.boolean().optional(),
@@ -82,7 +79,7 @@ const SharedSettingsSchema = z
     permissions: PermissionsConfigSchema.optional(),
 
     // Environment
-    env: z.record(z.string(), z.string()).optional(),
+    env: keyedRecord(z.string(), z.string()).optional(),
 
     // Hooks & automation
     hooks: HooksConfigSchema.optional(),
@@ -96,11 +93,11 @@ const SharedSettingsSchema = z
     deniedMcpServers: z.array(McpServerPolicySchema).optional(),
 
     // Plugins & marketplaces
-    extraKnownMarketplaces: z.record(z.string(), z.object({
+    extraKnownMarketplaces: keyedRecord(z.string(), z.looseObject({
       source: MarketplaceSourceSchema,
       autoUpdate: z.boolean().optional(),
-    }).passthrough()).optional(),
-    enabledPlugins: z.record(z.string(), z.boolean()).optional(),
+    })).optional(),
+    enabledPlugins: keyedRecord(z.string(), z.boolean()).optional(),
 
     // Sandbox
     sandbox: SandboxConfigSchema.optional(),
@@ -124,9 +121,8 @@ const SharedSettingsSchema = z
     // Files & directories
     respectGitignore: z.boolean().optional(),
     plansDirectory: z.string().optional(),
-    cleanupPeriodDays: z.number().int().positive().optional(),
-  })
-  .passthrough();
+    cleanupPeriodDays: wholeNumber().positive().optional(),
+  });
 
 /**
  * Managed-settings-only fields (enterprise/IT admin).
@@ -140,7 +136,7 @@ export const ManagedSettingsSchema = SharedSettingsSchema.extend({
 
   // Authentication & API
   forceLoginMethod: z.enum(['claudeai', 'console']).optional(),
-  forceLoginOrgUUID: z.string().uuid().optional(),
+  forceLoginOrgUUID: z.guid().optional(),
   apiKeyHelper: z.string().optional(),
   otelHeadersHelper: z.string().optional(),
   awsAuthRefresh: z.string().optional(),
@@ -180,7 +176,7 @@ export const ManagedSettingsSchema = SharedSettingsSchema.extend({
 
   // Fast mode
   fastModePerSessionOptIn: z.boolean().optional(),
-}).passthrough();
+});
 
 export const UserSettingsSchema = SharedSettingsSchema;
 export const ProjectSettingsSchema = SharedSettingsSchema;

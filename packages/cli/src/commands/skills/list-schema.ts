@@ -23,20 +23,20 @@ export const SKILLS_LIST_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No search root was scanned — pass a project directory, an npm: or .tgz source, or --user.',
 };
 
-const SkillsListDataSchema = z.object({
+const SkillsListDataSchema = z.strictObject({
   /** The one absolute path in the document; every `skills[].path` is relative to it. */
   root: z.string(),
   /** `project`, `user`, or `npm` (an npm: or .tgz source inspected without installing). */
   context: z.string(),
-  skills: z.array(z.object({
+  skills: z.array(z.strictObject({
     /** The name the skill's frontmatter declares — what `vat skills install` installs it as. */
     name: z.string(),
     path: z.string(),
     /** `false` for a non-standard filename (`skill.md`, `Skill.md`); `warning` says which. */
     valid: z.boolean(),
     warning: z.string().optional(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export type SkillsListData = z.infer<typeof SkillsListDataSchema>;
 

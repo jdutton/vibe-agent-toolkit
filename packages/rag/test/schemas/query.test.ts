@@ -153,7 +153,7 @@ describe('RAGQuerySchema refuses unknown keys rather than erasing them', () => {
   });
 
   it('agrees with the JSON Schema it publishes, which already refused this key', () => {
-    // 🔑 The two halves of one exported contract had opposite verdicts. `zod-to-json-schema`
+    // 🔑 The two halves of one exported contract had opposite verdicts. `toJsonSchema`
     // emits `additionalProperties: false` for a plain object, so an adopter validating
     // against the published `RAGQueryJsonSchema` has always been TOLD the typo is invalid —
     // while VAT's own `safeParse` accepted it and deleted the key. The strictness below is

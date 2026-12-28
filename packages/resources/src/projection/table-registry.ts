@@ -20,9 +20,6 @@
  *   holds its shape as the object literal it was declared with, so `.shape`'s
  *   key order *is* the declaration order — which is the order the row schemas
  *   already document and the order the generated JSON Schemas already carry.
- *   Two of the fifteen row schemas are wrapped in `.superRefine()`, so the shape
- *   lives one `ZodEffects` deep; `projectionRowShape` unwraps rather than each
- *   caller knowing that.
  * - **The SQL name is derived from the field name.** `resourceRealizations` →
  *   `resource_realizations` holds for all fifteen, and the JSON Schema filenames
  *   (`projection-resource-realizations`) are that name with dashes. A hand-kept
@@ -104,7 +101,7 @@ type ColumnOf<Row> = keyof Row & string;
  * `resource_realizations.mtime` is a `z.coerce.date()`, so at least one row
  * schema's input genuinely differs from its output.
  */
-type RowSchema<Row> = z.ZodType<Row, z.ZodTypeDef, unknown>;
+type RowSchema<Row> = z.ZodType<Row, unknown>;
 
 /** Everything a consumer needs to read, write or query one table. */
 export interface ProjectionTableSpec<

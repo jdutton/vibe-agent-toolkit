@@ -11,7 +11,7 @@ import { FindingSchema, reportSchema, type Report } from '@vibe-agent-toolkit/sc
 import { z } from 'zod';
 
 /** One checked bundle's `data` row: what was read, never the findings (those are the envelope's). */
-const OkfBundleSummarySchema = z.object({
+const OkfBundleSummarySchema = z.strictObject({
   /** The `okf.bundles.<name>` key. */
   bundle: z.string(),
   /** The root as the config file wrote it — never the resolved absolute path. */
@@ -22,9 +22,9 @@ const OkfBundleSummarySchema = z.object({
   reservedDocuments: z.array(z.string()),
   /** What the root `index.md` declares, when it declares a well-formed one. Reported, never obeyed. */
   declaredOkfVersion: z.string().optional(),
-}).strict();
+});
 
-const OkfValidateDataSchema = z.object({
+const OkfValidateDataSchema = z.strictObject({
   bundles: z.array(OkfBundleSummarySchema),
   /**
    * Present only when there was nothing to check, and says what to declare or
@@ -41,7 +41,7 @@ const OkfValidateDataSchema = z.object({
    * to run this verb.
    */
   notice: z.string().optional(),
-}).strict();
+});
 
 export type OkfValidateData = z.infer<typeof OkfValidateDataSchema>;
 

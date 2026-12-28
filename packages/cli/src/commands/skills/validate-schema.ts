@@ -30,22 +30,22 @@ export const SKILLS_VALIDATE_EXAMINED: ExaminedDeclaration = {
 };
 
 /** One validated skill — every one, clean or not. */
-const SkillRowSchema = z.object({
+const SkillRowSchema = z.strictObject({
   /** The skill's name, as discovery read it from its frontmatter. */
   name: z.string(),
   status: z.enum(['ok', 'findings']),
   /** The findings this skill published, by severity. */
   summary: SeverityCountsSchema,
   /** Findings `validation.allow` suppressed for this skill — a count, never published as findings. */
-  allowed: z.number().int().nonnegative(),
-}).strict();
+  allowed: z.int().nonnegative(),
+});
 
-const SkillsValidateDataSchema = z.object({
+const SkillsValidateDataSchema = z.strictObject({
   /** The directory the config was read from — the ONE base every finding `location` is relative to. */
   root: z.string(),
   /** One row per skill validated, in validation order. */
   skills: z.array(SkillRowSchema),
-}).strict();
+});
 
 export type SkillsValidateData = z.infer<typeof SkillsValidateDataSchema>;
 

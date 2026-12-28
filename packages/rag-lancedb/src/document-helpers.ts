@@ -7,7 +7,7 @@
 
 import type { CoreRAGChunk, IndexWarning, TokenCounter } from '@vibe-agent-toolkit/rag';
 import type { ResourceMetadata } from '@vibe-agent-toolkit/resources';
-import type { ZodObject, ZodRawShape } from 'zod';
+import type { ZodObject } from 'zod';
 
 import type { TableColumns } from './lancedb-primitives.js';
 import { accepts, asDeclared, misfitOf, typeLabel } from './metadata-type.js';
@@ -42,7 +42,7 @@ export interface DocumentRecord {
 export function overlayChunkMetadata<TMetadata extends Record<string, unknown>>(
   ragChunks: CoreRAGChunk[],
   frontmatter: Record<string, unknown> | undefined,
-  metadataSchema: ZodObject<ZodRawShape>,
+  metadataSchema: ZodObject,
 ): (CoreRAGChunk & TMetadata)[] {
   return ragChunks.map((chunk) => {
     const chunkWithMetadata: Record<string, unknown> = { ...chunk };
@@ -69,7 +69,7 @@ export function overlayChunkMetadata<TMetadata extends Record<string, unknown>>(
  */
 export function missingDocumentColumns(
   tableColumns: readonly string[],
-  metadataSchema: ZodObject<ZodRawShape>,
+  metadataSchema: ZodObject,
 ): TableColumns | undefined {
   const { samples, holds } = metadataColumns(metadataSchema);
   const missing = Object.entries(samples).filter(([name]) => !tableColumns.includes(name));
@@ -96,7 +96,7 @@ function quoted(value: unknown): string {
 export function metadataWarnings(
   { id, frontmatter = {} }: Pick<ResourceMetadata, 'id' | 'frontmatter'>,
   rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
-  metadataSchema: ZodObject<ZodRawShape>,
+  metadataSchema: ZodObject,
 ): IndexWarning[] {
   return Object.entries(metadataSchema.shape).flatMap(([field, zodType]) => {
     const value = frontmatter[field] ?? null;
@@ -133,7 +133,7 @@ export function createDocumentRecord(
   contentHash: string,
   totalChunks: number,
   tokenCounter: TokenCounter,
-  metadataSchema: ZodObject<ZodRawShape>,
+  metadataSchema: ZodObject,
 ): DocumentRecord {
   // Metadata first, core fields after, so a metadata schema that reuses a core
   // column name cannot overwrite the core value — the same order chunk rows use.

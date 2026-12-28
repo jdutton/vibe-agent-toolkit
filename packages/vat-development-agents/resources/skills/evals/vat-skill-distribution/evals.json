@@ -78,10 +78,10 @@
       "files": [
         "fixtures/package-missing-dist.json"
       ],
-      "expected_output": "Identifies that the `files` array only lists README.md and omits `dist`, so the built plugin tree (dist/.claude/plugins/marketplaces/...) is never included in the published npm tarball. When the consumer's postinstall runs, VAT finds no dist/.claude/plugins/marketplaces directory in the installed package, emits a guidance message, and exits 0 — which exactly matches the silent 'nothing shows up, no error' symptom. Fix: add `dist` to the `files` array and re-publish.",
+      "expected_output": "Identifies that the `files` array only lists README.md and omits `dist`, so the built plugin tree (dist/.claude/plugins/marketplaces/...) is never included in the published npm tarball. When the consumer's postinstall runs, VAT finds no dist/.claude/plugins/marketplaces directory in the installed package, prints a message npm does not show, and exits 0 — which exactly matches the silent 'nothing shows up, no error' symptom. Fix: add `dist` to the `files` array and re-publish.",
       "expectations": [
         "Identifies that the `files` array omits `dist`, so the built plugin/marketplace tree is not included in the published package even though it builds locally.",
-        "Explains that the postinstall hook therefore finds no dist plugin/marketplace directory in the installed package and exits 0 with a guidance message rather than registering anything — matching the 'nothing shows up, no error' symptom.",
+        "Explains that the postinstall hook therefore finds no dist plugin/marketplace directory in the installed package and exits 0 without registering anything, its message hidden by npm — matching the 'nothing shows up, no error' symptom.",
         "Recommends adding `dist` to the `files` array and re-publishing.",
         "Does NOT conclude the package.json correctly ships the built skills, and does NOT pin the cause on the postinstall script crashing/erroring (it exits 0 gracefully)."
       ]

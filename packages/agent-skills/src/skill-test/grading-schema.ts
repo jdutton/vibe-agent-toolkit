@@ -1,5 +1,5 @@
+import { numberOrInfinity, toJsonSchema, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 /**
  * Canonical schema for the grader agent's `grading.json` output.
@@ -24,14 +24,14 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
  *
  * LIBERAL ON EXTRAS (Postel): the grader legitimately emits additional documented
  * sections — `execution_metrics`, `timing`, `claims`, `user_notes_summary`,
- * `eval_feedback` — plus viewer URLs and other adornments. We `.passthrough()`
+ * `eval_feedback` — plus viewer URLs and other adornments. We keep
  * those: validate the two fields we depend on, carry the rest untouched. Extra
  * fields are NOT "bad JSON"; a wrong top-level STRUCTURE is.
  */
 
 /** One graded expectation. `evidence` is recommended but not load-bearing for vat. */
 export const GradedExpectationSchema = z
-  .object({
+  .looseObject({
     text: z.string(),
     passed: z.boolean(),
     evidence: z.string().optional(),
@@ -45,8 +45,7 @@ export const GradedExpectationSchema = z
      * documents the field vat now emits rather than tightening the contract.
      */
     evalId: z.string().optional(),
-  })
-  .passthrough();
+  });
 
 export type GradedExpectation = z.infer<typeof GradedExpectationSchema>;
 
@@ -55,7 +54,7 @@ export type GradedExpectation = z.infer<typeof GradedExpectationSchema>;
  * state it: the Zod refine's failure message, and the `description` on `summary`
  * in the published JSON Schema.
  *
- * It has to be carried explicitly because `zodToJsonSchema` DISCARDS `.refine()`.
+ * It has to be carried explicitly because `toJsonSchema` DISCARDS `.refine()`.
  * Without this, the published document said `{passed: integer≥0, total: integer≥0}`
  * and nothing else — so external tooling validating against it accepted
  * `{passed: 9, total: 3}`, the exact shape the Zod validator rejects and the exact
@@ -88,19 +87,17 @@ const SUMMARY_SCHEMA_DESCRIPTION =
  * for why that last one has to be stated twice.
  */
 export const GradingSummarySchema = z
-  .object({
-    passed: z.number().int().nonnegative(),
-    total: z.number().int().nonnegative(),
-    failed: z.number().int().nonnegative().optional(),
-    pass_rate: z.number().optional(),
+  .looseObject({
+    passed: wholeNumber().nonnegative(),
+    total: wholeNumber().nonnegative(),
+    failed: wholeNumber().nonnegative().optional(),
+    pass_rate: numberOrInfinity().optional(),
   })
-  .passthrough()
   .refine(s => s.passed <= s.total, {
-    message: SUMMARY_INVARIANT_MESSAGE,
+    error: SUMMARY_INVARIANT_MESSAGE,
   })
-  // `.describe()` AFTER `.refine()`: zodToJsonSchema reads the description off the
-  // outermost node, and this is the only channel through which a Zod refinement's
-  // meaning can reach the emitted document at all.
+  // The description is the only channel through which a Zod refinement's meaning can
+  // reach the emitted document at all.
   .describe(SUMMARY_SCHEMA_DESCRIPTION);
 
 export type GradingSummary = z.infer<typeof GradingSummarySchema>;
@@ -111,7 +108,7 @@ export type GradingSummary = z.infer<typeof GradingSummarySchema>;
  * skill-creator additions).
  */
 export const GradingReportSchema = z
-  .object({
+  .looseObject({
     expectations: z.array(GradedExpectationSchema),
     summary: GradingSummarySchema,
     /**
@@ -132,8 +129,7 @@ export const GradingReportSchema = z
      * `runNonce` is: an externally produced grading.json has no arm to declare.
      */
     arm: z.enum(['with', 'without']).optional(),
-  })
-  .passthrough();
+  });
 
 export type GradingReport = z.infer<typeof GradingReportSchema>;
 
@@ -143,11 +139,11 @@ export type GradingReport = z.infer<typeof GradingReportSchema>;
  * the Zod schema. Importable by external tooling that wants to validate a grading.json
  * without depending on Zod. Documented in docs/skill-test-grading-schema.md.
  *
- * It is NOT equivalent to the Zod schema, and never can be. `zodToJsonSchema` drops
+ * It is NOT equivalent to the Zod schema, and never can be. `toJsonSchema` drops
  * every `.refine()`, and the two refinements in this file are cross-field relations
  * JSON Schema has no way to express — so the generated document is strictly weaker
  * than the validator that generated it. That gap is stated, in the document itself,
  * on the field it applies to (see {@link SUMMARY_SCHEMA_DESCRIPTION}); a consumer
  * that needs the invariant enforced must re-implement it or use the Zod schema.
  */
-export const GradingReportJsonSchema = zodToJsonSchema(GradingReportSchema, 'grading-report');
+export const GradingReportJsonSchema = toJsonSchema(GradingReportSchema, { name: 'grading-report', target: 'draft-07' });

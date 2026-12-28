@@ -19,16 +19,16 @@ export const RAG_DATABASE_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No RAG database was opened, which is a defect in VAT — report it with the output of the command run with --debug.',
 };
 
-const count = z.number().int().nonnegative();
+const count = z.int().nonnegative();
 
-const RagStatsDataSchema = z.object({
+const RagStatsDataSchema = z.strictObject({
   totalChunks: count,
   totalResources: count,
   dbSizeBytes: count,
   embeddingModel: z.string(),
   /** ISO 8601: when the database was last indexed. */
   lastIndexed: z.string(),
-}).strict();
+});
 
 export type RagStatsData = z.infer<typeof RagStatsDataSchema>;
 
@@ -37,7 +37,7 @@ export const RAG_STATS_REPORT_SCHEMA = reportSchema(RagStatsDataSchema, FindingS
 
 export type RagStatsReport = Report<RagStatsData>;
 
-const RagClearDataSchema = z.object({ cleared: z.literal(true) }).strict();
+const RagClearDataSchema = z.strictObject({ cleared: z.literal(true) });
 
 export type RagClearData = z.infer<typeof RagClearDataSchema>;
 

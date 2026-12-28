@@ -966,7 +966,7 @@ resources:
                  ('lab', 'schema'), ('lab', 'utils'),
                  ('resources', 'schema'), ('resources', 'utils'),
                  ('projection-sqlite', 'resources'), ('projection-sqlite', 'utils'),
-                 ('rag', 'resources'), ('rag', 'utils'),
+                 ('rag', 'resources'), ('rag', 'schema'), ('rag', 'utils'),
                  ('rag-lancedb', 'rag'), ('rag-lancedb', 'resources'), ('rag-lancedb', 'utils'),
                  ('resource-compiler', 'resources'), ('resource-compiler', 'schema'), ('resource-compiler', 'utils'),
                  ('agent-skills', 'resources'), ('agent-skills', 'schema'), ('agent-skills', 'utils'),

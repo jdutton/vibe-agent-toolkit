@@ -1,5 +1,5 @@
+import { keyedRecord, textUpTo, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 /**
  * Schema for .claude-plugin/plugin.json manifest
@@ -22,11 +22,11 @@ const ComponentPathsSchema = z.union([
 const ComponentPathsOrConfigSchema = z.union([
   z.string(),
   z.array(z.string()),
-  z.record(z.unknown()),
+  keyedRecord(z.string(), z.unknown()),
 ]);
 
 export const ClaudePluginSchema = z
-  .object({
+  .looseObject({
     name: z
       .string()
       .min(1, 'Plugin name is required')
@@ -46,24 +46,22 @@ export const ClaudePluginSchema = z
       .optional()
       .describe('Semantic version with optional pre-release suffix'),
 
-    description: z
-      .string()
+    description: textUpTo(1024, 'Description must be 1024 characters or less')
       .min(1)
-      .max(1024, 'Description must be 1024 characters or less')
       .optional()
       .describe('Human-readable description of plugin functionality (optional)'),
 
     author: z
-      .object({
+      .looseObject({
         name: z.string().optional(),
-        email: z.string().email().optional(),
-        url: z.string().url().optional(),
-      }).passthrough() /* Claude Code plugin manifest — Anthropic owns this shape; an unknown key is theirs to add */
+        email: z.email().optional(),
+        url: z.url().optional(),
+      }) /* Claude Code plugin manifest — Anthropic owns this shape; an unknown key is theirs to add */
       .optional()
       .describe('Plugin author information'),
 
-    homepage: z.string().url().optional().describe('Plugin homepage URL'),
-    repository: z.string().url().optional().describe('Source repository URL'),
+    homepage: z.url().optional().describe('Plugin homepage URL'),
+    repository: z.url().optional().describe('Source repository URL'),
     license: z.string().optional().describe('License identifier (e.g., MIT)'),
     keywords: z
       .array(z.string())
@@ -78,8 +76,7 @@ export const ClaudePluginSchema = z
     mcpServers: ComponentPathsOrConfigSchema.optional().describe('MCP server config path(s) or inline config'),
     outputStyles: ComponentPathsSchema.optional().describe('Output style files or directories'),
     lspServers: ComponentPathsOrConfigSchema.optional().describe('LSP server config path(s) or inline config'),
-  })
-  .passthrough() // Accept unknown fields — official spec evolves
+  }) // Accept unknown fields — official spec evolves
   .describe('Claude Code plugin manifest structure');
 
 export type ClaudePlugin = z.infer<typeof ClaudePluginSchema>;
@@ -88,7 +85,7 @@ export type ClaudePlugin = z.infer<typeof ClaudePluginSchema>;
  * JSON Schema representation of ClaudePluginSchema
  * For external tools and documentation
  */
-export const ClaudePluginJsonSchema = zodToJsonSchema(ClaudePluginSchema, {
+export const ClaudePluginJsonSchema = toJsonSchema(ClaudePluginSchema, {
   name: 'ClaudePluginManifest',
-  $refStrategy: 'none',
+  target: 'draft-07',
 });

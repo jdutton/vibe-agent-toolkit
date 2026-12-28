@@ -24,7 +24,7 @@ export const AUDIT_EXAMINED: ExaminedDeclaration = {
 };
 
 /** Where a URL audit's tree came from — the base its paths are relative to. */
-const ProvenanceSchema = z.object({
+const ProvenanceSchema = z.strictObject({
   /** The URL as the operator typed it. */
   url: z.string(),
   /** The branch or tag cloned. */
@@ -32,10 +32,10 @@ const ProvenanceSchema = z.object({
   /** The full commit SHA of the cloned ref. */
   commit: z.string(),
   subpath: z.string().optional(),
-}).strict();
+});
 
 /** A path a lane enumerated and could not read, root-relative, and why. */
-const UncheckedPathSchema = z.object({ path: z.string(), reason: z.string() }).strict();
+const UncheckedPathSchema = z.strictObject({ path: z.string(), reason: z.string() });
 
 /**
  * One record the compatibility analyzer produced (evidence, observation,
@@ -45,7 +45,7 @@ const UncheckedPathSchema = z.object({ path: z.string(), reason: z.string() }).s
 const AnalyzerRecordSchema = z.record(z.string(), z.unknown());
 
 /** The analyzer's result for one plugin. */
-const CompatibilityResultSchema = z.object({
+const CompatibilityResultSchema = z.strictObject({
   plugin: z.string(),
   version: z.string().optional(),
   declaredTargets: z.array(z.string()).optional(),
@@ -55,39 +55,39 @@ const CompatibilityResultSchema = z.object({
   verdicts: z.array(AnalyzerRecordSchema),
   unchecked: z.array(UncheckedPathSchema),
   /** FILES the analysis walked, by kind — never `summary`, which counts findings. */
-  fileCounts: z.object({
-    totalFiles: z.number().int().nonnegative(),
-    skillFiles: z.number().int().nonnegative(),
-    scriptFiles: z.number().int().nonnegative(),
-    hookFiles: z.number().int().nonnegative(),
-    mcpConfigs: z.number().int().nonnegative(),
-  }).strict(),
-}).strict();
+  fileCounts: z.strictObject({
+    totalFiles: z.int().nonnegative(),
+    skillFiles: z.int().nonnegative(),
+    scriptFiles: z.int().nonnegative(),
+    hookFiles: z.int().nonnegative(),
+    mcpConfigs: z.int().nonnegative(),
+  }),
+});
 
 /** The block when the analyzer could not run for the plugin at all — said, never omitted. */
-const CompatibilityUnavailableSchema = z.object({ analyzed: z.literal(false), reason: z.string() }).strict();
+const CompatibilityUnavailableSchema = z.strictObject({ analyzed: z.literal(false), reason: z.string() });
 
 /** One settings conflict, as `checkSettingsCompatibility` found it. */
-const SettingsConflictSchema = z.object({
+const SettingsConflictSchema = z.strictObject({
   type: z.string(),
   detail: z.string(),
   blockedBy: z.string(),
   value: z.string(),
   settingsFile: z.string(),
   settingsLevel: z.string(),
-}).strict();
+});
 
 /** The `settings:` block under `--compat --settings`. */
-const SettingsBlockSchema = z.object({
+const SettingsBlockSchema = z.strictObject({
   /** `false` when a conflict was found OR when anything went unchecked. */
   compatible: z.boolean(),
   conflicts: z.array(SettingsConflictSchema),
   /** Present only when non-empty. */
   unchecked: z.array(UncheckedPathSchema).optional(),
-}).strict();
+});
 
 /** One audited file (or refused path): what it is and how its findings are distributed. Its findings are the envelope's. */
-const AuditFileSchema = z.object({
+const AuditFileSchema = z.strictObject({
   /** Relative to `data.root` — or to the clone, for a URL audit. */
   path: z.string(),
   type: z.enum(['agent-skill', 'claude-plugin', 'marketplace', 'registry', 'unknown']),
@@ -99,29 +99,29 @@ const AuditFileSchema = z.object({
   compatibility: z.union([CompatibilityUnavailableSchema, CompatibilityResultSchema]).optional(),
   /** Under `--compat --settings`, on every `claude-plugin` entry. */
   settings: SettingsBlockSchema.optional(),
-}).strict();
+});
 
 /** One skill in the `--user` view. */
-const HierarchicalSkillSchema = z.object({
+const HierarchicalSkillSchema = z.strictObject({
   name: z.string(),
   path: z.string(),
   status: z.enum(['ok', 'findings']),
   summary: SeverityCountsSchema,
   /** A cached copy's standing against its installed source. */
   cacheStatus: z.enum(['stale', 'orphaned', 'fresh']).optional(),
-}).strict();
+});
 
-const HierarchicalPluginSchema = z.object({ name: z.string(), skills: z.array(HierarchicalSkillSchema) }).strict();
+const HierarchicalPluginSchema = z.strictObject({ name: z.string(), skills: z.array(HierarchicalSkillSchema) });
 
 /** `--user` only: the skills grouped by where Claude Code installed them. */
-const HierarchicalSchema = z.object({
-  marketplaces: z.array(z.object({ name: z.string(), plugins: z.array(HierarchicalPluginSchema) }).strict()),
+const HierarchicalSchema = z.strictObject({
+  marketplaces: z.array(z.strictObject({ name: z.string(), plugins: z.array(HierarchicalPluginSchema) })),
   cachedPlugins: z.array(HierarchicalPluginSchema),
   standalonePlugins: z.array(HierarchicalPluginSchema),
   standaloneSkills: z.array(HierarchicalSkillSchema),
-}).strict();
+});
 
-const AuditDataSchema = z.object({
+const AuditDataSchema = z.strictObject({
   /**
    * The invocation scan root — the ONE absolute path in the document, and the
    * base every `path` and finding `location` is relative to. `null` for a URL
@@ -132,16 +132,16 @@ const AuditDataSchema = z.object({
   /** A URL audit's source; `null` for every other audit. */
   provenance: ProvenanceSchema.nullable(),
   /** FILES by their worst actionable severity. The files read are `examined`; a refused path with a row of its own is in `pathsUnreadable` and no other count. */
-  counts: z.object({
-    filesPassed: z.number().int().nonnegative(),
-    filesWithWarnings: z.number().int().nonnegative(),
-    filesWithErrors: z.number().int().nonnegative(),
-    pathsUnreadable: z.number().int().nonnegative(),
-  }).strict(),
+  counts: z.strictObject({
+    filesPassed: z.int().nonnegative(),
+    filesWithWarnings: z.int().nonnegative(),
+    filesWithErrors: z.int().nonnegative(),
+    pathsUnreadable: z.int().nonnegative(),
+  }),
   files: z.array(AuditFileSchema),
   /** `--user` only; `null` for every other audit. */
   hierarchical: HierarchicalSchema.nullable(),
-}).strict().refine((data) => (data.root === null) === (data.provenance !== null), {
+}).refine((data) => (data.root === null) === (data.provenance !== null), {
   message: 'root is null exactly when the audit is a URL audit (provenance names the base instead)',
   path: ['root'],
 });

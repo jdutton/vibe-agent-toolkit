@@ -56,7 +56,8 @@ import { declaredNameOrRefuse } from '../../skills/skill-discovery.js';
 import {
   detectSource,
   downloadNpmPackage,
-  isGlobalNpmInstall,
+  hookPackageName,
+  isUserInstall,
   readPackageJson,
   readPackageJsonVatMetadata,
   type PackageJson,
@@ -112,6 +113,8 @@ interface InstallRun {
   readonly dryRun: boolean;
   /** Set by the lane as soon as it knows what it installs from. */
   source: { label: string; type: SkillSource; symlink: boolean } | undefined;
+  /** The lane chose to install nothing, and has said why. */
+  skipped: boolean;
   readonly skills: InstalledSkill[];
   readonly issues: ValidationIssue[];
   /**
@@ -125,7 +128,7 @@ interface InstallRun {
 
 /** A fresh run of `options`, nothing done yet. */
 function newInstallRun(options: PluginInstallCommandOptions, logger: Logger): InstallRun {
-  return { options, logger, dryRun: options.dryRun === true, source: undefined, skills: [], issues: [], roots: { source: [], environment: [] } };
+  return { options, logger, dryRun: options.dryRun === true, source: undefined, skipped: false, skills: [], issues: [], roots: { source: [], environment: [] } };
 }
 
 /** The classifier over the run's trees: a fault's side is decided by the path it names. */
@@ -360,7 +363,7 @@ Description:
   - npm package: npm:@scope/package-name
   - Local ZIP file: ./path/to/skill.zip
   - Local directory: ./path/to/skill-dir
-  - npm postinstall: --npm-postinstall (automatic during global install)
+  - npm postinstall: --npm-postinstall (the hook of a package named in npm install -g)
   - Dev mode: --dev (symlinks from dist/skills/)
 
 Output (YAML report on stdout):
@@ -527,7 +530,7 @@ async function installCommand(
   }
 
   reportFindings(outcome.issues, { verbose: true, write: logger.warn });
-  logInstallOutcome(outcome, dryRun, logger);
+  if (!run.skipped) logInstallOutcome(outcome, dryRun, logger);
   endWithReport('claude plugin install', buildPluginInstallReport(outcome, dryRun, Date.now() - startTime), 'yaml');
 }
 
@@ -1065,8 +1068,6 @@ export function runBuild(cwd: string, logger: Logger): void {
  */
 async function handleNpmPostinstall(run: InstallRun): Promise<void> {
   const { options, logger } = run;
-  logger.info(`📥 Running npm postinstall hook`);
-
   // The postinstall lane resolves its source (the package directory) whether or
   // not it installs: a skip is an answer, `ok` with no skills — never a failure
   // inside `npm install -g`.
@@ -1074,10 +1075,13 @@ async function handleNpmPostinstall(run: InstallRun): Promise<void> {
   setSource(run, cwd, 'npm-postinstall');
   run.roots.source.push(cwd);
 
-  if (!isGlobalNpmInstall()) {
-    logger.info('   Skipping: Not a global npm install');
+  if (!(await isUserInstall(cwd))) {
+    run.skipped = true;
+    const name = await hookPackageName(cwd);
+    logger.info(`Skipping the Claude Code plugin of ${name}: npm does not say you asked for it by name. To add it: npx vibe-agent-toolkit claude plugin install npm:${name}`);
     return;
   }
+  logger.info(`📥 Running npm postinstall hook`);
 
   if (!options.userInstallWithoutPlugin) {
     // Check for pre-built plugin tree (dist/.claude/plugins/marketplaces/)

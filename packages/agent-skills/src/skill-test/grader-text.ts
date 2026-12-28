@@ -67,7 +67,7 @@
  *   artifact, i.e. out of the skill under test).
  * - `eval-lint.ts` — `lintToolExpectationExecutables`, via `quoteSuiteText`. Every
  *   executable name it quotes comes from the suite (`toolExpectations.*`, an
- *   unconstrained `z.array(z.string().min(1))` on a `.passthrough()` entry) or from
+ *   unconstrained `z.array(z.string().min(1))` on a loose entry) or from
  *   the subject skill's own manifest, and `run-harness.ts` writes the advisory to
  *   stderr with no sanitizer of its own — at Step 5.5, AHEAD of the
  *   `--i-understand-this-runs-skill-code` gate and ahead of the `--dry-run`

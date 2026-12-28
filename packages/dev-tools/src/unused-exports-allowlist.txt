@@ -313,7 +313,6 @@ packages/resources/src/schemas/project-config.ts ClaudeMarketplacePublishSchema 
 packages/resources/src/schemas/project-config.ts ExcludeReferenceRuleSchema dead
 packages/resources/src/schemas/project-config.ts ExcludeReferencesFromBundleSchema dead
 packages/resources/src/schemas/project-config.ts ExternalUrlValidation dead
-packages/resources/src/schemas/project-config.ts ExternalUrlValidationSchema dead
 packages/resources/src/schemas/project-config.ts SkillTestGlobalConfig dead
 packages/resources/src/schemas/project-config.ts ValidationConfigSchema test-only
 packages/resources/src/types.ts addCLISchema dead

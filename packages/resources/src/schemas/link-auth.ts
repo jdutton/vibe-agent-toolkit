@@ -23,6 +23,7 @@
  * CLAUDE.md Postel's Law rule for adopter-facing configs.
  */
 
+import { keyedRecord, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
@@ -30,35 +31,30 @@ import { z } from 'zod';
 // ---------------------------------------------------------------------------
 
 export const ProviderMatchSchema = z
-  .object({
+  .looseObject({
     host: z.string().min(1).describe('Glob matched against URL hostname'),
     excludeHost: z
       .array(z.string().min(1))
       .optional()
       .describe('Globs that, if any match the hostname, exclude this provider'),
   })
-  .passthrough()
   .describe('Provider selection — match.host + optional excludeHost globs');
 
 export const RewriteRuleSchema = z
-  .object({
+  .looseObject({
     when: z.string().min(1).describe('Regex source (RFC-style, JavaScript-compatible) matched against the URL'),
-    vars: z
-      .record(z.string(), z.string())
+    vars: keyedRecord(z.string(), z.string())
       .optional()
       .describe('Computed variables, each a template that references captures from `when`'),
     to: z.string().min(1).describe('URL template — interpolates ${capture} and ${var}'),
   })
-  .passthrough()
   .describe('A single rewrite rule (one entry in a provider\'s ordered rewrite list)');
 
 export const ProviderAuthSchema = z
-  .object({
-    headers: z
-      .record(z.string(), z.string())
+  .looseObject({
+    headers: keyedRecord(z.string(), z.string())
       .describe('Header name → value template. Values interpolate ${token} and any capture/var.'),
   })
-  .passthrough()
   .describe('Auth headers attached to the authenticated fetch');
 
 /**
@@ -68,30 +64,27 @@ export const ProviderAuthSchema = z
  * `application/vnd.github+json`). Both templates expand against the same context.
  */
 export const ProviderFetchSchema = z
-  .object({
-    headers: z
-      .record(z.string(), z.string())
+  .looseObject({
+    headers: keyedRecord(z.string(), z.string())
       .describe('Header name → value template, same templating as auth.headers.'),
   })
-  .passthrough()
   .describe('Optional content-fetch header overrides — distinct from health-check headers');
 
 export const TokenSourceSchema = z
   .union([
-    z.object({ env: z.string().min(1) }).passthrough(),
+    z.looseObject({ env: z.string().min(1) }),
     z
-      .object({
+      .looseObject({
         command: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-      })
-      .passthrough(),
+      }),
   ])
   .describe('A single token source — env var, or argv command (preferred), or convenience string');
 
 export const ProviderCheckSchema = z
-  .object({
+  .looseObject({
     method: z.enum(['GET', 'HEAD']),
     aliveStatus: z
-      .array(z.number().int().min(100).max(599))
+      .array(wholeNumber().min(100).max(599))
       .min(1)
       .describe('HTTP status codes meaning the URL is alive (per host semantics)'),
     notFoundMeaning: z
@@ -100,7 +93,6 @@ export const ProviderCheckSchema = z
         'Per-host: does 404 mean "dead" (honest 404 host like Graph) or "ambiguous" (masking host like GitHub)?',
       ),
   })
-  .passthrough()
   .describe('Status-to-outcome classifier (consumed by the resources layer, not the pure engine)');
 
 // ---------------------------------------------------------------------------
@@ -108,7 +100,7 @@ export const ProviderCheckSchema = z
 // ---------------------------------------------------------------------------
 
 export const InlineProviderSchema = z
-  .object({
+  .looseObject({
     match: ProviderMatchSchema,
     rewrite: z.array(RewriteRuleSchema).min(1).describe('Ordered rewrite rules — first matching wins'),
     auth: ProviderAuthSchema,
@@ -117,14 +109,12 @@ export const InlineProviderSchema = z
       .describe('Optional fetch-mode header override (§6.2) — content retrieval, distinct from health-check'),
     token: z.array(TokenSourceSchema).describe('Ordered token sources — first non-empty wins'),
     check: ProviderCheckSchema,
-  })
-  .passthrough();
+  });
 
 const MacroProviderSchema = z
-  .object({
+  .looseObject({
     use: z.string().min(1).describe('Macro name (e.g. "github", "sharepoint")'),
   })
-  .passthrough()
   .describe(
     'Reference a shipped macro by name. Override fields (match/rewrite/auth/token/check) deep-merge on top at expansion time.',
   );
@@ -138,12 +128,11 @@ export const ProviderEntrySchema = z
 // ---------------------------------------------------------------------------
 
 export const LinkAuthConfigSchema = z
-  .object({
+  .strictObject({
     providers: z
       .array(ProviderEntrySchema)
       .describe('Ordered list of providers — first claiming-by-host wins'),
   })
-  .strict()
   .describe('`resources.linkAuth` — authenticated external link resolution config');
 
 /**

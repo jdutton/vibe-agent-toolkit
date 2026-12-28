@@ -1,5 +1,5 @@
+import { isoTimestamp, keyedRecord, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 import {
 	isRecord,
@@ -12,7 +12,7 @@ import {
 /**
  * `known_marketplaces.json` is written and owned by Claude Code — VAT only reads it.
  * Per VAT's Postel's Law rule (CLAUDE.md: "Reading outside world → liberal"), these
- * schemas `.passthrough()` and keep the source `kind` open: an unrecognized field or
+ * schemas loose and keep the source `kind` open: an unrecognized field or
  * marketplace source kind is drift in someone else's file, not an error in the user's
  * setup.
  *
@@ -49,7 +49,7 @@ const KNOWN_SOURCE_KIND_SET: ReadonlySet<string> = new Set(
  * avoid the moment Claude Code renames one.
  */
 const MarketplaceSourceSchema = z
-	.object({
+	.looseObject({
 		source: z
 			.string()
 			.describe(
@@ -72,26 +72,22 @@ const MarketplaceSourceSchema = z
 			.optional()
 			.describe('Filesystem path for a file or directory marketplace'),
 	})
-	.passthrough()
 	.describe('Marketplace source location');
 
 /**
  * Single marketplace registry entry
  */
 const MarketplaceEntrySchema = z
-	.object({
+	.looseObject({
 		source: MarketplaceSourceSchema.describe('Marketplace source location'),
 
 		installLocation: z
 			.string()
 			.describe('Absolute path to marketplace installation'),
 
-		lastUpdated: z
-			.string()
-			.datetime({ offset: true })
+		lastUpdated: isoTimestamp({ offset: true })
 			.describe('ISO 8601 last update timestamp'),
 	})
-	.passthrough()
 	.describe('Single marketplace registry entry');
 
 /**
@@ -100,8 +96,7 @@ const MarketplaceEntrySchema = z
  *
  * Format: { "marketplace-name": { source, installLocation, lastUpdated } }
  */
-export const KnownMarketplacesRegistrySchema = z
-	.record(z.string().min(1), MarketplaceEntrySchema)
+export const KnownMarketplacesRegistrySchema = keyedRecord(z.string().min(1), MarketplaceEntrySchema)
 	.describe('Known marketplaces registry structure');
 
 export type KnownMarketplacesRegistry = z.infer<
@@ -110,9 +105,9 @@ export type KnownMarketplacesRegistry = z.infer<
 export type MarketplaceEntry = z.infer<typeof MarketplaceEntrySchema>;
 export type MarketplaceSource = z.infer<typeof MarketplaceSourceSchema>;
 
-export const KnownMarketplacesRegistryJsonSchema = zodToJsonSchema(
+export const KnownMarketplacesRegistryJsonSchema = toJsonSchema(
 	KnownMarketplacesRegistrySchema,
-	{ name: 'KnownMarketplacesRegistry', $refStrategy: 'none' }
+	{ name: 'KnownMarketplacesRegistry', target: 'draft-07' }
 );
 
 const KNOWN_ENTRY_KEYS: ReadonlySet<string> = new Set([
@@ -177,7 +172,7 @@ function collectEntryDrift(
 }
 
 /**
- * Report what `.passthrough()` absorbed: fields and source kinds in a
+ * Report what the loose schemas absorbed: fields and source kinds in a
  * known-marketplaces registry that VAT's model does not recognize.
  *
  * Deduplicated by message — the point is "Claude Code writes something new",

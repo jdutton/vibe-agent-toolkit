@@ -2,383 +2,410 @@
   "$ref": "#/definitions/rag-query",
   "definitions": {
     "rag-query": {
-      "anyOf": [
+      "oneOf": [
         {
+          "$ref": "#/definitions/__schema0"
+        },
+        {
+          "$ref": "#/definitions/__schema7"
+        },
+        {
+          "$ref": "#/definitions/__schema8"
+        }
+      ]
+    },
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ok"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "durationMs": {
+          "$ref": "#/definitions/__schema4"
+        },
+        "findings": {
+          "maxItems": 0,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "data": {
+          "$ref": "#/definitions/__schema6"
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "info"
+      ],
+      "additionalProperties": false
+    },
+    "__schema3": {
+      "type": "object",
+      "properties": {
+        "strict": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "strict"
+      ],
+      "additionalProperties": false
+    },
+    "__schema4": {
+      "type": "number",
+      "minimum": 0
+    },
+    "__schema5": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string",
+          "description": "The file to open to fix this: a non-empty relative path with / separators inside the root, in its normalised form (not the root itself; no leading / or \\, no drive, no UNC path, no climbing .., no . or .. segment and no doubled /, and no \\ where \\ is the platform separator)"
+        },
+        "line": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "field": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "suggestion": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "severity"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "not": {
+                "required": [
+                  "column"
+                ]
+              }
+            },
+            {
+              "required": [
+                "line"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "__schema6": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "stats": {
           "type": "object",
           "properties": {
-            "status": {
-              "type": "string",
-              "const": "ok"
-            },
-            "examined": {
+            "totalMatches": {
               "type": "integer",
               "minimum": 0
             },
-            "summary": {
-              "type": "object",
-              "properties": {
-                "errors": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "warnings": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "info": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "errors",
-                "warnings",
-                "info"
-              ],
-              "additionalProperties": false
-            },
-            "gate": {
-              "type": "object",
-              "properties": {
-                "strict": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "strict"
-              ],
-              "additionalProperties": false
-            },
-            "durationMs": {
+            "searchDurationMs": {
               "type": "number",
               "minimum": 0
             },
-            "findings": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "location": {
-                    "type": "string",
-                    "description": "The file to open to fix this: a non-empty relative path with / separators inside the root, in its normalised form (not the root itself; no leading / or \\, no drive, no UNC path, no climbing .., no . or .. segment and no doubled /, and no \\ where \\ is the platform separator)"
-                  },
-                  "line": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0
-                  },
-                  "column": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0
-                  },
-                  "field": {
-                    "type": "string"
-                  },
-                  "link": {
-                    "type": "string"
-                  },
-                  "fix": {
-                    "type": "string"
-                  },
-                  "reference": {
-                    "type": "string"
-                  },
-                  "suggestion": {
-                    "type": "string"
-                  },
-                  "severity": {
-                    "type": "string",
-                    "enum": [
-                      "error",
-                      "warning",
-                      "info"
-                    ]
-                  }
-                },
-                "required": [
-                  "code",
-                  "message",
-                  "severity"
-                ],
-                "additionalProperties": false,
-                "allOf": [
-                  {
-                    "anyOf": [
-                      {
-                        "not": {
-                          "required": [
-                            "column"
-                          ]
-                        }
-                      },
-                      {
-                        "required": [
-                          "line"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              "maxItems": 0
-            },
-            "data": {
+            "embedding": {
               "type": "object",
               "properties": {
-                "root": {
+                "model": {
                   "type": "string"
                 },
-                "query": {
-                  "type": "string"
-                },
-                "stats": {
-                  "type": "object",
-                  "properties": {
-                    "totalMatches": {
-                      "type": "integer",
-                      "minimum": 0
-                    },
-                    "searchDurationMs": {
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    "embedding": {
-                      "type": "object",
-                      "properties": {
-                        "model": {
-                          "type": "string"
-                        },
-                        "tokensUsed": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "model"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "totalMatches",
-                    "searchDurationMs"
-                  ],
-                  "additionalProperties": false
-                },
-                "chunks": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "chunkId": {
-                        "type": "string"
-                      },
-                      "resourceId": {
-                        "type": "string"
-                      },
-                      "filePath": {
-                        "type": "string"
-                      },
-                      "headingPath": {
-                        "type": "string"
-                      },
-                      "headingLevel": {
-                        "type": "integer"
-                      },
-                      "startLine": {
-                        "type": "integer"
-                      },
-                      "endLine": {
-                        "type": "integer"
-                      },
-                      "title": {
-                        "type": "string"
-                      },
-                      "type": {
-                        "type": "string"
-                      },
-                      "tags": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "contentHash": {
-                        "type": "string"
-                      },
-                      "tokenCount": {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      "embeddingModel": {
-                        "type": "string"
-                      },
-                      "embeddedAt": {
-                        "type": "string"
-                      },
-                      "previousChunkId": {
-                        "type": "string"
-                      },
-                      "nextChunkId": {
-                        "type": "string"
-                      },
-                      "content": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "chunkId",
-                      "resourceId",
-                      "filePath",
-                      "contentHash",
-                      "tokenCount",
-                      "embeddingModel",
-                      "embeddedAt",
-                      "content"
-                    ],
-                    "additionalProperties": false
-                  }
+                "tokensUsed": {
+                  "type": "number"
                 }
               },
               "required": [
-                "root",
-                "query",
-                "stats",
-                "chunks"
+                "model"
               ],
               "additionalProperties": false
             }
           },
           "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "data"
+            "totalMatches",
+            "searchDurationMs"
           ],
           "additionalProperties": false
         },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "findings"
-            },
-            "examined": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/examined"
-            },
-            "summary": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/summary"
-            },
-            "gate": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/gate"
-            },
-            "durationMs": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/durationMs"
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/rag-query/anyOf/0/properties/findings/items"
+        "chunks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "chunkId": {
+                "type": "string"
               },
-              "minItems": 1
-            },
-            "data": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/data"
-            }
-          },
-          "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "data"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "error"
-            },
-            "examined": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/examined"
-            },
-            "summary": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/summary"
-            },
-            "gate": {
-              "$ref": "#/definitions/rag-query/anyOf/0/properties/gate"
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/rag-query/anyOf/0/properties/findings/items"
+              "resourceId": {
+                "type": "string"
+              },
+              "filePath": {
+                "type": "string"
+              },
+              "headingPath": {
+                "type": "string"
+              },
+              "headingLevel": {
+                "type": "integer"
+              },
+              "startLine": {
+                "type": "integer"
+              },
+              "endLine": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "contentHash": {
+                "type": "string"
+              },
+              "tokenCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "embeddingModel": {
+                "type": "string"
+              },
+              "embeddedAt": {
+                "type": "string"
+              },
+              "previousChunkId": {
+                "type": "string"
+              },
+              "nextChunkId": {
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
               }
             },
-            "error": {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string",
-                  "enum": [
-                    "USAGE_INVALID",
-                    "CONFIG_INVALID",
-                    "INPUT_UNREADABLE",
-                    "BACKEND_UNAVAILABLE",
-                    "EXTERNAL_API_FAILED",
-                    "NOT_IMPLEMENTED",
-                    "RUN_INCOMPLETE",
-                    "INTERNAL_ERROR",
-                    "RESOURCE_CHECK_BROKEN",
-                    "RESOURCE_CHECK_EXAMINED_NOTHING",
-                    "ARD_NOT_CONFIGURED",
-                    "ARD_DERIVATION_FAILED"
-                  ]
-                },
-                "message": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "code",
-                "message"
-              ],
-              "additionalProperties": false
-            },
-            "data": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/rag-query/anyOf/0/properties/data"
-                },
-                {
-                  "type": "null"
-                }
+            "required": [
+              "chunkId",
+              "resourceId",
+              "filePath",
+              "contentHash",
+              "tokenCount",
+              "embeddingModel",
+              "embeddedAt",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "root",
+        "query",
+        "stats",
+        "chunks"
+      ],
+      "additionalProperties": false
+    },
+    "__schema7": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "findings"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "durationMs": {
+          "$ref": "#/definitions/__schema4"
+        },
+        "findings": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "data": {
+          "$ref": "#/definitions/__schema6"
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "__schema8": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "error"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "USAGE_INVALID",
+                "CONFIG_INVALID",
+                "INPUT_UNREADABLE",
+                "BACKEND_UNAVAILABLE",
+                "EXTERNAL_API_FAILED",
+                "NOT_IMPLEMENTED",
+                "RUN_INCOMPLETE",
+                "INTERNAL_ERROR",
+                "RESOURCE_CHECK_BROKEN",
+                "RESOURCE_CHECK_EXAMINED_NOTHING",
+                "ARD_NOT_CONFIGURED",
+                "ARD_DERIVATION_FAILED"
               ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "error",
-            "data"
+            "code",
+            "message"
           ],
           "additionalProperties": false
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/__schema6"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
-      ]
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "error",
+        "data"
+      ],
+      "additionalProperties": false
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

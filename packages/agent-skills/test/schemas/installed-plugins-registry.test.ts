@@ -270,3 +270,16 @@ describe('InstalledPluginsRegistrySchema', () => {
     });
   });
 });
+
+describe('InstalledPluginsRegistrySchema timestamps', () => {
+  it.each([
+    ['2024-01-01T00:00Z', true],
+    ['2024-01-01T00:00:00.123Z', true],
+    ['2024-01-01T00:00:00+02:00', false],
+    ['2024-13-01T00:00:00Z', false],
+    ['2024-01-01', false],
+  ])('%s: accepted is %s', (installedAt, accepted) => {
+    const registry = registryWithEntry({ ...VALID_INSTALLATION_ENTRY, installedAt });
+    expect(InstalledPluginsRegistrySchema.safeParse(registry).success).toBe(accepted);
+  });
+});

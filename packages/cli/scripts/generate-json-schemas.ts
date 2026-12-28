@@ -49,7 +49,7 @@ function findingRulesOf(node: Record<string, unknown>): readonly Record<string, 
 }
 
 /**
- * Emit the finding rules `zod-to-json-schema` drops on every finding node in a rendered document,
+ * Emit the finding rules `toJsonSchema` drops on every finding node in a rendered document,
  * so a report that folds check findings in — `resources-check`, `orchestrator` — carries the rules
  * `CHECK_FINDING_SCHEMA` refines with, and every report the column rule. Applied to EVERY target:
  * a report that starts carrying findings inherits the rules without anyone remembering to opt it in.
@@ -78,12 +78,16 @@ function emitFindingRules(document: Record<string, unknown>): void {
   visit(document);
 }
 
-/** The registry's `report` entries and this package's artifact schemas, as the shared writer takes them. */
+/**
+ * The registry's `report` entries and this package's artifact schemas, as the shared writer takes them.
+ * Subschemas are shared by `$ref`: a report repeats its envelope in each branch, and an inventory nests its
+ * components several levels deep.
+ */
 export const CLI_SCHEMA_TARGETS: readonly EmittedSchemaTarget[] = PUBLISHED_SHAPES.flatMap((entry): EmittedSchemaTarget[] => {
-  if (entry.kind === 'report') return [{ name: entry.name, schema: entry.schema, postProcess: emitFindingRules }];
+  if (entry.kind === 'report') return [{ name: entry.name, schema: entry.schema, repeated: 'ref', postProcess: emitFindingRules }];
   // An artifact is this script's to write only when its schema file is the one this script writes.
   if (entry.kind === 'artifact' && entry.channel !== 'export' && entry.schema !== null && entry.schemaFile === `packages/cli/schemas/${entry.name}.json`) {
-    return [{ name: entry.name, schema: entry.schema }];
+    return [{ name: entry.name, schema: entry.schema, repeated: 'ref' }];
   }
   return [];
 });

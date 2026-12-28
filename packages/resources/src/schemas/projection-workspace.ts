@@ -17,7 +17,7 @@ export const WorkspaceProtocolSchema = z.enum(['workspace', 'catalog', 'npm', 'l
 export type WorkspaceProtocol = z.infer<typeof WorkspaceProtocolSchema>;
 
 /** A row of the derived `workspace_packages` relation: the workspace root and each member. */
-export const WorkspacePackageRowSchema = z.object({
+export const WorkspacePackageRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   path: z.string().describe(PATH_DESC),
   dir: z.string().describe('The member\'s directory, relative to its root; `.` for the workspace root'),
@@ -25,12 +25,12 @@ export const WorkspacePackageRowSchema = z.object({
   version: z.string().nullable().describe('The `version` field, or null when absent, not a string, or the file has no rows'),
   private: z.boolean().nullable().describe('The `private` field, or null when absent, not a boolean, or the file has no rows'),
   workspaceRoot: z.boolean().describe('Whether this is the root package.json that declares the workspace'),
-}).strict().describe('A row of the derived `workspace_packages` relation');
+}).describe('A row of the derived `workspace_packages` relation');
 
 export type WorkspacePackageRow = z.infer<typeof WorkspacePackageRowSchema>;
 
 /** A row of the derived `workspace_dependencies` relation: one per dependency a member declares. */
-export const WorkspaceDependencyRowSchema = z.object({
+export const WorkspaceDependencyRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   path: z.string().describe('The declaring member\'s package.json, relative to its root'),
   field: z.string().describe('`dependencies`, `devDependencies`, `peerDependencies` or `optionalDependencies`'),
@@ -38,7 +38,7 @@ export const WorkspaceDependencyRowSchema = z.object({
   range: z.string().describe('The range as written'),
   targetPath: z.string().nullable().describe('The package.json of the workspace member the dependency names, a structural fact and never an install outcome: for a `workspace:` path, `file:`, `link:` or a bare path the manager reads as one, the member at that directory; for anything else, the member whose name is the dependency\'s name (`npm:<name>@`, and pnpm\'s and bun\'s `workspace:<name>@`, name `<name>`; npm names a member with no `name` by its folder), the root only where the manager lets a name reach it, and under bun a member sharing the root\'s name before the root. No version is checked and no registry, catalog or link setting is read. Null when it names no one member: no member carries the name, two do (WORKSPACE_DUPLICATE_NAME), the path holds no member or is a bun link registration (WORKSPACE_PATH_UNRESOLVED), or the answer depends on an unknown manager (WORKSPACE_MANAGER_UNKNOWN). While a member\'s name is unknown (WORKSPACE_TARGET_UNKNOWN, once per root) every name match in the root is uncertain, null or not'),
   protocol: WorkspaceProtocolSchema,
-}).strict().describe('A row of the derived `workspace_dependencies` relation');
+}).describe('A row of the derived `workspace_dependencies` relation');
 
 export type WorkspaceDependencyRow = z.infer<typeof WorkspaceDependencyRowSchema>;
 
@@ -80,12 +80,12 @@ export const WorkspaceConditionCodeSchema = z.enum([
 export type WorkspaceConditionCode = z.infer<typeof WorkspaceConditionCodeSchema>;
 
 /** A row of the derived `workspace_conditions` relation. */
-export const WorkspaceConditionRowSchema = z.object({
+export const WorkspaceConditionRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   path: z.string().describe('The file the condition is about (a package.json, pnpm-workspace.yaml), relative to its root; `.` for the analysis root itself'),
   code: WorkspaceConditionCodeSchema,
-  seq: z.number().int().nonnegative().describe('0-based position among the path\'s conditions of this code'),
+  seq: z.int().nonnegative().describe('0-based position among the path\'s conditions of this code'),
   message: z.string(),
-}).strict().describe('A row of the derived `workspace_conditions` relation');
+}).describe('A row of the derived `workspace_conditions` relation');
 
 export type WorkspaceConditionRow = z.infer<typeof WorkspaceConditionRowSchema>;

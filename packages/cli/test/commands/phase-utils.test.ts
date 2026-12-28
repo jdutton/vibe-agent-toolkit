@@ -44,7 +44,7 @@ const ZERO_IS_FINE = { zeroIsAnAnswer: 'this phase checks what another discovere
 const ANY_DATA = reportSchema(z.unknown(), FindingSchema);
 
 /** A phase schema whose `data` must be `{ name: string }`, strictly — the question for the schema tests. */
-const NAMED_DATA = reportSchema(z.object({ name: z.string() }).strict(), FindingSchema);
+const NAMED_DATA = reportSchema(z.strictObject({ name: z.string() }), FindingSchema);
 
 /** Run `body` with stderr silenced (a refusal prints its diagnostics there). */
 async function quietly<T>(body: () => Promise<T>): Promise<T> {

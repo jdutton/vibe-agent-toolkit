@@ -24,7 +24,7 @@ const CHANGED_FILE_STATUSES = [
  * ⛔ DERIVED, never materialised: it is a function of the tree AND of the base
  * the run was given, so it exists only in the run that named both.
  */
-export const ChangedFileRowSchema = z.object({
+export const ChangedFileRowSchema = z.strictObject({
   path: z.string().min(1)
     .describe('The file, relative to the project root, POSIX-spelled. For a deletion, the path that was deleted'),
   status: z.enum(CHANGED_FILE_STATUSES)
@@ -35,15 +35,15 @@ export const ChangedFileRowSchema = z.object({
     ),
   oldPath: z.string().min(1).nullable()
     .describe('Where a "renamed" file came from, relative to the project root; NULL for every other status'),
-  similarity: z.number().int().min(0).max(100).nullable()
+  similarity: z.int().min(0).max(100).nullable()
     .describe('git\'s similarity score (0-100) for a "renamed" file; NULL for every other status'),
-}).strict().superRefine((row, context) => {
+}).superRefine((row, context) => {
   // A rename carries both its source and its score; every other status carries neither.
   const renamed = row.status === 'renamed';
   for (const key of ['oldPath', 'similarity'] as const) {
     if ((row[key] === null) === renamed) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: [key],
         message: renamed ? `a "renamed" row names its ${key}` : `only a "renamed" row carries ${key}; it is NULL on a "${row.status}" row`,
       });

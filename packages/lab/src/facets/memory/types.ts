@@ -87,38 +87,35 @@ export interface MemoryBody {
  * producer this build does not model, and reading it would be a guess.
  */
 export const MemoryBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
           medianKb: z.number().nonnegative(),
           minKb: z.number().nonnegative(),
           maxKb: z.number().nonnegative(),
           iqrKb: z.number().nonnegative(),
           samplesKb: z.array(z.number().nonnegative()),
-          processesPerRepeat: z.array(z.number().int().nonnegative()),
-          threadsPerRepeat: z.array(z.number().int().nonnegative()),
-          exitCode: z.number().int().nullable(),
+          processesPerRepeat: z.array(z.int().nonnegative()),
+          threadsPerRepeat: z.array(z.int().nonnegative()),
+          exitCode: z.int().nullable(),
           outOfHeap: z.boolean(),
-        })
-        .strict(),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });
 
 /**
  * One dump, exactly as `rss-probe.cts` writes it. Strict, and no version field —
  * see `harness/dumps.ts`'s `DumpKind.schema`.
  */
 export const RssDumpSchema = z
-  .object({
-    pid: z.number().int(),
+  .strictObject({
+    pid: z.int(),
     maxRssKb: z.number().nonnegative(),
-    threads: z.number().int().nonnegative(),
-  })
-  .strict();
+    threads: z.int().nonnegative(),
+  });
 
 /** One process's peak, and the worker threads it started. */
 export type RssDump = z.infer<typeof RssDumpSchema>;

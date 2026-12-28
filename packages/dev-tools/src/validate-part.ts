@@ -18,14 +18,26 @@
 
 import { ExitCode, type ExitCodeValue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { loadConfigFromFile, type ValidationPhase } from '@vibe-validate/config';
-import { isOwnStepFailure, runValidation, stripGitEnv, type ValidationResult } from '@vibe-validate/core';
+import { loadConfigFromFile } from '@vibe-validate/config';
+import { isOwnStepFailure, runValidation, stripGitEnv } from '@vibe-validate/core';
 
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
-import { findPartProblems, GATE_CONFIG_PATH, GATE_PART_GROUPS, type GatePart, type GatePartGroup, partsOf, TEST_SHARD_ENV } from './gate-parts.js';
+import { findPartProblems, GATE_CONFIG_PATH, GATE_PART_GROUPS, type GatePart, type GatePartGroup, type GatePhase, partsOf, TEST_SHARD_ENV } from './gate-parts.js';
+
+// The shapes below are vibe-validate's, as far as this file reads them. Its own types are inferred
+// from Zod 3 schemas, which resolve to `any` under the Zod 4 this workspace installs.
+
+/** A config phase, as far as a part changes it. */
+interface RunnablePhase extends GatePhase {
+  readonly steps: ReadonlyArray<GatePhase['steps'][number] & { readonly env?: Readonly<Record<string, string>> }>;
+}
+
+interface GateConfig {
+  readonly validation: { readonly phases: readonly RunnablePhase[] };
+}
 
 /** The config's phases that `part` runs, in config order, each step told the part's shard. */
-export function phasesOfPart(phases: readonly ValidationPhase[], part: GatePart): ValidationPhase[] {
+export function phasesOfPart(phases: readonly RunnablePhase[], part: GatePart): RunnablePhase[] {
   const { shard } = part;
   const mine = phases.filter((phase) => part.phases.includes(phase.name));
   if (shard === undefined) return mine;
@@ -35,7 +47,21 @@ export function phasesOfPart(phases: readonly ValidationPhase[], part: GatePart)
   }));
 }
 
-function reportFailure(result: ValidationResult): void {
+/** What the runner reports of a run. */
+interface GateRun {
+  readonly passed: boolean;
+  readonly phases?: ReadonlyArray<{
+    readonly steps: ReadonlyArray<{
+      readonly name: string;
+      readonly command: string;
+      readonly passed: boolean;
+      readonly stoppedByFailFast?: boolean;
+      readonly extraction?: { readonly summary?: string; readonly errorSummary?: string };
+    }>;
+  }>;
+}
+
+function reportFailure(result: GateRun): void {
   for (const step of (result.phases ?? []).flatMap((phase) => phase.steps)) {
     if (!isOwnStepFailure({ passed: step.passed, stoppedByFailFast: step.stoppedByFailFast === true })) continue;
     log(`\n✗ ${step.name} (${step.command}): ${step.extraction?.summary ?? 'failed'}`, 'red');
@@ -54,7 +80,7 @@ export async function runGatePart(
     log('✗ CI is unset: vibe-validate would skip every `runScope: ci` step and count it as passed.', 'red');
     return ExitCode.ERROR;
   }
-  const { phases } = (await loadConfigFromFile(configPath)).validation;
+  const { validation: { phases } } = await loadConfigFromFile(configPath) as GateConfig;
   const problems = findPartProblems(phases, groups);
   if (problems.length > 0) {
     for (const problem of problems) log(`✗ ${problem}`, 'red');
@@ -66,7 +92,7 @@ export async function runGatePart(
     log(`✗ No part "${name ?? ''}". The parts: ${parts.map((candidate) => candidate.name).join(', ')}`, 'red');
     return ExitCode.ERROR;
   }
-  const result = await runValidation({ phases: phasesOfPart(phases, part), enableFailFast: true, env: stripGitEnv(process.env) });
+  const result = await runValidation({ phases: phasesOfPart(phases, part), enableFailFast: true, env: stripGitEnv(process.env) }) as GateRun;
   if (result.passed) {
     log(`\n✓ Part "${part.name}" passed`, 'green');
     return ExitCode.OK;

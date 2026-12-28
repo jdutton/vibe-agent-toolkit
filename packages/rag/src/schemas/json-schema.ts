@@ -4,7 +4,7 @@
  * Exports JSON schemas for use by external tools and documentation.
  */
 
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { toJsonSchema } from '@vibe-agent-toolkit/schema';
 
 import { IndexResultSchema, RAGStatsSchema } from './admin.js';
 import { RAGChunkSchema } from './chunk.js';
@@ -13,41 +13,41 @@ import { RAGQuerySchema, RAGResultSchema } from './query.js';
 /**
  * Generate JSON Schema for RAGChunk
  */
-export const RAGChunkJsonSchema = zodToJsonSchema(RAGChunkSchema, {
+export const RAGChunkJsonSchema = toJsonSchema(RAGChunkSchema, {
   name: 'RAGChunk',
-  $refStrategy: 'none',
+  target: 'draft-07',
 });
 
 /**
  * Generate JSON Schema for RAGQuery
  */
-export const RAGQueryJsonSchema = zodToJsonSchema(RAGQuerySchema, {
+export const RAGQueryJsonSchema = toJsonSchema(RAGQuerySchema, {
   name: 'RAGQuery',
-  $refStrategy: 'none',
+  target: 'draft-07',
 });
 
 /**
  * Generate JSON Schema for RAGResult
  */
-export const RAGResultJsonSchema = zodToJsonSchema(RAGResultSchema, {
+export const RAGResultJsonSchema = toJsonSchema(RAGResultSchema, {
   name: 'RAGResult',
-  $refStrategy: 'none',
+  target: 'draft-07',
 });
 
 /**
  * Generate JSON Schema for RAGStats
  */
-export const RAGStatsJsonSchema = zodToJsonSchema(RAGStatsSchema, {
+export const RAGStatsJsonSchema = toJsonSchema(RAGStatsSchema, {
   name: 'RAGStats',
-  $refStrategy: 'none',
+  target: 'draft-07',
 });
 
 /**
  * Generate JSON Schema for IndexResult
  */
-export const IndexResultJsonSchema = zodToJsonSchema(IndexResultSchema, {
+export const IndexResultJsonSchema = toJsonSchema(IndexResultSchema, {
   name: 'IndexResult',
-  $refStrategy: 'none',
+  target: 'draft-07',
 });
 
 /**

@@ -225,30 +225,30 @@ export function columnRequiresLine(
   at: readonly (string | number)[],
 ): void {
   if (issue.column !== undefined && issue.line === undefined) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: 'column is within a line, so an issue carrying it must carry line', path: [...at, 'column'] });
+    context.addIssue({ code: 'custom', message: 'column is within a line, so an issue carrying it must carry line', path: [...at, 'column'] });
   }
 }
 
-/** {@link columnRequiresLine} as JSON Schema, which `zod-to-json-schema` would drop. */
+/** {@link columnRequiresLine} as JSON Schema, which `toJsonSchema` would drop. */
 export const COLUMN_REQUIRES_LINE_JSON_RULE: Readonly<Record<string, unknown>> = presenceImplies('column', { required: ['line'] });
 
 /** {@link ValidationIssueSchema} without its refinement, to derive finding schemas from; never validate with it. */
-export const ValidationIssueObjectSchema = z.object({
+export const ValidationIssueObjectSchema = z.strictObject({
   code: z.string(),                                  // full code space; narrowed in the TS type below
   severity: IssueSeveritySchema,
   message: z.string(),
   location: z.string()
-    .refine(isPublishedLocation, { message: `location must be ${PROJECT_LOCATION_RULE}` })
+    .refine(isPublishedLocation, { error: `location must be ${PROJECT_LOCATION_RULE}` })
     .describe(`The file to open to fix this: ${PROJECT_LOCATION_RULE}`)
     .optional(),
-  line: z.number().int().positive().optional(),
-  column: z.number().int().positive().optional(),
+  line: z.int().positive().optional(),
+  column: z.int().positive().optional(),
   field: z.string().optional(),
   link: z.string().optional(),
   fix: z.string().optional(),
   reference: z.string().optional(),
   suggestion: z.string().optional(),
-}).strict();
+});
 
 /** One validation issue: {@link ValidationIssueObjectSchema}, refined so a `column` carries its `line`. */
 export const ValidationIssueSchema = ValidationIssueObjectSchema.superRefine((issue, context) => columnRequiresLine(issue, context, []));

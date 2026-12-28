@@ -15,34 +15,12 @@
           "description": "Identity of the contributor that produced these memberships"
         },
         "parameterSet": {
-          "anyOf": [
+          "description": "The parameters this contributor ran under, verbatim",
+          "allOf": [
             {
-              "type": "string"
-            },
-            {
-              "type": "number"
-            },
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/projection-zone-provenance/properties/parameterSet",
-                "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)"
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/definitions/projection-zone-provenance/properties/parameterSet/anyOf/4/items"
-              }
+              "$ref": "#/definitions/__schema0"
             }
-          ],
-          "description": "The parameters this contributor ran under, verbatim"
+          ]
         },
         "extentDigest": {
           "type": "string",
@@ -58,6 +36,47 @@
       ],
       "additionalProperties": false,
       "description": "A row of the path-dependent `zone_provenance` table"
+    },
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)",
+            "allOf": [
+              {
+                "$ref": "#/definitions/__schema0"
+              }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)",
+            "allOf": [
+              {
+                "$ref": "#/definitions/__schema0"
+              }
+            ]
+          }
+        }
+      ]
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

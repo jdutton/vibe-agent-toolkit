@@ -22,7 +22,7 @@ export type Validated<T> = { readonly ok: true; readonly value: T } | { readonly
  * @param what - What the document is, for the refusal ("a verdict subjects file")
  * @returns The parsed value, or a refusal naming every issue
  */
-export function validateDocument<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown, what: string): Validated<T> {
+export function validateDocument<T>(schema: z.ZodType<T, unknown>, value: unknown, what: string): Validated<T> {
   const parsed = schema.safeParse(value);
   return parsed.success
     ? { ok: true, value: parsed.data }
@@ -37,7 +37,7 @@ export function validateDocument<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>,
  * @param what - What the document is, for the refusal
  * @returns The parsed value, or a refusal
  */
-export function readYamlDocument<T>(file: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, what: string): Validated<T> {
+export function readYamlDocument<T>(file: string, schema: z.ZodType<T, unknown>, what: string): Validated<T> {
   let value: unknown;
   try {
     value = parseYaml(readFileSync(file, 'utf-8')) as unknown;

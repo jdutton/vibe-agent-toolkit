@@ -55,13 +55,12 @@ export interface FindingKey {
  * findings compare equal.
  */
 export const FindingKeySchema: z.ZodType<FindingKey> = z
-  .object({
+  .strictObject({
     code: z.string(),
     severity: z.enum(FINDING_SEVERITIES),
     location: z.string().nullable(),
     scope: z.string().nullable(),
-  })
-  .strict();
+  });
 
 /**
  * A finding with the line it names — what the union mode keys by. The verdict

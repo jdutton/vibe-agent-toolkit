@@ -3,12 +3,15 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import type { ZodSchema } from 'zod';
+import type { ZodType } from 'zod';
 
 import {
+  ClaudeConfigSchema,
   ClaudeMarketplacePluginEntrySchema,
   ClaudeMarketplaceSchema,
   CollectionValidationSchema,
+  ExtentDeclarationSchema,
+  ExternalUrlValidationSchema,
   ProjectConfigSchema,
   SkillExecutableEntrySchema,
   SkillFileEntrySchema,
@@ -31,7 +34,7 @@ const VAT_DEV_AGENTS_CONFIG = fileURLToPath(
 );
 
 /** Assert that parsing `input` against `schema` fails with an `unrecognized_keys` Zod issue. */
-function expectStrictRejection(schema: ZodSchema, input: unknown): void {
+function expectStrictRejection(schema: ZodType, input: unknown): void {
   const result = schema.safeParse(input);
   expect(result.success).toBe(false);
   if (!result.success) {
@@ -736,5 +739,41 @@ describe('CollectionValidationSchema dataSchema', () => {
     const input = { frontmatterSchema: 'a.json', dataSchema: 'b.json', mode: 'strict' };
     expect(CollectionValidationSchema.parse(input)).toEqual(input);
     expect(CollectionValidationSchema.safeParse({ dataSchema: 1 }).success).toBe(false);
+  });
+});
+
+/** The numbers YAML can write that a narrower number schema would refuse. */
+describe('project config numbers', () => {
+  const PAST_SAFE_INTEGERS = 2 ** 53;
+
+  it.each([
+    ['timeout', PAST_SAFE_INTEGERS, true],
+    ['stall', PAST_SAFE_INTEGERS, true],
+    ['maxTurns', PAST_SAFE_INTEGERS, true],
+    // `.inf`: no budget cap.
+    ['maxBudgetUsd', Number.POSITIVE_INFINITY, true],
+    ['timeout', 1.5, false],
+    ['timeout', 0, false],
+    ['timeout', Number.POSITIVE_INFINITY, false],
+    ['timeout', Number.NaN, false],
+    ['maxBudgetUsd', 0, false],
+    ['maxBudgetUsd', Number.NEGATIVE_INFINITY, false],
+    ['maxBudgetUsd', Number.NaN, false],
+    ['maxBudgetUsd', '5', false],
+  ])('a test %s of %s: accepted is %s', (key, value, accepted) => {
+    expect(TestConfigSchema.safeParse({ [key]: value }).success).toBe(accepted);
+  });
+
+  it('accepts a whole number of any size wherever one is asked for', () => {
+    expect(SkillTestGlobalConfigSchema.safeParse({ concurrency: PAST_SAFE_INTEGERS }).success).toBe(true);
+    expect(SkillPackagingConfigSchema.safeParse({ linkFollowDepth: PAST_SAFE_INTEGERS }).success).toBe(true);
+    expect(ExtentDeclarationSchema.safeParse({ kind: 'skill', closureFrom: 'SKILL.md', maxDepth: PAST_SAFE_INTEGERS }).success).toBe(true);
+    expect(ExternalUrlValidationSchema.safeParse({ timeout: PAST_SAFE_INTEGERS }).success).toBe(true);
+  });
+
+  it('says why a record key is refused, in the key schema\'s own words', () => {
+    const { error } = ClaudeConfigSchema.safeParse({ marketplaces: { 'a/b': { plugins: [] } } });
+
+    expect(error?.issues.map(({ message }) => message).join('\n')).toContain('marketplace name must be a single path segment');
   });
 });

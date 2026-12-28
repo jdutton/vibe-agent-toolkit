@@ -70,36 +70,33 @@ export interface VerdictBody {
 
 /** Runtime schema for {@link VerdictBody}, for reading a stored envelope back. */
 export const VerdictBodySchema: z.ZodType<VerdictBody> = z
-  .object({
+  .strictObject({
     arm: z
-      .object({
+      .strictObject({
         set: z.record(z.string(), z.string()),
         unset: z.array(z.string()),
-      })
-      .strict(),
+      }),
     rows: z.array(
       z
-        .object({
+        .strictObject({
           name: z.string().min(1),
           argv: z.array(z.string()),
           outcome: z.enum(['exited', 'not-run']),
-          exitCode: z.number().int().nullable(),
+          exitCode: z.int().nullable(),
           spawnError: z.string().nullable(),
           document: z.string(),
-        })
-        .strict(),
+        }),
     ),
-    excluded: z.array(z.object({ name: z.string().min(1), reason: z.string().min(1) }).strict()),
+    excluded: z.array(z.strictObject({ name: z.string().min(1), reason: z.string().min(1) })),
     preparedClone: z.string().min(1).nullable(),
   })
-  .strict()
   .superRefine((body, ctx) => {
     // `exited` IS "produced an exit code". Read otherwise, an exited row with no
     // code would pass as measured with no findings.
     for (const [index, row] of body.rows.entries()) {
       if ((row.outcome === 'exited') === (row.exitCode !== null)) continue;
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['rows', index, 'exitCode'],
         message: `row '${row.name}' is '${row.outcome}' with exit code ${String(row.exitCode)}; only an exited row has one`,
       });
@@ -110,7 +107,7 @@ export const VerdictBodySchema: z.ZodType<VerdictBody> = z
     for (const [index, row] of body.rows.entries()) {
       if (body.rows.findIndex((other) => other.name === row.name) === index) continue;
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['rows', index, 'name'],
         message: `two rows are named '${row.name}'; a row name is what the two captures are matched by`,
       });
@@ -124,7 +121,7 @@ export const VerdictBodySchema: z.ZodType<VerdictBody> = z
       const repeated = body.excluded.findIndex((other) => other.name === exclusion.name) !== index;
       if (rows === 1 && !repeated) continue;
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['excluded', index, 'name'],
         message: repeated
           ? `verb '${exclusion.name}' is excluded twice`

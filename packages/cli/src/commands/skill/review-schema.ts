@@ -11,39 +11,39 @@ import { FindingSchema, reportSchema, type Report } from '@vibe-agent-toolkit/sc
 import { z } from 'zod';
 
 /** One checklist section: which automated findings landed in it, and what a reviewer walks through by hand. */
-const ReviewSectionSchema = z.object({
+const ReviewSectionSchema = z.strictObject({
   section: z.string(),
   /** Codes of the envelope's findings that belong to this section, in finding order. */
   codes: z.array(z.string()),
   /** The judgment-call items a reviewer completes for this section. */
   manual: z.array(z.string()),
-}).strict();
+});
 
 /** What the review reports beyond its findings. */
-const SkillReviewDataSchema = z.object({
+const SkillReviewDataSchema = z.strictObject({
   skill: z.string(),
   /** The path the caller named. */
   source: z.string(),
-  metadata: z.object({
-    skillLines: z.number().int().nonnegative(),
-    totalLines: z.number().int().nonnegative(),
-    fileCount: z.number().int().nonnegative(),
-    directFileCount: z.number().int().nonnegative(),
-    maxLinkDepth: z.number().int().nonnegative(),
-    excludedReferenceCount: z.number().int().nonnegative(),
-    excludedReferences: z.array(z.object({
+  metadata: z.strictObject({
+    skillLines: z.int().nonnegative(),
+    totalLines: z.int().nonnegative(),
+    fileCount: z.int().nonnegative(),
+    directFileCount: z.int().nonnegative(),
+    maxLinkDepth: z.int().nonnegative(),
+    excludedReferenceCount: z.int().nonnegative(),
+    excludedReferences: z.array(z.strictObject({
       path: z.string(),
       reason: z.string(),
       matchedPattern: z.string().optional(),
-    }).strict()),
-  }).strict(),
+    })),
+  }),
   /**
    * Every checklist section, in rubric order — including the ones no finding
    * landed in, because the manual items are the point of a review and a
    * section with nothing automated still has to be walked through.
    */
   sections: z.array(ReviewSectionSchema),
-}).strict();
+});
 
 export type SkillReviewData = z.infer<typeof SkillReviewDataSchema>;
 

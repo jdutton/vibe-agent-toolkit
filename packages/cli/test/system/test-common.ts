@@ -191,15 +191,31 @@ export function createSuiteContext(
  * Used by postinstall and uninstall tests that need a fake npm package context
  * and a fake Claude home directory.
  */
-export function createPackageAndHomeContext(tempDir: string): {
+export function createPackageAndHomeContext(tempDir: string, packagePath = 'package'): {
   packageDir: string;
   fakeHome: string;
 } {
-  const packageDir = pathJoin(tempDir, 'package');
+  const packageDir = pathJoin(tempDir, packagePath);
   const fakeHome = pathJoin(tempDir, 'home');
   mkdirSyncReal(packageDir, { recursive: true });
   mkdirSyncReal(fakeHome, { recursive: true });
   return { packageDir, fakeHome };
+}
+
+/** {@link createPackageAndHomeContext} with the package where `npm install -g` puts one the user named. */
+export function createInstalledPackageContext(tempDir: string, packageName: string): { packageDir: string; fakeHome: string } {
+  return createPackageAndHomeContext(tempDir, pathJoin('prefix', 'lib', 'node_modules', packageName));
+}
+
+/** What npm tells the postinstall hook of the package {@link createInstalledPackageContext} placed at `packageDir`, its name unscoped. */
+export function npmPostinstallEnv(packageDir: string, packageName: string): Record<string, string> {
+  return {
+    npm_config_global: 'true',
+    npm_config_global_prefix: pathJoin(packageDir, '..', '..', '..'),
+    npm_lifecycle_event: 'postinstall',
+    npm_command: 'install',
+    npm_package_name: packageName,
+  };
 }
 
 /**
@@ -489,7 +505,7 @@ export function executeBunVat(
  * ```typescript
  * executeCli(binPath, args, {
  *   cwd: packageDir,
- *   env: { ...NPM_POSTINSTALL_ENV, ...fakeHomeEnv(fakeHome) },
+ *   env: { ...npmPostinstallEnv(packageDir, PACKAGE_NAME), ...fakeHomeEnv(fakeHome) },
  * });
  * ```
  */
