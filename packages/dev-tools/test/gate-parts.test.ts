@@ -13,10 +13,13 @@ import { PROJECT_ROOT } from '../src/common.js';
 import {
   findPartProblems,
   findShardFileProblems,
+  findSummaryJobProblems,
   findWorkflowPartProblems,
   GATE_PART_GROUPS,
   type GatePartGroup,
   type GatePhase,
+  HEAP_GUARD_RUN,
+  type PartRun,
   partsOf,
 } from '../src/gate-parts.js';
 import { renderValidateWorkflow } from '../src/generate-workflow.js';
@@ -56,21 +59,31 @@ describe('phasesOfPart', () => {
 });
 
 describe('findShardFileProblems', () => {
-  it('names a package with fewer system test files than shards, and only that one', () => {
+  it('names each tier of a package with fewer files than shards, and only those', () => {
     const files = [
       'packages/enough/test/system/a.system.test.ts',
       'packages/enough/src/b.system.test.ts',
+      'packages/enough/test/integration/a.integration.test.ts',
+      'packages/enough/src/b.integration.test.ts',
       'packages/few/test/system/a.system.test.ts',
       'packages/few/test/a.test.ts',
-      'packages/none/test/a.integration.test.ts',
+      'packages/lone/test/a.integration.test.ts',
     ];
-    expect(findShardFileProblems(files, GROUPS)).toEqual([expect.stringContaining('packages/few has 1 system test file')]);
+    expect(findShardFileProblems(files, GROUPS)).toEqual([
+      expect.stringContaining('packages/lone has 1 integration test file'),
+      expect.stringContaining('packages/few has 1 system test file'),
+    ]);
   });
 });
 
 describe('findPartProblems', () => {
   it('passes a split that covers every phase once', () => {
     expect(findPartProblems(PHASES, GROUPS)).toEqual([]);
+  });
+
+  it('passes a sharded integration phase: its step reads the shard too', () => {
+    const phases = [phase('Build', 'bun run build'), phase('System', 'bun run test:integration')];
+    expect(findPartProblems(phases, GROUPS)).toEqual([]);
   });
 
   it.each<[string, readonly GatePhase[], readonly GatePartGroup[], string]>([
@@ -102,14 +115,25 @@ const WORKFLOW = `jobs:
         run: bun run validate:part \${{ matrix.part }}
 `;
 
+const RUN: PartRun = { command: 'bun run validate:part', parts: partsOf(GROUPS) };
+
 describe('findWorkflowPartProblems', () => {
   const problems = (from: string, to: string): string => {
     expect(WORKFLOW).toContain(from);
-    return findWorkflowPartProblems(WORKFLOW.replace(from, to), partsOf(GROUPS)).join('\n');
+    return findWorkflowPartProblems(WORKFLOW.replace(from, to), RUN).join('\n');
   };
 
   it('passes a matrix that runs every part and shard', () => {
-    expect(findWorkflowPartProblems(WORKFLOW, partsOf(GROUPS))).toEqual([]);
+    expect(findWorkflowPartProblems(WORKFLOW, RUN)).toEqual([]);
+  });
+
+  it('holds the heap guard\'s workflow to its own parts', () => {
+    const heap = WORKFLOW.replace('checks, system-1, system-2', 'heap-1, heap-2')
+      .replace(RUN.command, HEAP_GUARD_RUN.command)
+      .replace("matrix.part == 'checks'", "matrix.part == 'heap-1'");
+    expect(findWorkflowPartProblems(heap, HEAP_GUARD_RUN)).toEqual([]);
+    expect(findWorkflowPartProblems(heap.replace(', heap-2', ''), HEAP_GUARD_RUN)).toEqual(['The matrix does not run part "heap-2".']);
+    expect(findWorkflowPartProblems(WORKFLOW, HEAP_GUARD_RUN)).toEqual([expect.stringContaining('0 jobs run `bun run guard:test-heap`')]);
   });
 
   it.each([
@@ -134,10 +158,44 @@ describe('findWorkflowPartProblems', () => {
   });
 });
 
+describe('findSummaryJobProblems', () => {
+  const SUMMARY = `jobs:
+  measure:
+    steps: []
+  verdict:
+    name: Verdict
+    needs: [measure]
+    if: always()
+    steps:
+      - name: Check
+        run: |
+          if [ "\${{ needs.measure.result }}" != "success" ]; then
+            exit 1
+          fi
+`;
+
+  it('passes a job that always runs, waits on every other and reads each result', () => {
+    expect(findSummaryJobProblems(SUMMARY, 'Verdict')).toEqual([]);
+    expect(findSummaryJobProblems(SUMMARY.replace('[measure]', 'measure'), 'Verdict')).toEqual([]);
+  });
+
+  it.each([
+    ['a missing summary', 'name: Verdict', 'name: Other', '0 jobs are named "Verdict"'],
+    ['a second job of the name', 'measure:\n', 'measure:\n    name: Verdict\n', '2 jobs are named "Verdict"'],
+    ['a summary a red part would skip', '    if: always()\n', '', 'must carry `if: always()`'],
+    ['a job it does not wait on', 'jobs:\n', 'jobs:\n  extra:\n    steps: []\n', 'does not wait on the job "extra"'],
+    ['a result it does not read', 'needs.measure.result', 'needs.other.result', 'does not fail when the job "measure"'],
+    ['a result it reads as anything but success', '!= "success"', '== "failure"', 'does not fail when the job "measure"'],
+    ['a step that may be skipped', '- name: Check', '- name: Check\n        if: false', 'step carries `if`'],
+    ['a step that may fail', '- name: Check', '- name: Check\n        continue-on-error: true', 'step carries `continue-on-error`'],
+    ['a job that may fail', 'name: Verdict', 'name: Verdict\n    continue-on-error: true', '"verdict" carries `continue-on-error`'],
+  ])('fails %s', (_label, from, to, words) => {
+    expect(SUMMARY).toContain(from);
+    expect(findSummaryJobProblems(SUMMARY.replace(from, to), 'Verdict').join('\n')).toContain(words);
+  });
+});
+
 interface Job {
-  name: string;
-  if?: string;
-  needs?: string[];
   steps: Array<{ name?: string; if?: string; uses?: string; run?: string }>;
 }
 
@@ -145,13 +203,6 @@ describe('the generated workflow', () => {
   const matrix = { nodeVersions: ['24'], os: ['ubuntu-latest', 'windows-latest'], failFast: false };
   const { jobs } = parseYaml(renderValidateWorkflow(matrix)) as { jobs: Record<string, Job> };
   const steps = jobs['validate']?.steps ?? [];
-
-  it('has "All Validation Passed" wait on every other job and always report', () => {
-    const [aggregator, ...rest] = Object.entries(jobs).filter(([, job]) => job.name === 'All Validation Passed');
-    expect(rest).toEqual([]);
-    expect(aggregator?.[1].if).toBe('always()');
-    expect(aggregator?.[1].needs).toEqual(Object.keys(jobs).filter((id) => id !== aggregator?.[0]));
-  });
 
   it('saves the VAT cache from one part only: its key is per commit, so two writers would race', () => {
     const savers = steps.filter((step) => step.uses?.startsWith('actions/cache@') === true);

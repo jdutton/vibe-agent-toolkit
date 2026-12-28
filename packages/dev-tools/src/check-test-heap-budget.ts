@@ -7,7 +7,7 @@
  * duplicate the turbo-cached test:integration/test:system work and double CI
  * time for no benefit).
  *
- * Runs as its own standalone CI job (.github/workflows/test-heap-guard.yml,
+ * Runs as its own CI workflow (.github/workflows/test-heap-guard.yml,
  * Linux only), NOT as part of `bun run validate` / the pre-commit hook —
  * it re-executes vitest directly rather than through turbo, so it can't
  * cache-hit even when the target packages are unchanged, and paying that
@@ -21,16 +21,20 @@
  * bounded by maxWorkers in vitest.shared.ts, not by this guard. This guard
  * covers the JS-heap risk (e.g. resource-compiler's TS Language Service).
  *
- * Run: `bun run guard:test-heap` (or `tsx packages/dev-tools/src/check-test-heap-budget.ts`).
+ * CI runs it in two parts side by side, each measuring one shard of every target's files
+ * (`HEAP_GUARD_RUN` in gate-parts.ts); vitest puts each file in exactly one.
+ *
+ * Run: `bun run guard:test-heap [<part>]`; without a part it measures every file.
  * Flags: --budget=<MB> (default 600), --cwd=<pkgDir> --suite=<integration|system>
  * (both repeatable; pairing a --cwd with a --suite overrides the default
  * target list entirely — pass one --cwd/--suite pair per target).
- * Exit 0 = clean, 1 = over budget or a measurement failure.
+ * Exit 0 = clean, 1 = over budget, 2 = arguments it cannot follow or a suite it did not measure whole.
  */
-import { ExitCode } from '@vibe-agent-toolkit/schema';
+import { ExitCode, type ExitCodeValue } from '@vibe-agent-toolkit/schema';
 import { safePath, appendAll } from '@vibe-agent-toolkit/utils';
 
 import { PROJECT_ROOT, isEntrypoint, log, safeExecResult } from './common.js';
+import { type GatePart, HEAP_GUARD_RUN, TEST_SHARD_ENV } from './gate-parts.js';
 
 /** Default per-FILE heap ceiling, in MB. ~1.5x headroom over the heaviest
  * measured file (resource-compiler's transformer.integration.test.ts, up to
@@ -238,6 +242,14 @@ export function findHeapBudgetViolations(entries: readonly HeapEntry[], budgetMB
 interface CliOptions {
   budgetMB: number;
   targets: PackageHeapTarget[];
+  /** The part this run measures, or `undefined` for every file. */
+  part: GatePart | undefined;
+}
+
+/** How every verdict of this run begins: a half must not read as the whole. */
+export function guardLabel(part: GatePart | undefined): string {
+  const scope = part?.shard === undefined ? 'every file' : `${part.name}, shard ${part.shard}`;
+  return `check-test-heap-budget (${scope})`;
 }
 
 /**
@@ -271,10 +283,27 @@ function tryParseCwdSuitePair(
   return true;
 }
 
+/**
+ * The part `name` names, when no part was `given` before it.
+ *
+ * @throws When no part has this name, or one was given: ignored, either would leave the run measuring
+ *   something else than asked
+ */
+function partNamed(name: string, given: GatePart | undefined): GatePart {
+  const { parts } = HEAP_GUARD_RUN;
+  const part = parts.find((candidate) => candidate.name === name);
+  if (part === undefined) {
+    throw new Error(`check-test-heap-budget: unknown argument "${name}". The parts: ${parts.map((candidate) => candidate.name).join(', ')}`);
+  }
+  if (given !== undefined) throw new Error(`check-test-heap-budget: one part at a time: got "${given.name}" and "${name}"`);
+  return part;
+}
+
 /** Exported so the unit test can exercise argv parsing without spawning the CLI. */
 export function parseArgs(argv: readonly string[]): CliOptions {
   let budgetMB = DEFAULT_BUDGET_MB;
   const customTargets: PackageHeapTarget[] = [];
+  let part: GatePart | undefined;
   let i = 0;
   while (i < argv.length) {
     const arg = argv[i];
@@ -294,11 +323,12 @@ export function parseArgs(argv: readonly string[]): CliOptions {
       if (tryParseCwdSuitePair(arg, nextArg, customTargets)) {
         i += 2;
       } else {
+        part = partNamed(arg, part);
         i += 1;
       }
     }
   }
-  return { budgetMB, targets: customTargets.length > 0 ? customTargets : [...DEFAULT_TARGETS] };
+  return { budgetMB, targets: customTargets.length > 0 ? customTargets : [...DEFAULT_TARGETS], part };
 }
 
 /** One suite's raw measurement: everything vitest printed, plus how it exited. */
@@ -309,13 +339,14 @@ export interface SuiteRun {
 }
 
 /**
- * Run vitest with heap logging for one package+suite.
+ * Run vitest with heap logging for one package+suite, over `shard`'s files or, when it is
+ * `undefined`, all of them, whatever shard the caller's shell carries.
  *
  * Exported so a caller can drive a real run; the DECISION this feeds —
  * `findIncompleteMeasurement` — is pure and unit-tested separately, because a
  * function that spawns vitest can only ever be covered by an integration test.
  */
-export function measureSuite(pkgDir: string, suite: TestSuite): SuiteRun {
+export function measureSuite(pkgDir: string, suite: TestSuite, shard: string | undefined): SuiteRun {
   const cwd = safePath.join(PROJECT_ROOT, pkgDir);
   const configFile = suite === 'integration' ? 'vitest.integration.config.ts' : 'vitest.system.config.ts';
   // `--logHeapUsage` only ADDS the heap column to the default reporter — it
@@ -327,7 +358,7 @@ export function measureSuite(pkgDir: string, suite: TestSuite): SuiteRun {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env,
+    env: { ...process.env, [TEST_SHARD_ENV]: shard ?? '' },
     // 🚨 EXPLICIT: `spawnSync`'s default `maxBuffer` is 1 MiB, and exceeding it
     // TRUNCATES stdout while still handing back the bytes it did capture;
     // `--reporter=verbose` prints one line per TEST. A truncated stream still parses SOME heap lines, so it would sail past a
@@ -349,33 +380,40 @@ export function measureSuite(pkgDir: string, suite: TestSuite): SuiteRun {
   return { output: `${stdout}\n${stderr}`, status: result.status };
 }
 
-function main(): void {
-  const { budgetMB, targets } = parseArgs(process.argv.slice(2));
-  const allViolations: HeapEntry[] = [];
-  let measuredFiles = 0;
-
-  for (const target of targets) {
-    for (const suite of target.suites) {
-      const { output, status } = measureSuite(target.dir, suite);
+/** Every spec file's peak heap over `targets`, or why the suite that was not measured whole cannot be trusted. */
+function measureTargets(
+  targets: readonly PackageHeapTarget[],
+  shard: string | undefined,
+  measure: typeof measureSuite,
+): { entries: HeapEntry[] } | { incomplete: string } {
+  const entries: HeapEntry[] = [];
+  for (const { dir, suites } of targets) {
+    for (const suite of suites) {
+      const { output, status } = measure(dir, suite, shard);
       const parsed = parseHeapUsage(output);
       // Completeness BEFORE budget: a partial run's violations list is a
       // statement about the files that survived, not about the suite.
       const incomplete = findIncompleteMeasurement(output, parsed.length, status);
-      if (incomplete) {
-        log(`check-test-heap-budget: ${target.dir} (${suite}): ${incomplete} Failing closed.`, 'red');
-        process.exitCode = ExitCode.ERROR;
-        return;
-      }
-      const entries = parsed.map((e) => ({ ...e, file: `${target.dir}/${e.file}` }));
-      measuredFiles += entries.length;
-      appendAll(allViolations, findHeapBudgetViolations(entries, budgetMB));
+      if (incomplete !== null) return { incomplete: `${dir} (${suite}): ${incomplete}` };
+      appendAll(entries, parsed.map((entry) => ({ ...entry, file: `${dir}/${entry.file}` })));
     }
   }
+  return { entries };
+}
 
-  if (allViolations.length > 0) {
-    log(`\ncheck-test-heap-budget: ${allViolations.length} spec file(s) over the ${budgetMB} MB per-file heap budget:`, 'red');
-    // Sort a COPY (heaviest first) — Array.sort mutates in place.
-    for (const v of [...allViolations].sort((a, b) => b.heapMB - a.heapMB)) {
+function guardHeap({ budgetMB, targets, part }: CliOptions, measure: typeof measureSuite): ExitCodeValue {
+  const label = guardLabel(part);
+  const measured = measureTargets(targets, part?.shard, measure);
+  if ('incomplete' in measured) {
+    log(`${label}: ${measured.incomplete} Failing closed.`, 'red');
+    return ExitCode.ERROR;
+  }
+  const { entries } = measured;
+  const violations = findHeapBudgetViolations(entries, budgetMB);
+  if (violations.length > 0) {
+    log(`\n${label}: ${violations.length} spec file(s) over the ${budgetMB} MB per-file heap budget:`, 'red');
+    // Heaviest first.
+    for (const v of violations.toSorted((a, b) => b.heapMB - a.heapMB)) {
       log(`  ${v.heapMB} MB  ${v.file}`, 'red');
     }
     log(
@@ -384,16 +422,29 @@ function main(): void {
         'otherwise OOM / time out the CI fork.\n',
       'red',
     );
-    process.exitCode = ExitCode.FINDINGS;
-    return;
+    return ExitCode.FINDINGS;
   }
+  log(`${label}: ${entries.length} spec file(s) all within the ${budgetMB} MB per-file heap budget across ${targets.length} package(s).`, 'green');
+  return ExitCode.OK;
+}
 
-  log(`check-test-heap-budget: ${measuredFiles} spec file(s) all within the ${budgetMB} MB per-file heap budget across ${targets.length} package(s).`, 'green');
+/**
+ * The whole guard over `measure`, which runs vitest for one suite; a parameter so that a test can see
+ * what each part measures without starting vitest.
+ */
+export function runHeapGuard(argv: readonly string[], measure: typeof measureSuite): ExitCodeValue {
+  try {
+    return guardHeap(parseArgs(argv), measure);
+  } catch (error) {
+    // Uncaught, it would exit 1, which here says a file is over budget.
+    log(error instanceof Error ? error.message : String(error), 'red');
+    return ExitCode.ERROR;
+  }
 }
 
 // Only run the CLI when invoked directly, not when imported by the unit test.
 // `isEntrypoint`, not a raw `argv[1]` string compare: the compare has no
 // realpath pass and is false through any symlinked invocation.
 if (isEntrypoint(import.meta.url)) {
-  main();
+  process.exitCode = runHeapGuard(process.argv.slice(2), measureSuite);
 }

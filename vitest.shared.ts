@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { CoverageReporter, TestUserConfig } from 'vitest/node';
 
-import { SYSTEM_TEST_GLOBS } from './packages/dev-tools/src/test-tier-budget-allowlist.js';
+import { INTEGRATION_TEST_GLOBS, SYSTEM_TEST_GLOBS } from './packages/dev-tools/src/test-tier-budget-allowlist.js';
 import { TestTierBudgetReporter } from './packages/dev-tools/src/test-tier-budget-reporter.js';
 
 /** A mutable array: vitest's `coverage.reporter` rejects a readonly tuple. */
@@ -69,6 +69,24 @@ type ReporterEntry = Extract<NonNullable<TestUserConfig['reporters']>, readonly 
  */
 export function rootSerialReporters(base: readonly ReporterEntry[]): ReporterEntry[] {
   return process.platform === 'win32' ? [...base] : [...base, new TestTierBudgetReporter({ repoRoot })];
+}
+
+/**
+ * What a root config of the integration or system tier sets over that tier's own block: the whole
+ * repo's files (`globs` are package-relative), one at a time, since a duration is a measurement only
+ * when nothing else is running, and every one of them, whatever shard the shell carries: a judge
+ * that ran half would pass the rest unread.
+ */
+export function rootSerialTier(
+  globs: readonly string[],
+  reporters: readonly ReporterEntry[],
+): { include: string[]; shard: string; fileParallelism: boolean; reporters: ReporterEntry[] } {
+  return {
+    include: globs.map((glob) => `packages/*/${glob}`),
+    shard: '',
+    fileParallelism: false,
+    reporters: rootSerialReporters(reporters),
+  };
 }
 
 /**
@@ -322,10 +340,12 @@ export function createUnitTestConfig(overrides: UnitTestConfigOverrides = {}) {
  * and whose suite is the tier's long pole: today, only `cli`.
  *
  * {@link maxTestWorkers} is 2 because a fork in `rag`, `rag-lancedb` or
- * `resource-compiler` holds 1-3 GB of native memory. `cli` is ~80% of the tier's
- * test time (the serial `coverage.yml` run: 568 s of 707 s, its 576 fault-matrix
- * files most of it), so at 2 workers the whole `test:integration` step waits on
- * `cli` alone, on 2 of a 4-vCPU CI runner's cores, once the other packages finish.
+ * `resource-compiler` holds 1-3 GB of native memory. `cli` is about 60 % of the
+ * tier's test time (three serial `coverage.yml` runs: 383-402 s of 654-673 s, nearly
+ * half of it the fault matrix) and almost four times the next longest package,
+ * `resources` (103 s in one of them), so at 2 workers the whole `test:integration`
+ * step waits on `cli` alone, on 2 of a 4-vCPU CI runner's cores, once the other
+ * packages finish. A CI shard halves every package, so it holds in each half.
  *
  * Raising the cap is only safe while every fork stays small, and that is
  * checked, not asserted: a config that raises it gets
@@ -363,6 +383,17 @@ export const cliIntegrationTestWorkers = 4;
  */
 export const forkRssBudgetMb = 1536;
 
+/**
+ * One CI job's share of an integration or system tier's files (`TEST_SHARD_ENV` in
+ * packages/dev-tools/src/gate-parts.ts); unset, every file. Neither tier sets `passWithNoTests`:
+ * vitest then fails a package with fewer files than there are shards, where it would run one of them
+ * on nothing and pass.
+ */
+function shardFromEnvironment(): { shard?: string } {
+  const shard = process.env['VAT_TEST_SHARD'];
+  return shard === undefined || shard === '' ? {} : { shard };
+}
+
 export interface IntegrationTestConfigOverrides {
   exclude?: string[];
   /**
@@ -382,7 +413,7 @@ export function createIntegrationTestConfig(overrides: IntegrationTestConfigOver
     globals: true,
     environment: 'node' as const,
     setupFiles: raised ? [setupFilePath, forkRssBudgetSetupPath] : [setupFilePath],
-    include: ['test/**/*.integration.test.ts', 'src/**/*.integration.test.ts'],
+    include: [...INTEGRATION_TEST_GLOBS],
     exclude: ['**/node_modules/**', '**/dist/**', ...(overrides.exclude ?? [])],
     server: { deps: testDeps },
     // Integration hooks legitimately do real I/O (git subprocesses, fixture
@@ -391,7 +422,7 @@ export function createIntegrationTestConfig(overrides: IntegrationTestConfigOver
     // ceiling the tests use.
     ...timeouts,
     provide: raised ? { ...timeouts.provide, forkRssBudgetMb } : timeouts.provide,
-    passWithNoTests: true,
+    ...shardFromEnvironment(),
     clearMocks: CLEAR_MOCKS_BEFORE_EACH_TEST,
     pool: integrationPool,
     maxWorkers,
@@ -438,7 +469,6 @@ export interface SystemTestConfigOverrides {
 
 /** Builds the `test` block for a package's own vitest.system.config.ts. */
 export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}) {
-  const shard = process.env['VAT_TEST_SHARD'];
   const timeouts = tierTimeouts(systemTestTimeout, systemHookTimeout);
   return {
     globals: true,
@@ -483,10 +513,7 @@ export function createSystemTestConfig(overrides: SystemTestConfigOverrides = {}
     // system file loads no bigger model, and spawns no more than one
     // model-loading `vat` at a time, is an assumption (not enforced).
     maxWorkers: overrides.maxWorkers ?? maxTestWorkers,
-    // One CI job's share of the files (`TEST_SHARD_ENV` in packages/dev-tools/src/gate-parts.ts);
-    // unset, every file. No `passWithNoTests` in this tier: vitest then fails a package with fewer
-    // files than there are shards, where it would run one of them on nothing.
-    ...(shard === undefined || shard === '' ? {} : { shard }),
+    ...shardFromEnvironment(),
     // Same V8 old-space cap as `integrationExecArgv` — see its comment.
     // Heaviest measured system-test file: cli/inventory-parity.system.test.ts, ~196MB.
     execArgv: integrationExecArgv,

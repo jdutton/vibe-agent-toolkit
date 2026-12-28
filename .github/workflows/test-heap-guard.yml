@@ -14,10 +14,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# Each runner measures half of the guard's test files, side by side: the parts of `HEAP_GUARD_RUN`
+# in packages/dev-tools/src/gate-parts.ts. "Vitest heap-budget guard" is the verdict of both
+# (enforced by: `validate-structure`, for the matrix and for what that job waits on and tests;
+# `validate-part.integration.test.ts`, which runs its script, for the exit code).
 jobs:
-  guard-test-heap:
-    name: Vitest heap-budget guard
+  measure:
+    name: Measure test heap
     runs-on: ubuntu-latest
+    # As in validate.yml.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - heap-1
+          - heap-2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,6 +50,21 @@ jobs:
       # huggingface.co and github.com. No GH_TOKEN: those clones are of public
       # repositories and nothing in these tiers reads one.
       - name: Run heap-budget guard
-        run: bun run guard:test-heap
+        run: bun run guard:test-heap ${{ matrix.part }}
         env:
           NET_AVAILABLE: "1"
+
+  guard-test-heap:
+    name: Vitest heap-budget guard
+    runs-on: ubuntu-latest
+    needs:
+      - measure
+    if: always()
+    steps:
+      - name: Check both halves
+        run: |-
+          if [ "${{ needs.measure.result }}" != "success" ]; then
+            echo "❌ A half of the heap guard failed, was cancelled or did not run"
+            exit 1
+          fi
+          echo "✅ Both halves are within the heap budget"
