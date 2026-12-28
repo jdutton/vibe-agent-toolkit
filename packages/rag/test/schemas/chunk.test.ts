@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { RAGChunkSchema, createCustomRAGChunkSchema } from '../../src/schemas/chunk.js';
 import type { RAGChunk } from '../../src/schemas/chunk.js';
+import { CoreRAGChunkSchema } from '../../src/schemas/core-chunk.js';
 
 describe('RAGChunkSchema', () => {
   // Test constants (to avoid duplication warnings)
@@ -186,6 +187,17 @@ describe('RAGChunkSchema', () => {
       const result = CustomChunkSchema.safeParse(invalidChunk);
 
       expect(result.success).toBe(false);
+    });
+
+    it('runs the metadata schema\'s own refinements on the whole chunk', () => {
+      const RangeSchema = z.object({ from: z.number(), to: z.number() })
+        .refine((range) => range.from <= range.to, { error: 'from is after to', path: ['from'] });
+      const RangeChunkSchema = createCustomRAGChunkSchema(RangeSchema);
+      const chunk = CoreRAGChunkSchema.strip().parse(validChunk);
+
+      expect(RangeChunkSchema.safeParse({ ...chunk, from: 1, to: 5 }).success).toBe(true);
+      expect(RangeChunkSchema.safeParse({ ...chunk, from: 5, to: 1 }).error?.issues)
+        .toMatchObject([{ path: ['from'], message: 'from is after to' }]);
     });
   });
 });

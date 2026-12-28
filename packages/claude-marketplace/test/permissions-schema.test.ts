@@ -30,7 +30,7 @@ describe('PermissionsConfigSchema.defaultMode accepts modes this build has never
   });
 
   /**
-   * `.passthrough()` covers unknown KEYS only. It does nothing for a known key whose
+   * `z.looseObject` covers unknown KEYS only. It does nothing for a known key whose
    * value is outside a closed enum, which is exactly why the enum was load-bearing
    * and why removing it is the fix rather than relaxing the object.
    */

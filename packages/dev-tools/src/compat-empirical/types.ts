@@ -20,23 +20,22 @@ export const ExitStatusSchema = z.enum(['completed', 'timeout', 'error', 'user-a
 export type ExitStatus = z.infer<typeof ExitStatusSchema>;
 
 export const SkillSourceSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('local'), path: z.string() }).strict(),
-  z.object({ kind: z.literal('npm'), pkg: z.string(), version: z.string() }).strict(),
-  z.object({ kind: z.literal('git'), repo: z.string().url(), ref: z.string() }).strict(),
+  z.strictObject({ kind: z.literal('local'), path: z.string() }),
+  z.strictObject({ kind: z.literal('npm'), pkg: z.string(), version: z.string() }),
+  z.strictObject({ kind: z.literal('git'), repo: z.url(), ref: z.string() }),
 ]);
 export type SkillSource = z.infer<typeof SkillSourceSchema>;
 
 export const ExpectedBehaviorSchema = z
-  .object({
+  .strictObject({
     description: z.string(),
     invocationSignals: z.array(z.string()),
     artifacts: z.array(z.string()).optional(),
-  })
-  .strict();
+  });
 export type ExpectedBehavior = z.infer<typeof ExpectedBehaviorSchema>;
 
 export const TriggerPromptSchema = z
-  .object({
+  .strictObject({
     id: z.string(),
     forSkillId: z.string(),
     prompt: z.string(),
@@ -44,12 +43,11 @@ export const TriggerPromptSchema = z
     authoring: z.enum(['hand', 'llm-draft-human-edited']),
     kind: z.enum(['positive', 'paraphrase', 'edge', 'negative']),
     tag: z.string().optional(),
-  })
-  .strict();
+  });
 export type TriggerPrompt = z.infer<typeof TriggerPromptSchema>;
 
 export const CorpusEntrySchema = z
-  .object({
+  .strictObject({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
     bucket: BucketSchema,
     source: SkillSourceSchema,
@@ -58,84 +56,75 @@ export const CorpusEntrySchema = z
     expectedCapabilities: z.array(z.string()),
     triggerPromptRefs: z.array(z.string()).min(2),
     notes: z.string().optional(),
-  })
-  .strict();
+  });
 export type CorpusEntry = z.infer<typeof CorpusEntrySchema>;
 
 // No `version` field on either file: the `.strict()` schema is what decides
 // whether a manifest can be read, and it moves with the shape for whoever
 // edits it. An integer here only refused when a human remembered to bump it.
 export const CorpusManifestSchema = z
-  .object({
+  .strictObject({
     entries: z.array(CorpusEntrySchema),
-    repeatN: z.number().int().positive().default(1),
-  })
-  .strict();
+    repeatN: z.int().positive().default(1),
+  });
 export type CorpusManifest = z.infer<typeof CorpusManifestSchema>;
 
 export const TriggerPromptsFileSchema = z
-  .object({
+  .strictObject({
     prompts: z.array(TriggerPromptSchema),
-  })
-  .strict();
+  });
 export type TriggerPromptsFile = z.infer<typeof TriggerPromptsFileSchema>;
 
 export const ObservationCodeSchema = z
-  .object({
+  .strictObject({
     code: z.string(),
     description: z.string(),
     payload: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
+  });
 export type ObservationCode = z.infer<typeof ObservationCodeSchema>;
 
 export const VerdictCodeEntrySchema = z
-  .object({
+  .strictObject({
     code: z.string(),
     observationCode: z.string(),
     description: z.string(),
-  })
-  .strict();
+  });
 
 export const PerTargetPredictionSchema = z
-  .object({
+  .strictObject({
     target: TargetSchema,
     verdicts: z.array(VerdictCodeEntrySchema),
     predictedOutcome: z.enum(['expected', 'needs-review', 'incompatible', 'undeclared']),
-  })
-  .strict();
+  });
 export type PerTargetPrediction = z.infer<typeof PerTargetPredictionSchema>;
 
 export const StaticPredictionSchema = z
-  .object({
+  .strictObject({
     skillId: z.string(),
     observations: z.array(ObservationCodeSchema),
     verdictByTarget: z.array(PerTargetPredictionSchema),
     vatVersion: z.string(),
     predictionError: z.string().optional(),
-  })
-  .strict();
+  });
 export type StaticPrediction = z.infer<typeof StaticPredictionSchema>;
 
 export const ToolUseEventSchema = z
-  .object({
+  .strictObject({
     name: z.string(),
     inputSummary: z.string(),
-  })
-  .strict();
+  });
 
 export const InstallResultSchema = z
-  .object({
+  .strictObject({
     ok: z.boolean(),
     notes: z.string(),
-  })
-  .strict();
+  });
 
 export const RuntimeObservationSchema = z
-  .object({
+  .strictObject({
     skillId: z.string(),
     target: TargetSchema,
-    startedAt: z.string().datetime(),
+    startedAt: z.iso.datetime(),
     durationMs: z.number().nonnegative(),
     exitStatus: ExitStatusSchema,
     invocationDetected: z.boolean(),
@@ -146,9 +135,8 @@ export const RuntimeObservationSchema = z
     transcriptPath: z.string(),
     driverMode: DriverModeSchema,
     promptId: z.string(),
-    attemptIdx: z.number().int().nonnegative(),
-  })
-  .strict();
+    attemptIdx: z.int().nonnegative(),
+  });
 export type RuntimeObservation = z.infer<typeof RuntimeObservationSchema>;
 
 export const DeterministicClassSchema = z.enum([
@@ -168,18 +156,17 @@ export const JudgeVerdictSchema = z.enum(['completed', 'partial', 'failed', 'off
 export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
 
 export const JudgeResultSchema = z
-  .object({
+  .strictObject({
     skillId: z.string(),
     target: TargetSchema,
     promptId: z.string(),
-    attemptIdx: z.number().int().nonnegative(),
+    attemptIdx: z.int().nonnegative(),
     verdict: JudgeVerdictSchema,
     rationale: z.string().max(240),
     confidence: z.enum(['high', 'medium', 'low']),
     judgeModel: z.string(),
     judgeCallRef: z.string().optional(),
-  })
-  .strict();
+  });
 export type JudgeResult = z.infer<typeof JudgeResultSchema>;
 
 /**
@@ -195,11 +182,11 @@ export type JudgeResult = z.infer<typeof JudgeResultSchema>;
  * without claiming a fragile contract over the Anthropic response schema.
  */
 export const JudgeCallArtifactSchema = z
-  .object({
+  .strictObject({
     skillId: z.string(),
     target: TargetSchema,
     promptId: z.string(),
-    attemptIdx: z.number().int().nonnegative(),
+    attemptIdx: z.int().nonnegative(),
     judgeModel: z.string(),
     judgePromptSha: z.string(),
     systemPrompt: z.string(),
@@ -207,8 +194,7 @@ export const JudgeCallArtifactSchema = z
     responseContent: z.array(z.unknown()),
     responseUsage: z.unknown().optional(),
     requestId: z.string().optional(),
-  })
-  .strict();
+  });
 export type JudgeCallArtifact = z.infer<typeof JudgeCallArtifactSchema>;
 
 export const AgreementSchema = z.enum([
@@ -220,17 +206,16 @@ export const AgreementSchema = z.enum([
 export type Agreement = z.infer<typeof AgreementSchema>;
 
 export const AttemptStatsSchema = z
-  .object({
-    n: z.number().int().positive(),
+  .strictObject({
+    n: z.int().positive(),
     extendedFromN3: z.boolean(),
-    byDeterministicClass: z.record(DeterministicClassSchema, z.number().int().nonnegative()),
-    byJudgeVerdict: z.record(JudgeVerdictSchema, z.number().int().nonnegative()),
-  })
-  .strict();
+    byDeterministicClass: z.partialRecord(DeterministicClassSchema, z.int().nonnegative()),
+    byJudgeVerdict: z.partialRecord(JudgeVerdictSchema, z.int().nonnegative()),
+  });
 export type AttemptStats = z.infer<typeof AttemptStatsSchema>;
 
 export const JoinedMatrixRowSchema = z
-  .object({
+  .strictObject({
     skillId: z.string(),
     bucket: BucketSchema,
     target: TargetSchema,
@@ -243,14 +228,13 @@ export const JoinedMatrixRowSchema = z
     evidenceRefs: z.array(z.string()),
     attemptStats: AttemptStatsSchema,
     highVariance: z.boolean(),
-  })
-  .strict();
+  });
 export type JoinedMatrixRow = z.infer<typeof JoinedMatrixRowSchema>;
 
 export const RunMetadataSchema = z
-  .object({
+  .strictObject({
     runId: z.string(),
-    runDate: z.string().datetime(),
+    runDate: z.iso.datetime(),
     vatVersion: z.string(),
     nodeVersion: z.string(),
     bunVersion: z.string().optional(),
@@ -261,7 +245,6 @@ export const RunMetadataSchema = z
     manifestSha: z.string(),
     claudeCodeVersion: z.string().optional(),
     runtimesCovered: z.array(TargetSchema),
-    totalEntries: z.number().int().nonnegative(),
-  })
-  .strict();
+    totalEntries: z.int().nonnegative(),
+  });
 export type RunMetadata = z.infer<typeof RunMetadataSchema>;

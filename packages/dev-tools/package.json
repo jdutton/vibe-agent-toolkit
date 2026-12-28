@@ -1,6 +1,6 @@
 {
   "name": "@vibe-agent-toolkit/dev-tools",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "private": true,
   "type": "module",
   "description": "Development tools for the monorepo",
@@ -45,8 +45,7 @@
     "typescript": "6.0.3",
     "which": "^5.0.0",
     "yaml": "^2.9.0",
-    "zod": "^3.25.0",
-    "zod-to-json-schema": "^3.24.5"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.1.2",

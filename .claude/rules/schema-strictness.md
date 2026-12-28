@@ -9,24 +9,24 @@ paths:
 > *"Be conservative in what you send, be liberal in what you accept."*
 
 **Reading/auditing external data** (Claude settings, user plugins, third-party manifests —
-files we don't control) → `z.object({...}).passthrough()`. Unknown fields pass through
+files we don't control) → `z.looseObject({...})`. Unknown fields pass through
 silently; we validate what we understand and ignore the rest.
 
 **Producing/validating our own output** (SKILL.md frontmatter, plugin manifests, agent
-configs, anything VAT writes or emits) → `z.object({...}).strict()`. Unknown fields are
+configs, anything VAT writes or emits) → `z.strictObject({...})`. Unknown fields are
 errors — they indicate a typo or bug in our own code.
 
 ```typescript
 // ✅ Reading external settings (liberal)
-const ExternalSchema = z.object({ model: z.string() }).passthrough();
+const ExternalSchema = z.looseObject({ model: z.string() });
 
 // ✅ Validating our own output (conservative)
-const OurSchema = z.object({ model: z.string() }).strict();
+const OurSchema = z.strictObject({ model: z.string() });
 ```
 
 ## Zod vs JSON Schema vs AJV
 
-- **Zod** defines every schema in TypeScript — single source of truth, `zod-to-json-schema`
+- **Zod** defines every schema in TypeScript — single source of truth, `toJsonSchema`
   generates the JSON Schema from it. Never write JSON Schema by hand for something Zod
   already models.
 - **AJV** is reserved for validating JSON Schema **we did not author** against data: an

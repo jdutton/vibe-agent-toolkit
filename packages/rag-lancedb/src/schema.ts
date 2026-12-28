@@ -2,12 +2,11 @@
  * LanceDB schema mapping
  *
  * Converts between RAGChunk and LanceDB row format with generic metadata support.
- * Uses duck typing for Zod v3/v4 compatibility.
  */
 
 import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
 import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
-import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
+import type { ZodObject, ZodType } from 'zod';
 
 import type { TableColumns } from './lancedb-primitives.js';
 import { accepts, asDeclared, columnTypeOf, heldKinds, type HeldKinds, misfitOf } from './metadata-type.js';
@@ -83,7 +82,7 @@ interface ColumnFormat {
   readonly sample: string | number;
   /** The stored form of a value; `null` when the value is not of the type. */
   readonly store: (value: unknown) => ColumnValue;
-  readonly read: (stored: never, type: ZodTypeAny) => unknown;
+  readonly read: (stored: never, type: ZodType) => unknown;
 }
 
 const BIGINT_TAG = 'vat:bigint';
@@ -173,10 +172,9 @@ const COLUMN_FORMATS: ReadonlyMap<string | undefined, ColumnFormat> = new Map<st
   [ZodTypeNames.DATE, { holds: 'date', sample: 0, store: (value) => (value instanceof Date ? value.getTime() : null), read: (stored: number) => new Date(stored) }],
   [ZodTypeNames.ARRAY, { holds: 'array', sample: '', store: storeArray, read: readArray }],
   [ZodTypeNames.ENUM, ENUM_FORMAT],
-  [ZodTypeNames.NATIVENUM, ENUM_FORMAT],
 ]);
 
-function columnFormatOf(columnType: ZodTypeAny): ColumnFormat {
+function columnFormatOf(columnType: ZodType): ColumnFormat {
   return COLUMN_FORMATS.get(getZodTypeName(columnType)) ?? JSON_FORMAT;
 }
 
@@ -185,14 +183,14 @@ function columnFormatOf(columnType: ZodTypeAny): ColumnFormat {
  *
  * @returns `null` for a missing value, for one its schema does not accept, and for one no column holds (Infinity)
  */
-export function serializeMetadataValue(value: unknown, zodType: ZodTypeAny): ColumnValue {
+export function serializeMetadataValue(value: unknown, zodType: ZodType): ColumnValue {
   if (value === undefined || value === null) return null;
   const declared = asDeclared(zodType, value);
   return misfitOf(zodType, declared) === undefined ? columnFormatOf(columnTypeOf(zodType)).store(declared) : null;
 }
 
 /** The value a column's stored form was made from; `undefined` when the document has none. */
-function deserializeMetadataValue(stored: ColumnValue | undefined, zodType: ZodTypeAny): unknown {
+function deserializeMetadataValue(stored: ColumnValue | undefined, zodType: ZodType): unknown {
   if (stored === null || stored === undefined) {
     // A field that takes null but not absence was null; one that takes both reads as absent.
     return !accepts(zodType, undefined) && accepts(zodType, null) ? null : undefined;
@@ -203,15 +201,20 @@ function deserializeMetadataValue(stored: ColumnValue | undefined, zodType: ZodT
 }
 
 /** What a column is told it holds: how it is written and, where that does not say it all, the shape inside. */
-function columnRecord(zodType: ZodTypeAny, { holds }: ColumnFormat): HeldKinds {
+function columnRecord(zodType: ZodType, { holds }: ColumnFormat): HeldKinds {
   const { '': whole, ...inside } = heldKinds(zodType);
   if (holds === JSON_FORMAT.holds) return { column: [holds], '': whole ?? [], ...inside };
   return { column: [holds], ...inside };
 }
 
 /** The metadata columns of a table: a value of each one's type, and what the table is told each holds. */
-export function metadataColumns(schema: ZodObject<ZodRawShape>): TableColumns {
-  const columns = Object.entries(schema.shape).map(([key, zodType]) => ({ name: key.toLowerCase(), zodType, format: columnFormatOf(columnTypeOf(zodType)) }));
+export function metadataColumns(schema: ZodObject): TableColumns {
+  // Each field is stored and checked on its own, so a rule across fields would be dropped in silence.
+  // `def` is absent from a Zod 3 schema, which is refused at its fields.
+  if ((schema as Partial<ZodObject>).def?.checks?.length) {
+    throw new Error('metadataSchema has a refinement on the whole object, which is never applied: each field is stored on its own. Put the rule on a field, or pass `z.object(schema.shape)`.');
+  }
+  const columns = Object.entries<ZodType>(schema.shape).map(([key, zodType]) => ({ name: key.toLowerCase(), zodType, format: columnFormatOf(columnTypeOf(zodType)) }));
   return {
     samples: Object.fromEntries(columns.map(({ name, format }) => [name, format.sample])),
     holds: Object.fromEntries(columns.map(({ name, zodType, format }) => [name, JSON.stringify(columnRecord(zodType, format))])),
@@ -219,7 +222,7 @@ export function metadataColumns(schema: ZodObject<ZodRawShape>): TableColumns {
 }
 
 /** The columns of a new table for `record`, whose own values type the columns that are not metadata. */
-export function tableColumnsFor(record: Record<string, unknown>, schema: ZodObject<ZodRawShape>): TableColumns {
+export function tableColumnsFor(record: Record<string, unknown>, schema: ZodObject): TableColumns {
   const { samples, holds } = metadataColumns(schema);
   return { samples: { ...samples, ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null)) }, holds };
 }
@@ -231,7 +234,7 @@ export function tableColumnsFor(record: Record<string, unknown>, schema: ZodObje
  */
 export function serializeMetadata<TMetadata extends Record<string, unknown>>(
   metadata: TMetadata,
-  schema: ZodObject<ZodRawShape>,
+  schema: ZodObject,
 ): SerializedMetadata<TMetadata> {
   const serialized: Record<string, ColumnValue> = {};
 
@@ -251,7 +254,7 @@ export function serializeMetadata<TMetadata extends Record<string, unknown>>(
  */
 export function deserializeMetadata<TMetadata extends Record<string, unknown>>(
   serialized: SerializedMetadata<TMetadata>,
-  schema: ZodObject<ZodRawShape>,
+  schema: ZodObject,
 ): TMetadata {
   const metadata: Record<string, unknown> = {};
 
@@ -284,7 +287,7 @@ export function deserializeMetadata<TMetadata extends Record<string, unknown>>(
 export function chunkToLanceRow<TMetadata extends Record<string, unknown>>(
   chunk: CoreRAGChunk & TMetadata,
   resourceContentHash: string,
-  metadataSchema: ZodObject<ZodRawShape>,
+  metadataSchema: ZodObject,
 ): LanceDBRow<TMetadata> {
   // Extract and serialize metadata by collecting all fields from the schema
   const metadata: Record<string, unknown> = {};
@@ -333,7 +336,7 @@ export function chunkToLanceRow<TMetadata extends Record<string, unknown>>(
  */
 export function lanceRowToChunk<TMetadata extends Record<string, unknown>>(
   row: LanceDBRow<TMetadata>,
-  metadataSchema: ZodObject<ZodRawShape>,
+  metadataSchema: ZodObject,
 ): CoreRAGChunk & TMetadata {
   // Read from lowercase column names (SQL convention)
   const rowData = row as unknown as Record<string, unknown>;

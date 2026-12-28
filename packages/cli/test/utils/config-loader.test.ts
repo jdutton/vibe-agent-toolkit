@@ -134,7 +134,7 @@ describe('loadConfig', () => {
     const configPath = safePath.join(tempDir, CONFIG_FILENAME);
     fs.writeFileSync(configPath, 'skills:\n  include: not-an-array\n');
 
-    expect(() => loadConfig(tempDir, 'source')).toThrow(/Expected array/);
+    expect(() => loadConfig(tempDir, 'source')).toThrow(/expected array/);
   });
 
   it('should throw on invalid YAML syntax', () => {

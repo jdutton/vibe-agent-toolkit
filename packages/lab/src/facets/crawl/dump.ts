@@ -307,24 +307,22 @@ function entryKeysAreUnique(dump: { readonly entries: readonly CrawlDumpEntry[] 
  * an empty array is a reading and an empty directory is not.
  */
 export const CrawlDumpSchema = z
-  .object({
+  .strictObject({
     pid: crawlProcessShape.pid,
     process: z
-      .object({
+      .strictObject({
         wallMs: crawlProcessShape.wallMs,
         cpuUserMs: crawlProcessShape.cpuUserMs,
         cpuSystemMs: crawlProcessShape.cpuSystemMs,
-      })
-      .strict(),
+      }),
     // Required, not optional. The whole value of this field is that it is
     // present when `entries` is empty, so a reader can tell an instrument that
     // cannot see some work from work that did not happen; an optional field
     // would reintroduce exactly the ambiguity it was added to remove.
-    charges: z.object(crawlChargesShape).strict(),
-    entries: z.array(z.object(crawlSeamRowShape).strict()),
+    charges: z.strictObject(crawlChargesShape),
+    entries: z.array(z.strictObject(crawlSeamRowShape)),
   })
-  .strict()
-  .refine(entryKeysAreUnique, { message: DUPLICATE_ENTRY_MESSAGE });
+  .refine(entryKeysAreUnique, { error: DUPLICATE_ENTRY_MESSAGE });
 
 /** One process's lifetime, carried through the merge intact. */
 export interface CrawlProcessRecord extends CrawlDumpProcess {

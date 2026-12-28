@@ -184,32 +184,25 @@ export interface PopulationBody {
 /** The schema fields describing one enumerated file. */
 export const populationEntryShape = {
   path: z.string().min(1),
-  identity: z.object({ scheme: z.enum(['checksum', 'kindHashedKey', 'contentKey']), value: z.string() }).strict(),
+  identity: z.strictObject({ scheme: z.enum(['checksum', 'kindHashedKey', 'contentKey']), value: z.string() }),
 } as const;
 
-/**
- * Runtime schema for {@link PopulationBody}.
- *
- * Strict, not passthrough: this validates data *we* wrote. An unrecognised field
- * means a producer this build does not model.
- */
+/** Runtime schema for {@link PopulationBody}. Strict: it validates data *we* wrote. */
 export const PopulationBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
           stable: z.boolean().nullable(),
           attribution: z.enum(['measured', 'nothing-enumerated', 'not-measured']),
           extentSource: z.string().nullable(),
           root: z.string().nullable(),
-          count: z.number().int().nonnegative(),
-          files: z.array(z.object(populationEntryShape).strict()),
-          gitTracked: z.number().int().nonnegative().nullable(),
+          count: z.int().nonnegative(),
+          files: z.array(z.strictObject(populationEntryShape)),
+          gitTracked: z.int().nonnegative().nullable(),
           offGit: z.array(z.string()),
-        })
-        .strict(),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });

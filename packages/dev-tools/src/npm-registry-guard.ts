@@ -82,17 +82,16 @@ export interface GuardWorkspacePackage {
   readonly isPrivate: boolean;
 }
 
-// `.passthrough()`: npm owns the packument and every version's manifest; the
+// `z.looseObject`: npm owns the packument and every version's manifest; the
 // guard reads two fields and must not refuse the many it does not model.
 const PackumentSchema = z
-  .object({
-    'dist-tags': z.record(z.string()),
-    versions: z.record(z.object({ deprecated: z.string().optional() }).passthrough()),
-  })
-  .passthrough();
+  .looseObject({
+    'dist-tags': z.record(z.string(), z.string()),
+    versions: z.record(z.string(), z.looseObject({ deprecated: z.string().optional() })),
+  });
 type Packument = z.infer<typeof PackumentSchema>;
 
-const ScopeListingSchema = z.record(z.string());
+const ScopeListingSchema = z.record(z.string(), z.string());
 
 /** The registry path of a package's document; a scoped name's `/` is escaped as npm escapes it. */
 export function packumentPath(name: string): string {

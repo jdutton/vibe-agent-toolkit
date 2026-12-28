@@ -22,9 +22,9 @@ not, and the architectural direction for each gap.
 |--------|----------|---------------|-------|
 | **File-based: Code CLI** | Developer / IT | ✅ Supported | `~/.claude/plugins/` — only supported method |
 | **File-based: Claude Desktop** | Developer / IT | ❌ Not supported | Different config path; same file structure expected |
-| **npm postinstall** | IT / end-user | ✅ Supported | Requires `vibe-agent-toolkit` as runtime dep |
+| **npm postinstall** | IT / end-user | ✅ Supported | Requires `vibe-agent-toolkit` as runtime dep. Acts only for the package named in `npm install -g`: npm tells a hook its directory, not what was asked for, so the place decides (`isUserInstall`). npm 12 blocks it unless the install carries `--allow-scripts=<package>`; `npx vibe-agent-toolkit claude plugin install npm:<package>` needs no hook |
 | **Managed settings file** | IT / Enterprise | ✅ Partial | `vat verify` validates; deployment is out of scope |
-| **MDM-driven npm install** | IT | ✅ Works (via postinstall) | Jamf/SCCM/Intune runs `npm install -g` |
+| **MDM-driven npm install** | IT | ✅ Works (via postinstall) | Jamf/SCCM/Intune runs `npm install -g`, with `--allow-scripts=<package>` on npm 12 |
 | **Anthropic Cloud / claude.ai org** | Org admin | ❌ Not supported | No API available; future Anthropic feature |
 | **GitHub CI enterprise push** | IT / DevOps | ❌ Not supported | VAT design vision — see below |
 | **Shared network registry** | IT | ❌ Not supported | Internal npm registry approach |
@@ -62,7 +62,7 @@ vat skills install ./path/to/package
 # ZIP file
 vat skills install ./my-skills.zip
 
-# npm postinstall hook (triggered by npm install -g)
+# npm postinstall hook (run by npm install -g; npm 12 also needs --allow-scripts=@myorg/my-skills)
 # package.json: "postinstall": "node ./node_modules/vibe-agent-toolkit/bin/vat claude plugin install --npm-postinstall"
 ```
 
@@ -123,7 +123,7 @@ This is a multi-layer problem with several viable approaches:
 GitHub Actions on release →
   npm publish @myorg/my-skills →
     MDM policy (Jamf/SCCM/Intune) detects new package version →
-      Runs: npm install -g @myorg/my-skills
+      Runs: npm install -g --allow-scripts=@myorg/my-skills @myorg/my-skills
         → postinstall hook installs plugin to user's ~/.claude/
 ```
 VAT already supports this end-to-end. The MDM layer is outside VAT's scope and is
@@ -207,7 +207,10 @@ the local node_modules binary in postinstall. Never assume `vat` is globally ins
 }
 ```
 
-IT runs: `npm install -g @myorg/my-skills` — no other tools required on the user's machine.
+IT runs `npx vibe-agent-toolkit claude plugin install npm:@myorg/my-skills`, which needs no hook, or
+`npm install -g --allow-scripts=@myorg/my-skills @myorg/my-skills`. The flag is for npm 12, which blocks
+install scripts by default; npm 10 and 11 run the hook without it. One command may name several plugin
+packages: npm runs their hooks at once, and each waits for the others, for up to 30 s.
 
 For private GitHub Packages registries, IT pre-configures `.npmrc` with a read-only
 token for the `@myorg` scope. End users do not need to know about registries or tokens.

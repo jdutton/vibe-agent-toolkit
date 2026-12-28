@@ -8,6 +8,7 @@
  * - npm postinstall hook
  */
 
+import { isAskedOfNpm, type PluginStateLockWait } from '@vibe-agent-toolkit/claude-marketplace';
 import { everywhere, type FsSide, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -19,6 +20,11 @@ import { requireInputPath } from '../../../utils/project-root-policy.js';
 import { packNpmPackage } from './npm-pack.js';
 
 
+/** Say so when another install or uninstall of plugins holds this one up. */
+export function announcedWait(logger: { info: (message: string) => void }): PluginStateLockWait {
+  return { onWait: () => logger.info('   Waiting for another install or uninstall of Claude Code plugins to finish...') };
+}
+
 export type SkillSource = 'npm' | 'local' | 'zip' | 'tgz' | 'npm-postinstall' | 'dev';
 
 /**
@@ -27,12 +33,12 @@ export type SkillSource = 'npm' | 'local' | 'zip' | 'tgz' | 'npm-postinstall' | 
  * string where the array belongs was walked letter by letter, each letter
  * uninstalled or removed as a name.
  */
-const PackageJsonVatReplacesSchema = z.object({
+const PackageJsonVatReplacesSchema = z.strictObject({
   /** Old plugin names (without marketplace) this package used to publish under */
   plugins: z.array(z.string()).optional(),
   /** Old skill names previously installed to ~/.claude/skills/<name> (legacy flat location) */
   flatSkills: z.array(z.string()).optional(),
-}).strict();
+});
 
 /** Every name once: a list that names one skill twice plans two changes over one directory. */
 const hasNoDuplicate = (names: readonly string[]): boolean => new Set(names).size === names.length;
@@ -47,14 +53,14 @@ const hasNoDuplicate = (names: readonly string[]): boolean => new Set(names).siz
  * npm's or another tool's), and `vat` carries keys other verbs own (`vat.version`, the tolerated
  * `vat.type`, `vat.pureJs`), which an install does not read and must not refuse.
  */
-const PackageJsonForInstallSchema = z.object({
+const PackageJsonForInstallSchema = z.looseObject({
   name: z.string().min(1),
   version: z.string().optional(),
-  vat: z.object({
+  vat: z.looseObject({
     skills: z.array(z.string()).refine(hasNoDuplicate, 'names a skill more than once').optional(),
     replaces: PackageJsonVatReplacesSchema.optional(),
-  }).passthrough().optional(),
-}).passthrough();
+  }).optional(),
+});
 
 type PackageJsonForInstall = z.infer<typeof PackageJsonForInstallSchema>;
 
@@ -207,9 +213,10 @@ export async function downloadNpmPackage(packageName: string, tempDir: string): 
  * Returns true if running in global install context (but not during npm link)
  */
 export function isGlobalNpmInstall(): boolean {
-  // Check if npm_config_global is set (npm sets this during global installs).
+  // npm tells a hook of `-g` by the first setting and of `--location=global` by the second alone.
   // Found in any casing: npm sets the names lowercase, and Windows may hand a child the uppercase one.
-  const isGlobal = readOperatorEnv('npm_config_global', 'npmConfig') === 'true';
+  const isGlobal = readOperatorEnv('npm_config_global', 'npmConfig') === 'true'
+    || readOperatorEnv('npm_config_location', 'npmConfig') === 'global';
 
   // Check if running as postinstall script
   const isPostinstall = readOperatorEnv('npm_lifecycle_event', 'npmConfig') === 'postinstall';
@@ -221,4 +228,22 @@ export function isGlobalNpmInstall(): boolean {
   const isInstallCommand = readOperatorEnv('npm_command', 'npmConfig') === 'install';
 
   return isGlobal && isPostinstall && isInstallCommand;
+}
+
+/** The package whose lifecycle script this is: npm and pnpm name it, bun leaves it to its `package.json`. */
+export async function hookPackageName(packageDir: string): Promise<string> {
+  const told = readOperatorEnv('npm_package_name', 'npmConfig') ?? '';
+  return told === '' ? (await readPackageJson(packageDir, { side: 'source', label: packageDir })).name : told;
+}
+
+/**
+ * Whether the user asked npm for the package at `packageDir`, whose hook this is, rather than for one
+ * that depends on it ({@link isAskedOfNpm}). Under pnpm and bun, which name no prefix, it is `false`.
+ *
+ * @throws FsFaultError on the source when the OS refuses to say where the package is
+ */
+export async function isUserInstall(packageDir: string): Promise<boolean> {
+  const prefix = readOperatorEnv('npm_config_global_prefix', 'npmConfig');
+  if (!isGlobalNpmInstall() || prefix === undefined) return false;
+  return isAskedOfNpm({ prefix, name: await hookPackageName(packageDir), directory: packageDir });
 }

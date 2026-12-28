@@ -49,8 +49,8 @@
 
 import { FrictionReportSchema } from '@vibe-agent-toolkit/agent-skills/report-shapes';
 import { queryableRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { ExitCode, type ExitCodeValue, type Report, type ReportZodSchema } from '@vibe-agent-toolkit/schema';
-import type { ZodTypeAny } from 'zod';
+import { ExitCode, type ExitCodeValue, type FindingZodSchema, type Report, type ReportZodSchema } from '@vibe-agent-toolkit/schema';
+import type { ZodType } from 'zod';
 
 import { ARD_EMIT_REPORT_SCHEMA } from './commands/ard/emit-schema.js';
 import { AUDIT_EXAMINED, AUDIT_REPORT_SCHEMA } from './commands/audit-schema.js';
@@ -100,7 +100,7 @@ interface ReportShape {
   readonly verbs: readonly string[];
   /** Basename of `schemas/<name>.json`. */
   readonly name: string;
-  readonly schema: ReportZodSchema<ZodTypeAny, ZodTypeAny>;
+  readonly schema: ReportZodSchema<ZodType, FindingZodSchema>;
   /** What `examined` counts, and what to check when it is zero. */
   readonly examined: ExaminedDeclaration;
   /** The `--format text` rendering, when the generic one is not this verb's contract. */
@@ -124,7 +124,7 @@ interface PublishedArtifactShape {
   readonly name: string;
   /** The verbs that publish it. */
   readonly publishers: readonly string[];
-  readonly schema: ZodTypeAny | null;
+  readonly schema: ZodType | null;
   /** Repo-relative path of the committed JSON Schema rendered from `schema`, or `null` when none is. */
   readonly schemaFile: string | null;
   /**

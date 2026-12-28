@@ -388,18 +388,12 @@ export interface ParseBody {
   readonly load: LoadReadings;
 }
 
-/**
- * Runtime schema for {@link ParseBody}.
- *
- * Strict, not passthrough: this validates data *we* wrote. An unrecognised field
- * means a producer this build does not model, and reading it as a `parse` body
- * would be a guess.
- */
+/** Runtime schema for {@link ParseBody}. Strict: it validates data *we* wrote. */
 export const ParseBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
           stable: z.boolean().nullable(),
           attribution: z.enum([
@@ -409,20 +403,19 @@ export const ParseBodySchema = z
             'nothing-parsed',
             'not-measured',
           ]),
-          processes: z.number().int().nonnegative(),
-          mainThreads: z.number().int().nonnegative(),
-          workerThreads: z.number().int().nonnegative(),
-          threadsPerRepeat: z.array(z.number().int().nonnegative()),
+          processes: z.int().nonnegative(),
+          mainThreads: z.int().nonnegative(),
+          workerThreads: z.int().nonnegative(),
+          threadsPerRepeat: z.array(z.int().nonnegative()),
           tier: z.array(
             z
-              .object({
+              .strictObject({
                 ...parsePassShape,
-                mainCalls: z.number().int().nonnegative(),
+                mainCalls: z.int().nonnegative(),
                 // Never `.int()`, for the same reason `elapsedMs` is not: this
                 // is a share of an unrounded `performance.now()` sum.
                 mainElapsedMs: z.number().nonnegative(),
-              })
-              .strict(),
+              }),
           ),
           // A report written before the field existed reads as not measured, never as unreadable.
           reuseHeap: parseReuseHeapSchema.nullable().default(null),
@@ -430,25 +423,24 @@ export const ParseBodySchema = z
           outputs: z.array(parseJobOutputSchema).nullable().default(null),
           kinds: z.array(
             z
-              .object({
+              .strictObject({
                 kind: z.string().min(1),
-                documents: z.number().int().nonnegative(),
-                bytes: z.number().int().nonnegative(),
-                passes: z.array(z.object(parsePassShape).strict()),
-                totalCalls: z.number().int().nonnegative(),
+                documents: z.int().nonnegative(),
+                bytes: z.int().nonnegative(),
+                passes: z.array(z.strictObject(parsePassShape)),
+                totalCalls: z.int().nonnegative(),
                 totalMs: z.number().nonnegative(),
                 unattributedMs: z.number(),
-              })
-              .strict(),
+              }),
           ),
-          documents: z.number().int().nonnegative(),
-          bytes: z.number().int().nonnegative(),
-          cacheHits: z.number().int().nonnegative(),
-          cacheMisses: z.number().int().nonnegative(),
+          documents: z.int().nonnegative(),
+          bytes: z.int().nonnegative(),
+          cacheHits: z.int().nonnegative(),
+          cacheMisses: z.int().nonnegative(),
           // Signed, like `unattributedMs` and for the same reason: a remainder
           // that comes out negative is a finding, not a value to clamp.
-          uncachedParses: z.number().int(),
-          totalCalls: z.number().int().nonnegative(),
+          uncachedParses: z.int(),
+          totalCalls: z.int().nonnegative(),
           totalMs: z.number().nonnegative(),
           // Signed: a negative remainder is float noise at worst and a broken
           // bracketing at worst-worst, and both have to survive into the report.
@@ -457,9 +449,7 @@ export const ParseBodySchema = z
           wallMs: z.number().nonnegative(),
           cpuUserMs: z.number().nonnegative(),
           cpuSystemMs: z.number().nonnegative(),
-        })
-        .strict(),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });

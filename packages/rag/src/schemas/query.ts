@@ -26,13 +26,13 @@ import { RAGChunkSchema } from './chunk.js';
  * schema, which this package cannot know. The provider validates it against that schema and
  * refuses a field the schema does not declare.
  *
- * ⚠️ This changes nothing in the generated `RAGQueryJsonSchema`: `zod-to-json-schema`
+ * ⚠️ This changes nothing in the generated `RAGQueryJsonSchema`: `toJsonSchema`
  * already emitted `additionalProperties: false` for these objects, so an adopter validating
  * against the published JSON Schema was always told the typo was invalid while VAT's own
  * `safeParse` quietly accepted it. The two halves of one exported contract disagreed; this
  * makes the TypeScript half honour what the JSON half already published.
  */
-export const RAGQuerySchema = z.object({
+export const RAGQuerySchema = z.strictObject({
   /** Search query text */
   text: z.string().describe('Search query text'),
 
@@ -48,7 +48,7 @@ export const RAGQuerySchema = z.object({
    * widens the search to the whole index. Metadata fields are filtered under
    * `filters.metadata` and only there.
    */
-  filters: z.object({
+  filters: z.strictObject({
     /** Filter by resource ID(s). */
     resourceId: z.union([z.string(), z.array(z.string())]).optional().describe('Filter by resource ID(s)'),
     /**
@@ -58,8 +58,8 @@ export const RAGQuerySchema = z.object({
      * this package cannot know. The provider validates it against that schema.
      */
     metadata: z.record(z.string(), z.unknown()).optional().describe('Custom metadata filters'),
-  }).strict().optional().describe('Metadata filters'),
-}).strict();
+  }).optional().describe('Metadata filters'),
+});
 
 /**
  * RAGQuery TypeScript type
@@ -71,20 +71,20 @@ export type RAGQuery = z.infer<typeof RAGQuerySchema>;
  *
  * Defines the structure of results from a RAG query.
  */
-export const RAGResultSchema = z.object({
+export const RAGResultSchema = z.strictObject({
   /** Matched chunks, sorted by relevance */
   chunks: z.array(RAGChunkSchema).describe('Matched chunks, sorted by relevance'),
 
   /** Search statistics */
-  stats: z.object({
+  stats: z.strictObject({
     totalMatches: z.number().describe('Total number of matches'),
     searchDurationMs: z.number().describe('Search duration in milliseconds'),
-    embedding: z.object({
+    embedding: z.strictObject({
       model: z.string().describe('Embedding model used'),
       tokensUsed: z.number().optional().describe('Tokens used for embedding (if applicable)'),
-    }).strict().optional().describe('Embedding statistics'),
-  }).strict().describe('Search statistics'),
-}).strict();
+    }).optional().describe('Embedding statistics'),
+  }).describe('Search statistics'),
+});
 
 /**
  * RAGResult TypeScript type

@@ -28,29 +28,29 @@ export const RESOURCES_VALIDATE_EXAMINED: ExaminedDeclaration = {
 };
 
 /** One configured collection, as this run saw it. */
-const CollectionSchema = z.object({
+const CollectionSchema = z.strictObject({
   /** Resources in the collection. */
-  resourceCount: z.number().int().nonnegative(),
+  resourceCount: z.int().nonnegative(),
   /** Whether the collection declares a frontmatter schema. */
   hasSchema: z.boolean(),
   /** How that schema is applied, when it declares one. */
   validationMode: z.enum(['strict', 'permissive']).optional(),
   /** Files in the collection carrying at least one error-severity finding. */
-  filesWithErrors: z.number().int().nonnegative(),
+  filesWithErrors: z.int().nonnegative(),
   /** The findings located in the collection's files, by severity. */
   summary: SeverityCountsSchema,
-}).strict();
+});
 
 /** One validated resource — every one, clean or not — under `--verbose`. */
-const FileRowSchema = z.object({
+const FileRowSchema = z.strictObject({
   /** Relative to `data.root`, forward slashes. */
   path: z.string(),
   status: z.enum(['ok', 'findings']),
   /** The findings located in this file, by severity. */
   summary: SeverityCountsSchema,
-}).strict();
+});
 
-const ResourcesValidateDataSchema = z.object({
+const ResourcesValidateDataSchema = z.strictObject({
   /** The project root — the ONE base every finding `location` and file `path` is relative to. */
   root: z.string(),
   /** Every configured collection, keyed by id; `{}` when the project configures none. */
@@ -61,7 +61,7 @@ const ResourcesValidateDataSchema = z.object({
   ),
   /** Present only under `--verbose`: one row per resource validated. */
   files: z.array(FileRowSchema).optional(),
-}).strict();
+});
 
 export type ResourcesValidateData = z.infer<typeof ResourcesValidateDataSchema>;
 

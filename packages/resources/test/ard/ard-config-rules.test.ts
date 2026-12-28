@@ -10,8 +10,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { ArdEntrySchema } from '../../src/ard/index.js';
+import { ArdEntrySchema, buildArdEntry } from '../../src/ard/index.js';
 import { ArdConfigSchema, ProjectConfigSchema } from '../../src/schemas/project-config.js';
+
+import { MINIMAL_ARD_CONFIG, MINIMAL_SKILL_SURFACE } from './ard-test-helpers.js';
 
 /** The one publisher every case that is not about the publisher uses. */
 const PUBLISHER = 'example.com';
@@ -169,5 +171,26 @@ describe('ArdEntrySchema.version', () => {
       data: {},
     };
     expect(ArdEntrySchema.safeParse(entry).success).toBe(true);
+  });
+});
+
+describe('an ARD entry\'s scalars', () => {
+  const ENTRY = buildArdEntry(MINIMAL_SKILL_SURFACE, MINIMAL_ARD_CONFIG);
+  const accepts = (fields: Record<string, unknown>): boolean => ArdEntrySchema.safeParse({ ...ENTRY, ...fields }).success;
+
+  it.each(['2026-01-04T12:00:00Z', '2026-01-04T12:00Z', '2026-01-04T12:00:00.5+02:00', '2026-01-04T12:00:00+0000'])('accepts an updatedAt of %s', (updatedAt) => {
+    expect(accepts({ updatedAt })).toBe(true);
+  });
+
+  it.each(['2026-01-04', '2026-02-30T12:00:00Z', '2026-01-04T12:00:00', '2026-01-04T24:00:00Z', 'yesterday'])('refuses an updatedAt of %s', (updatedAt) => {
+    expect(accepts({ updatedAt })).toBe(false);
+  });
+
+  it.each([
+    [1, true],
+    [Number.POSITIVE_INFINITY, true],
+    [{ nested: 1 }, false],
+  ])('metadata of %s: accepted is %s', (value, accepted) => {
+    expect(accepts({ metadata: { key: value } })).toBe(accepted);
   });
 });

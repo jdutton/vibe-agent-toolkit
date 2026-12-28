@@ -28,10 +28,10 @@ const TARGET_FAULT_CLASSES = FS_FAULT_CLASSES.filter(
  * additive, which requires `path` alone to never be assumed unique — see
  * {@link ResourceRealizationRowSchema}'s note on the same point.
  */
-export const RootRowSchema = z.object({
+export const RootRowSchema = z.strictObject({
   id: z.string().min(1).describe('Stable identifier for this root, unique within a federated query'),
   path: z.string().min(1).describe('Absolute filesystem path this root was crawled from'),
-}).strict().describe('A row of the path-dependent `roots` table');
+}).describe('A row of the path-dependent `roots` table');
 
 export type RootRow = z.infer<typeof RootRowSchema>;
 
@@ -96,7 +96,7 @@ export const ResourceKindSchema = z.string().min(1)
  * Every path-shaped and byte-shaped column lives on
  * {@link ResourceRealizationRowSchema} instead.
  */
-export const ResourceRowSchema = z.object({
+export const ResourceRowSchema = z.strictObject({
   resourceId: z.string().min(1).describe('hash(rootId, canonicalPath at first observation) — opaque'),
   kind: ResourceKindSchema,
   origin: z.string().min(1)
@@ -106,7 +106,7 @@ export const ResourceRowSchema = z.object({
   fromEnumeration: z.boolean()
     .describe('False for an entity first discovered during parse (e.g. a resolved link target) and back-filled afterward'),
   vatId: z.string().nullable().describe('VAT-assigned resource id (frontmatter id, or a generated fallback), or null when not yet assigned'),
-}).strict().describe('A row of the path-dependent `resources` table — one entity, zero or more realizations');
+}).describe('A row of the path-dependent `resources` table — one entity, zero or more realizations');
 
 export type ResourceRow = z.infer<typeof ResourceRowSchema>;
 
@@ -206,14 +206,14 @@ export type ContentState = z.infer<typeof ContentStateSchema>;
  * from `resolution_contexts.rootId` via `extentId`, so a federated query over
  * two roots that happen to share a relative path stays unambiguous.
  */
-export const ResourceRealizationRowSchema = z.object({
+export const ResourceRealizationRowSchema = z.strictObject({
   resourceId: z.string().min(1).describe('Foreign key to resources.resourceId — the shared identity'),
   extentId: z.string().min(1).describe(EXTENT_FK_DESC),
   path: z.string().min(1).describe('Root-relative path, forward-slash separated'),
   pathLower: z.string().describe('path, lowercased — case-insensitive matching as a column, not a function call'),
   basenameLower: z.string().describe('The final path segment, lowercased'),
   dir: z.string().describe('Root-relative directory containing this path'),
-  depth: z.number().int().nonnegative().describe('Path segment count below the root'),
+  depth: z.int().nonnegative().describe('Path segment count below the root'),
   ext: z.string().describe('Lowercased extension including the leading dot, or "" when none'),
   mime: z.string().nullable()
     .describe('What this file IS — from mime-type.ts\'s basename/extension tables, or from the mimeType a matching collection declared. Separate from what was PARSED, which the contentKey\'s prefix says: most typed files legitimately route to no parser, and a corpus that could not tell "we do not parse this" from "we do not know what this is" would be lying about its own coverage. Null means "no type recorded", which is deliberately NOT application/octet-stream — that is a claim of opaque bytes this projection is in no position to make from a path string, and it would make the count of unknowns (the one number that says where the tables need to grow) read as zero forever.'),
@@ -229,11 +229,11 @@ export const ResourceRealizationRowSchema = z.object({
   gitignored: z.boolean(),
   isSymlink: z.boolean(),
   symlinkResolves: z.boolean().nullable().describe('Null when isSymlink is false'),
-}).strict().describe('A row of the path-dependent `resource_realizations` table. Note: symlinkResolves must be null when isSymlink is false; this constraint is enforced by the Zod schema but not encoded in the generated JSON Schema.')
+}).describe('A row of the path-dependent `resource_realizations` table. Note: symlinkResolves must be null when isSymlink is false; this constraint is enforced by the Zod schema but not encoded in the generated JSON Schema.')
   .superRefine((row, ctx) => {
     if (!row.isSymlink && row.symlinkResolves !== null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'symlinkResolves must be null when isSymlink is false',
         path: ['symlinkResolves'],
       });
@@ -244,21 +244,21 @@ export const ResourceRealizationRowSchema = z.object({
     // while carrying its result.
     if (row.contentState === 'keyed' && row.contentKey === null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'contentState "keyed" requires a non-null contentKey',
         path: ['contentState'],
       });
     }
     if (row.contentState !== 'keyed' && row.contentKey !== null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: `contentState must be "keyed" when contentKey is non-null, not "${row.contentState}"`,
         path: ['contentState'],
       });
     }
     if ((row.contentState === 'unreadable') !== (row.contentFaultClass !== null)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'contentFaultClass is non-null exactly when contentState is "unreadable"',
         path: ['contentFaultClass'],
       });
@@ -282,10 +282,10 @@ export type ResourceRealizationRow = z.infer<typeof ResourceRealizationRowSchema
  * them on every membership row is what forced the tree/role `superRefine`
  * gate onto a table that had no business enforcing it.
  */
-export const ResourceExtentRowSchema = z.object({
+export const ResourceExtentRowSchema = z.strictObject({
   resourceId: z.string().min(1).describe('Foreign key to resources.resourceId'),
   extentId: z.string().min(1).describe(EXTENT_FK_DESC),
-}).strict().describe('A row of the path-dependent `resource_extents` table');
+}).describe('A row of the path-dependent `resource_extents` table');
 
 export type ResourceExtentRow = z.infer<typeof ResourceExtentRowSchema>;
 
@@ -356,7 +356,7 @@ export type ResourceExtentRow = z.infer<typeof ResourceExtentRowSchema>;
  * (a refusal names the refused file). Both spellings stay readable without a
  * join precisely because the column is always the *referring* file.
  */
-export const RealizationConditionRowSchema = z.object({
+export const RealizationConditionRowSchema = z.strictObject({
   extentId: z.string().min(1).describe(EXTENT_FK_DESC),
   path: z.string().min(1)
     .describe('Path the condition is about, stated against the root. Root-relative for every condition about something the projection realizes, and "../"-prefixed for the one class that is deliberately about a path OUTSIDE the root (CLOSURE_REFERENCE_OUTSIDE_ROOT): a reference may name a real file the population was never defined over, and the row has to be able to name it. Never a bare absolute path.'),
@@ -366,7 +366,7 @@ export const RealizationConditionRowSchema = z.object({
   resourceId: z.string().min(1).nullable().describe('The identity this condition concerns, or null'),
   sourcePath: z.string().min(1).nullable()
     .describe('Root-relative path of the file whose reference provoked this condition — the file an author opens. Null when no reference provoked it (a collision, an absent declared root).'),
-  sourceLine: z.number().int().positive().nullable()
+  sourceLine: z.int().positive().nullable()
     .describe('1-based line of that reference within sourcePath, or null when no reference provoked this condition. The reference\'s column is deliberately NOT carried: nothing consumes it, and a column with no consumer and no counterpart to compare against cannot be shown to be right.'),
   sourceRef: z.string().nullable()
     .describe('The reference exactly as authored (blob_references.rawRef — anchor and all), or null when no reference provoked this condition. Not min(1): an empty href is authorable markdown.'),
@@ -378,7 +378,7 @@ export const RealizationConditionRowSchema = z.object({
     .describe('The matched refusal rule\'s OPAQUE payload, copied verbatim from the declaration and never interpreted — the channel for caller vocabulary the primitive has no column for (the skill translation carries an excludeReferencesFromBundle rule\'s index and its template here). Null when the rule declared none, and for every condition no refusal rule produced.'),
   targetFaultClass: z.enum(TARGET_FAULT_CLASSES).nullable()
     .describe('The fault class (the FsFaultClass vocabulary less absent: refused, exhausted, wrong-type, occupied, busy, unsupported, device) of a resolution the OS declined or could not complete — set on EXTENT_SYMLINK_TARGET_UNREADABLE, where it says WHY the link could not be followed, so a query or check reads the cause from a column and never from message. Null on every other condition: nothing was looked up, or the OS looked and found nothing.'),
-}).strict().describe('A row of the path-dependent `realization_conditions` table');
+}).describe('A row of the path-dependent `realization_conditions` table');
 
 export type RealizationConditionRow = z.infer<typeof RealizationConditionRowSchema>;
 
@@ -423,11 +423,11 @@ export const ResourceTagSourceSchema = z.string().min(1)
  * mechanism agentic-convention modeling (resource-projection.md §3) and
  * general classification both build on.
  */
-export const ResourceTagRowSchema = z.object({
+export const ResourceTagRowSchema = z.strictObject({
   resourceId: z.string().min(1),
   tag: z.string().min(1),
   value: z.string().nullable().describe('Null for a boolean-presence tag with no associated value'),
   source: ResourceTagSourceSchema,
-}).strict().describe('A row of the path-dependent `resource_tags` table');
+}).describe('A row of the path-dependent `resource_tags` table');
 
 export type ResourceTagRow = z.infer<typeof ResourceTagRowSchema>;

@@ -24,10 +24,10 @@ export const PLUGIN_UNINSTALL_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No uninstall request was read — pass <plugin@marketplace>, or --all from the npm package directory.',
 };
 
-const PluginUninstallDataSchema = z.object({
+const PluginUninstallDataSchema = z.strictObject({
   dryRun: z.boolean(),
-  plugins: z.array(z.object({ key: z.string(), removed: z.boolean() }).strict()),
-}).strict();
+  plugins: z.array(z.strictObject({ key: z.string(), removed: z.boolean() })),
+});
 
 export type PluginUninstallData = z.infer<typeof PluginUninstallDataSchema>;
 

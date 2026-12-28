@@ -146,7 +146,7 @@ function probableDeclaredTypoTarget(
  * ⚠️ EVERY INTERPOLATED NAME IS NEUTRALIZED WITH {@link quoteSuiteText}, at the point
  * of CONSTRUCTION rather than at the stderr write, so the message is safe wherever it
  * is later carried. Both populations here are untrusted: `toolExpectations.*` is
- * `z.array(z.string().min(1))` with no charset constraint on a `.passthrough()` entry,
+ * `z.array(z.string().min(1))` with no charset constraint on a loose entry,
  * and `resolveEvalSuitePath` will harvest the suite out of a FETCHED artifact — i.e.
  * out of the skill under test; the declared names come from that same skill's
  * manifest. `run-harness.ts` writes this text with no sanitizer of its own, and does

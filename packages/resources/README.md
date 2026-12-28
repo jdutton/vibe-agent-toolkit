@@ -910,8 +910,8 @@ if (result.success) {
 }
 
 // Convert to JSON Schema
-import { zodToJsonSchema } from 'zod-to-json-schema';
-const jsonSchema = zodToJsonSchema(ResourceMetadataSchema);
+import { toJsonSchema } from '@vibe-agent-toolkit/schema';
+const jsonSchema = toJsonSchema(ResourceMetadataSchema);
 ```
 
 ## Advanced Usage

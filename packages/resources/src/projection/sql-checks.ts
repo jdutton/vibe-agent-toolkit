@@ -66,7 +66,7 @@
  *
  * ⚠️ **One pattern rather than a union, and that is not a style choice.** The
  * key space WAS `z.union([registry enum, isCustomCheckCode refinement])`, and
- * `zod-to-json-schema` has no case for a UNION record key: the emitted
+ * `toJsonSchema` has no case for a UNION record key: the emitted
  * `severity` silently lost its `propertyNames` entirely while `allow`, in the
  * same published file, kept its full enum. An adopter validating their config in
  * an editor then got a misspelled registry code accepted by the schema and
@@ -214,31 +214,31 @@ export type CheckRowConversion =
   };
 
 /** A check's uninterpretable rows as a finding states them: which column, which value (as evidence renders it), which 1-based row. */
-const UNINTERPRETABLE_ROWS_REASON_SCHEMA = z.object({
+const UNINTERPRETABLE_ROWS_REASON_SCHEMA = z.strictObject({
   column: z.enum(CHECK_FINDING_COLUMNS),
   value: CHECK_EVIDENCE_VALUE_SCHEMA,
-  row: z.number().int().positive(),
+  row: z.int().positive(),
   allowed: z.string().min(1),
-}).strict();
+});
 
 /**
  * An `examined` statement whose result is not one count: how many rows came back, how many
  * columns (when a row did), and the one value (when exactly one cell did).
  */
-const EXAMINED_SHAPE_REASON_SCHEMA = z.object({
+const EXAMINED_SHAPE_REASON_SCHEMA = z.strictObject({
   statement: z.literal('examined'),
-  rows: z.number().int().nonnegative(),
-  columns: z.number().int().nonnegative().optional(),
+  rows: z.int().nonnegative(),
+  columns: z.int().nonnegative().optional(),
   value: CHECK_EVIDENCE_VALUE_SCHEMA.optional(),
   allowed: z.string().min(1),
-}).strict();
+});
 
 /**
  * A statement that read a derived relation its run could not evaluate (`changed_files` without
  * `--base`, say): the refusal code the relation earned — the code `vat resources query` exits
  * with for the same statement — so the fault stays machine-readable on the check lane.
  */
-const RELATION_REFUSED_REASON_SCHEMA = z.object({ refusal: z.enum(LENS_REFUSAL_CODES) }).strict();
+const RELATION_REFUSED_REASON_SCHEMA = z.strictObject({ refusal: z.enum(LENS_REFUSAL_CODES) });
 
 /**
  * 🔑 THE definition of a broken check's `reason`: why its own output could not be read, or why its

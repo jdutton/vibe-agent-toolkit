@@ -39,14 +39,13 @@
     },
     "packages/agent-skills": {
       "name": "@vibe-agent-toolkit/agent-skills",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
         "picomatch": "^4.0.3",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "ajv": "^8.17.1",
@@ -56,14 +55,13 @@
     },
     "packages/claude-marketplace": {
       "name": "@vibe-agent-toolkit/claude-marketplace",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/agent-skills": "workspace:*",
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "ignore": "^7.0.5",
@@ -71,9 +69,9 @@
     },
     "packages/cli": {
       "name": "@vibe-agent-toolkit/cli",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "bin": {
-        "vat": "./dist/bin/vat.js",
+        "vat": "dist/bin/vat.js",
       },
       "dependencies": {
         "@vibe-agent-toolkit/agent-skills": "workspace:*",
@@ -87,7 +85,7 @@
         "picomatch": "^4.0.3",
         "semver": "^7.8.6",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@vibe-agent-toolkit/dev-tools": "workspace:*",
@@ -106,7 +104,7 @@
     },
     "packages/dev-tools": {
       "name": "@vibe-agent-toolkit/dev-tools",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/agent-skills": "workspace:*",
         "@vibe-agent-toolkit/claude-marketplace": "workspace:*",
@@ -124,8 +122,7 @@
         "typescript": "6.0.3",
         "which": "^5.0.0",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@types/markdown-it": "^14.1.2",
@@ -135,7 +132,7 @@
     },
     "packages/discovery": {
       "name": "@vibe-agent-toolkit/discovery",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/utils": "workspace:*",
         "picomatch": "^4.0.3",
@@ -143,9 +140,9 @@
     },
     "packages/lab": {
       "name": "@vibe-agent-toolkit/lab",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "bin": {
-        "vat-lab": "./dist/bin/vat-lab.js",
+        "vat-lab": "dist/bin/vat-lab.js",
       },
       "dependencies": {
         "@vibe-agent-toolkit/schema": "workspace:*",
@@ -153,7 +150,7 @@
         "commander": "^12.1.0",
         "semver": "^7.8.6",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
@@ -161,7 +158,7 @@
     },
     "packages/projection-sqlite": {
       "name": "@vibe-agent-toolkit/projection-sqlite",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
@@ -169,33 +166,33 @@
     },
     "packages/rag": {
       "name": "@vibe-agent-toolkit/rag",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
+        "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
         "gpt-tokenizer": "^2.6.0",
         "onnxruntime-web": "^1.27.0",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
     },
     "packages/rag-lancedb": {
       "name": "@vibe-agent-toolkit/rag-lancedb",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@lancedb/lancedb": "^0.39.0",
         "@vibe-agent-toolkit/rag": "workspace:*",
         "@vibe-agent-toolkit/resources": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
         "apache-arrow": "^18.1.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
     },
     "packages/resource-compiler": {
       "name": "@vibe-agent-toolkit/resource-compiler",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "bin": {
-        "vat-compile-resources": "./bin/vat-compile-resources",
+        "vat-compile-resources": "bin/vat-compile-resources",
       },
       "dependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
@@ -207,7 +204,7 @@
     },
     "packages/resources": {
       "name": "@vibe-agent-toolkit/resources",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/utils": "workspace:*",
@@ -230,7 +227,7 @@
         "unified": "^11.0.5",
         "unist-util-visit": "^5.0.0",
         "yaml": "^2.9.0",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@types/mdast": "^4.0.4",
@@ -239,11 +236,10 @@
     },
     "packages/schema": {
       "name": "@vibe-agent-toolkit/schema",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "picomatch": "^4.0.3",
-        "zod": "^3.25.0",
-        "zod-to-json-schema": "^3.24.5",
+        "zod": "^4.6.6",
       },
       "devDependencies": {
         "@vibe-agent-toolkit/utils": "workspace:*",
@@ -251,7 +247,7 @@
     },
     "packages/utils": {
       "name": "@vibe-agent-toolkit/utils",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-validate/git": "0.20.2",
         "adm-zip": "^0.6.1",
@@ -266,7 +262,7 @@
       "devDependencies": {
         "@types/adm-zip": "^0.5.8",
         "@types/which": "^3.0.4",
-        "zod": "^3.25.0",
+        "zod": "^4.6.6",
       },
       "peerDependencies": {
         "eslint": ">=9.0.0",
@@ -277,7 +273,7 @@
     },
     "packages/vat-development-agents": {
       "name": "@vibe-agent-toolkit/vat-development-agents",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "dependencies": {
         "@vibe-agent-toolkit/cli": "workspace:*",
       },
@@ -288,9 +284,9 @@
     },
     "packages/vibe-agent-toolkit": {
       "name": "vibe-agent-toolkit",
-      "version": "0.2.0-rc.21",
+      "version": "0.2.0-rc.22",
       "bin": {
-        "vat": "./bin/vat",
+        "vat": "bin/vat",
       },
       "dependencies": {
         "@vibe-agent-toolkit/cli": "workspace:*",
@@ -322,6 +318,7 @@
     "vitest": "4.1.12",
     "ws": "8.21.1",
     "yaml": "2.9.0",
+    "zod": "4.6.7",
   },
   "packages": {
     "@azu/format-text": ["@azu/format-text@1.0.2", "", {}, "sha512-Swi4N7Edy1Eqq82GxgEECXSSLyn6GOb5htRFPzBDdUkECGXtlf12ynO5oJSpWKPwCaUssOu7NfhDcCWpIC6Ywg=="],
@@ -1910,7 +1907,7 @@
 
     "yocto-queue": ["yocto-queue@0.1.0", "", {}, "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="],
 
-    "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
+    "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "zod-to-json-schema": ["zod-to-json-schema@3.25.2", "", { "peerDependencies": { "zod": "^3.25.28 || ^4" } }, "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA=="],
 
@@ -1985,8 +1982,6 @@
     "is-expression/acorn": ["acorn@7.4.1", "", { "bin": { "acorn": "bin/acorn" } }, "sha512-nQyp0o1/mNdbTO1PO6kHkwSrmgZ0MT/jCCpNiwbUjGoRN4dlBhqJtoQuCnEOKzgTVwg0ZWiCoQy6SxMebQVh8A=="],
 
     "jscpd/commander": ["commander@15.0.0", "", {}, "sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg=="],
-
-    "knip/zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "mdast-util-find-and-replace/escape-string-regexp": ["escape-string-regexp@5.0.0", "", {}, "sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw=="],
 

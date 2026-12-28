@@ -22,20 +22,20 @@ export const RAG_QUERY_EXAMINED: ExaminedDeclaration = {
 };
 
 /** One matched chunk. Optional fields are omitted when the chunk has none. */
-const RagQueryChunkSchema = z.object({
+const RagQueryChunkSchema = z.strictObject({
   chunkId: z.string(),
   resourceId: z.string(),
   /** The chunk's source file, relative to `root`. */
   filePath: z.string(),
   headingPath: z.string().optional(),
-  headingLevel: z.number().int().optional(),
-  startLine: z.number().int().optional(),
-  endLine: z.number().int().optional(),
+  headingLevel: z.int().optional(),
+  startLine: z.int().optional(),
+  endLine: z.int().optional(),
   title: z.string().optional(),
   type: z.string().optional(),
   tags: z.array(z.string()).optional(),
   contentHash: z.string(),
-  tokenCount: z.number().int().nonnegative(),
+  tokenCount: z.int().nonnegative(),
   embeddingModel: z.string(),
   /** ISO 8601. */
   embeddedAt: z.string(),
@@ -43,23 +43,23 @@ const RagQueryChunkSchema = z.object({
   nextChunkId: z.string().optional(),
   /** The full chunk text, never truncated; last so a long result stays scannable. */
   content: z.string(),
-}).strict();
+});
 
-const RagQueryDataSchema = z.object({
+const RagQueryDataSchema = z.strictObject({
   /** The directory every `filePath` is relative to: the only absolute path. */
   root: z.string(),
   query: z.string(),
   /** Mirrors `RAGResult.stats` from `@vibe-agent-toolkit/rag`. */
-  stats: z.object({
-    totalMatches: z.number().int().nonnegative(),
+  stats: z.strictObject({
+    totalMatches: z.int().nonnegative(),
     searchDurationMs: z.number().nonnegative(),
-    embedding: z.object({
+    embedding: z.strictObject({
       model: z.string(),
       tokensUsed: z.number().optional(),
-    }).strict().optional(),
-  }).strict(),
+    }).optional(),
+  }),
   chunks: z.array(RagQueryChunkSchema),
-}).strict();
+});
 
 export type RagQueryData = z.infer<typeof RagQueryDataSchema>;
 

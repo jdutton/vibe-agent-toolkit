@@ -27,27 +27,27 @@ export const RESOURCES_SCAN_EXAMINED: ExaminedDeclaration = {
 };
 
 /** One scanned file, under `--verbose`. */
-const ScannedFileSchema = z.object({
+const ScannedFileSchema = z.strictObject({
   /** Relative to `data.root`, forward slashes. */
   path: z.string(),
   /** Links the file carries. */
-  links: z.number().int().nonnegative(),
+  links: z.int().nonnegative(),
   /** Headings the file carries, every nested level counted. */
-  anchors: z.number().int().nonnegative(),
+  anchors: z.int().nonnegative(),
   /** The content key the registry keyed the file on: `<parserKind>.<sha-256 of the raw bytes>`. */
   contentKey: ContentKeySchema,
-}).strict();
+});
 
-const ResourcesScanDataSchema = z.object({
+const ResourcesScanDataSchema = z.strictObject({
   /** The project root — the ONE base every `files[].path` is relative to. */
   root: z.string(),
   /** Which enumerator produced the population: git or the filesystem. */
   extentSource: z.enum(CRAWL_SOURCE_KINDS),
   /** Resources per collection that has any (only the `--collection` one when filtered); `{}` when none. */
-  collections: z.record(z.string(), z.object({ resourceCount: z.number().int().nonnegative() }).strict()),
+  collections: z.record(z.string(), z.strictObject({ resourceCount: z.int().nonnegative() })),
   /** Present only under `--verbose`: every scanned file. */
   files: z.array(ScannedFileSchema).optional(),
-}).strict();
+});
 
 export type ResourcesScanData = z.infer<typeof ResourcesScanDataSchema>;
 

@@ -4,8 +4,8 @@
  *
  * `projection.db.lock` is the one authority on who has the store open. Every connection holds it
  * shared from before it opens the store until after it has closed it ({@link holdLockShared}), so a
- * run that holds it alone knows no other run has the store open, damaged or not. It is an empty
- * database that only SQLite's own locks are taken on, so a killed run leaves nothing held.
+ * run that holds it alone knows no other run has the store open, damaged or not. A killed run leaves
+ * nothing held (`holdSqliteLock`).
  *
  * A run that meets damage deletes nothing. It leaves `projection.db.damaged` beside the store while
  * it still holds the lock ({@link markStoreAfter}): no run can have replaced the store meanwhile,
@@ -19,9 +19,9 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { classifyFsFault, everywhere, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { entryPresentAs, outside } from '@vibe-agent-toolkit/utils/io';
-import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
+import { holdSqliteLock, isSqliteContended, openDatabase, type SqliteLockHold } from '@vibe-agent-toolkit/utils/sqlite';
 
-import { isContended, lockFaultOf, lockFaultOverMarked, messageOf, storeFaultOf, type StoreMark } from './store-faults.js';
+import { lockFaultOf, lockFaultOverMarked, messageOf, storeFaultOf, type StoreMark } from './store-faults.js';
 
 /** Fail a contended lock at once instead of waiting: what every best-effort or probing statement runs first. */
 export const NO_BUSY_WAIT_SQL = 'PRAGMA busy_timeout = 0';
@@ -58,20 +58,11 @@ function markerPath(databasePath: string): string {
   return `${databasePath}.damaged`;
 }
 
-/**
- * Open the lock file and take it as `take` does. It is held until the connection closes.
- *
- * @throws SQLite's error for a lock another run holds or a failing machine, else a `StoreLockError`
- */
-function takeLock(databasePath: string, busyTimeoutMs: number, take: (lock: DatabaseSync) => void): DatabaseSync {
-  let lock: DatabaseSync | undefined;
+/** @throws SQLite's error for a lock another run holds or a failing machine, else a `StoreLockError` */
+function takeLock(databasePath: string, busyTimeoutMs: number, hold: SqliteLockHold): DatabaseSync {
   try {
-    lock = openDatabase('vatState', storeLockPath(databasePath));
-    lock.exec(`PRAGMA busy_timeout = ${String(Math.trunc(busyTimeoutMs))}`);
-    take(lock);
-    return lock;
+    return holdSqliteLock('vatState', storeLockPath(databasePath), hold, busyTimeoutMs);
   } catch (error) {
-    lock?.close();
     throw lockFaultOf(error);
   }
 }
@@ -79,29 +70,17 @@ function takeLock(databasePath: string, busyTimeoutMs: number, take: (lock: Data
 /**
  * Hold the store as one of the runs that have it open.
  *
- * @param databasePath - The database file
  * @param busyTimeoutMs - How long to wait for a run that is replacing it
  * @returns The lock: close it once the store's own connection is closed
  * @throws What {@link takeLock} throws
  */
 export function holdLockShared(databasePath: string, busyTimeoutMs: number): DatabaseSync {
-  return takeLock(databasePath, busyTimeoutMs, (lock) => {
-    lock.exec('BEGIN');
-    // A transaction takes its shared lock at its first read.
-    lock.prepare('SELECT count(*) FROM sqlite_schema').get();
-  });
+  return takeLock(databasePath, busyTimeoutMs, 'shared');
 }
 
 /** Hold the store as the only run that has it, or throw. */
 function holdLockAlone(databasePath: string, busyTimeoutMs: number): DatabaseSync {
-  return takeLock(databasePath, busyTimeoutMs, (lock) => {
-    // No journal file beside the lock.
-    lock.exec('PRAGMA journal_mode = MEMORY');
-    lock.exec('BEGIN EXCLUSIVE');
-    // SQLite grants `BEGIN EXCLUSIVE` on a read-only file beside other holders; a write it refuses.
-    // Never committed, so the file stays empty.
-    lock.exec('PRAGMA user_version = 0');
-  });
+  return takeLock(databasePath, busyTimeoutMs, 'alone');
 }
 
 /**
@@ -224,7 +203,7 @@ export function settleMarkedStore(databasePath: string, busyTimeoutMs: number, i
   try {
     lock = holdLockAlone(databasePath, busyTimeoutMs);
   } catch (error) {
-    if (isContended(error)) return undefined;
+    if (isSqliteContended(error)) return undefined;
     const waiting = storeMarkOf(databasePath);
     throw waiting === undefined ? error : lockFaultOverMarked(error, waiting);
   }

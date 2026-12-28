@@ -39,12 +39,11 @@ const CLI_ROLE: WorkCounterRole = 'cli';
  * paths seen, never more than its count. How many are kept is the writer's cap.
  */
 const IoIntentListSchema = z
-  .object({
-    count: z.number().int().nonnegative(),
+  .strictObject({
+    count: z.int().nonnegative(),
     paths: z.array(z.string()),
   })
-  .strict()
-  .refine((list) => list.paths.length <= list.count, { message: 'an intent list holds more paths than its count' });
+  .refine((list) => list.paths.length <= list.count, { error: 'an intent list holds more paths than its count' });
 
 /**
  * The io module's intent record, keyed by entry point (a primitive's export
@@ -55,7 +54,7 @@ const IoIntentListSchema = z
  */
 const IoIntentSchema = z.record(
   z.string().min(1),
-  z.object({ unintended: IoIntentListSchema, purposeMismatch: IoIntentListSchema }).strict(),
+  z.strictObject({ unintended: IoIntentListSchema, purposeMismatch: IoIntentListSchema }),
 );
 
 /**
@@ -69,16 +68,15 @@ const IoIntentSchema = z.record(
  * lab refuses the other side's name.
  */
 export const WorkDumpSchema = z
-  .object({
-    pid: z.number().int().nonnegative(),
+  .strictObject({
+    pid: z.int().nonnegative(),
     role: z.enum(WORK_COUNTER_ROLES),
-    counters: z.record(WorkCounterNameSchema, z.number().int().nonnegative()),
+    counters: z.partialRecord(WorkCounterNameSchema, z.int().nonnegative()),
     // Absent from a build that predates phase attribution: such a dump is still read.
-    phases: z.record(z.string(), z.record(WorkCounterNameSchema, z.number().int().nonnegative())).optional(),
+    phases: z.record(z.string(), z.partialRecord(WorkCounterNameSchema, z.int().nonnegative())).optional(),
     // Absent from a build that predates io counting: such a dump is still read (the lab compares across vat versions).
     ioIntent: IoIntentSchema.optional(),
-  })
-  .strict();
+  });
 
 /** One process's dump, as this build reads it. */
 export type WorkDump = z.infer<typeof WorkDumpSchema>;

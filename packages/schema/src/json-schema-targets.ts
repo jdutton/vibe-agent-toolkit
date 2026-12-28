@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from 'zod';
+import type { ZodType } from 'zod';
 
 import { VatPackageMetadataSchema } from './package-metadata.js';
 import { ValidationConfigSchema } from './validation-config.js';
@@ -8,7 +8,7 @@ export interface JsonSchemaTarget {
   /** Basename of the emitted file, and the `definitions` key inside it. */
   readonly name: string;
   /** The Zod schema the artifact is generated from. */
-  readonly schema: ZodTypeAny;
+  readonly schema: ZodType;
 }
 
 /**

@@ -1,9 +1,10 @@
 /**
  * ESLint rule: explicit-zod-strictness
  *
- * Every `z.object({...})` must say, in the same method chain, what it does
- * with a key it does not declare: `.strict()` (refuse), `.passthrough()` /
- * `.loose()` (keep), or `.strip()` (drop — said out loud, for the write-side
+ * Every object schema must say what it does with a key it does not declare:
+ * `z.strictObject({...})` (refuse), `z.looseObject({...})` (keep), or, on a
+ * `z.object({...})` and in the same method chain, `.strict()`, `.loose()`
+ * (or its older name `.passthrough()`) or `.strip()` (drop — said out loud, for the write-side
  * whitelist whose whole point is dropping). Zod's DEFAULT is that third answer
  * left unsaid, and that is the one this repo cannot afford: CLAUDE.md retired
  * every hand-bumped version integer on the promise that a strict schema is
@@ -11,8 +12,7 @@
  * promise. It also hides the adopter-config trap the other way round: a key
  * the schema strips on the way in is a key the adopter thinks is honoured.
  *
- * `z.strictObject()` and `z.looseObject()` are explicit by construction and
- * pass. The marker may sit anywhere later in the chain (`.describe('…')
+ * The marker may sit anywhere later in the chain (`.describe('…')
  * .strict()`, `.strict().optional()`), and `.extend()` / `.partial()` /
  * `.pick()` inherit the policy of what they were called on, so a chain that
  * reaches a marker through them is explicit too.
@@ -27,7 +27,7 @@
  * const S = z.object({ version: z.string() });
  *
  * // GOOD — the policy is written where the shape is
- * const S = z.object({ version: z.string() }).strict();
+ * const S = z.strictObject({ version: z.string() });
  */
 
 'use strict';
@@ -79,8 +79,8 @@ module.exports = {
     type: 'problem',
     docs: {
       description:
-        'Require every z.object({...}) to declare its unknown-key policy in the same chain — ' +
-        '.strict(), .passthrough(), .loose() or an explicit .strip() — because the default silently strips keys',
+        'Require every z.object({...}) to declare its unknown-key policy — z.strictObject(), z.looseObject(), ' +
+        'or .strict(), .loose() or .strip() in the same chain — because the default silently strips keys',
       recommended: false,
       recommendedSeverity: 'warn',
     },
@@ -96,8 +96,8 @@ module.exports = {
     messages: {
       defaultStrip:
         'This z.object() keeps Zod\'s default of silently DROPPING unknown keys. Say what you mean: ' +
-        '.strict() refuses them (the default for anything VAT stores or reads back), ' +
-        '.passthrough() keeps them (only for a document some other party owns — say who, beside it), ' +
+        'z.strictObject() refuses them (the default for anything VAT stores or reads back), ' +
+        'z.looseObject() keeps them (only for a document some other party owns — say who, beside it), ' +
         '.strip() drops them on purpose (a write-side whitelist — say why, beside it).',
     },
   },

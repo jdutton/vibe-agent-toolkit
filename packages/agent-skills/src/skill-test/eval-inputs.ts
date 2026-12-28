@@ -1,3 +1,4 @@
+import { wholeNumber } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, forEachInOrder, FsFaultError, isFsFaultError, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { followedKindSync, copyRegularFile, copyTree, type FollowedPathKind, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
@@ -142,7 +143,7 @@ function addDuplicateExpectationIssues(expectations: string[], ctx: z.Refinement
       continue;
     }
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message:
         `duplicate expectation "${quoteSuiteText(expectation)}" — an eval must declare each expectation ` +
         'once. Every reported score counts fragment ENTRIES, and a grader handed the same text twice ' +
@@ -162,9 +163,9 @@ function addDuplicateExpectationIssues(expectations: string[], ctx: z.Refinement
 // its absence; a near-miss typo of the OPTIONAL `files` field (which would
 // otherwise be silently swallowed by passthrough) is caught by the superRefine.
 export const EvalEntrySchema = z
-  .object({
+  .looseObject({
     id: z.union([
-      z.number().int(),
+      wholeNumber(),
       z
         .string()
         .min(1)
@@ -184,13 +185,13 @@ export const EvalEntrySchema = z
     expectations: z.array(z.string().min(1)).min(1),
     // Cost/foundational tier for fail-fast gating (Phase G): ascending, 0 = cheapest/first.
     // Optional — adopters who don't opt into tiered execution omit it.
-    tier: z.number().int().nonnegative().optional(),
+    tier: wholeNumber().nonnegative().optional(),
     // Which tools SHOULD/SHOULD-NOT run, judged later by the grader against the
     // transcript (Phase T). This sub-object's keys are VAT-defined (not adopter-owned
     // like the entry itself), so it is `.strict()` — a typo here is a hard schema error,
     // not silently passed through.
     toolExpectations: z
-      .object({
+      .strictObject({
         mustRun: z.array(z.string().min(1)).optional(),
         mustNotRun: z.array(z.string().min(1)).optional(),
         // Each named executable must have RUN and its invoking tool_result must
@@ -199,10 +200,8 @@ export const EvalEntrySchema = z
         mustSucceed: z.array(z.string().min(1)).optional(),
         sequence: z.array(z.string().min(1)).optional(),
       })
-      .strict()
       .optional(),
   })
-  .passthrough()
   .superRefine((entry, ctx) => {
     addDuplicateExpectationIssues(entry.expectations, ctx);
     for (const key of Object.keys(entry)) {
@@ -210,7 +209,7 @@ export const EvalEntrySchema = z
       const near = RECOGNIZED_EVAL_FIELDS.find((field) => isSingleEditAway(key.toLowerCase(), field.toLowerCase()));
       if (near !== undefined) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           // `key` is a suite-authored object key with no charset constraint, and
           // this message is surfaced through `result.error.message` below.
           message: `unknown eval field "${quoteSuiteText(key)}" — did you mean "${near}"? (other custom fields are allowed and ignored)`,
@@ -221,12 +220,11 @@ export const EvalEntrySchema = z
   });
 
 export const EvalSuiteSchema = z
-  .object({
+  .looseObject({
     _comment: z.array(z.string()).optional(),
     skill_name: z.string().min(1),
     evals: z.array(EvalEntrySchema).min(1),
-  })
-  .passthrough();
+  });
 
 export type EvalEntry = z.infer<typeof EvalEntrySchema>;
 export type EvalSuite = z.infer<typeof EvalSuiteSchema>;

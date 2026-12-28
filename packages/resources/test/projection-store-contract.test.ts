@@ -472,7 +472,7 @@ describe('shapeDigestOf: the reduce tier is part of the shape', () => {
   it('moves when a stored relation gains a column', () => {
     const [first, ...rest] = storedReduceSpecs();
     if (first === undefined) throw new Error('no stored reduce relation');
-    const widened = { ...first, columns: [...first.columns, 'extra'], schema: (first.schema as z.AnyZodObject).extend({ extra: z.string() }) };
+    const widened = { ...first, columns: [...first.columns, 'extra'], schema: (first.schema as z.ZodObject).extend({ extra: z.string() }) };
     expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, [widened, ...rest], STORED_REDUCE_DOCUMENTS)).not.toBe(realDigest());
   });
 
@@ -489,7 +489,7 @@ describe('shapeDigestOf: the reduce tier is part of the shape', () => {
   });
 
   it.each(Object.keys(STORED_REDUCE_DOCUMENTS))('moves when the %s document schema gains a field', (name) => {
-    const documents = { ...STORED_REDUCE_DOCUMENTS, [name]: z.object({ extra: z.string() }).strict() };
+    const documents = { ...STORED_REDUCE_DOCUMENTS, [name]: z.strictObject({ extra: z.string() }) };
     expect(shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), documents)).not.toBe(realDigest());
   });
 

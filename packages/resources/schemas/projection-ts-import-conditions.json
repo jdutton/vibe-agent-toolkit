@@ -9,18 +9,18 @@
           "description": "The id of the root the path is under"
         },
         "config": {
+          "description": "The demanded config the compilation is of, relative to its root; null for a root-level row",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The demanded config the compilation is of, relative to its root; null for a root-level row"
+          ]
         },
         "path": {
+          "description": "The file holding the reference the condition is about, relative to its root; null for a root-level row",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The file holding the reference the condition is about, relative to its root; null for a root-level row"
+          ]
         },
         "ordinal": {
           "anyOf": [
@@ -59,11 +59,11 @@
           "description": "The major of the TypeScript VAT answers with, read from the loaded module; for TS_VERSION_SKEW; null for every other code"
         },
         "declaredMajors": {
+          "description": "The distinct majors the workspace manifests declare, ascending, comma separated; for TS_VERSION_SKEW; null for every other code",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The distinct majors the workspace manifests declare, ascending, comma separated; for TS_VERSION_SKEW; null for every other code"
+          ]
         },
         "manifests": {
           "anyOf": [

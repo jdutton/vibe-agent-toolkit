@@ -32,8 +32,8 @@ const SCHEMA_PACKAGE_DIR = safePath.join(PROJECT_ROOT, 'packages', 'schema', 'sc
 describe('findEmittedSchemaDrift', () => {
   let dir: string;
   const targets: EmittedSchemaTarget[] = [
-    { name: 'thing', schema: z.object({ id: z.string() }).strict() },
-    { name: 'other', schema: z.object({ n: z.number() }).strict(), postProcess: (doc) => { doc['title'] = 'Other'; } },
+    { name: 'thing', schema: z.strictObject({ id: z.string() }) },
+    { name: 'other', schema: z.strictObject({ n: z.number() }), postProcess: (doc) => { doc['title'] = 'Other'; } },
   ];
   beforeEach(() => {
     dir = createTestTempDir({ prefix: 'emitted-schemas-' });

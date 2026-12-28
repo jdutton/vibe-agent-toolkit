@@ -355,7 +355,7 @@ describe('parseEvalFragment — grader text cannot forge an operator line', () =
   });
 
   it('sanitizes the grader-chosen unknown KEY that zod quotes into its own issue message', () => {
-    // A `.strict()` rejection reports "Unrecognized key(s) in object: '<key>'".
+    // A `.strict()` rejection reports `Unrecognized key: "<key>"`.
     // The key never becomes fragment DATA, so the deep walk cannot reach it —
     // this is the one path by which an UNPARSEABLE fragment still reaches stderr.
     let message = '';

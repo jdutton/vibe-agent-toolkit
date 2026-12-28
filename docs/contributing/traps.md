@@ -352,7 +352,7 @@ does not cover.
 
 A reviewer's finding has two parts — the class and the mechanism — and they fail independently. A
 test written from the stated mechanism (a `.strict()` rejection echoing a key) passed with the
-sanitizer deleted, because the schema was `.passthrough()` and the real route was zod's enum error
+sanitizer deleted, because the schema was loose and the real route was zod's enum error
 quoting the received value.
 **Tell:** the new test stays green with the fix reverted.
 **Remedy:** execute the route against `dist` before writing the assertion; always run the reversion

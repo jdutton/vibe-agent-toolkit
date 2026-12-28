@@ -2628,7 +2628,7 @@ function writeRunArtifactsAndReconcile(
   if (withoutArm.length > 0 || controlFailures.length > 0) {
     const baseline = mergeFragmentsToGrading(withoutArm, runNonce, 'without');
     // Stamp the integrity verdict onto baseline.json (GradingReportSchema is
-    // .passthrough(), so the extra field is contract-legal). Written on EVERY
+    // a loose object, so the extra field is contract-legal). Written on EVERY
     // baseline run, clean or not: a reader must be able to tell "checked and
     // clean" from "produced before this check existed", and only an
     // unconditional field does that.
@@ -2696,7 +2696,7 @@ function writeRunArtifactsAndReconcile(
     // the delta IS the subtraction. Burying the number inside the block that
     // qualifies it would also mean a reader who wants only the lift has to
     // understand the contamination vocabulary first. (GradingReportSchema is
-    // .passthrough(), so both extra keys are contract-legal — see the comment above.)
+    // a loose object, so both extra keys are contract-legal — see the comment above.)
     writeResultJson(paths.baselineOut, { ...baseline, baselineIntegrity: integrity, baselineDelta: delta });
     // RETURNED, not written. The delta line and the ⚠️ banner must not be separated
     // from each other by the friction report: `emitFrictionReport` runs from the

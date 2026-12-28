@@ -53,7 +53,7 @@ from coming back.
 ## 2. An optional seam whose omission is the failure
 
 **Shape.** A `field?:` on a report whose absence makes a denominator lie; a defaulted parameter
-whose default is the unsafe behaviour; a `.passthrough()` schema on config that swallows a typo the
+whose default is the unsafe behaviour; a loose schema on config that swallows a typo the
 strict version would have warned about; an opt-in check nobody opts into; a new parameter added by
 a fix that every existing caller silently omits.
 
@@ -63,7 +63,7 @@ one review round later as a new finding with the same root. Six rounds of "high"
 branch traced to this shape.
 
 **Tell.** A fix whose diff adds `?:` or `= default` to a signature; a test that constructs the
-report without the field and still passes; a schema with `.passthrough()` and no comment naming the
+report without the field and still passes; a `z.looseObject` with no comment naming the
 adopter key it is preserving; a guard the caller must remember to call.
 
 **Fix.** Make it required and let the compiler enumerate the callers. Where a default is genuinely

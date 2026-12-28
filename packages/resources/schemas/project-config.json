@@ -5,29 +5,31 @@
       "type": "object",
       "properties": {
         "skills": {
+          "description": "Skills discovery and packaging configuration",
           "type": "object",
           "properties": {
             "include": {
+              "minItems": 1,
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "minItems": 1,
               "description": "Glob patterns to find SKILL.md files (e.g., \"skills/**/SKILL.md\")"
             },
             "exclude": {
+              "description": "Glob patterns to exclude",
               "type": "array",
               "items": {
                 "type": "string"
-              },
-              "description": "Glob patterns to exclude"
+              }
             },
             "defaults": {
+              "description": "Default packaging config for all skills",
               "type": "object",
               "properties": {
                 "publish": {
-                  "type": "boolean",
-                  "description": "Whether this skill is published for distribution (default: true). Set to false for in-development skills."
+                  "description": "Whether this skill is published for distribution (default: true). Set to false for in-development skills.",
+                  "type": "boolean"
                 },
                 "linkFollowDepth": {
                   "anyOf": [
@@ -59,6 +61,7 @@
                   "type": "object",
                   "properties": {
                     "rules": {
+                      "default": [],
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -71,29 +74,33 @@
                             "description": "Glob patterns matched against path relative to project root"
                           },
                           "template": {
-                            "type": "string",
-                            "description": "Handlebars template for rewriting links to matched files"
+                            "description": "Handlebars template for rewriting links to matched files",
+                            "type": "string"
                           }
                         },
                         "required": [
                           "patterns"
                         ],
                         "additionalProperties": false
-                      },
-                      "default": []
+                      }
                     },
                     "defaultTemplate": {
-                      "type": "string",
-                      "description": "Handlebars template for non-bundled links that don't match any rule"
+                      "description": "Handlebars template for non-bundled links that don't match any rule",
+                      "type": "string"
                     }
                   },
                   "additionalProperties": false
                 },
                 "validation": {
+                  "description": "Validation framework config: severity overrides and per-path allow entries. Not the codes of a file not admitted (RESOURCE_UNREADABLE, RESOURCE_PARSE_LIMIT_EXCEEDED, RESOURCE_PARSE_WORKER_DIED): those belong in resources.validation.",
                   "type": "object",
                   "properties": {
                     "severity": {
                       "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
+                      },
                       "additionalProperties": {
                         "type": "string",
                         "enum": [
@@ -102,44 +109,12 @@
                           "info",
                           "ignore"
                         ]
-                      },
-                      "propertyNames": {
-                        "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
                       }
                     },
                     "allow": {
                       "type": "object",
-                      "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "paths": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "minItems": 1,
-                              "default": [
-                                "**/*"
-                              ]
-                            },
-                            "reason": {
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "expires": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "reason"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
                       "propertyNames": {
+                        "type": "string",
                         "enum": [
                           "LINK_OUTSIDE_PROJECT",
                           "LINK_OUTSIDE_SKILL_DIR",
@@ -251,13 +226,43 @@
                           "DATA_SCHEMA_INERT",
                           "DATA_CREDENTIAL_FILE_NOT_ROUTED"
                         ]
+                      },
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "paths": {
+                              "default": [
+                                "**/*"
+                              ],
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "reason": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "expires": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     }
                   },
-                  "additionalProperties": false,
-                  "description": "Validation framework config: severity overrides and per-path allow entries. Not the codes of a file not admitted (RESOURCE_UNREADABLE, RESOURCE_PARSE_LIMIT_EXCEEDED, RESOURCE_PARSE_WORKER_DIED): those belong in resources.validation."
+                  "additionalProperties": false
                 },
                 "targets": {
+                  "description": "Declared runtime targets for this skill. Suppresses non-applicable compat verdicts.",
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -266,10 +271,10 @@
                       "claude-cowork",
                       "claude-code"
                     ]
-                  },
-                  "description": "Declared runtime targets for this skill. Suppresses non-applicable compat verdicts."
+                  }
                 },
                 "files": {
+                  "description": "Explicit source→dest file mappings for build artifacts, unlinked files, or routing overrides",
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -285,8 +290,8 @@
                         "description": "Destination path relative to skill output directory"
                       },
                       "integrity": {
-                        "type": "boolean",
-                        "description": "When true, the build asserts the copied dest set exactly matches the matched source set and each file is byte-identical (a future copy-time check; late-bound)"
+                        "description": "When true, the build asserts the copied dest set exactly matches the matched source set and each file is byte-identical (a future copy-time check; late-bound)",
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -294,65 +299,66 @@
                       "dest"
                     ],
                     "additionalProperties": false
-                  },
-                  "description": "Explicit source→dest file mappings for build artifacts, unlinked files, or routing overrides"
+                  }
                 },
                 "test": {
+                  "description": "vat skill test configuration for this skill",
                   "type": "object",
                   "properties": {
                     "model": {
+                      "description": "Pinned model for reproducibility (default: a fixed model, not \"whatever the caller has\")",
                       "type": "string",
-                      "minLength": 1,
-                      "description": "Pinned model for reproducibility (default: a fixed model, not \"whatever the caller has\")"
+                      "minLength": 1
                     },
                     "maxTurns": {
+                      "description": "Per-spawn cap on executor/grader turns",
                       "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "description": "Per-spawn cap on executor/grader turns"
+                      "exclusiveMinimum": 0
                     },
                     "maxBudgetUsd": {
+                      "description": "Hard USD budget cap passed to the CLI",
                       "type": "number",
-                      "exclusiveMinimum": 0,
-                      "description": "Hard USD budget cap passed to the CLI"
+                      "exclusiveMinimum": 0
                     },
                     "timeout": {
+                      "description": "Wall-clock timeout in seconds",
                       "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "description": "Wall-clock timeout in seconds"
+                      "exclusiveMinimum": 0
                     },
                     "stall": {
+                      "description": "Stall-watchdog seconds (kill on no stream output)",
                       "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "description": "Stall-watchdog seconds (kill on no stream output)"
+                      "exclusiveMinimum": 0
                     },
                     "evals": {
+                      "description": "Which evals.json to grade against: a path relative to the skill source, an absolute path, or an npm bare specifier (resolved via the target package's exports map). A suite outside the skill tree is the normal case when the skill is not the one you authored. The CLI flag --evals resolves against the current directory instead.",
                       "type": "string",
-                      "minLength": 1,
-                      "description": "Which evals.json to grade against: a path relative to the skill source, an absolute path, or an npm bare specifier (resolved via the target package's exports map). A suite outside the skill tree is the normal case when the skill is not the one you authored. The CLI flag --evals resolves against the current directory instead."
+                      "minLength": 1
                     },
                     "auth": {
+                      "description": "Auth-mechanism selection (default: inherit)",
                       "type": "string",
                       "enum": [
                         "inherit",
                         "subscription",
                         "api-key",
                         "auto"
-                      ],
-                      "description": "Auth-mechanism selection (default: inherit)"
+                      ]
                     },
                     "requireAuth": {
+                      "description": "Fail-fast guard: preflight exits 2 if effective mechanism is not this",
                       "type": "string",
                       "enum": [
                         "subscription",
                         "api-key"
-                      ],
-                      "description": "Fail-fast guard: preflight exits 2 if effective mechanism is not this"
+                      ]
                     },
                     "baseline": {
-                      "type": "boolean",
-                      "description": "Run the opt-in with/without A/B baseline (default: false)"
+                      "description": "Run the opt-in with/without A/B baseline (default: false)",
+                      "type": "boolean"
                     },
                     "skillCreator": {
+                      "description": "Source for skill-creator (default: { vendored: true })",
                       "anyOf": [
                         {
                           "type": "object",
@@ -423,48 +429,192 @@
                           ],
                           "additionalProperties": false
                         }
-                      ],
-                      "description": "Source for skill-creator (default: { vendored: true })"
+                      ]
                     },
                     "with": {
+                      "description": "Required companion skills to stage alongside the subject (invocable by it); the run fails if a source cannot be resolved.",
                       "type": "array",
                       "items": {
-                        "$ref": "#/definitions/project-config/properties/skills/properties/defaults/properties/test/properties/skillCreator"
-                      },
-                      "description": "Required companion skills to stage alongside the subject (invocable by it); the run fails if a source cannot be resolved."
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "workspace": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "workspace"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "npm": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "npm"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sha256": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "vendored": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "vendored"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "description": "Typed skill source: workspace | npm | url(+sha256) | path | vendored"
+                      }
                     },
                     "optional": {
+                      "description": "Optional companion skills; staged if resolvable, skipped with a warning otherwise.",
                       "type": "array",
                       "items": {
-                        "$ref": "#/definitions/project-config/properties/skills/properties/defaults/properties/test/properties/skillCreator"
-                      },
-                      "description": "Optional companion skills; staged if resolvable, skipped with a warning otherwise."
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "workspace": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "workspace"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "npm": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "npm"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sha256": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "vendored": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "vendored"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "description": "Typed skill source: workspace | npm | url(+sha256) | path | vendored"
+                      }
                     },
                     "env": {
+                      "description": "Feature B: explicit env var injections for the executor spawn. Values support ${fixturesDir}, ${stagedSkillDir}, ${harnessRoot}, ${resultsDir} interpolation. ${fixturesDir} is PER-EVAL: it names the staged workspace for that one eval (a fixtures/ dir beneath the executor working directory), so the eval must declare input files; the other tokens are run-scoped. Protected names (PATH, auth, model, admin) cannot be overridden.",
                       "type": "object",
-                      "additionalProperties": {
+                      "propertyNames": {
                         "type": "string"
                       },
-                      "description": "Feature B: explicit env var injections for the executor spawn. Values support ${fixturesDir}, ${stagedSkillDir}, ${harnessRoot}, ${resultsDir} interpolation. ${fixturesDir} is PER-EVAL: it names the staged workspace for that one eval (a fixtures/ dir beneath the executor working directory), so the eval must declare input files; the other tokens are run-scoped. Protected names (PATH, auth, model, admin) cannot be overridden."
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     },
                     "passEnv": {
+                      "description": "Feature A: names of host env vars to forward to the executor spawn if present. Protected names are ignored with a warning.",
                       "type": "array",
                       "items": {
                         "type": "string",
                         "minLength": 1
-                      },
-                      "description": "Feature A: names of host env vars to forward to the executor spawn if present. Protected names are ignored with a warning."
+                      }
                     },
                     "build": {
+                      "description": "Shell command run once, before staging, to generate build artifacts (cwd = config root)",
                       "type": "string",
-                      "minLength": 1,
-                      "description": "Shell command run once, before staging, to generate build artifacts (cwd = config root)"
+                      "minLength": 1
                     }
                   },
-                  "additionalProperties": false,
-                  "description": "vat skill test configuration for this skill"
+                  "additionalProperties": false
                 },
                 "executables": {
+                  "description": "Declared executables the skill ships — stable names for eval toolExpectations + launch-guidance linting",
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -497,134 +647,765 @@
                       "howInvoked"
                     ],
                     "additionalProperties": false
-                  },
-                  "description": "Declared executables the skill ships — stable names for eval toolExpectations + launch-guidance linting"
+                  }
                 }
               },
-              "additionalProperties": false,
-              "description": "Default packaging config for all skills"
+              "additionalProperties": false
             },
             "config": {
+              "description": "Per-skill packaging config overrides (keyed by skill name)",
               "type": "object",
-              "additionalProperties": {
-                "$ref": "#/definitions/project-config/properties/skills/properties/defaults"
+              "propertyNames": {
+                "type": "string"
               },
-              "description": "Per-skill packaging config overrides (keyed by skill name)"
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "publish": {
+                    "description": "Whether this skill is published for distribution (default: true). Set to false for in-development skills.",
+                    "type": "boolean"
+                  },
+                  "linkFollowDepth": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "const": "full"
+                      }
+                    ]
+                  },
+                  "resourceNaming": {
+                    "type": "string",
+                    "enum": [
+                      "basename",
+                      "resource-id",
+                      "preserve-path"
+                    ]
+                  },
+                  "stripPrefix": {
+                    "type": "string"
+                  },
+                  "excludeNavigationFiles": {
+                    "type": "boolean"
+                  },
+                  "excludeReferencesFromBundle": {
+                    "type": "object",
+                    "properties": {
+                      "rules": {
+                        "default": [],
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "patterns": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "Glob patterns matched against path relative to project root"
+                            },
+                            "template": {
+                              "description": "Handlebars template for rewriting links to matched files",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "patterns"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "defaultTemplate": {
+                        "description": "Handlebars template for non-bundled links that don't match any rule",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "validation": {
+                    "description": "Validation framework config: severity overrides and per-path allow entries. Not the codes of a file not admitted (RESOURCE_UNREADABLE, RESOURCE_PARSE_LIMIT_EXCEEDED, RESOURCE_PARSE_WORKER_DIED): those belong in resources.validation.",
+                    "type": "object",
+                    "properties": {
+                      "severity": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "enum": [
+                            "error",
+                            "warning",
+                            "info",
+                            "ignore"
+                          ]
+                        }
+                      },
+                      "allow": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "enum": [
+                            "LINK_OUTSIDE_PROJECT",
+                            "LINK_OUTSIDE_SKILL_DIR",
+                            "LINK_TARGETS_DIRECTORY",
+                            "LINK_TO_UNBUNDLED_DIRECTORY",
+                            "LINK_TO_NAVIGATION_FILE",
+                            "LINK_TO_AGENT_INSTRUCTION_FILE",
+                            "LINK_TO_GITIGNORED_FILE",
+                            "LINK_MISSING_TARGET",
+                            "LINK_TARGET_UNREADABLE",
+                            "LINK_DEFERRED_ARTIFACT",
+                            "LINK_TO_SKILL_DEFINITION",
+                            "LINK_FROM_NON_ROUTABLE_FILE",
+                            "LINK_DROPPED_BY_DEPTH",
+                            "LINK_EXCLUDED_BY_PATTERN",
+                            "PACKAGED_UNREFERENCED_FILE",
+                            "PACKAGED_REFERENCED_PATH_MISSING",
+                            "PACKAGED_SIZE_EXCEEDS_API_LIMIT",
+                            "PACKAGED_AGENT_INSTRUCTION_FILE",
+                            "TREE_PROVENANCE_INDETERMINATE",
+                            "SCAN_PATH_UNREADABLE",
+                            "FILES_GLOB_DROPPED_NEVER_PACKAGED",
+                            "FILES_GLOB_SKIPPED_NON_REGULAR_FILE",
+                            "FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED",
+                            "FILES_GLOB_MATCHED_NOTHING",
+                            "PACKAGED_TEST_INPUT",
+                            "PACKAGED_BROKEN_LINK",
+                            "FILENAME_COLLISION",
+                            "PLUGIN_EXCLUDE_PATTERN_UNUSED",
+                            "DUPLICATE_RESOURCE_ID",
+                            "RESOURCE_UNREADABLE",
+                            "RESOURCE_PARSE_LIMIT_EXCEEDED",
+                            "RESOURCE_PARSE_WORKER_DIED",
+                            "COLLECTION_MIME_CONFLICT",
+                            "EXTENT_DIRECTORY_UNLISTABLE",
+                            "EXTENT_SYMLINK_NOT_REALIZED",
+                            "EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT",
+                            "EXTENT_SYMLINK_TARGET_UNRESOLVED",
+                            "EXTENT_SYMLINK_TARGET_UNREADABLE",
+                            "SKILL_LENGTH_EXCEEDS_RECOMMENDED",
+                            "SKILL_TOTAL_SIZE_LARGE",
+                            "SKILL_TOO_MANY_FILES",
+                            "REFERENCE_TOO_DEEP",
+                            "DESCRIPTION_TOO_VAGUE",
+                            "NO_PROGRESSIVE_DISCLOSURE",
+                            "SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT",
+                            "SKILL_DESCRIPTION_FILLER_OPENER",
+                            "SKILL_DESCRIPTION_WRONG_PERSON",
+                            "SKILL_CLAUDE_PLUGIN_NAME_MISMATCH",
+                            "SKILL_NAME_MISMATCHES_DIR",
+                            "RESERVED_WORD_IN_NAME",
+                            "SKILL_TIME_SENSITIVE_CONTENT",
+                            "NON_PORTABLE_ASSET_REFERENCE",
+                            "NON_PORTABLE_COMMAND",
+                            "MCP_TOOL_NAME_UNQUALIFIED",
+                            "SKILL_FRONTMATTER_EXTRA_FIELDS",
+                            "SKILL_CROSS_SKILL_AUTH_UNDECLARED",
+                            "SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE",
+                            "PLUGIN_MISSING_DESCRIPTION",
+                            "PLUGIN_MISSING_AUTHOR",
+                            "PLUGIN_MISSING_LICENSE",
+                            "PLUGIN_TOPLEVEL_BIN_DIR",
+                            "PLUGIN_NAME_NOT_KEBAB_CASE",
+                            "SKILL_NAME_NOT_KEBAB_CASE",
+                            "SKILL_REFERENCES_BUT_NO_LINKS",
+                            "SKILL_BODY_NOT_IMPERATIVE",
+                            "CAPABILITY_LOCAL_SHELL",
+                            "CAPABILITY_EXTERNAL_CLI",
+                            "CAPABILITY_BROWSER_AUTH",
+                            "COMPAT_TARGET_INCOMPATIBLE",
+                            "COMPAT_TARGET_NEEDS_REVIEW",
+                            "COMPAT_TARGET_UNDECLARED",
+                            "ALLOW_EXPIRED",
+                            "ALLOW_UNUSED",
+                            "COMPONENT_DECLARED_BUT_MISSING",
+                            "COMPONENT_PRESENT_BUT_UNDECLARED",
+                            "REFERENCE_TARGET_MISSING",
+                            "MARKETPLACE_PLUGIN_SOURCE_MISSING",
+                            "REGISTRY_SHAPE_DRIFT",
+                            "LINK_BROKEN_FILE",
+                            "LINK_NORMALIZATION_MISMATCH",
+                            "LINK_BROKEN_ANCHOR",
+                            "LINK_UNKNOWN",
+                            "LINK_TO_GITIGNORED",
+                            "LINK_UNRESOLVED_REFERENCE",
+                            "MALFORMED_HTML",
+                            "FRONTMATTER_MISSING",
+                            "FRONTMATTER_INVALID_YAML",
+                            "FRONTMATTER_SCHEMA_ERROR",
+                            "DATA_SCHEMA_ERROR",
+                            "DATA_SCHEMA_UNVALIDATED",
+                            "FRONTMATTER_LINK_BROKEN",
+                            "FRONTMATTER_ANCHOR_MISSING",
+                            "FRONTMATTER_LINK_TO_GITIGNORED",
+                            "FRONTMATTER_UNKNOWN_LINK",
+                            "EXTERNAL_URL_DEAD",
+                            "EXTERNAL_URL_TIMEOUT",
+                            "EXTERNAL_URL_ERROR",
+                            "LINK_AUTH_DEAD",
+                            "LINK_AUTH_DEAD_OR_UNAUTHORIZED",
+                            "LINK_AUTH_FORBIDDEN",
+                            "LINK_AUTH_UNAUTHORIZED",
+                            "LINK_AUTH_UNVERIFIED",
+                            "LINK_AUTH_PROVIDER_ERROR",
+                            "CLAUDE_RULE_GLOB_INERT",
+                            "CLAUDE_RULE_FRONTMATTER_INVALID",
+                            "CLAUDE_RULE_LINK_UNCHECKED",
+                            "DATA_INCLUDE_GLOB_INERT",
+                            "DATA_SCHEMA_INERT",
+                            "DATA_CREDENTIAL_FILE_NOT_ROUTED"
+                          ]
+                        },
+                        "additionalProperties": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "paths": {
+                                "default": [
+                                  "**/*"
+                                ],
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "reason": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "expires": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "targets": {
+                    "description": "Declared runtime targets for this skill. Suppresses non-applicable compat verdicts.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "claude-chat",
+                        "claude-cowork",
+                        "claude-code"
+                      ]
+                    }
+                  },
+                  "files": {
+                    "description": "Explicit source→dest file mappings for build artifacts, unlinked files, or routing overrides",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Source path relative to project root"
+                        },
+                        "dest": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Destination path relative to skill output directory"
+                        },
+                        "integrity": {
+                          "description": "When true, the build asserts the copied dest set exactly matches the matched source set and each file is byte-identical (a future copy-time check; late-bound)",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "source",
+                        "dest"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "test": {
+                    "description": "vat skill test configuration for this skill",
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "description": "Pinned model for reproducibility (default: a fixed model, not \"whatever the caller has\")",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "maxTurns": {
+                        "description": "Per-spawn cap on executor/grader turns",
+                        "type": "integer",
+                        "exclusiveMinimum": 0
+                      },
+                      "maxBudgetUsd": {
+                        "description": "Hard USD budget cap passed to the CLI",
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "timeout": {
+                        "description": "Wall-clock timeout in seconds",
+                        "type": "integer",
+                        "exclusiveMinimum": 0
+                      },
+                      "stall": {
+                        "description": "Stall-watchdog seconds (kill on no stream output)",
+                        "type": "integer",
+                        "exclusiveMinimum": 0
+                      },
+                      "evals": {
+                        "description": "Which evals.json to grade against: a path relative to the skill source, an absolute path, or an npm bare specifier (resolved via the target package's exports map). A suite outside the skill tree is the normal case when the skill is not the one you authored. The CLI flag --evals resolves against the current directory instead.",
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "auth": {
+                        "description": "Auth-mechanism selection (default: inherit)",
+                        "type": "string",
+                        "enum": [
+                          "inherit",
+                          "subscription",
+                          "api-key",
+                          "auto"
+                        ]
+                      },
+                      "requireAuth": {
+                        "description": "Fail-fast guard: preflight exits 2 if effective mechanism is not this",
+                        "type": "string",
+                        "enum": [
+                          "subscription",
+                          "api-key"
+                        ]
+                      },
+                      "baseline": {
+                        "description": "Run the opt-in with/without A/B baseline (default: false)",
+                        "type": "boolean"
+                      },
+                      "skillCreator": {
+                        "description": "Source for skill-creator (default: { vendored: true })",
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "workspace": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "workspace"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "npm": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "npm"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sha256": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "required": [
+                              "path"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "vendored": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "vendored"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "with": {
+                        "description": "Required companion skills to stage alongside the subject (invocable by it); the run fails if a source cannot be resolved.",
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "workspace": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "workspace"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "npm": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "npm"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "url": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "sha256": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "url"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "path"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "vendored": {
+                                  "type": "boolean",
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "vendored"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ],
+                          "description": "Typed skill source: workspace | npm | url(+sha256) | path | vendored"
+                        }
+                      },
+                      "optional": {
+                        "description": "Optional companion skills; staged if resolvable, skipped with a warning otherwise.",
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "workspace": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "workspace"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "npm": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "npm"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "url": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "sha256": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "url"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "required": [
+                                "path"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "vendored": {
+                                  "type": "boolean",
+                                  "const": true
+                                }
+                              },
+                              "required": [
+                                "vendored"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ],
+                          "description": "Typed skill source: workspace | npm | url(+sha256) | path | vendored"
+                        }
+                      },
+                      "env": {
+                        "description": "Feature B: explicit env var injections for the executor spawn. Values support ${fixturesDir}, ${stagedSkillDir}, ${harnessRoot}, ${resultsDir} interpolation. ${fixturesDir} is PER-EVAL: it names the staged workspace for that one eval (a fixtures/ dir beneath the executor working directory), so the eval must declare input files; the other tokens are run-scoped. Protected names (PATH, auth, model, admin) cannot be overridden.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "passEnv": {
+                        "description": "Feature A: names of host env vars to forward to the executor spawn if present. Protected names are ignored with a warning.",
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "build": {
+                        "description": "Shell command run once, before staging, to generate build artifacts (cwd = config root)",
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "executables": {
+                    "description": "Declared executables the skill ships — stable names for eval toolExpectations + launch-guidance linting",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Path to the executable, relative to the skill root"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "node",
+                            "python",
+                            "shell",
+                            "pwsh",
+                            "binary"
+                          ],
+                          "description": "Executable kind (informs launch-guidance linting)"
+                        },
+                        "howInvoked": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Canonical human invocation, e.g. \"uv run csvsum.py\" or \"node dist/csvsum.mjs\""
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "kind",
+                        "howInvoked"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Skill packaging configuration"
+              }
             }
           },
           "required": [
             "include"
           ],
-          "additionalProperties": false,
-          "description": "Skills discovery and packaging configuration"
+          "additionalProperties": false
         },
         "resources": {
+          "description": "Resources configuration",
           "type": "object",
           "properties": {
             "include": {
+              "description": "Global default include patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ It does NOT scope the projection, so it does not scope `vat resources query` or `vat resources check`: those read the tracked tree. See `exclude` for the measurement.",
               "type": "array",
               "items": {
                 "type": "string"
-              },
-              "description": "Global default include patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ It does NOT scope the projection, so it does not scope `vat resources query` or `vat resources check`: those read the tracked tree. See `exclude` for the measurement."
+              }
             },
             "exclude": {
+              "description": "Global default exclude patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ **It does NOT constrain the projection**, so `vat resources query` and `vat resources check` still see every path listed here. That is what a projection IS — the tree, not a view of it — and `.gitignore` IS honoured, so this is not a junk-enumeration problem. Measured on one adopter: `scan` reported 1,473 files while the same tree's projection held 11,685 members, 142 of them under a directory listed here. A check written against a path you excluded will fire on it; narrow the check's own SQL with a `WHERE path NOT LIKE …` predicate.",
               "type": "array",
               "items": {
                 "type": "string"
-              },
-              "description": "Global default exclude patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ **It does NOT constrain the projection**, so `vat resources query` and `vat resources check` still see every path listed here. That is what a projection IS — the tree, not a view of it — and `.gitignore` IS honoured, so this is not a junk-enumeration problem. Measured on one adopter: `scan` reported 1,473 files while the same tree's projection held 11,685 members, 142 of them under a directory listed here. A check written against a path you excluded will fire on it; narrow the check's own SQL with a `WHERE path NOT LIKE …` predicate."
+              }
             },
             "collections": {
+              "description": "Named collections of resources",
               "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
               "additionalProperties": {
                 "type": "object",
                 "properties": {
                   "include": {
+                    "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string"
                     },
-                    "minItems": 1,
                     "description": "Include patterns (paths or globs like docs/**/*.md)"
                   },
                   "exclude": {
+                    "description": "Exclude patterns (globs)",
                     "type": "array",
                     "items": {
                       "type": "string"
-                    },
-                    "description": "Exclude patterns (globs)"
+                    }
                   },
                   "mimeType": {
+                    "description": "MIME type every file this collection matches IS, overriding mime-type.ts's basename/extension tables — e.g. \"text/markdown\" for a corpus of prose files with an unhelpful extension. OPTIONAL, and omitting it is not the same as declaring a default: a collection that matches a file but declares nothing contributes nothing and can never conflict with another collection. Two collections that match one file and declare DIFFERENT values are a config error, reported per file and collected across the run. ⚠️ Declaring this makes the file's content key CONFIG-dependent: the parser kind is mixed into the key's digest preimage, so editing this value invalidates that file's cached parse facts automatically — which is the intended behaviour and needs no version constant.",
                     "type": "string",
-                    "minLength": 1,
-                    "description": "MIME type every file this collection matches IS, overriding mime-type.ts's basename/extension tables — e.g. \"text/markdown\" for a corpus of prose files with an unhelpful extension. OPTIONAL, and omitting it is not the same as declaring a default: a collection that matches a file but declares nothing contributes nothing and can never conflict with another collection. Two collections that match one file and declare DIFFERENT values are a config error, reported per file and collected across the run. ⚠️ Declaring this makes the file's content key CONFIG-dependent: the parser kind is mixed into the key's digest preimage, so editing this value invalidates that file's cached parse facts automatically — which is the intended behaviour and needs no version constant."
+                    "minLength": 1
                   },
                   "validation": {
+                    "description": "Validation configuration for this collection",
                     "type": "object",
                     "properties": {
                       "frontmatterSchema": {
-                        "type": "string",
-                        "description": "Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json). Cross-file $refs resolve relative to the file holding them, then as an npm package path; VAT never fetches a remote $ref."
+                        "description": "Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json). Cross-file $refs resolve relative to the file holding them, then as an npm package path; VAT never fetches a remote $ref.",
+                        "type": "string"
                       },
                       "dataSchema": {
-                        "type": "string",
-                        "description": "Path to a JSON Schema every data file this collection claims must match: each JSON, JSONC, YAML or JSONL file inside the project its include globs match (every document of a YAML stream, and every record of a JSON Lines file, a .jsonl or .ndjson, at its own line; an empty YAML or JSON Lines file is one null document, while an empty .json or .jsonc file does not parse). A claimed .npmrc or .yarnrc.yml file, or a credentials file, is always reported DATA_SCHEMA_UNVALIDATED, never checked. Claimed files are discovered even when resources.include does not list them; resources.exclude still applies. A collection declaring dataSchema holds a data file exactly when it claims it. Resolved like frontmatterSchema, cross-file $refs included."
+                        "description": "Path to a JSON Schema every data file this collection claims must match: each JSON, JSONC, YAML or JSONL file inside the project its include globs match (every document of a YAML stream, and every record of a JSON Lines file, a .jsonl or .ndjson, at its own line; an empty YAML or JSON Lines file is one null document, while an empty .json or .jsonc file does not parse). A claimed .npmrc or .yarnrc.yml file, or a credentials file, is always reported DATA_SCHEMA_UNVALIDATED, never checked. Claimed files are discovered even when resources.include does not list them; resources.exclude still applies. A collection declaring dataSchema holds a data file exactly when it claims it. Resolved like frontmatterSchema, cross-file $refs included.",
+                        "type": "string"
                       },
                       "mode": {
+                        "description": "Validation mode for this collection's frontmatter and data schemas (default: permissive)",
                         "type": "string",
                         "enum": [
                           "strict",
                           "permissive"
-                        ],
-                        "description": "Validation mode for this collection's frontmatter and data schemas (default: permissive)"
+                        ]
                       },
                       "strictSchema": {
-                        "type": "boolean",
-                        "description": "Compile this collection's schemas with Ajv's strictSchema option, so an unknown keyword or format is a schema error (default: false)"
+                        "description": "Compile this collection's schemas with Ajv's strictSchema option, so an unknown keyword or format is a schema error (default: false)",
+                        "type": "boolean"
                       },
                       "checkUrlLinks": {
-                        "type": "boolean",
-                        "description": "Whether to validate external URL links (default: false)"
+                        "description": "Whether to validate external URL links (default: false)",
+                        "type": "boolean"
                       },
                       "checkGitIgnored": {
-                        "type": "boolean",
-                        "description": "Whether to check if non-ignored files link to git-ignored files (default: true)"
+                        "description": "Whether to check if non-ignored files link to git-ignored files (default: true)",
+                        "type": "boolean"
                       },
                       "checkFrontmatterLinks": {
-                        "type": "boolean",
-                        "description": "Whether to validate frontmatter values at JSON Schema positions with a URI-family format (default: true). Set to false to disable for this collection."
+                        "description": "Whether to validate frontmatter values at JSON Schema positions with a URI-family format (default: true). Set to false to disable for this collection.",
+                        "type": "boolean"
                       },
                       "externalUrls": {
+                        "description": "External URL validation configuration",
                         "type": "object",
                         "properties": {
                           "enabled": {
-                            "type": "boolean",
-                            "description": "Whether to validate external URLs (default: false)"
+                            "description": "Whether to validate external URLs (default: false)",
+                            "type": "boolean"
                           },
                           "timeout": {
+                            "description": "Request timeout in milliseconds (default: 15000)",
                             "type": "integer",
-                            "exclusiveMinimum": 0,
-                            "description": "Request timeout in milliseconds (default: 15000)"
+                            "exclusiveMinimum": 0
                           },
                           "retryOn429": {
-                            "type": "boolean",
-                            "description": "Whether to retry on rate limit (429) (default: true)"
+                            "description": "Whether to retry on rate limit (429) (default: true)",
+                            "type": "boolean"
                           },
                           "ignorePatterns": {
+                            "description": "Regex patterns for URLs to skip validation (e.g., \"^https://localhost\")",
                             "type": "array",
                             "items": {
                               "type": "string"
-                            },
-                            "description": "Regex patterns for URLs to skip validation (e.g., \"^https://localhost\")"
+                            }
                           }
                         },
-                        "additionalProperties": false,
-                        "description": "External URL validation configuration"
+                        "additionalProperties": false
                       }
                     },
-                    "additionalProperties": false,
-                    "description": "Validation configuration for this collection"
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -632,14 +1413,180 @@
                 ],
                 "additionalProperties": false,
                 "description": "Configuration for a named collection of resources"
-              },
-              "description": "Named collections of resources"
+              }
             },
             "validation": {
-              "$ref": "#/definitions/project-config/properties/skills/properties/defaults/properties/validation",
-              "description": "Validation framework config: severity overrides and per-code allow entries (applied inside ResourceRegistry.validate)"
+              "description": "Validation framework config: severity overrides and per-code allow entries (applied inside ResourceRegistry.validate)",
+              "type": "object",
+              "properties": {
+                "severity": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "enum": [
+                      "error",
+                      "warning",
+                      "info",
+                      "ignore"
+                    ]
+                  }
+                },
+                "allow": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": [
+                      "LINK_OUTSIDE_PROJECT",
+                      "LINK_OUTSIDE_SKILL_DIR",
+                      "LINK_TARGETS_DIRECTORY",
+                      "LINK_TO_UNBUNDLED_DIRECTORY",
+                      "LINK_TO_NAVIGATION_FILE",
+                      "LINK_TO_AGENT_INSTRUCTION_FILE",
+                      "LINK_TO_GITIGNORED_FILE",
+                      "LINK_MISSING_TARGET",
+                      "LINK_TARGET_UNREADABLE",
+                      "LINK_DEFERRED_ARTIFACT",
+                      "LINK_TO_SKILL_DEFINITION",
+                      "LINK_FROM_NON_ROUTABLE_FILE",
+                      "LINK_DROPPED_BY_DEPTH",
+                      "LINK_EXCLUDED_BY_PATTERN",
+                      "PACKAGED_UNREFERENCED_FILE",
+                      "PACKAGED_REFERENCED_PATH_MISSING",
+                      "PACKAGED_SIZE_EXCEEDS_API_LIMIT",
+                      "PACKAGED_AGENT_INSTRUCTION_FILE",
+                      "TREE_PROVENANCE_INDETERMINATE",
+                      "SCAN_PATH_UNREADABLE",
+                      "FILES_GLOB_DROPPED_NEVER_PACKAGED",
+                      "FILES_GLOB_SKIPPED_NON_REGULAR_FILE",
+                      "FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED",
+                      "FILES_GLOB_MATCHED_NOTHING",
+                      "PACKAGED_TEST_INPUT",
+                      "PACKAGED_BROKEN_LINK",
+                      "FILENAME_COLLISION",
+                      "PLUGIN_EXCLUDE_PATTERN_UNUSED",
+                      "DUPLICATE_RESOURCE_ID",
+                      "RESOURCE_UNREADABLE",
+                      "RESOURCE_PARSE_LIMIT_EXCEEDED",
+                      "RESOURCE_PARSE_WORKER_DIED",
+                      "COLLECTION_MIME_CONFLICT",
+                      "EXTENT_DIRECTORY_UNLISTABLE",
+                      "EXTENT_SYMLINK_NOT_REALIZED",
+                      "EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT",
+                      "EXTENT_SYMLINK_TARGET_UNRESOLVED",
+                      "EXTENT_SYMLINK_TARGET_UNREADABLE",
+                      "SKILL_LENGTH_EXCEEDS_RECOMMENDED",
+                      "SKILL_TOTAL_SIZE_LARGE",
+                      "SKILL_TOO_MANY_FILES",
+                      "REFERENCE_TOO_DEEP",
+                      "DESCRIPTION_TOO_VAGUE",
+                      "NO_PROGRESSIVE_DISCLOSURE",
+                      "SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT",
+                      "SKILL_DESCRIPTION_FILLER_OPENER",
+                      "SKILL_DESCRIPTION_WRONG_PERSON",
+                      "SKILL_CLAUDE_PLUGIN_NAME_MISMATCH",
+                      "SKILL_NAME_MISMATCHES_DIR",
+                      "RESERVED_WORD_IN_NAME",
+                      "SKILL_TIME_SENSITIVE_CONTENT",
+                      "NON_PORTABLE_ASSET_REFERENCE",
+                      "NON_PORTABLE_COMMAND",
+                      "MCP_TOOL_NAME_UNQUALIFIED",
+                      "SKILL_FRONTMATTER_EXTRA_FIELDS",
+                      "SKILL_CROSS_SKILL_AUTH_UNDECLARED",
+                      "SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE",
+                      "PLUGIN_MISSING_DESCRIPTION",
+                      "PLUGIN_MISSING_AUTHOR",
+                      "PLUGIN_MISSING_LICENSE",
+                      "PLUGIN_TOPLEVEL_BIN_DIR",
+                      "PLUGIN_NAME_NOT_KEBAB_CASE",
+                      "SKILL_NAME_NOT_KEBAB_CASE",
+                      "SKILL_REFERENCES_BUT_NO_LINKS",
+                      "SKILL_BODY_NOT_IMPERATIVE",
+                      "CAPABILITY_LOCAL_SHELL",
+                      "CAPABILITY_EXTERNAL_CLI",
+                      "CAPABILITY_BROWSER_AUTH",
+                      "COMPAT_TARGET_INCOMPATIBLE",
+                      "COMPAT_TARGET_NEEDS_REVIEW",
+                      "COMPAT_TARGET_UNDECLARED",
+                      "ALLOW_EXPIRED",
+                      "ALLOW_UNUSED",
+                      "COMPONENT_DECLARED_BUT_MISSING",
+                      "COMPONENT_PRESENT_BUT_UNDECLARED",
+                      "REFERENCE_TARGET_MISSING",
+                      "MARKETPLACE_PLUGIN_SOURCE_MISSING",
+                      "REGISTRY_SHAPE_DRIFT",
+                      "LINK_BROKEN_FILE",
+                      "LINK_NORMALIZATION_MISMATCH",
+                      "LINK_BROKEN_ANCHOR",
+                      "LINK_UNKNOWN",
+                      "LINK_TO_GITIGNORED",
+                      "LINK_UNRESOLVED_REFERENCE",
+                      "MALFORMED_HTML",
+                      "FRONTMATTER_MISSING",
+                      "FRONTMATTER_INVALID_YAML",
+                      "FRONTMATTER_SCHEMA_ERROR",
+                      "DATA_SCHEMA_ERROR",
+                      "DATA_SCHEMA_UNVALIDATED",
+                      "FRONTMATTER_LINK_BROKEN",
+                      "FRONTMATTER_ANCHOR_MISSING",
+                      "FRONTMATTER_LINK_TO_GITIGNORED",
+                      "FRONTMATTER_UNKNOWN_LINK",
+                      "EXTERNAL_URL_DEAD",
+                      "EXTERNAL_URL_TIMEOUT",
+                      "EXTERNAL_URL_ERROR",
+                      "LINK_AUTH_DEAD",
+                      "LINK_AUTH_DEAD_OR_UNAUTHORIZED",
+                      "LINK_AUTH_FORBIDDEN",
+                      "LINK_AUTH_UNAUTHORIZED",
+                      "LINK_AUTH_UNVERIFIED",
+                      "LINK_AUTH_PROVIDER_ERROR",
+                      "CLAUDE_RULE_GLOB_INERT",
+                      "CLAUDE_RULE_FRONTMATTER_INVALID",
+                      "CLAUDE_RULE_LINK_UNCHECKED",
+                      "DATA_INCLUDE_GLOB_INERT",
+                      "DATA_SCHEMA_INERT",
+                      "DATA_CREDENTIAL_FILE_NOT_ROUTED"
+                    ]
+                  },
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "paths": {
+                          "default": [
+                            "**/*"
+                          ],
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "expires": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              "additionalProperties": false
             },
             "linkAuth": {
+              "description": "Authenticated external link resolution config (issue #113 / link-auth engine)",
               "type": "object",
               "properties": {
                 "providers": {
@@ -673,12 +1620,12 @@
                                 "description": "Glob matched against URL hostname"
                               },
                               "excludeHost": {
+                                "description": "Globs that, if any match the hostname, exclude this provider",
                                 "type": "array",
                                 "items": {
                                   "type": "string",
                                   "minLength": 1
-                                },
-                                "description": "Globs that, if any match the hostname, exclude this provider"
+                                }
                               }
                             },
                             "required": [
@@ -688,6 +1635,7 @@
                             "description": "Provider selection — match.host + optional excludeHost globs"
                           },
                           "rewrite": {
+                            "minItems": 1,
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -698,11 +1646,14 @@
                                   "description": "Regex source (RFC-style, JavaScript-compatible) matched against the URL"
                                 },
                                 "vars": {
+                                  "description": "Computed variables, each a template that references captures from `when`",
                                   "type": "object",
-                                  "additionalProperties": {
+                                  "propertyNames": {
                                     "type": "string"
                                   },
-                                  "description": "Computed variables, each a template that references captures from `when`"
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
                                 },
                                 "to": {
                                   "type": "string",
@@ -717,7 +1668,6 @@
                               "additionalProperties": true,
                               "description": "A single rewrite rule (one entry in a provider's ordered rewrite list)"
                             },
-                            "minItems": 1,
                             "description": "Ordered rewrite rules — first matching wins"
                           },
                           "auth": {
@@ -725,6 +1675,9 @@
                             "properties": {
                               "headers": {
                                 "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
                                 "additionalProperties": {
                                   "type": "string"
                                 },
@@ -738,10 +1691,14 @@
                             "description": "Auth headers attached to the authenticated fetch"
                           },
                           "fetch": {
+                            "description": "Optional fetch-mode header override (§6.2) — content retrieval, distinct from health-check",
                             "type": "object",
                             "properties": {
                               "headers": {
                                 "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
                                 "additionalProperties": {
                                   "type": "string"
                                 },
@@ -751,8 +1708,7 @@
                             "required": [
                               "headers"
                             ],
-                            "additionalProperties": true,
-                            "description": "Optional fetch-mode header override (§6.2) — content retrieval, distinct from health-check"
+                            "additionalProperties": true
                           },
                           "token": {
                             "type": "array",
@@ -781,12 +1737,12 @@
                                           "minLength": 1
                                         },
                                         {
+                                          "minItems": 1,
                                           "type": "array",
                                           "items": {
                                             "type": "string",
                                             "minLength": 1
-                                          },
-                                          "minItems": 1
+                                          }
                                         }
                                       ]
                                     }
@@ -812,13 +1768,13 @@
                                 ]
                               },
                               "aliveStatus": {
+                                "minItems": 1,
                                 "type": "array",
                                 "items": {
                                   "type": "integer",
                                   "minimum": 100,
                                   "maximum": 599
                                 },
-                                "minItems": 1,
                                 "description": "HTTP status codes meaning the URL is alive (per host semantics)"
                               },
                               "notFoundMeaning": {
@@ -857,12 +1813,22 @@
               "required": [
                 "providers"
               ],
-              "additionalProperties": false,
-              "description": "Authenticated external link resolution config (issue #113 / link-auth engine)"
+              "additionalProperties": false
             },
             "checks": {
+              "description": "Named SQL assertions over the resource projection, run by `vat resources check`. Each key becomes a CUSTOM:<name> validation code. A key may not be a built-in check's name.",
               "type": "object",
+              "propertyNames": {
+                "not": {
+                  "enum": [
+                    "claude-rule-glob-inert",
+                    "claude-rule-frontmatter-invalid",
+                    "claude-rule-link-unchecked"
+                  ]
+                }
+              },
               "additionalProperties": {
+                "description": "A SQL assertion over the resource projection",
                 "type": "object",
                 "properties": {
                   "description": {
@@ -871,9 +1837,9 @@
                     "description": "What this check asserts, in the author's own words. REQUIRED: it becomes the finding's message, and a check whose intent is only inferable from its SQL is one nobody can review or act on."
                   },
                   "with": {
+                    "description": "CTE definitions, WITHOUT the WITH keyword, that VAT prepends to both `sql` and `examined`, so a population both statements range over is written once: `with: \"pop AS (SELECT path FROM resources WHERE path LIKE 'skills/%')\"` lets `sql` select from `pop` and `examined` be `SELECT COUNT(*) FROM pop`. Each statement becomes `WITH <with>` followed by itself; a statement with its own leading WITH is merged, `WITH <with>, <its own CTEs> ...`, and the result is `WITH RECURSIVE` when either side is (`with` may begin with `RECURSIVE`). Composed once when the config is read: every rule `sql` and `examined` are held to applies to the composed statements, and a finding that quotes a statement quotes the composed one. Refused as a config error: text that begins with WITH, holds no definition, or holds anything but definitions (`name [(columns)] AS [NOT] [MATERIALIZED] (...)`, comma-separated); and a CTE name defined both here and in a statement's own WITH.",
                     "type": "string",
-                    "minLength": 1,
-                    "description": "CTE definitions, WITHOUT the WITH keyword, that VAT prepends to both `sql` and `examined`, so a population both statements range over is written once: `with: \"pop AS (SELECT path FROM resources WHERE path LIKE 'skills/%')\"` lets `sql` select from `pop` and `examined` be `SELECT COUNT(*) FROM pop`. Each statement becomes `WITH <with>` followed by itself; a statement with its own leading WITH is merged, `WITH <with>, <its own CTEs> ...`, and the result is `WITH RECURSIVE` when either side is (`with` may begin with `RECURSIVE`). Composed once when the config is read: every rule `sql` and `examined` are held to applies to the composed statements, and a finding that quotes a statement quotes the composed one. Refused as a config error: text that begins with WITH, holds no definition, or holds anything but definitions (`name [(columns)] AS [NOT] [MATERIALIZED] (...)`, comma-separated); and a CTE name defined both here and in a statement's own WITH."
+                    "minLength": 1
                   },
                   "sql": {
                     "type": "string",
@@ -881,23 +1847,23 @@
                     "description": "One read-only SQL statement selecting the VIOLATING rows — zero rows is a pass. It must BEGIN with `SELECT`, `WITH` or `VALUES`; the first significant token decides, and anything else — `ATTACH`, `PRAGMA`, `EXPLAIN`, any write — is refused before it reaches SQLite, because a statement the engine accepts without producing rows cannot be told apart from a check that passed. (`EXPLAIN` is refused even though it is side-effect free: it is a PREFIX, and admitting one would mean deciding safety by looking past the first token.) Each returned row becomes one finding; a selected `path` column anchors that finding to the file. Runs against the same projection `vat resources query` reads, under PRAGMA query_only. A second statement is refused — SQLite would compile only the first and discard the rest without error — but a COMMENT after the terminating semicolon is accepted (`... ;  -- see ADR-14`), which SQL written as a YAML block scalar ends with routinely."
                   },
                   "severity": {
+                    "description": "How a violation is reported; a row whose `finding_severity` column holds `error`, `warning` or `info` overrides it for that row. Defaults to `error` — the safe direction, since a check whose author did not think about severity is still an assertion they wanted enforced. An adopter can override it per code through resources.validation.severity, including to `ignore`.",
                     "type": "string",
                     "enum": [
                       "error",
                       "warning",
                       "info"
-                    ],
-                    "description": "How a violation is reported; a row whose `finding_severity` column holds `error`, `warning` or `info` overrides it for that row. Defaults to `error` — the safe direction, since a check whose author did not think about severity is still an assertion they wanted enforced. An adopter can override it per code through resources.validation.severity, including to `ignore`."
+                    ]
                   },
                   "examined": {
+                    "description": "A second read-only SQL statement over the same projection that returns ONE count — exactly one row with one column holding a non-negative integer, as SELECT COUNT(*) returns — of what this check ranged over, e.g. `SELECT COUNT(*) FROM resource_realizations WHERE path LIKE 'skills/%'` for a check about skills. Any other result is RESOURCE_CHECK_BROKEN with a `reason` naming what came back. The violations statement cannot reveal its own denominator: zero violations over a thousand files and zero violations over nothing are the same answer. Declared, the count is published on the check's `checks[]` entry as `examined`, and a count of 0 is refused as RESOURCE_CHECK_EXAMINED_NOTHING (error, not overridable) unless `allowEmpty: true`. Held to every rule `sql` is (it must begin with SELECT, WITH or VALUES; one statement), timed and charged to this check, and a failure to run it is RESOURCE_CHECK_BROKEN.",
                     "type": "string",
-                    "minLength": 1,
-                    "description": "A second read-only SQL statement over the same projection that returns ONE count — exactly one row with one column holding a non-negative integer, as SELECT COUNT(*) returns — of what this check ranged over, e.g. `SELECT COUNT(*) FROM resource_realizations WHERE path LIKE 'skills/%'` for a check about skills. Any other result is RESOURCE_CHECK_BROKEN with a `reason` naming what came back. The violations statement cannot reveal its own denominator: zero violations over a thousand files and zero violations over nothing are the same answer. Declared, the count is published on the check's `checks[]` entry as `examined`, and a count of 0 is refused as RESOURCE_CHECK_EXAMINED_NOTHING (error, not overridable) unless `allowEmpty: true`. Held to every rule `sql` is (it must begin with SELECT, WITH or VALUES; one statement), timed and charged to this check, and a failure to run it is RESOURCE_CHECK_BROKEN."
+                    "minLength": 1
                   },
                   "allowEmpty": {
+                    "description": "Declare that an `examined` count of 0 is a legitimate answer for this check — a rule about a directory that may not exist yet. The run then passes over zero and publishes `examined: 0` beside `allowEmpty: true`, so the exemption is visible in every report. Only valid with `examined`: without one there is no count for it to excuse, and the config is refused. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.",
                     "type": "boolean",
-                    "const": true,
-                    "description": "Declare that an `examined` count of 0 is a legitimate answer for this check — a rule about a directory that may not exist yet. The run then passes over zero and publishes `examined: 0` beside `allowEmpty: true`, so the exemption is visible in every report. Only valid with `examined`: without one there is no count for it to excuse, and the config is refused. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead."
+                    "const": true
                   }
                 },
                 "required": [
@@ -905,7 +1871,6 @@
                   "sql"
                 ],
                 "additionalProperties": false,
-                "description": "A SQL assertion over the resource projection",
                 "allOf": [
                   {
                     "anyOf": [
@@ -924,124 +1889,121 @@
                     ]
                   }
                 ]
-              },
-              "description": "Named SQL assertions over the resource projection, run by `vat resources check`. Each key becomes a CUSTOM:<name> validation code. A key may not be a built-in check's name.",
-              "propertyNames": {
-                "not": {
-                  "enum": [
-                    "claude-rule-glob-inert",
-                    "claude-rule-frontmatter-invalid",
-                    "claude-rule-link-unchecked"
-                  ]
-                }
               }
             },
             "extractors": {
+              "description": "Structured-row extractors: which files become rows in which relations. Absent: every extractor runs on its defaults only.",
               "type": "object",
               "properties": {
                 "data": {
+                  "description": "The data instance (JSON, JSONC, JSON Lines, YAML, `.npmrc`). Absent: the defaults (`**/package.json` as json; `**/tsconfig*.json`, `**/jsconfig*.json` as jsonc; `**/pnpm-workspace.yaml` as yaml; `**/.npmrc` as ini) still route, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.",
                   "type": "object",
                   "properties": {
                     "include": {
+                      "description": "Globs, anchored at the project root, of further files the data instance reads beyond its defaults. A matched path is routed by its extension (case-insensitive): `.json` as strict JSON, `.jsonc` as JSONC, `.yaml` and `.yml` as YAML 1.2, `.jsonl` and `.ndjson` as JSON Lines (one strict JSON document per non-blank line); a path with any other extension is not routed. This is how YAML beyond the `**/pnpm-workspace.yaml` default is read, e.g. `.github/workflows/*.yml`. A `jsonc` glob, an `exclude` glob and the defaults all decide before `include` does, and `include` before a collection `validation.dataSchema` claim, which routes a claimed file no glob routes by the same extensions. `include` never routes a file as `ini`: only `**/.npmrc` is. A glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file in the bound extent is the DATA_INCLUDE_GLOB_INERT warning, naming the glob; the files the block does route still answer. A file of a named credentials kind (`.env*`, `.netrc`, `.git-credentials` and the like, a closed list matched by file name; see DATA_CREDENTIAL_FILE_NOT_ROUTED) is never routed, whatever glob matches it, and is that warning; an `.npmrc` routes as `ini` and a `.yarnrc.yml` as `yarnrc`, each through a key allowlist.",
                       "type": "array",
                       "items": {
                         "type": "string"
-                      },
-                      "description": "Globs, anchored at the project root, of further files the data instance reads beyond its defaults. A matched path is routed by its extension (case-insensitive): `.json` as strict JSON, `.jsonc` as JSONC, `.yaml` and `.yml` as YAML 1.2, `.jsonl` and `.ndjson` as JSON Lines (one strict JSON document per non-blank line); a path with any other extension is not routed. This is how YAML beyond the `**/pnpm-workspace.yaml` default is read, e.g. `.github/workflows/*.yml`. A `jsonc` glob, an `exclude` glob and the defaults all decide before `include` does, and `include` before a collection `validation.dataSchema` claim, which routes a claimed file no glob routes by the same extensions. `include` never routes a file as `ini`: only `**/.npmrc` is. A glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file in the bound extent is the DATA_INCLUDE_GLOB_INERT warning, naming the glob; the files the block does route still answer. A file of a named credentials kind (`.env*`, `.netrc`, `.git-credentials` and the like, a closed list matched by file name; see DATA_CREDENTIAL_FILE_NOT_ROUTED) is never routed, whatever glob matches it, and is that warning; an `.npmrc` routes as `ini` and a `.yarnrc.yml` as `yarnrc`, each through a key allowlist."
+                      }
                     },
                     "jsonc": {
+                      "description": "Globs, anchored at the project root, of files read as JSONC (comments and trailing commas allowed) whatever their extension, e.g. `**/turbo.json` or `.vscode/*.json`. Beats the defaults (`**/package.json` is otherwise strict JSON, `**/pnpm-workspace.yaml` otherwise YAML) and `include`; loses only to `exclude`, and never applies to an `.npmrc`, which is always `ini`.",
                       "type": "array",
                       "items": {
                         "type": "string"
-                      },
-                      "description": "Globs, anchored at the project root, of files read as JSONC (comments and trailing commas allowed) whatever their extension, e.g. `**/turbo.json` or `.vscode/*.json`. Beats the defaults (`**/package.json` is otherwise strict JSON, `**/pnpm-workspace.yaml` otherwise YAML) and `include`; loses only to `exclude`, and never applies to an `.npmrc`, which is always `ini`."
+                      }
                     },
                     "exclude": {
+                      "description": "Globs, anchored at the project root, of files the data instance never reads, defaults included. Beats every other rule. `**/node_modules/**` is always excluded and need not be listed.",
                       "type": "array",
                       "items": {
                         "type": "string"
-                      },
-                      "description": "Globs, anchored at the project root, of files the data instance never reads, defaults included. Beats every other rule. `**/node_modules/**` is always excluded and need not be listed."
+                      }
                     },
                     "allowEmpty": {
+                      "description": "Excuses two things: a declared `data` block that routes no file in the bound extent (otherwise a config error that refuses every data__* statement), and an `include` glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file there while other files route (otherwise the DATA_INCLUDE_GLOB_INERT warning). One key covers both, so setting it for one also silences the other. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.",
                       "type": "boolean",
-                      "const": true,
-                      "description": "Excuses two things: a declared `data` block that routes no file in the bound extent (otherwise a config error that refuses every data__* statement), and an `include` glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file there while other files route (otherwise the DATA_INCLUDE_GLOB_INERT warning). One key covers both, so setting it for one also silences the other. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead."
+                      "const": true
                     }
                   },
-                  "additionalProperties": false,
-                  "description": "The data instance (JSON, JSONC, JSON Lines, YAML, `.npmrc`). Absent: the defaults (`**/package.json` as json; `**/tsconfig*.json`, `**/jsconfig*.json` as jsonc; `**/pnpm-workspace.yaml` as yaml; `**/.npmrc` as ini) still route, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared."
+                  "additionalProperties": false
                 },
                 "ts": {
+                  "description": "The ts instance (TypeScript and JavaScript syntax). Absent: every git-content file with a routed extension outside `**/node_modules/**` still routes, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.",
                   "type": "object",
                   "properties": {
                     "exclude": {
+                      "description": "Globs, anchored at the project root, of files the ts instance never reads, e.g. `**/test/fixtures/invalid/**`. Beats every routed extension and variant. `**/node_modules/**` is always excluded and need not be listed.",
                       "type": "array",
                       "items": {
                         "type": "string"
-                      },
-                      "description": "Globs, anchored at the project root, of files the ts instance never reads, e.g. `**/test/fixtures/invalid/**`. Beats every routed extension and variant. `**/node_modules/**` is always excluded and need not be listed."
+                      }
                     },
                     "allowEmpty": {
+                      "description": "Excuses a declared `ts` block that routes no file in the bound extent (otherwise a config error that refuses every statement naming a ts__* relation or ts_imports). Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.",
                       "type": "boolean",
-                      "const": true,
-                      "description": "Excuses a declared `ts` block that routes no file in the bound extent (otherwise a config error that refuses every statement naming a ts__* relation or ts_imports). Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead."
+                      "const": true
                     }
                   },
-                  "additionalProperties": false,
-                  "description": "The ts instance (TypeScript and JavaScript syntax). Absent: every git-content file with a routed extension outside `**/node_modules/**` still routes, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared."
+                  "additionalProperties": false
                 }
               },
-              "additionalProperties": false,
-              "description": "Structured-row extractors: which files become rows in which relations. Absent: every extractor runs on its defaults only."
+              "additionalProperties": false
             },
             "typescript": {
+              "description": "TypeScript module-resolution inputs for the `tsconfig_*` relations",
               "type": "object",
               "properties": {
                 "compilers": {
+                  "description": "Command names (basenames) a `package.json` script segment is read as invoking the TypeScript compiler, for `tsconfig_invocations`. Default: `tsc`, `tsc-native`, `ngc`. A list replaces the default.",
                   "type": "array",
                   "items": {
                     "type": "string",
                     "minLength": 1
-                  },
-                  "description": "Command names (basenames) a `package.json` script segment is read as invoking the TypeScript compiler, for `tsconfig_invocations`. Default: `tsc`, `tsc-native`, `ngc`. A list replaces the default."
+                  }
                 },
                 "configs": {
+                  "description": "tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file's directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file's directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation.",
                   "type": "array",
                   "items": {
                     "type": "string",
                     "minLength": 1,
                     "allOf": [
                       {
+                        "type": "string",
                         "pattern": "^(?![/\\\\]|[a-zA-Z]:)"
                       },
                       {
+                        "type": "string",
                         "pattern": "^(?!(?:@[^/]+\\/[^/]+|[a-zA-Z0-9][\\w.-]*)\\/.)"
                       },
                       {
+                        "type": "string",
                         "pattern": "^[^\\\\]*$"
                       }
                     ]
-                  },
-                  "description": "tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file's directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file's directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation."
+                  }
                 }
               },
-              "additionalProperties": false,
-              "description": "TypeScript module-resolution inputs for the `tsconfig_*` relations"
+              "additionalProperties": false
             }
           },
-          "additionalProperties": false,
-          "description": "Resources configuration"
+          "additionalProperties": false
         },
         "claude": {
+          "description": "Claude-specific configuration (marketplaces, managed-settings)",
           "type": "object",
           "properties": {
             "managedSettings": {
-              "type": "string",
-              "description": "Path to managed-settings.json for schema validation (relative to config file)"
+              "description": "Path to managed-settings.json for schema validation (relative to config file)",
+              "type": "string"
             },
             "marketplaces": {
+              "description": "Named map of Claude plugin marketplaces (never singleton)",
               "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
               "additionalProperties": {
                 "type": "object",
                 "properties": {
@@ -1062,6 +2024,7 @@
                     "description": "Marketplace owner information"
                   },
                   "skills": {
+                    "description": "Default skill filter for the marketplace — restricts which skills are available when plugins use skills: \"*\". Omit to allow all skills. This does NOT add skills directly; skills are always selected per-plugin.",
                     "anyOf": [
                       {
                         "type": "string",
@@ -1073,44 +2036,44 @@
                           "type": "string"
                         }
                       }
-                    ],
-                    "description": "Default skill filter for the marketplace — restricts which skills are available when plugins use skills: \"*\". Omit to allow all skills. This does NOT add skills directly; skills are always selected per-plugin."
+                    ]
                   },
                   "publish": {
+                    "description": "Publish configuration for marketplace distribution",
                     "type": "object",
                     "properties": {
                       "branch": {
-                        "type": "string",
-                        "description": "Target branch name (default: claude-marketplace)"
+                        "description": "Target branch name (default: claude-marketplace)",
+                        "type": "string"
                       },
                       "remote": {
-                        "type": "string",
-                        "description": "Git remote name (e.g., \"origin\") or full URL (e.g., \"https://github.com/org/marketplace-repo.git\") for cross-repo publishing (default: origin)"
+                        "description": "Git remote name (e.g., \"origin\") or full URL (e.g., \"https://github.com/org/marketplace-repo.git\") for cross-repo publishing (default: origin)",
+                        "type": "string"
                       },
                       "changelog": {
-                        "type": "string",
-                        "description": "Path to marketplace changelog (Keep a Changelog format; used during both build and publish, overriding project root CHANGELOG.md)"
+                        "description": "Path to marketplace changelog (Keep a Changelog format; used during both build and publish, overriding project root CHANGELOG.md)",
+                        "type": "string"
                       },
                       "readme": {
-                        "type": "string",
-                        "description": "Path to marketplace README (used during both build and publish, overriding project root README.md)"
+                        "description": "Path to marketplace README (used during both build and publish, overriding project root README.md)",
+                        "type": "string"
                       },
                       "license": {
-                        "type": "string",
-                        "description": "SPDX license identifier (e.g., \"mit\") or file path (e.g., \"./LICENSE\")"
+                        "description": "SPDX license identifier (e.g., \"mit\") or file path (e.g., \"./LICENSE\")",
+                        "type": "string"
                       },
                       "sourceRepo": {
+                        "description": "Source repo URL for commit metadata (false to disable, string to override)",
                         "type": [
                           "boolean",
                           "string"
-                        ],
-                        "description": "Source repo URL for commit metadata (false to disable, string to override)"
+                        ]
                       }
                     },
-                    "additionalProperties": false,
-                    "description": "Publish configuration for marketplace distribution"
+                    "additionalProperties": false
                   },
                   "plugins": {
+                    "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "object",
@@ -1121,8 +2084,8 @@
                           "description": "Plugin name (lowercase alphanumeric with hyphens)"
                         },
                         "description": {
-                          "type": "string",
-                          "description": "Plugin description"
+                          "description": "Plugin description",
+                          "type": "string"
                         },
                         "skills": {
                           "anyOf": [
@@ -1140,34 +2103,56 @@
                           "description": "Skills to include: \"*\" for all, or array of skill name selectors. Must be [] when externalSource is set"
                         },
                         "source": {
-                          "type": "string",
-                          "description": "Path to plugin directory (default: plugins/<name>). Incompatible with externalSource"
+                          "description": "Path to plugin directory (default: plugins/<name>). Incompatible with externalSource",
+                          "type": "string"
                         },
                         "files": {
+                          "description": "Explicit source→dest file mappings for compiled artifacts outside the plugin directory. Incompatible with externalSource",
                           "type": "array",
                           "items": {
-                            "$ref": "#/definitions/project-config/properties/skills/properties/defaults/properties/files/items"
-                          },
-                          "description": "Explicit source→dest file mappings for compiled artifacts outside the plugin directory. Incompatible with externalSource"
+                            "type": "object",
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Source path relative to project root"
+                              },
+                              "dest": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Destination path relative to skill output directory"
+                              },
+                              "integrity": {
+                                "description": "When true, the build asserts the copied dest set exactly matches the matched source set and each file is byte-identical (a future copy-time check; late-bound)",
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "source",
+                              "dest"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "exclude": {
+                          "description": "Patterns (relative to the plugin source dir) to leave out of the verbatim tree-copy: a glob (\"scratch/**\"), or a directory name with or without a trailing slash (\"scratch\", \"scratch/\") which covers that directory and everything under it. Incompatible with externalSource",
                           "type": "array",
                           "items": {
                             "type": "string"
-                          },
-                          "description": "Patterns (relative to the plugin source dir) to leave out of the verbatim tree-copy: a glob (\"scratch/**\"), or a directory name with or without a trailing slash (\"scratch\", \"scratch/\") which covers that directory and everything under it. Incompatible with externalSource"
+                          }
                         },
                         "version": {
+                          "description": "Per-plugin semver version (overrides root package.json:version for this plugin)",
                           "type": "string",
-                          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
-                          "description": "Per-plugin semver version (overrides root package.json:version for this plugin)"
+                          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
                         },
                         "changelog": {
-                          "type": "string",
-                          "description": "Path to per-plugin CHANGELOG (relative to plugin source dir; default: <source>/CHANGELOG.md if it exists). Incompatible with externalSource"
+                          "description": "Path to per-plugin CHANGELOG (relative to plugin source dir; default: <source>/CHANGELOG.md if it exists). Incompatible with externalSource",
+                          "type": "string"
                         },
                         "externalSource": {
-                          "anyOf": [
+                          "description": "Reference a plugin published in another marketplace/repo. VAT never builds or copies it — the source object is emitted verbatim into marketplace.json. See ExternalPluginSourceSchema",
+                          "oneOf": [
                             {
                               "type": "object",
                               "properties": {
@@ -1181,12 +2166,12 @@
                                   "description": "owner/repo"
                                 },
                                 "ref": {
-                                  "type": "string",
-                                  "description": "Branch or tag (default: the repo default branch)"
+                                  "description": "Branch or tag (default: the repo default branch)",
+                                  "type": "string"
                                 },
                                 "sha": {
-                                  "type": "string",
-                                  "description": "Pin to an exact commit (overrides ref for reproducibility)"
+                                  "description": "Pin to an exact commit (overrides ref for reproducibility)",
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -1267,8 +2252,7 @@
                               ],
                               "additionalProperties": false
                             }
-                          ],
-                          "description": "Reference a plugin published in another marketplace/repo. VAT never builds or copies it — the source object is emitted verbatim into marketplace.json. See ExternalPluginSourceSchema"
+                          ]
                         }
                       },
                       "required": [
@@ -1278,7 +2262,6 @@
                       "additionalProperties": false,
                       "description": "Plugin entry within a marketplace configuration"
                     },
-                    "minItems": 1,
                     "description": "Plugin groupings within this marketplace"
                   }
                 },
@@ -1288,15 +2271,18 @@
                 ],
                 "additionalProperties": false,
                 "description": "Configuration for a Claude plugin marketplace"
-              },
-              "description": "Named map of Claude plugin marketplaces (never singleton)"
+              }
             }
           },
-          "additionalProperties": false,
-          "description": "Claude-specific configuration (marketplaces, managed-settings)"
+          "additionalProperties": false
         },
         "extents": {
+          "description": "Closure-defined extents (zones.md §7.3), keyed by extent name",
           "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -1311,6 +2297,12 @@
                 "description": "Root-relative path of the extent root — the one member admitted unconditionally, before any traversal. A reference that resolves BACK to it is skipped in silence: the root is a member by declaration, so a self-link has nothing left to refuse and nothing for the hop budget to hold back, and a row about it would contradict the admission. That is the same verdict walk-link-graph.ts gives a link back to its own skillRootPath."
               },
               "follow": {
+                "default": [
+                  "markdown-link",
+                  "markdown-link-reference",
+                  "markdown-definition"
+                ],
+                "description": "Which blob_references syntactic forms the closure traverses under the \"href\" dialect. Defaults to the three markdown forms; an @-prefixed or bare token is ambiguous at the blob layer, so following one is an explicit choice. MUST be [] under \"claude-import\", whose edges are harness_blob_imports rather than blob_references — a form list there would read as a filter that filters nothing.",
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -1324,24 +2316,20 @@
                     "html-link"
                   ],
                   "description": "Syntactic form of a reference candidate, as a lexer sees it"
-                },
-                "default": [
-                  "markdown-link",
-                  "markdown-link-reference",
-                  "markdown-definition"
-                ],
-                "description": "Which blob_references syntactic forms the closure traverses under the \"href\" dialect. Defaults to the three markdown forms; an @-prefixed or bare token is ambiguous at the blob layer, so following one is an explicit choice. MUST be [] under \"claude-import\", whose edges are harness_blob_imports rather than blob_references — a form list there would read as a filter that filters nothing."
+                }
               },
               "referenceDialect": {
+                "default": "href",
+                "description": "Which edges this closure follows and how it INTERPRETS them. Defaults to \"href\": blob_references rows of the follow forms, resolved under RFC 3986 through resolveLocalHref. \"claude-import\" is Claude Code's own @-import reading of a CLAUDE.md, rules file or anything they import: the edges are harness_blob_imports rows — the harness's extractor, not VAT's lexer — resolved as the harness resolves them: ~ and ~/ expand to the home directory (landing OUTSIDE the corpus, which is the healthy state the vendor recommends for sharing instructions across worktrees), a leading / is filesystem-absolute, anything else is relative to the importing file's directory, with no percent-decoding. Inert data, so it rides onto zone_provenance.parameterSet verbatim and the store correctly treats two runs over one tree under different dialects as two different questions.",
                 "type": "string",
                 "enum": [
                   "href",
                   "claude-import"
-                ],
-                "description": "Which edges this closure follows and how it INTERPRETS them. Defaults to \"href\": blob_references rows of the follow forms, resolved under RFC 3986 through resolveLocalHref. \"claude-import\" is Claude Code's own @-import reading of a CLAUDE.md, rules file or anything they import: the edges are harness_blob_imports rows — the harness's extractor, not VAT's lexer — resolved as the harness resolves them: ~ and ~/ expand to the home directory (landing OUTSIDE the corpus, which is the healthy state the vendor recommends for sharing instructions across worktrees), a leading / is filesystem-absolute, anything else is relative to the importing file's directory, with no percent-decoding. Inert data, so it rides onto zone_provenance.parameterSet verbatim and the store correctly treats two runs over one tree under different dialects as two different questions.",
-                "default": "href"
+                ]
               },
               "maxDepth": {
+                "default": "full",
+                "description": "Reference hops from the root, or \"full\" for an unbounded closure. Same union as skills packaging linkFollowDepth, so one concept has one spelling.",
                 "anyOf": [
                   {
                     "type": "integer",
@@ -1351,28 +2339,28 @@
                     "type": "string",
                     "const": "full"
                   }
-                ],
-                "default": "full",
-                "description": "Reference hops from the root, or \"full\" for an unbounded closure. Same union as skills packaging linkFollowDepth, so one concept has one spelling."
+                ]
               },
               "traverseGlobs": {
+                "default": null,
+                "description": "Which targets this closure walks THROUGH, as root-relative globs (dot files included). A target matching none is a LEAF: admitted as a member WITHOUT being charged against maxDepth — bundling it enqueues nothing, so there is no hop for the budget to bound — and never traversed, so its own references are not this extent's edges. Checked BEFORE the depth bound and AFTER the refusal cascade, which is the order walk-link-graph.ts checks them in. Null (the default) means every target is a door and every target is charged. An EMPTY list is refused: it would walk through nothing while reading like \"no restriction\". The build lanes declare the glob their registry crawls ([\"**/*.md\"]), because walk-link-graph.ts traverses registry MEMBERS — a parser-kind rule is wider, since .txt and README parse as markdown yet ship unopened. The root is always traversed.",
                 "anyOf": [
                   {
+                    "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    },
-                    "minItems": 1
+                    }
                   },
                   {
                     "type": "null"
                   }
-                ],
-                "default": null,
-                "description": "Which targets this closure walks THROUGH, as root-relative globs (dot files included). A target matching none is a LEAF: admitted as a member WITHOUT being charged against maxDepth — bundling it enqueues nothing, so there is no hop for the budget to bound — and never traversed, so its own references are not this extent's edges. Checked BEFORE the depth bound and AFTER the refusal cascade, which is the order walk-link-graph.ts checks them in. Null (the default) means every target is a door and every target is charged. An EMPTY list is refused: it would walk through nothing while reading like \"no restriction\". The build lanes declare the glob their registry crawls ([\"**/*.md\"]), because walk-link-graph.ts traverses registry MEMBERS — a parser-kind rule is wider, since .txt and README parse as markdown yet ship unopened. The root is always traversed."
+                ]
               },
               "refusals": {
+                "default": [],
+                "description": "ORDERED refusal cascade — FIRST MATCH WINS, and the winning rule's label is what the refusal reports as its condition code. THE ORDER IS BEHAVIOUR: a candidate matching two rules is attributed to the earlier one, the same way walk-link-graph.ts's classifyExclusion attributes a directory that is also pattern-matched to \"directory-target\" rather than to \"pattern-matched\". Never rewrite this as a set or a record. A refused candidate is neither admitted nor traversed through, so the subtree reachable only through it is refused with it.",
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -1383,72 +2371,52 @@
                       "description": "OPAQUE name for this refusal, reported verbatim as the realization_conditions.code of every candidate this rule refuses. The primitive never interprets it: a caller that wants the shipped skill walker's vocabulary supplies that vocabulary here, and a caller with its own supplies its own. Required, because a refusal with no label is the payload-free verdict this rule shape exists to replace."
                     },
                     "patterns": {
+                      "default": [],
+                      "description": "Globs (picomatch, dot: true) matched against a candidate member's root-relative path. A refused file is neither admitted nor traversed through.",
                       "type": "array",
                       "items": {
                         "type": "string",
                         "minLength": 1
-                      },
-                      "default": [],
-                      "description": "Globs (picomatch, dot: true) matched against a candidate member's root-relative path. A refused file is neither admitted nor traversed through."
+                      }
                     },
                     "basenames": {
+                      "default": [],
+                      "description": "Basenames matched CASE-INSENSITIVELY against a candidate member's basename, e.g. \"README.md\". Deliberately NOT a glob: patterns matches a root-relative PATH, and a brace alternation over that path cannot enumerate the spellings a case-insensitive filesystem generates freely (Readme.md, README.MD, ReadMe.md), so the glob approximation silently under-matches exactly the spellings that occur in the wild. Folding is toLowerCase(), never toLocaleLowerCase() — see basenameMatcher in agent-skills/src/validators/validation-rules.ts.",
                       "type": "array",
                       "items": {
                         "type": "string",
                         "minLength": 1
-                      },
-                      "default": [],
-                      "description": "Basenames matched CASE-INSENSITIVELY against a candidate member's basename, e.g. \"README.md\". Deliberately NOT a glob: patterns matches a root-relative PATH, and a brace alternation over that path cannot enumerate the spellings a case-insensitive filesystem generates freely (Readme.md, README.MD, ReadMe.md), so the glob approximation silently under-matches exactly the spellings that occur in the wild. Folding is toLowerCase(), never toLocaleLowerCase() — see basenameMatcher in agent-skills/src/validators/validation-rules.ts."
+                      }
                     },
                     "kinds": {
+                      "default": [],
+                      "description": "resources.kind values refused, e.g. \"directory\". This is the only way a declaration can refuse a DIRECTORY target: a directory's path is shaped like any other path, so no glob over the path can express the distinction — the entity kind can.",
                       "type": "array",
                       "items": {
                         "type": "string",
                         "minLength": 1
-                      },
-                      "default": [],
-                      "description": "resources.kind values refused, e.g. \"directory\". This is the only way a declaration can refuse a DIRECTORY target: a directory's path is shaped like any other path, so no glob over the path can express the distinction — the entity kind can."
+                      }
                     },
                     "flags": {
+                      "default": {},
+                      "description": "BOOLEAN COLUMNS of the candidate's resource_realizations row, as column name → the value that refuses, e.g. { \"gitignored\": true } or { \"gitignored\": true, \"exists\": true }. CONJUNCTIVE within the record — every named column must equal its declared value — which is the only way to state a guarded rule such as walk-link-graph.ts's existence-gated gitignore branch; an empty record never matches. The column name is NOT an open vocabulary the way kinds is: a realization row has a fixed shape, so a name no boolean column carries is a rule that could never fire and the closure THROWS on it rather than silently refusing nothing.",
                       "type": "object",
-                      "additionalProperties": {
-                        "type": "boolean"
-                      },
                       "propertyNames": {
+                        "type": "string",
                         "minLength": 1
                       },
-                      "default": {},
-                      "description": "BOOLEAN COLUMNS of the candidate's resource_realizations row, as column name → the value that refuses, e.g. { \"gitignored\": true } or { \"gitignored\": true, \"exists\": true }. CONJUNCTIVE within the record — every named column must equal its declared value — which is the only way to state a guarded rule such as walk-link-graph.ts's existence-gated gitignore branch; an empty record never matches. The column name is NOT an open vocabulary the way kinds is: a realization row has a fixed shape, so a name no boolean column carries is a rule that could never fire and the closure THROWS on it rather than silently refusing nothing."
+                      "additionalProperties": {
+                        "type": "boolean"
+                      }
                     },
                     "payload": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "boolean"
-                        },
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "array",
-                          "items": {
-                            "$ref": "#/definitions/project-config/properties/extents/additionalProperties/properties/refusals/items/properties/payload"
-                          }
-                        },
-                        {
-                          "type": "object",
-                          "additionalProperties": {
-                            "$ref": "#/definitions/project-config/properties/extents/additionalProperties/properties/refusals/items/properties/payload"
-                          }
-                        }
-                      ],
+                      "default": null,
                       "description": "OPAQUE caller data about this rule, copied verbatim onto realization_conditions.matchedPayload for every candidate it refuses and NEVER interpreted by the primitive — the same contract label has, for facts that are not a name. It exists because a caller's rule carries vocabulary the primitive has no column for: the skill translation puts an excludeReferencesFromBundle rule's index and its template here, neither of which a closure could be taught without hardcoding one caller's domain. Null when the caller declares none.",
-                      "default": null
+                      "allOf": [
+                        {
+                          "$ref": "#/definitions/__schema0"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -1456,18 +2424,16 @@
                   ],
                   "additionalProperties": false,
                   "description": "One labelled refusal rule of a closure extent's ordered cascade. The four matchers are unordered WITHIN a rule (they share the one label); ACROSS rules the array order is behaviour."
-                },
-                "default": [],
-                "description": "ORDERED refusal cascade — FIRST MATCH WINS, and the winning rule's label is what the refusal reports as its condition code. THE ORDER IS BEHAVIOUR: a candidate matching two rules is attributed to the earlier one, the same way walk-link-graph.ts's classifyExclusion attributes a directory that is also pattern-matched to \"directory-target\" rather than to \"pattern-matched\". Never rewrite this as a set or a record. A refused candidate is neither admitted nor traversed through, so the subtree reachable only through it is refused with it."
+                }
               },
               "admitPaths": {
+                "default": [],
+                "description": "Exact root-relative paths admitted even when a refusals rule matches them. The same rule closureFrom already gets: an explicit declaration outranks a net, because a glob never named the file it caught. Checked BEFORE the cascade, so an admitted path never reports a refusal label. Matched by exact string equality against the root-relative, forward-slashed path — never a prefix or glob test, since the explicit-vs-glob distinction is the whole point of the field.",
                 "type": "array",
                 "items": {
                   "type": "string",
                   "minLength": 1
-                },
-                "default": [],
-                "description": "Exact root-relative paths admitted even when a refusals rule matches them. The same rule closureFrom already gets: an explicit declaration outranks a net, because a glob never named the file it caught. Checked BEFORE the cascade, so an admitted path never reports a refusal label. Matched by exact string equality against the root-relative, forward-slashed path — never a prefix or glob test, since the explicit-vs-glob distinction is the whole point of the field."
+                }
               }
             },
             "required": [
@@ -1476,34 +2442,34 @@
             ],
             "additionalProperties": false,
             "description": "A closure-defined extent declaration (zones.md §7.3)"
-          },
-          "propertyNames": {
-            "minLength": 1
-          },
-          "description": "Closure-defined extents (zones.md §7.3), keyed by extent name"
+          }
         },
         "test": {
+          "description": "Global vat skill test configuration (graderModel, concurrency)",
           "type": "object",
           "properties": {
             "graderModel": {
+              "description": "Pinned grader/judge model for `vat skill test` grading (default: DEFAULT_GRADER_MODEL)",
               "type": "string",
-              "minLength": 1,
-              "description": "Pinned grader/judge model for `vat skill test` grading (default: DEFAULT_GRADER_MODEL)"
+              "minLength": 1
             },
             "concurrency": {
+              "description": "Bounded-parallel executor→grader pipeline width (default: DEFAULT_CONCURRENCY)",
               "type": "integer",
-              "exclusiveMinimum": 0,
-              "description": "Bounded-parallel executor→grader pipeline width (default: DEFAULT_CONCURRENCY)"
+              "exclusiveMinimum": 0
             }
           },
-          "additionalProperties": false,
-          "description": "Global vat skill test configuration (graderModel, concurrency)"
+          "additionalProperties": false
         },
         "okf": {
+          "description": "Open Knowledge Format bundles this project publishes",
           "type": "object",
           "properties": {
             "bundles": {
               "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
               "additionalProperties": {
                 "type": "object",
                 "properties": {
@@ -1513,13 +2479,13 @@
                     "description": "Bundle root directory, relative to the config file. Population is SPEC-DEFINED — every non-reserved .md beneath it — and is deliberately not narrowable by a glob."
                   },
                   "severity": {
+                    "description": "Severity for this bundle's conformance findings (default: \"error\"). VAT is producer-side, so it gates; §11's \"MUST NOT reject\" binds consumers, not publishers.",
                     "type": "string",
                     "enum": [
                       "error",
                       "warning",
                       "info"
-                    ],
-                    "description": "Severity for this bundle's conformance findings (default: \"error\"). VAT is producer-side, so it gates; §11's \"MUST NOT reject\" binds consumers, not publishers."
+                    ]
                   }
                 },
                 "required": [
@@ -1534,10 +2500,10 @@
           "required": [
             "bundles"
           ],
-          "additionalProperties": false,
-          "description": "Open Knowledge Format bundles this project publishes"
+          "additionalProperties": false
         },
         "ard": {
+          "description": "Agentic Resource Discovery emission configuration",
           "type": "object",
           "properties": {
             "publisher": {
@@ -1545,14 +2511,15 @@
               "description": "Publisher domain, e.g. \"example.com\". Becomes the <publisher> segment of every entry URN and the anchor trustManifest.identity must align with."
             },
             "namespace": {
-              "type": "string",
-              "description": "URN namespace segment between publisher and name (default: \"skills\" for skills, \"bundles\" for OKF bundles)"
+              "description": "URN namespace segment between publisher and name (default: \"skills\" for skills, \"bundles\" for OKF bundles)",
+              "type": "string"
             },
             "baseUrl": {
-              "type": "string",
-              "description": "Base URL that entry `url` values resolve against. Required in practice: ARD demands `url` XOR `data`, and VAT has no inline artifact document to emit as `data`, so emission fails without it."
+              "description": "Base URL that entry `url` values resolve against. Required in practice: ARD demands `url` XOR `data`, and VAT has no inline artifact document to emit as `data`, so emission fails without it.",
+              "type": "string"
             },
             "trustManifest": {
+              "description": "Org-level trust identity. ARD mandates only domain binding; everything else defers to the named trust framework.",
               "type": "object",
               "properties": {
                 "identity": {
@@ -1561,59 +2528,92 @@
                   "description": "Cryptographic workload identifier (SPIFFE ID, DID, or HTTPS FQDN URI). Its trust domain MUST align with the publisher segment of every entry identifier."
                 },
                 "identityType": {
+                  "description": "Hint for the identity format (e.g. \"spiffe\", \"did\", \"https\")",
                   "type": "string",
-                  "minLength": 1,
-                  "description": "Hint for the identity format (e.g. \"spiffe\", \"did\", \"https\")"
+                  "minLength": 1
                 }
               },
               "required": [
                 "identity"
               ],
-              "additionalProperties": false,
-              "description": "Org-level trust identity. ARD mandates only domain binding; everything else defers to the named trust framework."
+              "additionalProperties": false
             },
             "entries": {
+              "description": "Author-supplied fields, keyed by \"<kind>:<name>\" (e.g. \"skill:expenses\", \"okf-bundle:handbook\") or by a bare name when only one surface carries it. Everything derivable is derived and must not appear here.",
               "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
               "additionalProperties": {
                 "type": "object",
                 "properties": {
                   "representativeQueries": {
+                    "description": "2-5 sample natural-language queries this resource serves. AUTHORED — VAT never generates these. Omitting them emits a conformance warning, which is the honest outcome.",
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    },
-                    "description": "2-5 sample natural-language queries this resource serves. AUTHORED — VAT never generates these. Omitting them emits a conformance warning, which is the honest outcome."
+                    }
                   },
                   "capabilities": {
+                    "description": "Short skill/tool tokens enabling structured filtering without fetching the artifact",
                     "type": "array",
                     "items": {
                       "type": "string",
                       "minLength": 1
-                    },
-                    "description": "Short skill/tool tokens enabling structured filtering without fetching the artifact"
+                    }
                   },
                   "type": {
+                    "description": "Override the media type derived from the declaring surface. Needed only for a surface VAT cannot derive a defensible type for.",
                     "type": "string",
-                    "minLength": 1,
-                    "description": "Override the media type derived from the declaring surface. Needed only for a surface VAT cannot derive a defensible type for."
+                    "minLength": 1
                   }
                 },
                 "additionalProperties": false,
                 "description": "Author-supplied fields for one ARD entry; everything derivable is deliberately absent"
-              },
-              "description": "Author-supplied fields, keyed by \"<kind>:<name>\" (e.g. \"skill:expenses\", \"okf-bundle:handbook\") or by a bare name when only one surface carries it. Everything derivable is derived and must not appear here."
+              }
             }
           },
           "required": [
             "publisher"
           ],
-          "additionalProperties": false,
-          "description": "Agentic Resource Discovery emission configuration"
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
       "description": "vibe-agent-toolkit project configuration"
+    },
+    "__schema0": {
+      "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/__schema0"
+          }
+        }
+      ]
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

@@ -61,7 +61,7 @@ export function phaseDataMismatches(document: { data: unknown }, orchestrator: O
       mismatches.push(`${phase.name}: no schema is known for this phase`);
       continue;
     }
-    const data = schema.innerType().options[0].shape.data;
+    const data = schema.options[0].shape.data;
     const parsed = (phase.status === 'error' ? data.nullable() : data).safeParse(phase.data);
     if (!parsed.success) mismatches.push(`${phase.name}: ${parsed.error.message}`);
   }

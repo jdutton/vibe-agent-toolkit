@@ -21,7 +21,7 @@ VAT distributes skills as **Claude plugins** via npm packages. The pipeline:
 
 1. `vat build` compiles SKILL.md sources into plugin artifacts
 2. `npm publish` pushes the package to a registry
-3. `npm install` triggers a postinstall hook that registers the plugin in Claude Code's plugin system
+3. The user runs `npx vibe-agent-toolkit claude plugin install npm:<package>`, which registers the plugin in Claude Code's plugin system. `npm install -g <package>` does the same through a postinstall hook, where npm runs it
 
 Skills installed this way appear in Claude Code as `/plugin-name:skill-name`.
 
@@ -57,7 +57,7 @@ my-project/
   },
   "scripts": {
     "build:vat": "vat build",
-    "postinstall": "vat claude plugin install --npm-postinstall 2>/dev/null || exit 0"
+    "postinstall": "vat claude plugin install --npm-postinstall || exit 0"
   },
   "files": ["dist", "README.md"],
   "publishConfig": {
@@ -371,25 +371,33 @@ for the field reference and a worked example.
 
 ## Step 5: User Install
 
-### Recommended: npm global install (postinstall runs automatically)
-
-```bash
-npm install -g @myorg/my-skills
-```
-
-The postinstall hook fires automatically and registers the plugin in Claude. This is the correct path for IT-managed deployments — no other tools required on the user's machine.
-
-### Developer/IT one-off install via npx
+### Recommended: npx, whatever the package manager
 
 ```bash
 npx vibe-agent-toolkit claude plugin install npm:@myorg/my-skills
 ```
 
-Downloads and runs VAT via npx to install a package without a global install. Useful for CI, scripting, or testing from a developer machine. Requires the npm scope registry to be configured (`.npmrc`) if installing from a private registry.
+Downloads and runs VAT to install the package's plugin, with no global install and no install hook. Use it for people, IT-managed deployments, CI and scripts. Requires the npm scope registry to be configured (`.npmrc`) if installing from a private registry.
+
+### npm global install (through the postinstall hook)
+
+```bash
+# npm 10 and 11
+npm install -g @myorg/my-skills
+
+# npm 12, which blocks install scripts by default
+npm install -g --allow-scripts=@myorg/my-skills @myorg/my-skills
+```
+
+VAT's own plugin is a dependency of `vibe-agent-toolkit`, so the package to allow is the plugin's: `npm install -g --allow-scripts=@vibe-agent-toolkit/vat-development-agents vibe-agent-toolkit`.
+
+- npm hides what a hook prints, and the hook line exits 0 either way. Check with `vat claude plugin list`.
+- The hook acts only for a package named in the command. A dependency's hook adds nothing, nor does `pnpm add -g` or `bun add -g`, which do not say which package was asked for, and `npm update -g` does not refresh the plugin. Use the `npx` command for those.
+- One command may name several plugin packages. npm runs their hooks at once, and each waits for the others, for up to 30 s.
 
 ### How plugin installation works
 
-When `npm install` runs the postinstall hook (`vat claude plugin install --npm-postinstall`):
+Both ways do the same work; the hook is `vat claude plugin install --npm-postinstall`:
 
 - VAT detects `dist/.claude/plugins/marketplaces/` directory in the installed package
 - Copies the plugin tree to Claude's plugin directory (dumb recursive copy)
@@ -400,7 +408,7 @@ When `npm install` runs the postinstall hook (`vat claude plugin install --npm-p
   4. `~/.claude/plugins/installed_plugins.json` — installation record
   5. `~/.claude/settings.json` `enabledPlugins` — activates the plugin
 
-If no `dist/.claude/plugins/marketplaces/` directory exists (package wasn't built before publish): a guidance message is emitted and the hook exits 0. The publisher must run `vat build` and re-publish.
+If no `dist/.claude/plugins/marketplaces/` directory exists (package wasn't built before publish), the hook registers nothing and exits 0; its message names the cause, but npm does not show it. The publisher must run `vat build` and re-publish.
 
 Skills are then available in Claude Code as `/plugin-name:skill-name`.
 
@@ -465,8 +473,8 @@ already exists at build time — run your own build step first and point `files:
 | Verify built artifacts (after build) | `vat verify` |
 | Build skills only | `vat skills build` |
 | Build claude plugin artifacts only | `vat claude plugin build` |
-| Install via npm (end user) | `npm install -g @org/pkg` |
-| Install via npx (developer/IT) | `npx vibe-agent-toolkit claude plugin install npm:@org/pkg` |
+| Install a published plugin | `npx vibe-agent-toolkit claude plugin install npm:@org/pkg` |
+| Install through the npm hook | `npm install -g @org/pkg` (npm 12: add `--allow-scripts=@org/pkg`) |
 | List installed plugins | `vat claude plugin list` |
 | Uninstall a plugin | `vat claude plugin uninstall --all` |
 | Package for claude.ai upload | `vat skills package ./SKILL.md -o ./dist/my-skill --target claude-web` |

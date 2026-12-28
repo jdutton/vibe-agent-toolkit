@@ -54,7 +54,7 @@ export type LinkNodeType = z.infer<typeof LinkNodeTypeSchema>;
  */
 export const HtmlParseErrorSchema = z.object({
   message: z.string().describe('parse5 error code (e.g. "missing-end-tag")'),
-  line: z.number().int().positive().optional().describe('1-based source line, when known'),
+  line: z.int().positive().optional().describe('1-based source line, when known'),
 }).strip().describe('HTML well-formedness diagnostic'); // .strip(): a parse-cache ELEMENT — a stale key here is a field this build no longer reads; see parse-facts.ts "Nested schemas are NOT strict, on purpose"
 
 export type HtmlParseError = z.infer<typeof HtmlParseErrorSchema>;
@@ -93,10 +93,10 @@ let memoizedHeadingNodeSchema: z.ZodType<HeadingNode> | undefined;
  */
 export const HeadingNodeSchema: z.ZodType<HeadingNode> = z.lazy(() =>
   (memoizedHeadingNodeSchema ??= z.object({
-    level: z.number().int().min(1).max(6).describe('Heading level (1-6)'),
+    level: z.int().min(1).max(6).describe('Heading level (1-6)'),
     text: z.string().describe('Raw text content of the heading'),
     slug: z.string().describe('GitHub-style slug for anchor links (lowercase, hyphenated)'),
-    line: z.number().int().positive().optional().describe('Line number in source file'),
+    line: z.int().positive().optional().describe('Line number in source file'),
     children: z.array(HeadingNodeSchema).optional().describe('Nested child headings'),
   }).strip().describe('Heading node in the document\'s table of contents')) // .strip(): a parse-cache ELEMENT — a stale key here is a field this build no longer reads; see parse-facts.ts "Nested schemas are NOT strict, on purpose"
 );
@@ -111,10 +111,10 @@ export const ResourceLinkSchema = z.object({
   text: z.string().describe('Link text displayed to users'),
   href: z.string().describe('Raw href attribute from markdown'),
   type: LinkTypeSchema.describe('Classified link type'),
-  line: z.number().int().positive().optional().describe('Line number in source file'),
-  startOffset: z.number().int().nonnegative().optional()
+  line: z.int().positive().optional().describe('Line number in source file'),
+  startOffset: z.int().nonnegative().optional()
     .describe('0-based character offset of the link construct in the decoded source'),
-  endOffset: z.number().int().nonnegative().optional()
+  endOffset: z.int().nonnegative().optional()
     .describe('0-based character offset one past the link construct — the half-open span'),
   resolvedPath: z.string().optional().describe('Absolute file path (for local_file links)'),
   anchorTarget: z.string().optional().describe('Target heading slug (for anchor links)'),
@@ -137,7 +137,7 @@ export type ResourceLink = z.infer<typeof ResourceLinkSchema>;
  */
 export const UnresolvedReferenceSchema = z.object({
   label: z.string().describe('The reference label as written (pre-normalization)'),
-  line: z.number().int().positive().describe('1-based line number of the reference occurrence'),
+  line: z.int().positive().describe('1-based line number of the reference occurrence'),
 }).strip().describe('A reference-style link occurrence with no matching definition'); // .strip(): a parse-cache ELEMENT — a stale key here is a field this build no longer reads; see parse-facts.ts "Nested schemas are NOT strict, on purpose"
 
 export type UnresolvedReference = z.infer<typeof UnresolvedReferenceSchema>;
@@ -148,7 +148,7 @@ export type UnresolvedReference = z.infer<typeof UnresolvedReferenceSchema>;
  * Includes all parsed information about the resource: its links, headings structure,
  * file stats, and identifiers. Supports YAML frontmatter parsing.
  */
-export const ResourceMetadataSchema = z.object({
+export const ResourceMetadataSchema = z.strictObject({
   id: z.string().describe('Unique identifier (inferred from filePath or overridden by frontmatter)'),
   filePath: z.string().describe('Absolute path to the resource file'),
   links: z.array(ResourceLinkSchema).describe('All links found in the resource'),
@@ -163,14 +163,14 @@ export const ResourceMetadataSchema = z.object({
     .describe('Parsed YAML frontmatter (if present in markdown file)'),
   frontmatterError: z.string().optional()
     .describe('YAML parsing error message (if frontmatter contains invalid YAML syntax)'),
-  sizeBytes: z.number().int().nonnegative().describe('File size in bytes'),
-  estimatedTokenCount: z.number().int().nonnegative().describe('Estimated token count for LLM context (roughly 1 token per 4 chars)'),
+  sizeBytes: z.int().nonnegative().describe('File size in bytes'),
+  estimatedTokenCount: z.int().nonnegative().describe('Estimated token count for LLM context (roughly 1 token per 4 chars)'),
   modifiedAt: z.date().describe('Last modified timestamp'),
   contentKey: ContentKeySchema.describe(
     'The content key of the bytes read: "<parserKind>.sha256.<SHA-256 of the raw bytes>", qualified by the parse route, so identical bytes routed to different parsers have different keys',
   ),
   collections: z.array(z.string()).optional()
     .describe('Collection names this resource belongs to (populated when using config-based discovery)'),
-}).strict().describe('Complete metadata for a markdown resource');
+}).describe('Complete metadata for a markdown resource');
 
 export type ResourceMetadata = z.infer<typeof ResourceMetadataSchema>;

@@ -67,8 +67,8 @@ import { z } from 'zod';
  * `.strip()`: another VAT version's extra field is dropped, as the module header says.
  */
 export const ExternalLinkCacheEntrySchema = z.object({
-  statusCode: z.number().int().nonnegative().describe('HTTP status; 0 is no answer, so the link is asked for again'),
-  timestamp: z.number().int().nonnegative().describe('Epoch ms the check was performed; the TTL clock'),
+  statusCode: z.int().nonnegative().describe('HTTP status; 0 is no answer, so the link is asked for again'),
+  timestamp: z.int().nonnegative().describe('Epoch ms the check was performed; the TTL clock'),
 }).strip().describe('One cached external-link reachability check');
 
 export type ExternalLinkCacheEntry = z.infer<typeof ExternalLinkCacheEntrySchema>;

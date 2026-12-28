@@ -48,11 +48,11 @@
           "description": "For TSCONFIG_REACHES_OUTSIDE_GIT, which literal entry reaches outside git content (`files-entry`, `include-entry`); for TSCONFIG_INVOKED_UNKNOWN, `unsettled-project` when a command runs the compiler, `unread-command` when text that is not read names it, `printed-text` when that text is an argument of `echo` or `printf`; null otherwise"
         },
         "reached": {
+          "description": "For TSCONFIG_REACHES_OUTSIDE_GIT, the path the entry names, relative to the root; null otherwise",
           "type": [
             "string",
             "null"
-          ],
-          "description": "For TSCONFIG_REACHES_OUTSIDE_GIT, the path the entry names, relative to the root; null otherwise"
+          ]
         }
       },
       "required": [

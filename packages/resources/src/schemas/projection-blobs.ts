@@ -1,4 +1,4 @@
-import { SeveritySchema } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, SeveritySchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import { ContentKeySchema } from '../content-key.js';
@@ -65,17 +65,17 @@ export const BlobEncodingSourceSchema = z.enum(['bom', 'assumed'])
  * refused upstream as `BLOB_NOT_TEXT` and has no row here at all. These columns
  * describe the corpus VAT indexed, not the corpus it declined.
  */
-export const BlobRowSchema = z.object({
+export const BlobRowSchema = z.strictObject({
   contentKey: ContentKeySchema.describe('Primary key — see content-key.ts'),
-  bytes: z.number().int().nonnegative().describe('Raw on-disk byte length of the blob — NOT necessarily UTF-8 bytes, and NOT the sum of that blob\'s `blob_sections.bytes`. Section bytes are UTF-8 bytes of the DECODED text and are not a partition of this value in either direction, in any encoding: a section spans its nested subsections, so a nested body is counted once per ancestor level (measured on plain ASCII, one nested subheading: 36 on disk vs 53 summed); text before the first heading belongs to no section, and a blob with no heading has no section rows at all (16 vs 0); a stripped BOM drops bytes the sections never see (UTF-8 BOM: 10 vs 7); and a malformed byte decodes to U+FFFD and re-encodes as three, so the sum can EXCEED the file (one 0xFF byte: 9 vs 11)'),
+  bytes: z.int().nonnegative().describe('Raw on-disk byte length of the blob — NOT necessarily UTF-8 bytes, and NOT the sum of that blob\'s `blob_sections.bytes`. Section bytes are UTF-8 bytes of the DECODED text and are not a partition of this value in either direction, in any encoding: a section spans its nested subsections, so a nested body is counted once per ancestor level (measured on plain ASCII, one nested subheading: 36 on disk vs 53 summed); text before the first heading belongs to no section, and a blob with no heading has no section rows at all (16 vs 0); a stripped BOM drops bytes the sections never see (UTF-8 BOM: 10 vs 7); and a malformed byte decodes to U+FFFD and re-encodes as three, so the sum can EXCEED the file (one 0xFF byte: 9 vs 11)'),
   encoding: BlobEncodingSchema
     .describe('The encoding the raw bytes were decoded as — one of the five VAT can read. NOT a claim about what the file was authored in: see encodingSource'),
   encodingSource: BlobEncodingSourceSchema
     .describe('"bom" when a byte-order mark stated the encoding, "assumed" when there was none and UTF-8 was the default. "assumed" is the common case and is NOT by itself a problem — it is the case in which a wrong answer is possible at all, and encodingSource === "assumed" AND encoding !== "utf-8" is unreachable today, since nothing but a BOM ever selects a non-UTF-8 encoding'),
-  replacementCharacters: z.number().int().nonnegative()
+  replacementCharacters: z.int().nonnegative()
     .describe('How many U+FFFD REPLACEMENT CHARACTERs the decode produced — a count of characters, not of malformed bytes, and one malformed run can collapse to a single U+FFFD. 0 for a clean decode, INCLUDING a document whose own text legitimately contains U+FFFD (the decode is attempted in fatal mode first, so valid input is never accused). Greater than 0 is proof the bytes are not valid in `encoding` — that much of this blob\'s indexed text is already garbage'),
-  tokenEstimate: z.number().int().nonnegative().describe('Estimated token count for LLM context — over the WHOLE decoded text. What a harness charges for this blob as a memory file is `harness_blob_facts.injectedTokens`'),
-  frontmatter: z.record(z.string(), JsonValueSchema).nullable()
+  tokenEstimate: z.int().nonnegative().describe('Estimated token count for LLM context — over the WHOLE decoded text. What a harness charges for this blob as a memory file is `harness_blob_facts.injectedTokens`'),
+  frontmatter: keyedRecord(z.string(), JsonValueSchema).nullable()
     .describe('Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping: no block and an empty one alike, which skill_text_facts.frontmatterFence tells apart for a markdown blob. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue'),
   frontmatterValue: z.string().nullable()
     .describe('The decoded frontmatter mapping in the frontmatter codec encoding (frontmatter-codec.ts), exact for every value YAML decodes to; null exactly when frontmatter is null. What a resource\'s frontmatter is rebuilt from'),
@@ -85,15 +85,15 @@ export const BlobRowSchema = z.object({
     .describe('True when the block is valid YAML that decodes to a sequence, a scalar or a typed value, so it declares no keys; frontmatter and frontmatterError are then both null. False for no block, a block declaring nothing (`~`, comment-only), a mapping and a YAML error'),
   anchors: z.array(z.string())
     .describe('Fragment targets the blob declares as id/name attributes, in parser order: every HTML element\'s, and a markdown blob\'s raw-HTML ones (lowercased). Empty when it declares none'),
-  wordCount: z.number().int().nonnegative(),
-  proseCodeUnits: z.number().int().nonnegative().describe('UTF-16 code units outside code blocks — NOT characters and NOT bytes; an astral character counts as two. Inline code spans are NOT excluded — `measureContent` is passed only the fence ranges, so a `` `token` `` counts as prose'),
-  codeBlockCodeUnits: z.number().int().nonnegative().describe('UTF-16 code units inside code blocks — NOT characters and NOT bytes; an astral character counts as two. Fenced AND indented blocks, since both are one `code` AST node. Excludes inline code spans'),
-  linkCount: z.number().int().nonnegative(),
-  headingCount: z.number().int().nonnegative(),
-  sectionCount: z.number().int().nonnegative(),
-  findingCount: z.number().int().nonnegative()
+  wordCount: z.int().nonnegative(),
+  proseCodeUnits: z.int().nonnegative().describe('UTF-16 code units outside code blocks — NOT characters and NOT bytes; an astral character counts as two. Inline code spans are NOT excluded — `measureContent` is passed only the fence ranges, so a `` `token` `` counts as prose'),
+  codeBlockCodeUnits: z.int().nonnegative().describe('UTF-16 code units inside code blocks — NOT characters and NOT bytes; an astral character counts as two. Fenced AND indented blocks, since both are one `code` AST node. Excludes inline code spans'),
+  linkCount: z.int().nonnegative(),
+  headingCount: z.int().nonnegative(),
+  sectionCount: z.int().nonnegative(),
+  findingCount: z.int().nonnegative()
     .describe('How many finding rows (HTML_PARSE_ERROR, UNRESOLVED_REFERENCE) the parse filed in blob_conditions for this blob: what a reader checks those rows against, as linkCount checks blob_references'),
-}).strict().describe('A row of the blob-keyed `blobs` table');
+}).describe('A row of the blob-keyed `blobs` table');
 
 export type BlobRow = z.infer<typeof BlobRowSchema>;
 
@@ -179,7 +179,7 @@ export type VariableExpansionSyntax = z.infer<typeof VariableExpansionSyntaxSche
 export const LEXICAL_FEATURE_COLUMNS = {
   hasExtension: z.boolean().describe('The token ends in a dot followed by a short alphanumeric run'),
   leadingAt: z.boolean().describe('The token begins with "@"'),
-  slashCount: z.number().int().nonnegative().describe('Number of "/" characters in the token'),
+  slashCount: z.int().nonnegative().describe('Number of "/" characters in the token'),
   variableExpansion: VariableExpansionSyntaxSchema.nullable()
     .describe('Which expansion syntax the token uses, or null when it contains none'),
   inCodeSpan: z.boolean().describe('True when the reference sits inside an inline code span'),
@@ -275,24 +275,24 @@ export const LEXICAL_FEATURE_COLUMNS = {
  * > pins `blob_references` ordinals — the table is new — so that rationale was
  * > false as well as contradicting the implementation.
  */
-export const BlobReferenceRowSchema = z.object({
+export const BlobReferenceRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_FK_DESC),
-  ordinal: z.number().int().nonnegative().describe("0-based position among this blob's references"),
+  ordinal: z.int().nonnegative().describe("0-based position among this blob's references"),
   rawRef: z.string().describe('The reference exactly as authored — unresolved'),
   text: z.string().nullable().describe('Link text for a markdown form, or null for a bare autolink or any lexer-derived form'),
-  line: z.number().int().positive().nullable()
+  line: z.int().positive().nullable()
     .describe('1-based line. Null only for an AST-derived reference whose node carries no position (a GFM autolink literal glued to text)'),
-  column: z.number().int().positive().nullable()
+  column: z.int().positive().nullable()
     .describe('1-based column. Null for a markdown form derived from an AST node that carries no column.'),
-  startOffset: z.number().int().nonnegative().nullable()
+  startOffset: z.int().nonnegative().nullable()
     .describe('0-based UTF-16 code-unit offset of the reference token in the decoded content — NOT characters and NOT bytes; an astral character advances it by two. Null only for an AST-derived reference whose node carries no full span'),
-  endOffset: z.number().int().nonnegative().nullable()
+  endOffset: z.int().nonnegative().nullable()
     .describe('0-based UTF-16 code-unit offset one past the reference token — the half-open span [startOffset, endOffset). Null exactly when startOffset is'),
-  astIndex: z.number().int().nonnegative().nullable()
+  astIndex: z.int().nonnegative().nullable()
     .describe('0-based position of an AST-derived reference in its parser\'s own link order (markdown: links, then link references, then definitions; HTML: walk order), which is what a resource\'s links are rebuilt in. Null for a lexer-derived reference'),
   syntacticForm: ReferenceSyntacticFormSchema,
   ...LEXICAL_FEATURE_COLUMNS,
-}).strict().describe('A row of the blob-keyed `blob_references` table');
+}).describe('A row of the blob-keyed `blob_references` table');
 
 export type BlobReferenceRow = z.infer<typeof BlobReferenceRowSchema>;
 
@@ -307,23 +307,23 @@ export type BlobReferenceRow = z.infer<typeof BlobReferenceRowSchema>;
  * instead of baking it into `slug` itself, so a query can still group by the
  * bare heading text.
  */
-export const BlobSectionRowSchema = z.object({
+export const BlobSectionRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_FK_DESC),
-  ordinal: z.number().int().nonnegative().describe('0-based document order — NOT the heading tree order'),
-  depth: z.number().int().min(1).max(6).describe('Heading level, 1 for #'),
+  ordinal: z.int().nonnegative().describe('0-based document order — NOT the heading tree order'),
+  depth: z.int().min(1).max(6).describe('Heading level, 1 for #'),
   title: z.string().describe('The heading\'s text as a reader sees it, its markup dropped: `[1.2.0](url)` is "1.2.0". The text slug is made from; a link in the heading is a blob_references row on the same line'),
   slug: z.string().describe('GitHub-slugger slug, WITHOUT the -N occurrence suffix — see slugOccurrence'),
-  slugOccurrence: z.number().int().nonnegative()
+  slugOccurrence: z.int().nonnegative()
     .describe('0 for the first heading with this slug in the blob, 1 for the second, etc.'),
-  parentOrdinal: z.number().int().nonnegative().nullable()
+  parentOrdinal: z.int().nonnegative().nullable()
     .describe('ordinal of the enclosing heading, or null at the top of the tree'),
-  lineStart: z.number().int().positive().nullable()
+  lineStart: z.int().positive().nullable()
     .describe('1-based first line. Null only for a heading whose node carries no position: it is kept, so the heading list is whole, and spans nothing'),
-  lineEnd: z.number().int().positive().nullable().describe('1-based last line. Null exactly when lineStart is'),
-  bytes: z.number().int().nonnegative().nullable()
+  lineEnd: z.int().positive().nullable().describe('1-based last line. Null exactly when lineStart is'),
+  bytes: z.int().nonnegative().nullable()
     .describe('UTF-8 bytes spanned by this section, including nested subsections. Null exactly when lineStart is'),
-  tokens: z.number().int().nonnegative().nullable().describe('Estimated tokens over the same span. Null exactly when lineStart is'),
-}).strict().describe('A row of the blob-keyed `blob_sections` table');
+  tokens: z.int().nonnegative().nullable().describe('Estimated tokens over the same span. Null exactly when lineStart is'),
+}).describe('A row of the blob-keyed `blob_sections` table');
 
 export type BlobSectionRow = z.infer<typeof BlobSectionRowSchema>;
 
@@ -338,14 +338,14 @@ export type BlobSectionRow = z.infer<typeof BlobSectionRowSchema>;
  * cache entry rather than as rows; this table is the row-shaped
  * generalization proposed for the projection.
  */
-export const BlobConditionRowSchema = z.object({
+export const BlobConditionRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_FK_DESC),
   code: z.string().min(1).describe('An enum member, or "PARSE_ODDITY" for an unclassified oddity'),
-  ordinal: z.number().int().nonnegative()
+  ordinal: z.int().nonnegative()
     .describe('0-based position among this blob\'s rows of this code, in the order the parse reported them: two identical findings are two rows, and the order is the parser\'s, not the key\'s'),
   severity: SeveritySchema,
   message: z.string(),
-  line: z.number().int().positive().nullable().describe('1-based line, or null when the finding names none'),
-}).strict().describe('A row of the blob-keyed `blob_conditions` table');
+  line: z.int().positive().nullable().describe('1-based line, or null when the finding names none'),
+}).describe('A row of the blob-keyed `blob_conditions` table');
 
 export type BlobConditionRow = z.infer<typeof BlobConditionRowSchema>;

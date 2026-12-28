@@ -21,8 +21,8 @@ export const MARKETPLACE_PUBLISH_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No marketplace declares a publish: block — add claude.marketplaces.<name>.publish to vibe-agent-toolkit.config.yaml.',
 };
 
-const MarketplacePublishDataSchema = z.object({
-  published: z.array(z.object({
+const MarketplacePublishDataSchema = z.strictObject({
+  published: z.array(z.strictObject({
     marketplace: z.string(),
     /** The single plugin's version for a one-plugin marketplace; `null` when there is no aggregate version. */
     version: z.string().nullable(),
@@ -30,8 +30,8 @@ const MarketplacePublishDataSchema = z.object({
     /** The files composed into the published tree, relative to its root. */
     files: z.array(z.string()),
     dryRun: z.boolean(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export type MarketplacePublishData = z.infer<typeof MarketplacePublishDataSchema>;
 

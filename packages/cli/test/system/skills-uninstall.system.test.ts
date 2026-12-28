@@ -14,12 +14,13 @@ import type { z } from 'zod';
 import { PLUGIN_UNINSTALL_REPORT_SCHEMA } from '../../src/commands/claude/plugin/uninstall-schema.js';
 
 import {
-  createPackageAndHomeContext,
+  createInstalledPackageContext,
   createTempDirTracker,
   executeCli,
   fakeHomeEnv,
   fs,
   getBinPath,
+  npmPostinstallEnv,
   writeTestFile,
 } from './test-common.js';
 
@@ -32,13 +33,6 @@ const PACKAGE_VERSION = '1.0.0';
 
 const PLUGIN_JSON_FILE = 'plugin.json';
 const CLAUDE_PLUGIN_SUBDIR = '.claude-plugin';
-
-/** npm env vars that mimic a real global npm postinstall context */
-const NPM_POSTINSTALL_ENV: Record<string, string> = {
-  npm_config_global: 'true',
-  npm_lifecycle_event: 'postinstall',
-  npm_command: 'install',
-};
 
 function minimalSkillMd(skillName: string): string {
   return `---
@@ -90,7 +84,7 @@ function setupUninstallTestSuite() {
 
   const createInstalledContext = async () => {
     const tempDir = createTempDir();
-    const { packageDir, fakeHome } = createPackageAndHomeContext(tempDir);
+    const { packageDir, fakeHome } = createInstalledPackageContext(tempDir, PACKAGE_NAME);
     createFakeNpmPackage(packageDir);
 
     // Install via postinstall to populate registry
@@ -99,7 +93,7 @@ function setupUninstallTestSuite() {
       ['claude', 'plugin', 'install', '--npm-postinstall'],
       {
         cwd: packageDir,
-        env: { ...NPM_POSTINSTALL_ENV, ...fakeHomeEnv(fakeHome) },
+        env: { ...npmPostinstallEnv(packageDir, PACKAGE_NAME), ...fakeHomeEnv(fakeHome) },
       }
     );
     return { packageDir, fakeHome, installResult };
@@ -194,7 +188,7 @@ describe('claude plugin uninstall command (system test)', () => {
   it('exits 0 with no plugins when --all and nothing installed', async () => {
     const { createTempDir } = createTempDirTracker(TEMP_DIR_PREFIX);
     const tempDir = createTempDir();
-    const { fakeHome, packageDir } = createPackageAndHomeContext(tempDir);
+    const { fakeHome, packageDir } = createInstalledPackageContext(tempDir, PACKAGE_NAME);
 
     writeTestFile(
       safePath.join(packageDir, 'package.json'),

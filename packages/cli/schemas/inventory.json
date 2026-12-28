@@ -2,1007 +2,1127 @@
   "$ref": "#/definitions/inventory",
   "definitions": {
     "inventory": {
-      "anyOf": [
+      "oneOf": [
         {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "ok"
-            },
-            "examined": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "summary": {
-              "type": "object",
-              "properties": {
-                "errors": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "warnings": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "info": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "errors",
-                "warnings",
-                "info"
-              ],
-              "additionalProperties": false
-            },
-            "gate": {
-              "type": "object",
-              "properties": {
-                "strict": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "strict"
-              ],
-              "additionalProperties": false
-            },
-            "durationMs": {
-              "type": "number",
-              "minimum": 0
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "location": {
-                    "type": "string",
-                    "description": "The file to open to fix this: a non-empty relative path with / separators inside the root, in its normalised form (not the root itself; no leading / or \\, no drive, no UNC path, no climbing .., no . or .. segment and no doubled /, and no \\ where \\ is the platform separator)"
-                  },
-                  "line": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0
-                  },
-                  "column": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0
-                  },
-                  "field": {
-                    "type": "string"
-                  },
-                  "link": {
-                    "type": "string"
-                  },
-                  "fix": {
-                    "type": "string"
-                  },
-                  "reference": {
-                    "type": "string"
-                  },
-                  "suggestion": {
-                    "type": "string"
-                  },
-                  "severity": {
-                    "type": "string",
-                    "enum": [
-                      "error",
-                      "warning",
-                      "info"
-                    ]
-                  }
-                },
+          "$ref": "#/definitions/__schema0"
+        },
+        {
+          "$ref": "#/definitions/__schema37"
+        },
+        {
+          "$ref": "#/definitions/__schema38"
+        }
+      ]
+    },
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "ok"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "durationMs": {
+          "$ref": "#/definitions/__schema4"
+        },
+        "findings": {
+          "maxItems": 0,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "data": {
+          "$ref": "#/definitions/__schema6"
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "__schema1": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "__schema2": {
+      "type": "object",
+      "properties": {
+        "errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "errors",
+        "warnings",
+        "info"
+      ],
+      "additionalProperties": false
+    },
+    "__schema3": {
+      "type": "object",
+      "properties": {
+        "strict": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "strict"
+      ],
+      "additionalProperties": false
+    },
+    "__schema4": {
+      "type": "number",
+      "minimum": 0
+    },
+    "__schema5": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string",
+          "description": "The file to open to fix this: a non-empty relative path with / separators inside the root, in its normalised form (not the root itself; no leading / or \\, no drive, no UNC path, no climbing .., no . or .. segment and no doubled /, and no \\ where \\ is the platform separator)"
+        },
+        "line": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "column": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "field": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "fix": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "suggestion": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "severity"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "not": {
                 "required": [
-                  "code",
-                  "message",
-                  "severity"
-                ],
-                "additionalProperties": false,
-                "allOf": [
-                  {
-                    "anyOf": [
-                      {
-                        "not": {
-                          "required": [
-                            "column"
-                          ]
-                        }
-                      },
-                      {
-                        "required": [
-                          "line"
-                        ]
-                      }
-                    ]
-                  }
+                  "column"
                 ]
-              },
-              "maxItems": 0
-            },
-            "data": {
-              "type": "object",
-              "properties": {
-                "inventory": {
-                  "anyOf": [
-                    {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "const": "plugin"
-                            },
-                            "vendor": {
-                              "type": "string"
-                            },
-                            "path": {
-                              "type": "string"
-                            },
-                            "parseErrors": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "path": {
-                                    "type": "string"
-                                  },
-                                  "message": {
-                                    "type": "string"
-                                  },
-                                  "line": {
-                                    "type": "integer"
-                                  },
-                                  "unreadable": {
-                                    "type": "boolean",
-                                    "const": true
-                                  },
-                                  "parseRefused": {
-                                    "type": "string",
-                                    "enum": [
-                                      "RESOURCE_PARSE_LIMIT_EXCEEDED",
-                                      "RESOURCE_PARSE_WORKER_DIED"
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "path",
-                                  "message"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "manifest": {
-                              "type": "object",
-                              "properties": {
-                                "name": {
-                                  "type": "string"
-                                },
-                                "version": {
-                                  "type": "string"
-                                },
-                                "description": {
-                                  "type": "string"
-                                }
-                              },
-                              "additionalProperties": false
-                            },
-                            "shape": {
-                              "type": "string",
-                              "enum": [
-                                "claude-plugin",
-                                "skill-claude-plugin"
-                              ]
-                            },
-                            "declared": {
-                              "type": "object",
-                              "properties": {
-                                "skills": {
-                                  "anyOf": [
-                                    {
-                                      "type": "array",
-                                      "items": {
-                                        "type": "object",
-                                        "properties": {
-                                          "manifestPath": {
-                                            "type": "string"
-                                          },
-                                          "resolvedPath": {
-                                            "type": "string"
-                                          },
-                                          "exists": {
-                                            "type": "boolean"
-                                          },
-                                          "inline": {
-                                            "type": "object",
-                                            "additionalProperties": {}
-                                          }
-                                        },
-                                        "required": [
-                                          "manifestPath",
-                                          "resolvedPath",
-                                          "exists"
-                                        ],
-                                        "additionalProperties": false
-                                      }
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                },
-                                "commands": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills"
-                                },
-                                "agents": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills"
-                                },
-                                "hooks": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills"
-                                },
-                                "mcpServers": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills"
-                                },
-                                "outputStyles": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills"
-                                },
-                                "lspServers": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills"
-                                }
-                              },
-                              "required": [
-                                "skills",
-                                "commands",
-                                "agents",
-                                "hooks",
-                                "mcpServers",
-                                "outputStyles",
-                                "lspServers"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "discovered": {
-                              "type": "object",
-                              "properties": {
-                                "skills": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "const": "skill"
-                                      },
-                                      "vendor": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                                      },
-                                      "path": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                                      },
-                                      "parseErrors": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                                      },
-                                      "manifest": {
-                                        "type": "object",
-                                        "properties": {
-                                          "name": {
-                                            "type": "string"
-                                          },
-                                          "description": {
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "name"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      "files": {
-                                        "type": "object",
-                                        "properties": {
-                                          "skillMd": {
-                                            "type": "string"
-                                          },
-                                          "linked": {
-                                            "type": "array",
-                                            "items": {
-                                              "type": "string"
-                                            }
-                                          },
-                                          "packaged": {
-                                            "type": "array",
-                                            "items": {
-                                              "type": "string"
-                                            }
-                                          }
-                                        },
-                                        "required": [
-                                          "skillMd",
-                                          "linked",
-                                          "packaged"
-                                        ],
-                                        "additionalProperties": false
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "vendor",
-                                      "path",
-                                      "parseErrors",
-                                      "manifest",
-                                      "files"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                },
-                                "commands": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "manifestPath": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills/anyOf/0/items/properties/manifestPath"
-                                      },
-                                      "resolvedPath": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills/anyOf/0/items/properties/resolvedPath"
-                                      },
-                                      "exists": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills/anyOf/0/items/properties/exists"
-                                      }
-                                    },
-                                    "required": [
-                                      "manifestPath",
-                                      "resolvedPath",
-                                      "exists"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                },
-                                "agents": {
-                                  "type": "array",
-                                  "items": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/commands/items"
-                                  }
-                                }
-                              },
-                              "required": [
-                                "skills",
-                                "commands",
-                                "agents"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "references": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "from": {
-                                    "type": "string"
-                                  },
-                                  "to": {
-                                    "type": "string"
-                                  },
-                                  "exists": {
-                                    "type": "boolean"
-                                  }
-                                },
-                                "required": [
-                                  "from",
-                                  "to",
-                                  "exists"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "unexpected": {
-                              "type": "object",
-                              "properties": {
-                                "skillManifests": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                },
-                                "pluginManifests": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                }
-                              },
-                              "required": [
-                                "skillManifests",
-                                "pluginManifests"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "manifest",
-                            "shape",
-                            "declared",
-                            "discovered",
-                            "references",
-                            "unexpected"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "const": "marketplace"
-                            },
-                            "vendor": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                            },
-                            "path": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                            },
-                            "parseErrors": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                            },
-                            "manifest": {
-                              "type": "object",
-                              "properties": {
-                                "name": {
-                                  "type": "string"
-                                },
-                                "description": {
-                                  "type": "string"
-                                }
-                              },
-                              "additionalProperties": false
-                            },
-                            "declared": {
-                              "type": "object",
-                              "properties": {
-                                "plugins": {
-                                  "type": "array",
-                                  "items": {
-                                    "type": "object",
-                                    "properties": {
-                                      "manifestPath": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills/anyOf/0/items/properties/manifestPath"
-                                      },
-                                      "resolvedPath": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills/anyOf/0/items/properties/resolvedPath"
-                                      },
-                                      "exists": {
-                                        "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared/properties/skills/anyOf/0/items/properties/exists"
-                                      },
-                                      "source": {
-                                        "type": "string",
-                                        "enum": [
-                                          "path",
-                                          "git",
-                                          "npm",
-                                          "unknown"
-                                        ]
-                                      }
-                                    },
-                                    "required": [
-                                      "manifestPath",
-                                      "resolvedPath",
-                                      "exists",
-                                      "source"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                }
-                              },
-                              "required": [
-                                "plugins"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "discovered": {
-                              "type": "object",
-                              "properties": {
-                                "plugins": {
-                                  "type": "array",
-                                  "items": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0"
-                                  }
-                                }
-                              },
-                              "required": [
-                                "plugins"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "manifest",
-                            "declared",
-                            "discovered"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "const": "install"
-                            },
-                            "vendor": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                            },
-                            "path": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                            },
-                            "parseErrors": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                            },
-                            "installRoot": {
-                              "type": "string"
-                            },
-                            "marketplaces": {
-                              "type": "array",
-                              "items": {
-                                "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1"
-                              }
-                            },
-                            "plugins": {
-                              "type": "array",
-                              "items": {
-                                "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0"
-                              }
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "installRoot",
-                            "marketplaces",
-                            "plugins"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/skills/items"
-                        }
-                      ]
-                    },
-                    {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/kind"
-                            },
-                            "vendor": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                            },
-                            "path": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                            },
-                            "parseErrors": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                            },
-                            "manifest": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/manifest"
-                            },
-                            "shape": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/shape"
-                            },
-                            "declared": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared"
-                            },
-                            "discovered": {
-                              "type": "object",
-                              "properties": {
-                                "skills": {
-                                  "type": "null"
-                                },
-                                "commands": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/commands"
-                                },
-                                "agents": {
-                                  "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/agents"
-                                }
-                              },
-                              "required": [
-                                "skills",
-                                "commands",
-                                "agents"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "references": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/references"
-                            },
-                            "unexpected": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/unexpected"
-                            },
-                            "projection": {
-                              "type": "string",
-                              "const": "shallow"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "manifest",
-                            "shape",
-                            "declared",
-                            "discovered",
-                            "references",
-                            "unexpected",
-                            "projection"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1/properties/kind"
-                            },
-                            "vendor": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                            },
-                            "path": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                            },
-                            "parseErrors": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                            },
-                            "manifest": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1/properties/manifest"
-                            },
-                            "declared": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1/properties/declared"
-                            },
-                            "discovered": {
-                              "type": "object",
-                              "properties": {
-                                "plugins": {
-                                  "type": "null"
-                                }
-                              },
-                              "required": [
-                                "plugins"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "projection": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/1/anyOf/0/properties/projection"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "manifest",
-                            "declared",
-                            "discovered",
-                            "projection"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/2/properties/kind"
-                            },
-                            "vendor": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                            },
-                            "path": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                            },
-                            "parseErrors": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                            },
-                            "installRoot": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/2/properties/installRoot"
-                            },
-                            "marketplaces": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1/properties/kind"
-                                  },
-                                  "vendor": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                                  },
-                                  "path": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                                  },
-                                  "parseErrors": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                                  },
-                                  "manifest": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1/properties/manifest"
-                                  },
-                                  "declared": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/1/properties/declared"
-                                  },
-                                  "discovered": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/1/anyOf/1/properties/discovered"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "vendor",
-                                  "path",
-                                  "parseErrors",
-                                  "manifest",
-                                  "declared",
-                                  "discovered"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "plugins": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/kind"
-                                  },
-                                  "vendor": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                                  },
-                                  "path": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                                  },
-                                  "parseErrors": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                                  },
-                                  "manifest": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/manifest"
-                                  },
-                                  "shape": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/shape"
-                                  },
-                                  "declared": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/declared"
-                                  },
-                                  "discovered": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/1/anyOf/0/properties/discovered"
-                                  },
-                                  "references": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/references"
-                                  },
-                                  "unexpected": {
-                                    "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/unexpected"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "vendor",
-                                  "path",
-                                  "parseErrors",
-                                  "manifest",
-                                  "shape",
-                                  "declared",
-                                  "discovered",
-                                  "references",
-                                  "unexpected"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "projection": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/1/anyOf/0/properties/projection"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "installRoot",
-                            "marketplaces",
-                            "plugins",
-                            "projection"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/skills/items/properties/kind"
-                            },
-                            "vendor": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/vendor"
-                            },
-                            "path": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/path"
-                            },
-                            "parseErrors": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/parseErrors"
-                            },
-                            "manifest": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/skills/items/properties/manifest"
-                            },
-                            "files": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/0/anyOf/0/properties/discovered/properties/skills/items/properties/files"
-                            },
-                            "projection": {
-                              "$ref": "#/definitions/inventory/anyOf/0/properties/data/properties/inventory/anyOf/1/anyOf/0/properties/projection"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "vendor",
-                            "path",
-                            "parseErrors",
-                            "manifest",
-                            "files",
-                            "projection"
-                          ],
-                          "additionalProperties": false
-                        }
-                      ]
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "inventory"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "data"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "findings"
-            },
-            "examined": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/examined"
-            },
-            "summary": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/summary"
-            },
-            "gate": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/gate"
-            },
-            "durationMs": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/durationMs"
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/inventory/anyOf/0/properties/findings/items"
-              },
-              "minItems": 1
-            },
-            "data": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/data"
-            }
-          },
-          "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "data"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "const": "error"
-            },
-            "examined": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/examined"
-            },
-            "summary": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/summary"
-            },
-            "gate": {
-              "$ref": "#/definitions/inventory/anyOf/0/properties/gate"
-            },
-            "findings": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/inventory/anyOf/0/properties/findings/items"
               }
             },
-            "error": {
-              "type": "object",
-              "properties": {
-                "code": {
-                  "type": "string",
-                  "enum": [
-                    "USAGE_INVALID",
-                    "CONFIG_INVALID",
-                    "INPUT_UNREADABLE",
-                    "BACKEND_UNAVAILABLE",
-                    "EXTERNAL_API_FAILED",
-                    "NOT_IMPLEMENTED",
-                    "RUN_INCOMPLETE",
-                    "INTERNAL_ERROR",
-                    "RESOURCE_CHECK_BROKEN",
-                    "RESOURCE_CHECK_EXAMINED_NOTHING",
-                    "ARD_NOT_CONFIGURED",
-                    "ARD_DERIVATION_FAILED"
-                  ]
-                },
-                "message": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
+            {
               "required": [
-                "code",
-                "message"
-              ],
-              "additionalProperties": false
-            },
-            "data": {
-              "anyOf": [
+                "line"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "__schema6": {
+      "type": "object",
+      "properties": {
+        "inventory": {
+          "anyOf": [
+            {
+              "oneOf": [
                 {
-                  "$ref": "#/definitions/inventory/anyOf/0/properties/data"
+                  "$ref": "#/definitions/__schema7"
                 },
                 {
-                  "type": "null"
+                  "$ref": "#/definitions/__schema28"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/__schema32"
+                    },
+                    "vendor": {
+                      "$ref": "#/definitions/__schema9"
+                    },
+                    "path": {
+                      "$ref": "#/definitions/__schema10"
+                    },
+                    "parseErrors": {
+                      "$ref": "#/definitions/__schema11"
+                    },
+                    "installRoot": {
+                      "$ref": "#/definitions/__schema33"
+                    },
+                    "marketplaces": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/definitions/__schema28"
+                      }
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/definitions/__schema7"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "vendor",
+                    "path",
+                    "parseErrors",
+                    "installRoot",
+                    "marketplaces",
+                    "plugins"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "$ref": "#/definitions/__schema19"
+                }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/__schema8"
+                    },
+                    "vendor": {
+                      "$ref": "#/definitions/__schema9"
+                    },
+                    "path": {
+                      "$ref": "#/definitions/__schema10"
+                    },
+                    "parseErrors": {
+                      "$ref": "#/definitions/__schema11"
+                    },
+                    "manifest": {
+                      "$ref": "#/definitions/__schema12"
+                    },
+                    "shape": {
+                      "$ref": "#/definitions/__schema13"
+                    },
+                    "declared": {
+                      "$ref": "#/definitions/__schema14"
+                    },
+                    "discovered": {
+                      "$ref": "#/definitions/__schema34"
+                    },
+                    "references": {
+                      "$ref": "#/definitions/__schema26"
+                    },
+                    "unexpected": {
+                      "$ref": "#/definitions/__schema27"
+                    },
+                    "projection": {
+                      "$ref": "#/definitions/__schema35"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "vendor",
+                    "path",
+                    "parseErrors",
+                    "manifest",
+                    "shape",
+                    "declared",
+                    "discovered",
+                    "references",
+                    "unexpected",
+                    "projection"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/__schema29"
+                    },
+                    "vendor": {
+                      "$ref": "#/definitions/__schema9"
+                    },
+                    "path": {
+                      "$ref": "#/definitions/__schema10"
+                    },
+                    "parseErrors": {
+                      "$ref": "#/definitions/__schema11"
+                    },
+                    "manifest": {
+                      "$ref": "#/definitions/__schema30"
+                    },
+                    "declared": {
+                      "$ref": "#/definitions/__schema31"
+                    },
+                    "discovered": {
+                      "$ref": "#/definitions/__schema36"
+                    },
+                    "projection": {
+                      "$ref": "#/definitions/__schema35"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "vendor",
+                    "path",
+                    "parseErrors",
+                    "manifest",
+                    "declared",
+                    "discovered",
+                    "projection"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/__schema32"
+                    },
+                    "vendor": {
+                      "$ref": "#/definitions/__schema9"
+                    },
+                    "path": {
+                      "$ref": "#/definitions/__schema10"
+                    },
+                    "parseErrors": {
+                      "$ref": "#/definitions/__schema11"
+                    },
+                    "installRoot": {
+                      "$ref": "#/definitions/__schema33"
+                    },
+                    "marketplaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "$ref": "#/definitions/__schema29"
+                          },
+                          "vendor": {
+                            "$ref": "#/definitions/__schema9"
+                          },
+                          "path": {
+                            "$ref": "#/definitions/__schema10"
+                          },
+                          "parseErrors": {
+                            "$ref": "#/definitions/__schema11"
+                          },
+                          "manifest": {
+                            "$ref": "#/definitions/__schema30"
+                          },
+                          "declared": {
+                            "$ref": "#/definitions/__schema31"
+                          },
+                          "discovered": {
+                            "$ref": "#/definitions/__schema36"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "vendor",
+                          "path",
+                          "parseErrors",
+                          "manifest",
+                          "declared",
+                          "discovered"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "$ref": "#/definitions/__schema8"
+                          },
+                          "vendor": {
+                            "$ref": "#/definitions/__schema9"
+                          },
+                          "path": {
+                            "$ref": "#/definitions/__schema10"
+                          },
+                          "parseErrors": {
+                            "$ref": "#/definitions/__schema11"
+                          },
+                          "manifest": {
+                            "$ref": "#/definitions/__schema12"
+                          },
+                          "shape": {
+                            "$ref": "#/definitions/__schema13"
+                          },
+                          "declared": {
+                            "$ref": "#/definitions/__schema14"
+                          },
+                          "discovered": {
+                            "$ref": "#/definitions/__schema34"
+                          },
+                          "references": {
+                            "$ref": "#/definitions/__schema26"
+                          },
+                          "unexpected": {
+                            "$ref": "#/definitions/__schema27"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "vendor",
+                          "path",
+                          "parseErrors",
+                          "manifest",
+                          "shape",
+                          "declared",
+                          "discovered",
+                          "references",
+                          "unexpected"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "projection": {
+                      "$ref": "#/definitions/__schema35"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "vendor",
+                    "path",
+                    "parseErrors",
+                    "installRoot",
+                    "marketplaces",
+                    "plugins",
+                    "projection"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/definitions/__schema20"
+                    },
+                    "vendor": {
+                      "$ref": "#/definitions/__schema9"
+                    },
+                    "path": {
+                      "$ref": "#/definitions/__schema10"
+                    },
+                    "parseErrors": {
+                      "$ref": "#/definitions/__schema11"
+                    },
+                    "manifest": {
+                      "$ref": "#/definitions/__schema21"
+                    },
+                    "files": {
+                      "$ref": "#/definitions/__schema22"
+                    },
+                    "projection": {
+                      "$ref": "#/definitions/__schema35"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "vendor",
+                    "path",
+                    "parseErrors",
+                    "manifest",
+                    "files",
+                    "projection"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
+          ]
+        }
+      },
+      "required": [
+        "inventory"
+      ],
+      "additionalProperties": false
+    },
+    "__schema7": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/__schema8"
+        },
+        "vendor": {
+          "$ref": "#/definitions/__schema9"
+        },
+        "path": {
+          "$ref": "#/definitions/__schema10"
+        },
+        "parseErrors": {
+          "$ref": "#/definitions/__schema11"
+        },
+        "manifest": {
+          "$ref": "#/definitions/__schema12"
+        },
+        "shape": {
+          "$ref": "#/definitions/__schema13"
+        },
+        "declared": {
+          "$ref": "#/definitions/__schema14"
+        },
+        "discovered": {
+          "type": "object",
+          "properties": {
+            "skills": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/__schema19"
+              }
+            },
+            "commands": {
+              "$ref": "#/definitions/__schema23"
+            },
+            "agents": {
+              "$ref": "#/definitions/__schema25"
+            }
           },
           "required": [
-            "status",
-            "examined",
-            "summary",
-            "gate",
-            "findings",
-            "error",
-            "data"
+            "skills",
+            "commands",
+            "agents"
+          ],
+          "additionalProperties": false
+        },
+        "references": {
+          "$ref": "#/definitions/__schema26"
+        },
+        "unexpected": {
+          "$ref": "#/definitions/__schema27"
+        }
+      },
+      "required": [
+        "kind",
+        "vendor",
+        "path",
+        "parseErrors",
+        "manifest",
+        "shape",
+        "declared",
+        "discovered",
+        "references",
+        "unexpected"
+      ],
+      "additionalProperties": false
+    },
+    "__schema8": {
+      "type": "string",
+      "const": "plugin"
+    },
+    "__schema9": {
+      "type": "string"
+    },
+    "__schema10": {
+      "type": "string"
+    },
+    "__schema11": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "unreadable": {
+            "type": "boolean",
+            "const": true
+          },
+          "parseRefused": {
+            "type": "string",
+            "enum": [
+              "RESOURCE_PARSE_LIMIT_EXCEEDED",
+              "RESOURCE_PARSE_WORKER_DIED"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "__schema12": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema13": {
+      "type": "string",
+      "enum": [
+        "claude-plugin",
+        "skill-claude-plugin"
+      ]
+    },
+    "__schema14": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "commands": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "agents": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "hooks": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "mcpServers": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "outputStyles": {
+          "$ref": "#/definitions/__schema15"
+        },
+        "lspServers": {
+          "$ref": "#/definitions/__schema15"
+        }
+      },
+      "required": [
+        "skills",
+        "commands",
+        "agents",
+        "hooks",
+        "mcpServers",
+        "outputStyles",
+        "lspServers"
+      ],
+      "additionalProperties": false
+    },
+    "__schema15": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "manifestPath": {
+                "$ref": "#/definitions/__schema16"
+              },
+              "resolvedPath": {
+                "$ref": "#/definitions/__schema17"
+              },
+              "exists": {
+                "$ref": "#/definitions/__schema18"
+              },
+              "inline": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "manifestPath",
+              "resolvedPath",
+              "exists"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "__schema16": {
+      "type": "string"
+    },
+    "__schema17": {
+      "type": "string"
+    },
+    "__schema18": {
+      "type": "boolean"
+    },
+    "__schema19": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/__schema20"
+        },
+        "vendor": {
+          "$ref": "#/definitions/__schema9"
+        },
+        "path": {
+          "$ref": "#/definitions/__schema10"
+        },
+        "parseErrors": {
+          "$ref": "#/definitions/__schema11"
+        },
+        "manifest": {
+          "$ref": "#/definitions/__schema21"
+        },
+        "files": {
+          "$ref": "#/definitions/__schema22"
+        }
+      },
+      "required": [
+        "kind",
+        "vendor",
+        "path",
+        "parseErrors",
+        "manifest",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "__schema20": {
+      "type": "string",
+      "const": "skill"
+    },
+    "__schema21": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "__schema22": {
+      "type": "object",
+      "properties": {
+        "skillMd": {
+          "type": "string"
+        },
+        "linked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "packaged": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "skillMd",
+        "linked",
+        "packaged"
+      ],
+      "additionalProperties": false
+    },
+    "__schema23": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/__schema24"
+      }
+    },
+    "__schema24": {
+      "type": "object",
+      "properties": {
+        "manifestPath": {
+          "$ref": "#/definitions/__schema16"
+        },
+        "resolvedPath": {
+          "$ref": "#/definitions/__schema17"
+        },
+        "exists": {
+          "$ref": "#/definitions/__schema18"
+        }
+      },
+      "required": [
+        "manifestPath",
+        "resolvedPath",
+        "exists"
+      ],
+      "additionalProperties": false
+    },
+    "__schema25": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/__schema24"
+      }
+    },
+    "__schema26": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "exists": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "exists"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "__schema27": {
+      "type": "object",
+      "properties": {
+        "skillManifests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pluginManifests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "skillManifests",
+        "pluginManifests"
+      ],
+      "additionalProperties": false
+    },
+    "__schema28": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/__schema29"
+        },
+        "vendor": {
+          "$ref": "#/definitions/__schema9"
+        },
+        "path": {
+          "$ref": "#/definitions/__schema10"
+        },
+        "parseErrors": {
+          "$ref": "#/definitions/__schema11"
+        },
+        "manifest": {
+          "$ref": "#/definitions/__schema30"
+        },
+        "declared": {
+          "$ref": "#/definitions/__schema31"
+        },
+        "discovered": {
+          "type": "object",
+          "properties": {
+            "plugins": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/__schema7"
+              }
+            }
+          },
+          "required": [
+            "plugins"
           ],
           "additionalProperties": false
         }
-      ]
+      },
+      "required": [
+        "kind",
+        "vendor",
+        "path",
+        "parseErrors",
+        "manifest",
+        "declared",
+        "discovered"
+      ],
+      "additionalProperties": false
+    },
+    "__schema29": {
+      "type": "string",
+      "const": "marketplace"
+    },
+    "__schema30": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema31": {
+      "type": "object",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "manifestPath": {
+                "$ref": "#/definitions/__schema16"
+              },
+              "resolvedPath": {
+                "$ref": "#/definitions/__schema17"
+              },
+              "exists": {
+                "$ref": "#/definitions/__schema18"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "path",
+                  "git",
+                  "npm",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "manifestPath",
+              "resolvedPath",
+              "exists",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "plugins"
+      ],
+      "additionalProperties": false
+    },
+    "__schema32": {
+      "type": "string",
+      "const": "install"
+    },
+    "__schema33": {
+      "type": "string"
+    },
+    "__schema34": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "null"
+        },
+        "commands": {
+          "$ref": "#/definitions/__schema23"
+        },
+        "agents": {
+          "$ref": "#/definitions/__schema25"
+        }
+      },
+      "required": [
+        "skills",
+        "commands",
+        "agents"
+      ],
+      "additionalProperties": false
+    },
+    "__schema35": {
+      "type": "string",
+      "const": "shallow"
+    },
+    "__schema36": {
+      "type": "object",
+      "properties": {
+        "plugins": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "plugins"
+      ],
+      "additionalProperties": false
+    },
+    "__schema37": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "findings"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "durationMs": {
+          "$ref": "#/definitions/__schema4"
+        },
+        "findings": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "data": {
+          "$ref": "#/definitions/__schema6"
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "__schema38": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "error"
+        },
+        "examined": {
+          "$ref": "#/definitions/__schema1"
+        },
+        "summary": {
+          "$ref": "#/definitions/__schema2"
+        },
+        "gate": {
+          "$ref": "#/definitions/__schema3"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema5"
+          }
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "USAGE_INVALID",
+                "CONFIG_INVALID",
+                "INPUT_UNREADABLE",
+                "BACKEND_UNAVAILABLE",
+                "EXTERNAL_API_FAILED",
+                "NOT_IMPLEMENTED",
+                "RUN_INCOMPLETE",
+                "INTERNAL_ERROR",
+                "RESOURCE_CHECK_BROKEN",
+                "RESOURCE_CHECK_EXAMINED_NOTHING",
+                "ARD_NOT_CONFIGURED",
+                "ARD_DERIVATION_FAILED"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/__schema6"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "examined",
+        "summary",
+        "gate",
+        "findings",
+        "error",
+        "data"
+      ],
+      "additionalProperties": false
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

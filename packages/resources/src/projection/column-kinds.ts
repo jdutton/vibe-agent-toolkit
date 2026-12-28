@@ -34,19 +34,19 @@
  * fail at runtime on real data. A `scalar` column is nullable for the same
  * reason: its union carries `z.null()`.
  *
- * ## Why `scalar` is a Zod subclass
+ * ## Why `scalar` is registered metadata
  *
  * A data file's value (`data__nodes.value`) is a string, a number, a boolean or
  * null, and its storage class must follow the value's source type: `1` an
  * integer, `1.0` a real, `true` an integer 1. A JavaScript number cannot say
  * which of `1` and `1.0` it came from, so a backend encodes the value from the
  * whole row, reading the columns the scalar names as its companions (`type` and
- * `lexeme`). A plain union classifies as `json`, so the kind is carried by the
- * schema's own class, {@link ZodScalar}, whose companions live in its `_def`:
- * `.describe()` rebuilds a schema through `this.constructor` with the same
- * `_def`, so the class and the companions survive it.
+ * `lexeme`). A plain union classifies as `json`, so {@link scalarColumn} files the
+ * union in a Zod registry with its companions; a registry's entry follows a schema
+ * to what `.describe()` makes of it.
  */
 
+import { numberOrInfinity } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 /**
@@ -93,26 +93,10 @@ export type ProjectionColumnType =
   };
 
 /** The four value types a scalar admits. */
-const SCALAR_OPTIONS = [z.string(), z.number(), z.boolean(), z.null()] as const;
+const SCALAR_OPTIONS = [z.string(), numberOrInfinity(), z.boolean(), z.null()] as const;
 
-/** A scalar's Zod definition: a union's, plus the companions. */
-interface ZodScalarDef extends z.ZodUnionDef<typeof SCALAR_OPTIONS> {
-  readonly companions: ScalarCompanions;
-}
-
-/**
- * A `scalar` column's schema: a union of string, number, boolean and null that
- * classifies as `scalar` and carries its companions. Build one with
- * {@link scalarColumn}.
- */
-export class ZodScalar extends z.ZodUnion<typeof SCALAR_OPTIONS> {
-  declare readonly _def: ZodScalarDef;
-
-  /** The row's columns this scalar's encoding reads. */
-  get companions(): ScalarCompanions {
-    return this._def.companions;
-  }
-}
+/** The unions that are `scalar` columns, each with the row's columns its encoding reads. */
+const SCALAR_COLUMNS = z.registry<{ readonly companions: ScalarCompanions }>();
 
 /**
  * A `scalar` column: a string, a number, a boolean or null.
@@ -123,9 +107,8 @@ export class ZodScalar extends z.ZodUnion<typeof SCALAR_OPTIONS> {
  * @example
  * value: scalarColumn({ type: 'type', lexeme: 'lexeme' }).describe('The value of a scalar node')
  */
-export function scalarColumn(companions: ScalarCompanions): ZodScalar {
-  const def: ZodScalarDef = { ...z.union(SCALAR_OPTIONS)._def, companions: { ...companions } };
-  return new ZodScalar(def);
+export function scalarColumn(companions: ScalarCompanions): z.ZodUnion<typeof SCALAR_OPTIONS> {
+  return z.union(SCALAR_OPTIONS).register(SCALAR_COLUMNS, { companions: { ...companions } });
 }
 
 /**
@@ -167,7 +150,7 @@ export interface ProjectionColumnSource<Row extends object> {
   /** Every column, in the order the row schema declares it. */
   readonly columns: readonly (keyof Row & string)[];
   /** The schema one row validates against; supplies each column's type. */
-  readonly schema: z.ZodType<Row, z.ZodTypeDef, unknown>;
+  readonly schema: z.ZodType<Row, unknown>;
 }
 
 /**
@@ -183,7 +166,7 @@ export interface ProjectionColumnTypeSource {
   /** Every column, in the order the row schema declares it. */
   readonly columns: readonly string[];
   /** The schema one row validates against; supplies each column's type. */
-  readonly schema: z.ZodTypeAny;
+  readonly schema: z.ZodType;
 }
 
 /** Zod types whose values are arbitrary JSON rather than a scalar. */
@@ -197,17 +180,15 @@ const JSON_SHAPED = [z.ZodLazy, z.ZodRecord, z.ZodObject, z.ZodArray, z.ZodUnion
  * @returns The schema underneath every optionality wrapper, and whether one of
  *   them admits `null`
  */
-function unwrapColumn(schema: z.ZodTypeAny): { readonly inner: z.ZodTypeAny; readonly nullable: boolean } {
+function unwrapColumn(schema: z.ZodType): { readonly inner: z.ZodType; readonly nullable: boolean } {
   let current = schema;
   let nullable = false;
   for (;;) {
-    if (current instanceof z.ZodEffects) {
-      current = current.innerType() as z.ZodTypeAny;
-    } else if (current instanceof z.ZodOptional || current instanceof z.ZodNullable) {
+    if (current instanceof z.ZodOptional || current instanceof z.ZodNullable) {
       nullable = true;
-      current = current.unwrap() as z.ZodTypeAny;
+      current = current.unwrap() as z.ZodType;
     } else if (current instanceof z.ZodDefault) {
-      current = current.removeDefault() as z.ZodTypeAny;
+      current = current.unwrap() as z.ZodType;
     } else {
       return { inner: current, nullable };
     }
@@ -215,7 +196,7 @@ function unwrapColumn(schema: z.ZodTypeAny): { readonly inner: z.ZodTypeAny; rea
 }
 
 /**
- * The kind of a column that is not a {@link ZodScalar}, from the schema left after its wrappers
+ * The kind of a column that is not a {@link scalarColumn}, from the schema left after its wrappers
  * come off. A scalar is classified before this is asked: it IS a union, which reads as json here.
  *
  * @param column - The column's name, for the error message
@@ -223,7 +204,7 @@ function unwrapColumn(schema: z.ZodTypeAny): { readonly inner: z.ZodTypeAny; rea
  * @returns What the column holds
  * @throws TypeError When the Zod type is one no backend has been taught to store
  */
-function kindOf(column: string, inner: z.ZodTypeAny): Exclude<ProjectionColumnKind, 'scalar'> {
+function kindOf(column: string, inner: z.ZodType): Exclude<ProjectionColumnKind, 'scalar'> {
   if (inner instanceof z.ZodString || inner instanceof z.ZodEnum) {
     return 'text';
   }
@@ -234,7 +215,7 @@ function kindOf(column: string, inner: z.ZodTypeAny): Exclude<ProjectionColumnKi
     return 'timestamp';
   }
   if (inner instanceof z.ZodNumber) {
-    return inner.isInt ? 'integer' : 'real';
+    return inner.format === 'safeint' ? 'integer' : 'real';
   }
   if (JSON_SHAPED.some((candidate) => inner instanceof candidate)) {
     return 'json';
@@ -245,22 +226,20 @@ function kindOf(column: string, inner: z.ZodTypeAny): Exclude<ProjectionColumnKi
 /**
  * The object shape a row schema ultimately validates.
  *
- * Two of the row schemas are wrapped in `.superRefine()`, so their shape
- * lives one `ZodEffects` deep and they have no `.shape` of their own.
  * Unwrapping here rather than at each call site is the difference between a
  * caller that covers every table and one that silently reports no columns
- * for those two.
+ * for a row schema that carries a wrapper.
  *
- * @param schema - A row schema, possibly wrapped in refinements
+ * @param schema - A row schema
  * @returns Its column-name-to-schema shape
  * @throws TypeError When the schema is not an object under its wrappers
  */
-export function projectionRowShape(schema: z.ZodTypeAny): z.ZodRawShape {
+export function projectionRowShape(schema: z.ZodType): Readonly<Record<string, z.ZodType>> {
   const { inner } = unwrapColumn(schema);
   if (!(inner instanceof z.ZodObject)) {
-    throw new TypeError('A projection row schema must be a z.object(), optionally wrapped in refinements');
+    throw new TypeError('A projection row schema must be a z.object()');
   }
-  return inner.shape as z.ZodRawShape;
+  return inner.shape as Readonly<Record<string, z.ZodType>>;
 }
 
 /**
@@ -276,14 +255,15 @@ export function projectionRowShape(schema: z.ZodTypeAny): z.ZodRawShape {
  * @example
  * projectionColumnType('mtime', shape.mtime);  // { kind: 'timestamp', nullable: true }
  */
-export function projectionColumnType(column: string, schema: z.ZodTypeAny | undefined): ProjectionColumnType {
+export function projectionColumnType(column: string, schema: z.ZodType | undefined): ProjectionColumnType {
   if (schema === undefined) {
     throw new TypeError(`Column "${column}" is not declared by the row schema`);
   }
   const { inner, nullable } = unwrapColumn(schema);
-  if (inner instanceof ZodScalar) {
+  const scalar = SCALAR_COLUMNS.get(inner);
+  if (scalar !== undefined) {
     // The union carries `z.null()`, like a JSON column's. See this module's header.
-    return { kind: 'scalar', nullable: true, companions: inner.companions };
+    return { kind: 'scalar', nullable: true, companions: scalar.companions };
   }
   const kind = kindOf(column, inner);
   // A JSON column's own union carries `z.null()`, so the wrapper chain

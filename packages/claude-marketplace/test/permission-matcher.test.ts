@@ -4,6 +4,7 @@
  */
 
 import path from 'node:path';
+import { GCProfiler } from 'node:v8';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
@@ -418,46 +419,29 @@ describe('parseBashRuleContent', () => {
 // budget: a millisecond literal is a second, machine-decided requirement that
 // goes red under load rather than on a regression.
 
-/**
- * The per-call cost of `run`, in milliseconds, averaged over as many calls as
- * fit in one sampling window.
- *
- * The window is a measurement FLOOR, not a budget — it exists so that a call far
- * below the clock's resolution is still timed against something larger than the
- * clock — and nothing asserts on it. Only a RATIO of two of these is asserted on.
- */
-function perCallMs(run: () => void): number {
-  const sampleWindowMs = 25;
+/** How long `calls` calls of `run` take, in milliseconds. */
+function elapsedMs(run: () => void, calls: number): number {
   const started = performance.now();
-  let calls = 0;
-  let elapsed = 0;
-  do {
-    run();
-    calls += 1;
-    elapsed = performance.now() - started;
-  } while (elapsed < sampleWindowMs);
-  return elapsed / calls;
+  for (let call = 0; call < calls; call += 1) run();
+  return performance.now() - started;
 }
 
 /**
- * How much more one call of `large` costs than one call of `small`.
+ * How long one call of `run` takes, in milliseconds, garbage collection left out.
  *
- * Machine interference only ever makes a sample slower, so the fastest sample of
- * each size, over all rounds, is the one nearest its real cost. The two may come
- * from different rounds: a ratio taken within one round is inflated by a stall in
- * `large` and deflated by one in `small`, and keeping the lowest of those let one
- * stalled `small` pass a quadratic. Sampling the sizes alternately gives both a
- * share of any quiet spell; a first round slowed by JIT warm-up is never kept.
+ * Collection is not the matcher's work, and it does not cancel in a ratio: it costs what is still
+ * alive when it runs, which is little for a small call and most of the tokens for a large one. With
+ * V8's young generation held at 1 MB, it can double or triple the ratio of a linear matcher.
+ *
+ * A collection inside the profiler's own start or stop is reported too. When the pauses come to the
+ * whole of the call, that is what they were, and nothing is left out.
  */
-function costRatio(small: () => void, large: () => void): number {
-  const rounds = 7;
-  let smallMs = Number.POSITIVE_INFINITY;
-  let largeMs = Number.POSITIVE_INFINITY;
-  for (let round = 0; round < rounds; round += 1) {
-    smallMs = Math.min(smallMs, perCallMs(small));
-    largeMs = Math.min(largeMs, perCallMs(large));
-  }
-  return largeMs / smallMs;
+function elapsedOutsideGcMs(run: () => void): number {
+  const profiler = new GCProfiler();
+  profiler.start();
+  const elapsed = elapsedMs(run, 1);
+  const pausesMs = profiler.stop().statistics.reduce((sum, pause) => sum + pause.cost, 0) / 1000;
+  return pausesMs < elapsed ? elapsed - pausesMs : elapsed;
 }
 
 /** One call to time at size `n`, its inputs built before it is returned: only the matcher is timed. */
@@ -467,44 +451,80 @@ type PreparedCall = (n: number) => () => void;
 type Sizes = readonly [small: number, large: number];
 
 /**
- * The cost at the larger size must be less, over the cost at the smaller, than the midpoint (in
- * ratio) of linear growth and quadratic growth: `growth ** 1.5`.
+ * Assert that one call at the larger size, as `timeLarge` times it, costs less than `bound` times one
+ * at the smaller.
  *
- * The bound is read off the sizes, so a pair and its bound cannot disagree. Use 16× the input: the
- * bound is 64, 4× above linear (16) and 4× below quadratic (256). A smaller step leaves too little
- * room: at 4× only 2× separates it from either side. A case whose regression is EXPONENTIAL cannot
- * take 16×, and asks {@link expectNoExponentialCost} instead.
- * At 16× a regression goes red, but not quickly: at 4,000 and 64,000 a backtracking regex took
- * 29 s and a JavaScript loop per segment 42 s, and Windows takes several times that.
- *
- * A linear matcher lands at the growth or below: a fixed cost per call, or a failing prefix or
- * suffix check that short-circuits, pulls it under. A quadratic regression lands under 256 for the
- * same reason: a native scan per step whose start moves (`text.indexOf(x, position)`) is nearly free
- * on a short text, so keep the smaller size large enough for the growing part to dominate.
+ * Interference only ever makes a sample slower, so the fastest is the one nearest the real cost. The
+ * smaller size is sampled a few calls at a time, because one can be near the clock's resolution. The
+ * sampling lasts long enough to be past JIT warm-up and takes enough samples that one stall is not the
+ * whole measurement: too slow a small call hides a regression. The larger is then sampled until one sample
+ * is under the bound, which a stalled machine delays and a regression never reaches. The limit is how
+ * long a regression is given before it is called one, never a budget for the matcher.
  */
-function expectLinearCost(prepare: PreparedCall, sizes: Sizes): void {
-  const [small, large] = sizes;
-  expect(costRatio(prepare(small), prepare(large))).toBeLessThan((large / small) ** 1.5);
+function expectCostRatioBelow(
+  bound: number,
+  timeLarge: (run: () => void) => number,
+  prepare: PreparedCall,
+  sizes: Sizes,
+): void {
+  const smallWindowMs = 25;
+  const smallSamples = 20;
+  const smallCalls = 3;
+  const largeLimitMs = 5000;
+  const [small, large] = [prepare(sizes[0]), prepare(sizes[1])];
+
+  let smallMs = Number.POSITIVE_INFINITY;
+  const smallStarted = performance.now();
+  for (let sample = 0; sample < smallSamples || performance.now() - smallStarted < smallWindowMs; sample += 1) {
+    smallMs = Math.min(smallMs, elapsedMs(small, smallCalls) / smallCalls);
+  }
+
+  let largeMs = Number.POSITIVE_INFINITY;
+  const largeStarted = performance.now();
+  do {
+    largeMs = Math.min(largeMs, timeLarge(large));
+  } while (largeMs / smallMs >= bound && performance.now() - largeStarted < largeLimitMs);
+
+  expect(largeMs / smallMs).toBeLessThan(bound);
+}
+
+/** The largest size {@link expectLinearCost} times, for a case to check its answer at. */
+const LARGEST_LINEAR_SIZE = 128_000;
+
+/**
+ * The pairs {@link expectLinearCost} times, in order. A JavaScript loop per step fails on the first,
+ * where one such call is short. A native scan per step is more than ten times faster, can hide there
+ * behind the parsing, and fails on the second.
+ */
+const LINEAR_SIZES: readonly Sizes[] = [[250, 16_000], [2000, LARGEST_LINEAR_SIZE]];
+
+/**
+ * The cost must grow linearly: the ratio stays under the midpoint (in ratio) of linear and quadratic
+ * growth, `growth ** 1.5`. At 64× the input that is 512, 8× above linear and 8× below quadratic.
+ *
+ * The text timed is one to three characters per `n`. Check a case's answers after this, so that a slow
+ * matcher fails here first. A backtracking regex would hang here: a case whose wildcards could be
+ * compiled to one calls {@link expectNoBlowUp} before this.
+ */
+function expectLinearCost(prepare: PreparedCall): void {
+  for (const sizes of LINEAR_SIZES) {
+    expectCostRatioBelow((sizes[1] / sizes[0]) ** 1.5, elapsedOutsideGcMs, prepare, sizes);
+  }
 }
 
 /**
- * The cost must not grow EXPONENTIALLY: less than the cube of the growth in size. For a pair whose
- * regression is a backtracking regex, which a 16× step would hang instead of failing.
+ * The cost must not BLOW UP: the ratio stays under the cube of the growth in size. For a pair whose
+ * regression is a backtracking regex, at a step small enough that one such call returns.
  *
- * It says nothing about a quadratic, which stays under the cube; the 16× cases catch that. The
- * sizes are a few dozen characters, where a call is mostly fixed cost and takes about a microsecond.
- * At 8 and 32, on macOS, the matchers read 1 to 2 and a backtracking regex over 10,000, against a
- * bound of 64.
- *
- * Windows CI has twice read the Bash pair at just over 8, 8.49 and 8.58, with the matcher linear, and
- * why is still not known. Building the command inside the timed call was suspected and is not it on
- * macOS: the ratio is 1.7 to 1.8 built there or once before, optimized or interpreted, and building
- * is under a tenth of a call.
+ * It says nothing about a polynomial up to a cubic. The large call can take a microsecond, less than
+ * a collection, so collections are not left out: the fastest sample has none.
  */
-function expectNoExponentialCost(prepare: PreparedCall, sizes: Sizes): void {
-  const [small, large] = sizes;
-  expect(costRatio(prepare(small), prepare(large))).toBeLessThan((large / small) ** 3);
+function expectNoBlowUp(prepare: PreparedCall, sizes: Sizes): void {
+  expectCostRatioBelow((sizes[1] / sizes[0]) ** 3, (run) => elapsedMs(run, 1), prepare, sizes);
 }
+
+/** How many wildcards {@link expectNoBlowUp} gives a pattern whose wildcards grow with the text. */
+const REGEX_BLOW_UP_SIZES: Sizes = [3, 12];
 
 /**
  * Both halves of one rule's cost claim: that its growth in the
@@ -521,19 +541,20 @@ function expectNoExponentialCost(prepare: PreparedCall, sizes: Sizes): void {
  * measures the wrong code.
  */
 function expectCostInCommand(
-  expectCost: (prepare: PreparedCall, sizes: Sizes) => void,
+  expectCost: (prepare: PreparedCall) => void,
   rule: string,
   command: (n: number) => string,
-  sizes: Sizes,
   answer: boolean,
 ): void {
-  expect(allowsBash(command(sizes[1]), rule)).toBe(answer);
+  let answered: boolean | undefined;
   expectCost((n) => {
     const built = command(n);
     return () => {
-      matchesBashRule(built, rule, 'allow');
+      answered = matchesBashRule(built, rule, 'allow');
     };
-  }, sizes);
+  });
+  // The last call timed is one at the larger size.
+  expect(answered).toBe(answer);
 }
 
 describe('wildcard matching cost is linear in the input', () => {
@@ -541,25 +562,25 @@ describe('wildcard matching cost is linear in the input', () => {
     const rule = 'Bash(ab*b*b*b*b*b*b*b*z)';
     // 4× and no more: a regex here is exponential, and a larger size would hang the run. A
     // quadratic is the next case's to catch.
-    const sizes = [8, 32] as const;
+    const expectCost = (prepare: PreparedCall): void => expectNoBlowUp(prepare, [8, 32]);
     // REFUSED on the suffix, so the scan short-circuits. This is the input that
     // took the regex 26,273 ms, and it is the half that reds a regex
     // reintroduction — which is why it stays even though it stops early.
-    expectCostInCommand(expectNoExponentialCost, rule, (n) => 'ab' + 'b'.repeat(n) + 'c', sizes, false);
+    expectCostInCommand(expectCost, rule, (n) => 'ab' + 'b'.repeat(n) + 'c', false);
     // PERMITTED, so all seven middle segments go through the scan. Without this
     // half the ratio above bounds `startsWith` and `endsWith` only.
-    expectCostInCommand(expectNoExponentialCost, rule, (n) => 'ab' + 'b'.repeat(n) + 'z', sizes, true);
+    expectCostInCommand(expectCost, rule, (n) => 'ab' + 'b'.repeat(n) + 'z', true);
   });
 
   it('does not blow up on an ordinary rule carrying four wildcards', () => {
     const rule = 'Bash(npm * --registry * --registry * --registry * publish)';
-    // 212 characters and 3,332: 16× the part that grows.
-    const sizes = [16, 256] as const;
-    const flags = (n: number): string => 'npm ' + ' --registry a'.repeat(n);
-    expectCostInCommand(expectLinearCost, rule, flags, sizes, false);
+    const flags = (n: number): string => 'npm ' + ' --registry a'.repeat(Math.ceil(n / ' --registry a'.length));
+    // A regex here is a polynomial of high degree: it would hang at the linear sizes, so this goes first.
+    expectCostInCommand((prepare) => expectNoBlowUp(prepare, [208, 3328]), rule, flags, false);
+    expectCostInCommand(expectLinearCost, rule, flags, false);
     // The same command with the suffix the rule wants, so the three middle
     // segments are searched for rather than skipped.
-    expectCostInCommand(expectLinearCost, rule, (n) => `${flags(n)} publish`, sizes, true);
+    expectCostInCommand(expectLinearCost, rule, (n) => `${flags(n)} publish`, true);
   });
 
   // 🚩 Neither ratio above can see work done INSIDE the segment loop, and no
@@ -574,19 +595,21 @@ describe('wildcard matching cost is linear in the input', () => {
   it('stays linear when the rule and the command grow together', () => {
     const rule = (n: number): string => `Bash(a${'*b'.repeat(n)}*z)`;
     const command = (n: number): string => 'a' + 'b'.repeat(n) + 'z';
-    // Larger than the path lane's pair: parsing the rule and the command costs more per character
-    // here, and at 1000 it still hides a native scan of the text per segment.
-    const sizes = [4000, 64_000] as const;
-    // The blindness guard, at the larger timed size: every one of the n middle
-    // segments has to be found, and one character short of enough is still refused.
-    expect(matchesBashRule(command(sizes[1]), rule(sizes[1]), 'allow')).toBe(true);
-    expect(matchesBashRule(command(sizes[1] - 1), rule(sizes[1]), 'allow')).toBe(false);
-    expectLinearCost((n) => {
-      const [builtCommand, builtRule] = [command(n), rule(n)];
+    const prepareFor = (commandFor: (n: number) => string): PreparedCall => (n) => {
+      const [builtCommand, builtRule] = [commandFor(n), rule(n)];
       return () => {
         matchesBashRule(builtCommand, builtRule, 'allow');
       };
-    }, sizes);
+    };
+    // A regex tries every way to place the wildcards in a longer text it refuses. That takes well
+    // under a second at 12 and never returns at the linear sizes, so this pair goes first.
+    expectNoBlowUp(prepareFor((n) => 'a' + 'b'.repeat(2 * n) + 'c'), REGEX_BLOW_UP_SIZES);
+    expectLinearCost(prepareFor(command));
+    // The blindness guard, at the larger timed size: every one of the n middle
+    // segments has to be found, and one character short of enough is still refused.
+    const longRule = rule(LARGEST_LINEAR_SIZE);
+    expect(matchesBashRule(command(LARGEST_LINEAR_SIZE), longRule, 'allow')).toBe(true);
+    expect(matchesBashRule(command(LARGEST_LINEAR_SIZE - 1), longRule, 'allow')).toBe(false);
   });
 
   // 🚩 The blindness guard for the two above: a matcher that answered `false`
@@ -616,15 +639,14 @@ describe('wildcard matching cost is linear in the input', () => {
   it('does not blow up on deeply nested regions in the deny lane', () => {
     const command = (depth: number): string =>
       '('.repeat(depth) + 'echo x' + ')'.repeat(depth);
-    const sizes = [1000, 16_000] as const;
-    // Past the budget the lane FAILS CLOSED; the answer at a depth it covers is pinned below.
-    expect(matchesDenyRule(BASH, command(sizes[1]), RM_STAR, PLUGIN_DIR)).toBe(true);
     expectLinearCost((n) => {
       const built = command(n);
       return () => {
         matchesDenyRule(BASH, built, RM_STAR, PLUGIN_DIR);
       };
-    }, sizes);
+    });
+    // Past the budget the lane FAILS CLOSED; the answer at a depth it covers is pinned below.
+    expect(matchesDenyRule(BASH, command(LARGEST_LINEAR_SIZE), RM_STAR, PLUGIN_DIR)).toBe(true);
   });
 
   // 🚩 The blindness guard for the ratio above: a `nestedRegions` that returned
@@ -653,15 +675,15 @@ describe('wildcard matching cost is linear in the input', () => {
   // per 4×). After the reading budget: 0.3 / 1.0 / 3.6 ms.
   it('does not blow up on a chain of case arms in the deny lane', () => {
     const command = (arms: number): string => 'x) '.repeat(arms) + 'echo z';
-    // The budget FAILS CLOSED past a chain nobody writes on purpose, so the
-    // timed calls both answer `true`; the answer at a real depth is pinned below.
-    expect(matchesDenyRule(BASH, command(16_000), RM_STAR, PLUGIN_DIR)).toBe(true);
     expectLinearCost((n) => {
       const built = command(n);
       return () => {
         matchesDenyRule(BASH, built, RM_STAR, PLUGIN_DIR);
       };
-    }, [1000, 16_000]);
+    });
+    // The budget FAILS CLOSED past a chain nobody writes on purpose, so the
+    // timed calls all answer `true`; the answer at a real depth is pinned below.
+    expect(matchesDenyRule(BASH, command(LARGEST_LINEAR_SIZE), RM_STAR, PLUGIN_DIR)).toBe(true);
   });
 
   // 🚩 The blindness guard for the ratio above, and the budget's SAFETY
@@ -1708,7 +1730,7 @@ describe('path-lane matching cost is linear in the input', () => {
     expect(ruleConstrainsDeclaration(starryDeclaration(stars), longPathRule(32, 'b'), 'deny', PLUGIN_DIR))
       .toBe(true);
     for (const tail of ['c', 'b']) {
-      expectNoExponentialCost((n) => {
+      expectNoBlowUp((n) => {
         const [declaration, rule] = [starryDeclaration(stars), longPathRule(n, tail)];
         return () => {
           ruleConstrainsDeclaration(declaration, rule, 'deny', PLUGIN_DIR);
@@ -1723,16 +1745,19 @@ describe('path-lane matching cost is linear in the input', () => {
   it('stays linear when the pattern and the path grow together', () => {
     const pattern = (n: number): string => `${'a*'.repeat(n)}b`;
     const path = (n: number): string => 'a'.repeat(n) + 'c';
-    const sizes = [1000, 16_000] as const;
-    // At the larger timed size: the path timed is refused, and one the pattern does match is not.
-    expect(matchesPathRule(path(sizes[1]), pattern(sizes[1]), PLUGIN_DIR)).toBe(false);
-    expect(matchesPathRule('a'.repeat(sizes[1]) + 'b', pattern(sizes[1]), PLUGIN_DIR)).toBe(true);
-    expectLinearCost((n) => {
-      const [builtPath, builtPattern] = [path(n), pattern(n)];
+    const prepareFor = (pathLength: (n: number) => number): PreparedCall => (n) => {
+      const [builtPath, builtPattern] = [path(pathLength(n)), pattern(n)];
       return () => {
         matchesPathRule(builtPath, builtPattern, PLUGIN_DIR);
       };
-    }, sizes);
+    };
+    // First, for the reason the Bash lane's case gives.
+    expectNoBlowUp(prepareFor((n) => 2 * n), REGEX_BLOW_UP_SIZES);
+    expectLinearCost(prepareFor((n) => n));
+    // At the largest timed size: the path timed is refused, and one the pattern does match is not.
+    const longPattern = pattern(LARGEST_LINEAR_SIZE);
+    expect(matchesPathRule(path(LARGEST_LINEAR_SIZE), longPattern, PLUGIN_DIR)).toBe(false);
+    expect(matchesPathRule('a'.repeat(LARGEST_LINEAR_SIZE) + 'b', longPattern, PLUGIN_DIR)).toBe(true);
   });
 
   // The other direction has had the mirror exposure all along: the org RULE as
@@ -1742,7 +1767,7 @@ describe('path-lane matching cost is linear in the input', () => {
     const declaration = (n: number): string => `Read(./${'a'.repeat(n)}c)`;
     expect(ruleConstrainsDeclaration(declaration(32), rule, 'deny', PLUGIN_DIR)).toBe(false);
     // 4× and no more, for the reason the first case gives.
-    expectNoExponentialCost((n) => {
+    expectNoBlowUp((n) => {
       const built = declaration(n);
       return () => {
         ruleConstrainsDeclaration(built, rule, 'deny', PLUGIN_DIR);
@@ -1770,20 +1795,19 @@ describe('path-lane matching cost is linear in the input', () => {
       ['[', '['],
       [String.raw`[\]`, '[]'],
     ];
-    const sizes = [1000, 16_000] as const;
     for (const [unit, member] of shapes) {
       const pattern = (n: number): string => unit.repeat(n);
-      // The blindness guard: the compiled pattern is live and every `[` is a
-      // literal, so it matches exactly its own text and nothing shorter.
-      const compiled = compilePathPattern(pattern(sizes[1]));
-      expect(matchesPathPattern(compiled, member.repeat(sizes[1])), unit).toBe(true);
-      expect(matchesPathPattern(compiled, member.repeat(sizes[1] - 1)), unit).toBe(false);
       expectLinearCost((n) => {
         const built = pattern(n);
         return () => {
           compilePathPattern(built);
         };
-      }, sizes);
+      });
+      // The blindness guard: the compiled pattern is live and every `[` is a
+      // literal, so it matches exactly its own text and nothing shorter.
+      const compiled = compilePathPattern(pattern(LARGEST_LINEAR_SIZE));
+      expect(matchesPathPattern(compiled, member.repeat(LARGEST_LINEAR_SIZE)), unit).toBe(true);
+      expect(matchesPathPattern(compiled, member.repeat(LARGEST_LINEAR_SIZE - 1)), unit).toBe(false);
     }
   });
 
@@ -1791,21 +1815,20 @@ describe('path-lane matching cost is linear in the input', () => {
   // `[` against the bare-ish deny rule an org actually writes, and the reverse.
   it('does not blow up when a declaration or a rule is a run of `[`', () => {
     const brackets = (n: number): string => `Read(${'['.repeat(n)})`;
-    const sizes = [1000, 16_000] as const;
-    expect(ruleConstrainsDeclaration(brackets(sizes[1]), READ_STAR, 'deny', PLUGIN_DIR)).toBe(true);
-    expect(ruleConstrainsDeclaration(READ_X, brackets(sizes[1]), 'deny', PLUGIN_DIR)).toBe(false);
     expectLinearCost((n) => {
       const built = brackets(n);
       return () => {
         ruleConstrainsDeclaration(built, READ_STAR, 'deny', PLUGIN_DIR);
       };
-    }, sizes);
+    });
     expectLinearCost((n) => {
       const built = brackets(n);
       return () => {
         ruleConstrainsDeclaration(READ_X, built, 'deny', PLUGIN_DIR);
       };
-    }, sizes);
+    });
+    expect(ruleConstrainsDeclaration(brackets(LARGEST_LINEAR_SIZE), READ_STAR, 'deny', PLUGIN_DIR)).toBe(true);
+    expect(ruleConstrainsDeclaration(READ_X, brackets(LARGEST_LINEAR_SIZE), 'deny', PLUGIN_DIR)).toBe(false);
   });
 });
 

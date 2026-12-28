@@ -1,6 +1,6 @@
 {
   "name": "vibe-agent-toolkit",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "type": "module",
   "private": true,
   "description": "Toolkit for skills, plugins, marketplaces and knowledge resources: audit, build, distribute, RAG and projection",
@@ -46,6 +46,7 @@
     "minimatch": "11.0.13",
     "sharp": "0.35.5",
     "source-map-js": "1.2.2",
+    "zod": "4.6.7",
     "vibe-agent-toolkit": "workspace:*"
   },
   "scripts": {

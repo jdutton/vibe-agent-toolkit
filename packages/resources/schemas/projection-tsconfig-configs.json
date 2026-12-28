@@ -13,46 +13,46 @@
           "description": "The demanded config, relative to its root"
         },
         "outDir": {
+          "description": "`compilerOptions.outDir` resolved, relative to the root (`.` for the root); null when unset",
           "type": [
             "string",
             "null"
-          ],
-          "description": "`compilerOptions.outDir` resolved, relative to the root (`.` for the root); null when unset"
+          ]
         },
         "rootDir": {
+          "description": "`compilerOptions.rootDir` resolved, relative to the root; null when unset",
           "type": [
             "string",
             "null"
-          ],
-          "description": "`compilerOptions.rootDir` resolved, relative to the root; null when unset"
+          ]
         },
         "baseUrl": {
+          "description": "`compilerOptions.baseUrl` resolved, relative to the root; null when unset (deprecated in TypeScript 6.0)",
           "type": [
             "string",
             "null"
-          ],
-          "description": "`compilerOptions.baseUrl` resolved, relative to the root; null when unset (deprecated in TypeScript 6.0)"
+          ]
         },
         "allowJs": {
+          "description": "`compilerOptions.allowJs`, null when unset",
           "type": [
             "boolean",
             "null"
-          ],
-          "description": "`compilerOptions.allowJs`, null when unset"
+          ]
         },
         "resolveJsonModule": {
+          "description": "`compilerOptions.resolveJsonModule`, null when unset",
           "type": [
             "boolean",
             "null"
-          ],
-          "description": "`compilerOptions.resolveJsonModule`, null when unset"
+          ]
         },
         "composite": {
+          "description": "`compilerOptions.composite`, null when unset",
           "type": [
             "boolean",
             "null"
-          ],
-          "description": "`compilerOptions.composite`, null when unset"
+          ]
         }
       },
       "required": [

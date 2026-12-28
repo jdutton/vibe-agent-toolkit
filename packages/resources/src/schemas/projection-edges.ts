@@ -122,19 +122,19 @@ export type EdgeDestinationKind = z.infer<typeof EdgeDestinationKindSchema>;
  * `out-of-corpus` has a real, identifiable destination the corpus does not
  * contain. Those are different facts, and the old single column conflated them.
  */
-export const EdgeRowSchema = z.object({
+export const EdgeRowSchema = z.strictObject({
   src: z.string().min(1).describe(SRC_DESC),
-  refOrdinal: z.number().int().nonnegative().nullable().describe(REF_ORDINAL_DESC),
+  refOrdinal: z.int().nonnegative().nullable().describe(REF_ORDINAL_DESC),
   contextId: z.string().min(1).describe(CONTEXT_DESC),
   kind: EdgeKindSchema,
   origin: EdgeOriginSchema,
-}).strict().describe('A row of the path-dependent `edges` table. Note: the implicit/refOrdinal correspondence is enforced by the Zod schema but not encoded in the generated JSON Schema.')
+}).describe('A row of the path-dependent `edges` table. Note: the implicit/refOrdinal correspondence is enforced by the Zod schema but not encoded in the generated JSON Schema.')
   .superRefine((row, ctx) => {
     const isImplicit = row.origin === 'implicit';
     const hasOrdinal = row.refOrdinal !== null;
     if (isImplicit === hasOrdinal) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: isImplicit
           ? 'an implicit edge has no authored reference, so refOrdinal must be null'
           : 'an authored or inferred edge is anchored to a blob reference, so refOrdinal is required',
@@ -222,11 +222,11 @@ export type EdgeRow = z.infer<typeof EdgeRowSchema>;
  * honest value to write. A fabricated `resolved` would make "has a tier" stop
  * meaning "reachability was assessed".
  */
-export const EdgeResolutionRowSchema = z.object({
+export const EdgeResolutionRowSchema = z.strictObject({
   src: z.string().min(1).describe(SRC_DESC),
-  refOrdinal: z.number().int().nonnegative().nullable().describe(REF_ORDINAL_DESC),
+  refOrdinal: z.int().nonnegative().nullable().describe(REF_ORDINAL_DESC),
   contextId: z.string().min(1).describe(CONTEXT_DESC),
-  candidateOrdinal: z.number().int().nonnegative()
+  candidateOrdinal: z.int().nonnegative()
     .describe('0-based rank among this edge\'s candidates — 0 is the best candidate this context found'),
   dstKind: EdgeDestinationKindSchema,
   dstKey: z.string().min(1)
@@ -244,12 +244,12 @@ export const EdgeResolutionRowSchema = z.object({
     .describe('Reachability tier for THIS candidate — open vocabulary, e.g. "same-plugin", "same-marketplace", "known-other-marketplace", "auth-required", "nonexistent". Null when the lens has no reachability model, so that "has a tier" keeps meaning "reachability was assessed"'),
   score: z.number().min(0).max(1).nullable()
     .describe('Confidence for an inferred candidate, or null for a certain resolution'),
-}).strict().describe('A row of the path-dependent `edge_resolutions` table. Note: the dstKind/dstResource correspondence and the dstKey-equals-dstResource rule for the resource class are enforced by the Zod schema but NOT encoded in the generated JSON Schema — a consumer validating against the published artifact alone must treat both as producer convention.')
+}).describe('A row of the path-dependent `edge_resolutions` table. Note: the dstKind/dstResource correspondence and the dstKey-equals-dstResource rule for the resource class are enforced by the Zod schema but NOT encoded in the generated JSON Schema — a consumer validating against the published artifact alone must treat both as producer convention.')
   .superRefine((row, ctx) => {
     const isResource = row.dstKind === 'resource';
     if (isResource !== (row.dstResource !== null)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: isResource
           ? 'a candidate in the corpus must name its target, so dstResource is required when dstKind is "resource"'
           : 'dstResource is a foreign key into `resources`, so it must be null for a destination outside the corpus',
@@ -259,7 +259,7 @@ export const EdgeResolutionRowSchema = z.object({
     }
     if (isResource && row.dstKey !== row.dstResource) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'a resource destination keys itself on its own resource id, so dstKey must equal dstResource',
         path: ['dstKey'],
       });

@@ -1,10 +1,10 @@
 {
   "name": "vibe-agent-toolkit",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "description": "Toolkit for skills, plugins, marketplaces and knowledge resources: audit, build, distribute, RAG and projection",
   "type": "module",
   "bin": {
-    "vat": "./bin/vat"
+    "vat": "bin/vat"
   },
   "files": [
     "bin",

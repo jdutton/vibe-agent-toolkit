@@ -116,8 +116,7 @@ function registeredNamesFor(fn: string): ReadonlySet<string> {
 
 /** Whether a report entry's `ok` branch publishes `data: null` — a verb that has no data to publish. */
 function hasNoData(entry: (typeof reportEntries)[number]): boolean {
-  const union = (entry.schema as z.ZodEffects<z.ZodTypeAny>).innerType() as z.ZodDiscriminatedUnion<'status', z.AnyZodObject[]>;
-  const ok = union.options.find((option) => option.shape.status.value === 'ok');
+  const ok = entry.schema.options.find((option) => option.shape.status.value === 'ok');
   return ok?.shape.data instanceof z.ZodNull;
 }
 
@@ -301,11 +300,13 @@ describe('JSON Schema files ↔ registry', () => {
   });
 
   it('an artifact publishes a schema file exactly when it carries a schema, and the file is its render', () => {
+    // How a file is rendered is its generator's to say; what it renders is the registry's.
+    const published = new Map([...CLI_SCHEMA_TARGETS, ...RESOURCES_SCHEMA_TARGETS].map((target) => [target.name, target]));
     for (const entry of [...stdoutArtifacts, ...fileArtifacts]) {
       expect(entry.schemaFile === null, entry.name).toBe(entry.schema === null);
       if (entry.schemaFile === null || entry.schema === null) continue;
       const committed = readFileSync(safePath.join(REPO_ROOT, entry.schemaFile), 'utf-8');
-      expect(committed, entry.name).toBe(renderEmittedSchema({ name: entry.name, schema: entry.schema }));
+      expect(committed, entry.name).toBe(renderEmittedSchema({ ...published.get(entry.name), name: entry.name, schema: entry.schema }));
     }
   });
 
@@ -442,13 +443,11 @@ describe('report entries', () => {
   });
 
   it.each(reportEntries.map((entry) => [entry.name, entry] as const))('every report entry schema is the union envelope: %s', (_name, entry) => {
-    expect(entry.schema).toBeInstanceOf(z.ZodEffects);
-    const union = (entry.schema as z.ZodEffects<z.ZodTypeAny>).innerType();
-    expect(union).toBeInstanceOf(z.ZodDiscriminatedUnion);
-    const options = (union as z.ZodDiscriminatedUnion<'status', z.AnyZodObject[]>).options;
+    expect(entry.schema).toBeInstanceOf(z.ZodDiscriminatedUnion);
+    const { options } = entry.schema;
     expect(options.map((option) => option.shape.status.value).sort(byName)).toStrictEqual(['error', 'findings', 'ok']);
     for (const option of options) {
-      expect(option._def.unknownKeys).toBe('strict');
+      expect(option.def.catchall).toBeInstanceOf(z.ZodNever);
       for (const key of REPORT_ENVELOPE_KEYS) expect(Object.keys(option.shape)).toContain(key);
     }
   });

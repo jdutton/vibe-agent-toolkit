@@ -11,7 +11,7 @@ sub-skill and when to load it.
 
 **Install from npm:**
 ```bash
-vat claude plugin install npm:@vibe-agent-toolkit/vat-development-agents
+npx vibe-agent-toolkit claude plugin install npm:@vibe-agent-toolkit/vat-development-agents
 ```
 
 **Install from local directory (development):**

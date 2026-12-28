@@ -215,29 +215,26 @@ export interface ParseJobOutputStats {
 
 /** Runtime schema for {@link ParseReuseHeapStats}, shared with the dump reader. */
 export const parseReuseHeapSchema = z
-  .object({ settledMibTotal: z.number().nonnegative(), settledMibMax: z.number().nonnegative() })
-  .strict();
+  .strictObject({ settledMibTotal: z.number().nonnegative(), settledMibMax: z.number().nonnegative() });
 
 /** Runtime schema for {@link ParseJobOutputStats}, shared with the dump reader. */
 export const parseJobOutputSchema = z
-  .object({
+  .strictObject({
     job: z.string().min(1),
-    admitted: z.number().int().nonnegative(),
-    rowsMax: z.number().int().nonnegative(),
-    bytesMax: z.number().int().nonnegative(),
-    depthMax: z.number().int().nonnegative(),
+    admitted: z.int().nonnegative(),
+    rowsMax: z.int().nonnegative(),
+    bytesMax: z.int().nonnegative(),
+    depthMax: z.int().nonnegative(),
     refused: z.array(
       z
-        .object({ limit: z.string().min(1), jobs: z.number().int().nonnegative(), foundMax: z.number().nonnegative() })
-        .strict(),
+        .strictObject({ limit: z.string().min(1), jobs: z.int().nonnegative(), foundMax: z.number().nonnegative() }),
     ),
-  })
-  .strict();
+  });
 
 /** The schema fields describing one pass, shared with the dump reader. */
 export const parsePassShape = {
   pass: z.string().min(1),
-  calls: z.number().int().nonnegative(),
+  calls: z.int().nonnegative(),
   // No `.int()`, no precision bound: the seam emits raw `performance.now()`
   // deltas, and a schema that rounded or rejected them would break the very
   // bracketing invariant `unattributedMs` is computed from.
@@ -301,13 +298,13 @@ function kindNamesAreUnique(dump: { readonly kinds: readonly ParseDumpKind[] }):
 }
 
 /** A non-negative whole number, as every count in a dump must be. */
-const wholeCount = z.number().int().nonnegative();
+const wholeCount = z.int().nonnegative();
 
 /** A duration in milliseconds. Unrounded and unbounded, exactly as the seam wrote it. */
 const durationMs = z.number().nonnegative();
 
 /** One pass row, shared by a group's `passes` and its `total`. */
-const passRowSchema = z.object(parsePassShape).strict();
+const passRowSchema = z.strictObject(parsePassShape);
 
 /** What a dump naming one tier pass twice is rejected with. */
 const DUPLICATE_TIER_MESSAGE =
@@ -331,21 +328,20 @@ const NO_THREADS_MESSAGE =
 
 /** Runtime schema for {@link ParseThreadDump}. */
 const threadDumpSchema = z
-  .object({
+  .strictObject({
     threadId: wholeCount,
-    cache: z.object({ hits: wholeCount, misses: wholeCount }).strict(),
+    cache: z.strictObject({ hits: wholeCount, misses: wholeCount }),
     kinds: z
       .array(
         z
-          .object({
+          .strictObject({
             kind: z.string().min(1),
-            documents: z.object({ count: wholeCount, bytes: wholeCount }).strict(),
+            documents: z.strictObject({ count: wholeCount, bytes: wholeCount }),
             total: passRowSchema,
             passes: z.array(passRowSchema),
-          })
-          .strict(),
+          }),
       )
-      .min(1, { message: NO_KINDS_MESSAGE }),
+      .min(1, { error: NO_KINDS_MESSAGE }),
     // No `.min(1)`, unlike `kinds`. A kind group is the denominator for a share,
     // so a dump with none of them can state no share at all; a tier row is an
     // absolute cost that stands alone, and a build whose tier does nothing has
@@ -354,22 +350,19 @@ const threadDumpSchema = z
     reuseHeap: parseReuseHeapSchema.nullable().default(null),
     outputs: z.array(parseJobOutputSchema).nullable().default(null),
   })
-  .strict()
-  .refine(totalsNameTheirKind, { message: MISLABELLED_TOTAL_MESSAGE })
-  .refine(passNamesAreUnique, { message: DUPLICATE_PASS_MESSAGE })
-  .refine(kindNamesAreUnique, { message: DUPLICATE_KIND_MESSAGE })
-  .refine(tierNamesAreUnique, { message: DUPLICATE_TIER_MESSAGE });
+  .refine(totalsNameTheirKind, { error: MISLABELLED_TOTAL_MESSAGE })
+  .refine(passNamesAreUnique, { error: DUPLICATE_PASS_MESSAGE })
+  .refine(kindNamesAreUnique, { error: DUPLICATE_KIND_MESSAGE })
+  .refine(tierNamesAreUnique, { error: DUPLICATE_TIER_MESSAGE });
 
 /** Runtime schema for {@link ParseDump}. Strict: the seam is ours, so an unknown field is a bug. */
 export const ParseDumpSchema = z
-  .object({
-    pid: z.number().int().nonnegative(),
+  .strictObject({
+    pid: z.int().nonnegative(),
     process: z
-      .object({ wallMs: durationMs, cpuUserMs: durationMs, cpuSystemMs: durationMs })
-      .strict(),
-    threads: z.array(threadDumpSchema).min(1, { message: NO_THREADS_MESSAGE }),
-  })
-  .strict();
+      .strictObject({ wallMs: durationMs, cpuUserMs: durationMs, cpuSystemMs: durationMs }),
+    threads: z.array(threadDumpSchema).min(1, { error: NO_THREADS_MESSAGE }),
+  });
 
 /**
  * What the shared dump reader needs to know about a parse-timing dump.

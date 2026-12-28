@@ -139,7 +139,7 @@ export interface SnapshotManifest {
  * the integer decided neither.
  */
 export const SnapshotManifestSchema = z
-  .object({
+  .strictObject({
     vatVersion: z.string().min(1),
     cacheNamespace: z.string().min(1),
     capturedAtIso: z.string().min(1),
@@ -151,25 +151,23 @@ export const SnapshotManifestSchema = z
     corpusGitDirty: z.boolean().nullable(),
     lanes: z.array(
       z
-        .object({
+        .strictObject({
           laneId: z.enum(LANE_IDS),
           artifact: z.string().min(1),
           route: z.enum(ENUMERATION_ROUTES),
           orderPortable: z.boolean(),
-          enumeratedCount: z.number().int().nonnegative(),
-          admittedCount: z.number().int().nonnegative(),
-          collisionCount: z.number().int().nonnegative(),
-          restatementDriftCount: z.number().int().nonnegative(),
+          enumeratedCount: z.int().nonnegative(),
+          admittedCount: z.int().nonnegative(),
+          collisionCount: z.int().nonnegative(),
+          restatementDriftCount: z.int().nonnegative(),
           buildError: z.string().nullable(),
-        })
-        .strict(),
+        }),
     ),
     parseFactArtifact: z.string().min(1).nullable(),
-    parseFactBlobCount: z.number().int().nonnegative().nullable(),
-    parseFactKeyDisagreementCount: z.number().int().nonnegative().nullable(),
+    parseFactBlobCount: z.int().nonnegative().nullable(),
+    parseFactKeyDisagreementCount: z.int().nonnegative().nullable(),
     warnings: z.array(z.string()),
-  })
-  .strict();
+  });
 
 /** A snapshot directory, loaded: manifest plus every artifact's text. */
 export interface LoadedSnapshot {

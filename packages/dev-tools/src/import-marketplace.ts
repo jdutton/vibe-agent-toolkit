@@ -79,27 +79,23 @@ export const CATALOG_KNOWLEDGE_WORK: Catalog = {
 // ---------------------------------------------------------------------------
 
 const SourceObjectSchema = z
-  .object({
+  .looseObject({
     source: z.string(),
-  })
-  .passthrough();
+  });
 
 const UpstreamEntrySchema = z
-  .object({
+  .looseObject({
     name: z.string().min(1),
     source: z.union([z.string(), SourceObjectSchema]),
     author: z
-      .object({ name: z.string() })
-      .passthrough()
+      .looseObject({ name: z.string() })
       .optional(),
-  })
-  .passthrough();
+  });
 
 const ManifestSchema = z
-  .object({
+  .looseObject({
     plugins: z.array(UpstreamEntrySchema),
-  })
-  .passthrough();
+  });
 
 export type UpstreamEntry = z.infer<typeof UpstreamEntrySchema>;
 
@@ -136,21 +132,19 @@ const CURATED: PluginEntry['confidence'] = 'curated';
 // preserve untouched. Stays in sync with `PluginEntrySchema` in
 // `packages/cli/src/commands/corpus/seed.ts`.
 const ExistingPluginEntrySchema = z
-  .object({
+  .strictObject({
     source: z.string().min(1),
     name: z.string().min(1),
     bucket: z.enum(['official', 'community']),
     confidence: z.enum(['first-party', 'curated', 'listed']),
     maturity: z.enum(['production', 'experimental', 'example']),
     validation: z.unknown().optional(),
-  })
-  .strict();
+  });
 
 const ExistingSeedSchema = z
-  .object({
+  .strictObject({
     plugins: z.array(ExistingPluginEntrySchema),
-  })
-  .strict();
+  });
 
 type ExistingPluginEntry = z.infer<typeof ExistingPluginEntrySchema>;
 

@@ -31,7 +31,7 @@ so `vat` is on PATH during `postinstall`:
   "dependencies": { "vibe-agent-toolkit": "latest" },
   "scripts": {
     "build": "vat build",
-    "postinstall": "vat claude plugin install --npm-postinstall 2>/dev/null || exit 0"
+    "postinstall": "vat claude plugin install --npm-postinstall || exit 0"
   },
   "files": ["dist", "README.md"]
 }
@@ -66,11 +66,28 @@ claude:
 
 ## Which install command
 
+Tell your users to run this. It works with every package manager and needs no global install:
+
+```bash
+npx vibe-agent-toolkit claude plugin install npm:@your-org/your-skills
+```
+
+`npm install -g @your-org/your-skills` also adds the plugin, through the `postinstall` hook, on npm 10 and
+11. npm 12 blocks install scripts by default, so there it takes
+`npm install -g --allow-scripts=@your-org/your-skills @your-org/your-skills`. VAT's own plugin is a
+dependency of `vibe-agent-toolkit`, so the package to allow is the plugin's:
+`npm install -g --allow-scripts=@vibe-agent-toolkit/vat-development-agents vibe-agent-toolkit`.
+
+npm hides what a hook prints, so check with `vat claude plugin list`. The hook acts only for a package named in
+the command. A dependency's hook adds nothing, nor does pnpm's or bun's, and `npm update -g` does not
+refresh the plugin: use the `npx` command for those. One command may name several plugin packages: npm
+runs their hooks at once, and each waits for the others, for up to 30 s.
+
 Two installers exist and they write to different places:
 
 | Command | Writes to | Use for |
 |---|---|---|
-| `vat claude plugin install <npm:pkg \| dir \| zip>` | `~/.claude/plugins/` when the package ships a built marketplace (`dist/.claude/plugins/marketplaces/`), else `~/.claude/skills/` | Claude Code. Runs automatically from `postinstall` (`--npm-postinstall`, global installs only). `--dev` symlinks `dist/skills/` so rebuilds show up after `/reload-plugins`; `--build` builds first. For a claude.ai upload, package instead: `vat skills package ./SKILL.md -o ./dist/my-skill --target claude-web` (`-o` names the package directory itself, and one that already holds anything is refused unless `--force`). |
+| `vat claude plugin install <npm:pkg \| dir \| zip>` | `~/.claude/plugins/` when the package ships a built marketplace (`dist/.claude/plugins/marketplaces/`), else `~/.claude/skills/` | Claude Code. The `postinstall` hook runs it as `--npm-postinstall`. `--dev` symlinks `dist/skills/` so rebuilds show up after `/reload-plugins`; `--build` builds first. For a claude.ai upload, package instead: `vat skills package ./SKILL.md -o ./dist/my-skill --target claude-web` (`-o` names the package directory itself, and one that already holds anything is refused unless `--force`). |
 | `vat skills install <source> --target <t> --scope <user\|project>` | The target's skill directory (`claude`, `codex`, `copilot`, `gemini`, `cursor`, `windsurf`, `agents`; e.g. `~/.claude/skills/` or `.claude/skills/`) | Any of the seven platforms. **Both `--target` and `--scope` are required** — there are no defaults. |
 
 Inspect what is installed with `vat skills list --user` (reads `~/.claude` only) and

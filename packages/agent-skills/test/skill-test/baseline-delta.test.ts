@@ -500,7 +500,7 @@ describe('BaselineArtifactSchema', () => {
     expect(BaselineArtifactSchema.safeParse(artifact).success).toBe(false);
   });
 
-  // `.passthrough()`, so the grading fields it rides alongside are its own business.
+  // `z.looseObject`, so the grading fields it rides alongside are its own business.
   it('passes the grading fields through rather than rejecting them as unknown', () => {
     const parsed = BaselineArtifactSchema.parse({
       ...GRADING,

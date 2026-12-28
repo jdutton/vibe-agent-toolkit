@@ -256,24 +256,41 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   - the lab's `arm-env.ts` and `verdict/compare.ts` import `compareByCodeUnit` from `fingerprint.ts`.
 - **Fix:** tidy them when the file is next touched.
 
+## Skill testing
+
+### A killed `vat skill test run` leaves its lock, and every later run of that skill is refused
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the lock is a file created only if absent (`.vat-skill-test.lock` in the harness root), and
+  removed on a normal exit or a terminating signal. A SIGKILL, an out-of-memory kill or a crash leaves it,
+  and nothing checks whether its owner is alive: each later run ends `HARNESS_LOCK_BUSY`, whose message
+  names the file to delete.
+- **Reproduce:** by reading; not run.
+- **Where:** `acquireHarnessLock` in
+  [`lock.ts`](../../packages/agent-skills/src/skill-test/lock.ts)
+- **Fix:** hold it with `holdSqliteLock` from `@vibe-agent-toolkit/utils/sqlite`, which the system lets go
+  when the process ends, however it ends.
+
 ## Plugin install and uninstall
 
-### Nothing holds a lock across an install's plan and its apply
+### A write Claude Code makes as a plugin's registry files are replaced can be lost
 
-- **Severity:** Minor · **Effort:** M · **User-visible:** yes
-- **Mechanism:** an install or uninstall plans against the trees and registry files it reads, then
-  stages, swaps and rewrites them, with no lock across the plan and its apply. The apply re-examines
-  each destination before it parks or creates it, and the registry edit re-reads each registry file
-  and refuses when its bytes are no longer what the plan read — so a writer that lands BEFORE those
-  checks is refused, not overwritten. What is left is the instant between a check and the rename or
-  write it guards, and the fact that a second run is refused (`RUN_INCOMPLETE`, "changed by another
-  program … re-run") rather than made to wait. Traced, not run.
-- **Where:** `requireUnchanged` in
-  [`registry-edit.ts`](../../packages/claude-marketplace/src/install/registry-edit.ts),
-  `requireAsPlanned` in [`apply.ts`](../../packages/utils/src/io/fs/tree-change/apply.ts)
-- **Fix:** take a lock file under the Claude plugins directory for the plan-and-apply, as the
-  skill-test harness lock does. It cannot cover Claude Code's own writes of `settings.json`, which
-  is why the byte comparison stays.
+- **Severity:** Minor · **Effort:** L · **User-visible:** yes, as a setting or a plugin that is missing
+- **Mechanism:** an install or uninstall holds a lock from its plan to its last write, but only against
+  another VAT run: Claude Code takes no lock VAT could wait for. The registry edit re-reads each file
+  and refuses when it is not what the plan read, so what is left is the instant between that check and
+  the rename that replaces the file. The lock file is in the temp directory, named by the user and the
+  Claude folder's real path, so these VAT runs do not wait for each other either: runs with different
+  temp directories (`TMPDIR`; `TEMP` or `TMP` on Windows), and runs of different users on one Claude
+  folder. In a temp directory that users share, another user can hold or take the file, and installs are
+  then refused.
+- **Reproduce:** by reading; not run.
+- **Where:** `pluginStateLockPath` in
+  [`plugin-state-lock.ts`](../../packages/claude-marketplace/src/install/plugin-state-lock.ts);
+  `requireUnchanged` in
+  [`registry-edit.ts`](../../packages/claude-marketplace/src/install/registry-edit.ts)
+- **Fix:** none for Claude Code without a lock it takes too; for VAT runs, a directory of the user's own
+  that `vat cache clear` does not delete.
 
 ### A `--dev` plugin's link into its own `skills/<name>/` resolves through the dev link once installed
 
@@ -1804,20 +1821,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   can find (or a declared list per suite), not a path literal.
 
 ## Dependencies
-
-### zod 3 carries an advisory fixed only in zod 4, and 18 workspaces declare zod `^3.25`
-
-- **Severity:** Important · **Effort:** L · **User-visible:** not today
-- **Mechanism:** GHSA-mrhx-c7xc-m3w5: zod through 4.6.5 holds one issue per failing element of an
-  unbounded array schema, so a large enough input exhausts memory. There is no fixed 3.x release.
-  18 of VAT's 25 workspaces declare `zod ^3.25`, and so do `@vibe-validate/*`, so the lockfile
-  holds `zod@3.25.76`. The nested zod 4 copies already resolve to a fixed 4.6.x. Exposure: VAT
-  validates the operator's own config and files with zod; no schema parses remote input. The
-  advisory is in `osv-scanner.toml`'s register, held to `zod@3.25.76` by `check:osv-ignores`.
-- **Reproduce:** `osv-scanner scan --lockfile=bun.lock` with the register entry removed
-- **Where:** every `packages/*/package.json` that declares `zod`
-- **Fix:** migrate those workspaces to zod ≥ 4.6.6 (a Breaking change to every exported schema),
-  as its own PR, and delete the register entry with it.
 
 ### An adopter installing rag-lancedb resolves sharp 0.33.5
 

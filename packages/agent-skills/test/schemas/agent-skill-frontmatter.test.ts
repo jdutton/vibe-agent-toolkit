@@ -142,3 +142,19 @@ describe('VATAgentSkillFrontmatterSchema', () => {
     expect(result.success).toBe(false);
   });
 });
+
+/** The published limits count UTF-16 code units, as `length` does: an emoji is two. */
+describe('text limits', () => {
+  const EMOJI = '\u{1F600}';
+  const accepts = (fields: Record<string, unknown>): boolean =>
+    AgentSkillFrontmatterSchema.safeParse({ name: TEST_SKILL_NAME, description: TEST_DESCRIPTION, ...fields }).success;
+
+  it.each([
+    ['description', 1024],
+    ['compatibility', 500],
+  ])('%s holds %i code units and no more', (field, limit) => {
+    expect(accepts({ [field]: EMOJI.repeat(limit / 2) })).toBe(true);
+    expect(accepts({ [field]: 'x'.repeat(limit + 1) })).toBe(false);
+    expect(accepts({ [field]: EMOJI.repeat(limit / 2 + 1) })).toBe(false);
+  });
+});

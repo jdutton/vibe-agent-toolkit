@@ -22,7 +22,7 @@ export const SKILLS_PACKAGE_EXAMINED: ExaminedDeclaration = {
   whenZero: 'Point the command at the SKILL.md file of the skill to package.',
 };
 
-const SkillsPackageDataSchema = z.object({
+const SkillsPackageDataSchema = z.strictObject({
   /** The skill's name: its frontmatter `name`, else its H1, else its directory. */
   skill: z.string(),
   /** The frontmatter `version`, or `null` when the skill declares none or packaging never read it. */
@@ -31,7 +31,7 @@ const SkillsPackageDataSchema = z.object({
   outputPath: z.string().nullable(),
   /** `true` for `--dry-run`: `outputPath` is where the package WOULD go, and nothing was written. */
   dryRun: z.boolean(),
-}).strict();
+});
 
 export type SkillsPackageData = z.infer<typeof SkillsPackageDataSchema>;
 

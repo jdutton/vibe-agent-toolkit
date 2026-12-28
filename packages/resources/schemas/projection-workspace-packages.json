@@ -17,25 +17,25 @@
           "description": "The member's directory, relative to its root; `.` for the workspace root"
         },
         "name": {
+          "description": "The `name` field as written (the last occurrence when repeated), or null when absent, not a string, or the file has no rows. npm matches a member with no name by its folder; that derived name is never written here",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The `name` field as written (the last occurrence when repeated), or null when absent, not a string, or the file has no rows. npm matches a member with no name by its folder; that derived name is never written here"
+          ]
         },
         "version": {
+          "description": "The `version` field, or null when absent, not a string, or the file has no rows",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The `version` field, or null when absent, not a string, or the file has no rows"
+          ]
         },
         "private": {
+          "description": "The `private` field, or null when absent, not a boolean, or the file has no rows",
           "type": [
             "boolean",
             "null"
-          ],
-          "description": "The `private` field, or null when absent, not a boolean, or the file has no rows"
+          ]
         },
         "workspaceRoot": {
           "type": "boolean",

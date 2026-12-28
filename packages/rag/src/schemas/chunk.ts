@@ -15,7 +15,7 @@ import { DefaultRAGMetadataSchema } from './default-metadata.js';
  * Standard RAG chunk schema with default metadata.
  * Composed from CoreRAGChunkSchema + DefaultRAGMetadataSchema.
  */
-export const RAGChunkSchema = CoreRAGChunkSchema.merge(DefaultRAGMetadataSchema);
+export const RAGChunkSchema = CoreRAGChunkSchema.extend(DefaultRAGMetadataSchema.shape);
 
 /**
  * RAGChunk TypeScript type (inferred from schema)
@@ -25,7 +25,7 @@ export type RAGChunk = z.infer<typeof RAGChunkSchema>;
 /**
  * Helper function to create custom RAG chunk schemas
  *
- * @param metadataSchema - Custom metadata schema
+ * @param metadataSchema - Custom metadata schema. A refinement on it judges the whole chunk, core fields included
  * @returns Merged schema (CoreRAGChunk + custom metadata)
  *
  * @example
@@ -37,8 +37,10 @@ export type RAGChunk = z.infer<typeof RAGChunkSchema>;
  * const MyChunkSchema = createCustomRAGChunkSchema(MyMetadataSchema);
  * type MyChunk = z.infer<typeof MyChunkSchema>;
  */
-export function createCustomRAGChunkSchema<T extends z.ZodRawShape>(
+export function createCustomRAGChunkSchema<T extends z.core.$ZodLooseShape>(
   metadataSchema: z.ZodObject<T>
-): z.ZodObject<z.objectUtil.extendShape<typeof CoreRAGChunkSchema.shape, T>> {
-  return CoreRAGChunkSchema.merge(metadataSchema);
+): z.ZodObject<z.core.util.Extend<typeof CoreRAGChunkSchema.shape, z.core.util.Writeable<T>>, z.core.$strip> {
+  // `.extend()` takes the fields alone; the refinements on the object as a whole are its checks.
+  const refinements = (metadataSchema.def.checks ?? []) as z.core.$ZodCheck<unknown>[];
+  return CoreRAGChunkSchema.extend(metadataSchema.shape).check(...refinements);
 }

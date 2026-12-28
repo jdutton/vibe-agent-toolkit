@@ -36,7 +36,7 @@ The last two columns are the ones that matter when choosing. **"Resolves with ze
 | `./yaml` | `updateYamlIn`, `verifyConfinedYamlEdit` — byte-surgical YAML edits | **none** | `yaml` | no — needs `yaml` |
 | `./process` | `safeExecSync`, `safeExecResult`, `safeExecFromString`, `isToolAvailable`, `getToolVersion`, `hasShellSyntax`, `CommandExecutionError`, `spawnHardened`, `spawn`, `spawnSync`, `openChildOutput`, `startWorker`, `writeOutput`, `whenStandardInputEnds`, `shouldUseShell`, `windowsShellQuote`, `buildWindowsShellLine`, `resolveShellCommandToken`, `isPathLike`, `makeStdioBlocking`, `describeStdioBlocking`, `TERMINATING_SIGNALS`, `isTerminatingSignal`, `reRaiseSignal`, `handleTerminatingSignals`, `REPEAT_SIGNAL_WINDOW_MS`, `observeContinueSignal`, `installSqliteWarningFilter`, `killProcessTree`, `spawnHeadlessClaude`, `assembleClaudeArgs`, `killAllActiveClaudeChildren`, `resolveAuth`, `probeAuthStatus`, `AuthPreflightError`, `applyDeclaredEnv`, `buildForwardedEnv`, `formatForwardedEnvLine`, `isProtectedName`, `protectedEnvNames`, `parseStreamJsonTranscript`, `detectInvocationFromTranscript` | `child_process`, `path`, `stream`, `worker_threads` | `which` | no — needs it |
 | `./git` | `runGit`, `runGitOrThrow`, `runGitBytes`, `OBJECT_READ_ENV` (set for every read of git's object store by name: no replace ref answers), `gitNoAnswerFor`, `gitNoAnswerError`, `gitSnapshotFailureOf`, `gitSnapshotError`, `gitChangedFiles`, `gitFindRoot`, `gitLsFiles`, `gitLsOthers`, `isGitIgnored`, `loadGitignoreRules`, `GitTracker`, `gitTreeSnapshot`, `peekGitTreeSnapshot`, `withGitSnapshotCache`, `gitTreeKey`, `freshGitTreeKey` (the store key, Git LFS pointers included), `gitSnapshotAbsentEntries`, `openGitObjectReaders`, `GitObjectMissingError`, `GitObjectReadError`, `gitMembersOf`, `parseBatchHeader`, `frameBatchRecord`, `batchCheckOf`, `parseGitUrl`, `isGitUrl`, `nonInteractiveGitOverrides` | `async_hooks`, `buffer`, `child_process`, `fs`, `fs/promises`, `os`, `path`, `url` | `@vibe-validate/git`, `ignore`, `which` | no — needs all three |
-| `./sqlite` | `openDatabase`, `openMemoryDatabase` (a database of the sqlite builtin: every open is counted and, with io timed, every statement timed) | `async_hooks`, `fs`, `os`, `path`, `sqlite`, `url` | — | **yes** |
+| `./sqlite` | `openDatabase`, `openMemoryDatabase` (a database of the sqlite builtin: every open is counted and, with io timed, every statement timed); `holdSqliteLock`, `isSqliteContended`, `sqlitePrimaryResultCode` (a lock between processes that a killed one leaves free) | `async_hooks`, `fs`, `os`, `path`, `sqlite`, `url` | — | **yes** |
 | `./net` | `fetch`, `NetError` - the one HTTP request, and `isKeyText` and `withoutKey` for whoever sends an API key (see [Network](#network--vibe-agent-toolkitutilsnet)) | `async_hooks`, `fs`, `http`, `https`, `net`, `os`, `path`, `tls`, `url` | `proxy-agent` (loaded, as `http`, `https` and `tls` are, by the first request, not by the import) | no: needs `proxy-agent` |
 | `./crawl` | `crawlDirectory`, `crawlDirectorySync`, `crawlPathFilter`, `NEVER_CRAWL_GLOBS`, `BUILD_OUTPUT_GLOBS` | `fs`, `os`, `path`, `url` | `@vibe-validate/git`, `picomatch`, `which` | no — needs all three |
 | `./expand` | `expandFilePattern` - the files a pattern names in one directory, ignored ones included (see [Pattern expansion](#pattern-expansion--vibe-agent-toolkitutilsexpand)) | `async_hooks`, `fs`, `os`, `path`, `url` | `glob` | no: needs `glob` |
@@ -69,7 +69,7 @@ export function resultFor(paths: readonly string[]): string {
 
 `outside()` records that something outside the root was asked, as one class whatever the spelling or count. Questions are the caller's spelling; the recorder does not interpret them.
 
-Note `./zod` reaches nothing at all: it detects Zod types by duck-typing `_def.typeName` rather than importing Zod, which is exactly why it works across Zod v3 and v4.
+Note `./zod` reaches nothing at all: it reads a schema's own definition rather than importing Zod, so it works on a schema from any installed copy of Zod 4.
 
 `./crawl` is the only entry that reaches `picomatch`, and it is deliberately *not* folded into `./glob` — `./glob` is guarded as portable (`node:path`, no third-party), and directory crawling would break both halves of that guarantee.
 
@@ -107,11 +107,11 @@ That is an enforced invariant, not a browser-support commitment: there are no br
 
 ## Available Utilities
 
-### Zod Type Introspection (Version-Agnostic)
+### Zod Type Introspection
 
-**Purpose**: Runtime Zod type detection that works across Zod v3 and v4.
+**Purpose**: Runtime type detection for Zod 4 schemas, whichever installed copy of Zod built them.
 
-Uses duck typing via `_def.typeName` instead of `instanceof` checks, which fail when library and user Zod versions differ. Essential for libraries that accept user-provided Zod schemas.
+Reads the schema's own definition instead of an `instanceof` check, which fails when library and user resolve different copies of Zod. Essential for libraries that accept user-provided Zod schemas.
 
 **Quick Example**:
 ```typescript
@@ -120,9 +120,9 @@ import { z } from 'zod';
 
 const schema = z.string().optional();
 
-// Get type name (works with Zod v3 or v4)
+// Get type name
 const typeName = getZodTypeName(schema);
-console.log(typeName); // 'ZodOptional'
+console.log(typeName); // 'optional'
 
 // Check if matches expected type
 if (isZodType(schema, ZodTypeNames.STRING)) {
@@ -131,7 +131,7 @@ if (isZodType(schema, ZodTypeNames.STRING)) {
 ```
 
 **Available Functions**:
-- `getZodTypeName(zodType)` - Extract `_def.typeName` safely
+- `getZodTypeName(zodType)` - Zod's name for the type, or `undefined` for anything that is not a Zod 4 schema
 - `isZodType(zodType, typeName)` - Check if type matches expected name
 - `unwrapZodType(zodType)` - Unwrap optional/nullable to get inner type
 - `isZodOptional(zodType)` - Check if type is optional
@@ -140,14 +140,14 @@ if (isZodType(schema, ZodTypeNames.STRING)) {
 **Available Constants** (`ZodTypeNames`):
 ```typescript
 STRING, NUMBER, BOOLEAN, ARRAY, OBJECT, ENUM,
-OPTIONAL, NULLABLE, DATE, BIGINT, NATIVENUM,
+OPTIONAL, NULLABLE, DATE, BIGINT, PIPE,
 UNION, INTERSECTION, TUPLE, RECORD, MAP, SET,
 FUNCTION, LAZY, PROMISE, and more...
 ```
 
 **See**: [docs/zod-compatibility.md](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/zod-compatibility.md) for the complete guide
 
-**Peer Dependency**: Requires `zod ^3.25.0 || ^4.0.0`
+**Zod version**: 4 (`^4.6.6`)
 
 ---
 

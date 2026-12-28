@@ -147,7 +147,7 @@ function requireConfigPresent(configPath: string, configSide: 'source' | 'destin
  *   section this command never reads — refusing to write a change that had
  *   nothing to do with it. Unknown keys are a warning now; see
  *   {@link parseConfigAllowingUnknownKeys} for why.
- * - The message was `validation.error.message`, which in Zod 3 is a **JSON dump
+ * - The message was `validation.error.message`, which is a **JSON dump
  *   of the issue array**: no file named, no key named in words, no remedy.
  *
  * 🔑 **The read goes through the shared `readConfigText`**, never `readFileSync(path,

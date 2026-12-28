@@ -27,9 +27,9 @@ machine schema**, so vat ships one:
 - **Zod (runtime validator):** `GradingReportSchema` in
   [`packages/agent-skills/src/skill-test/grading-schema.ts`](../packages/agent-skills/src/skill-test/grading-schema.ts)
 - **JSON Schema (for external tooling):** `GradingReportJsonSchema`, generated
-  from the Zod schema via `zod-to-json-schema`, so its *shape* (fields, types,
+  from the Zod schema via `toJsonSchema`, so its *shape* (fields, types,
   required-ness) cannot drift. It is strictly weaker than the Zod schema:
-  `zod-to-json-schema` discards every `.refine()`, and this contract's
+  `toJsonSchema` discards every `.refine()`, and this contract's
   refinements are cross-field relations JSON Schema cannot express in any draft.
   The generated document states each such constraint in the `description` of the
   field it applies to; a consumer that needs one enforced must re-implement it or

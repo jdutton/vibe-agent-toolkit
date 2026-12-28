@@ -45,7 +45,7 @@ export type TsTargetKind = z.infer<typeof TsTargetKindSchema>;
  * A row of the derived `ts_import_targets` relation: how the compilation of one demanded config
  * resolves one module reference of one file. An unresolved reference is a row, never a refusal.
  */
-export const TsImportTargetRowSchema = z.object({
+export const TsImportTargetRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
   path: z.string().describe('The file holding the reference, relative to its root'),
@@ -58,7 +58,7 @@ export const TsImportTargetRowSchema = z.object({
   package: z.string().nullable().describe('As in `ts_imports`: set for every bare specifier, whatever the resolution'),
   pathsMatched: z.boolean().describe('Whether a `paths` key of the config matches the specifier by TypeScript\'s own matcher'),
   redirected: z.boolean().describe('Whether the output map turned a resolved output path into its source'),
-}).strict().describe('A row of the derived `ts_import_targets` relation: what TypeScript resolves a reference to under a demanded config, not a runtime claim');
+}).describe('A row of the derived `ts_import_targets` relation: what TypeScript resolves a reference to under a demanded config, not a runtime claim');
 
 export type TsImportTargetRow = z.infer<typeof TsImportTargetRowSchema>;
 
@@ -66,13 +66,13 @@ export type TsImportTargetRow = z.infer<typeof TsImportTargetRowSchema>;
  * A row of the derived `ts_program_files` relation: one per file of a demanded config's program
  * closure within git content.
  */
-export const TsProgramFileRowSchema = z.object({
+export const TsProgramFileRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
   path: z.string().describe('A file of the config\'s program closure within git content, relative to its root'),
   distance: count().describe('0 for the config\'s own root files (`tsconfig_files`); else the length of the shortest chain of `file` targets from one'),
   reachedOnly: z.boolean().describe('Whether the file is reached through a reference and is not one of the config\'s root files'),
-}).strict().describe('A row of the derived `ts_program_files` relation: the files a demanded config\'s compilation reaches within git content, not a runtime claim');
+}).describe('A row of the derived `ts_program_files` relation: the files a demanded config\'s compilation reaches within git content, not a runtime claim');
 
 export type TsProgramFileRow = z.infer<typeof TsProgramFileRowSchema>;
 
@@ -89,7 +89,7 @@ const SKEW_ONLY = 'for TS_VERSION_SKEW; null for every other code';
  * A row of the derived `ts_import_conditions` relation. Its key is `(root, config, path, ordinal,
  * code)`; a root-level row (`TS_VERSION_SKEW`) has `config`, `path` and `ordinal` null.
  */
-export const TsImportConditionRowSchema = z.object({
+export const TsImportConditionRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().nullable().describe(`${CONFIG_DESC}; null for a root-level row`),
   path: z.string().nullable().describe('The file holding the reference the condition is about, relative to its root; null for a root-level row'),
@@ -99,6 +99,6 @@ export const TsImportConditionRowSchema = z.object({
   pinnedMajor: count().nullable().describe(`The major of the TypeScript VAT answers with, read from the loaded module; ${SKEW_ONLY}`),
   declaredMajors: z.string().nullable().describe(`The distinct majors the workspace manifests declare, ascending, comma separated; ${SKEW_ONLY}`),
   manifests: count().nullable().describe(`How many manifests declare a major other than \`pinnedMajor\`; ${SKEW_ONLY}`),
-}).strict().describe('A row of the derived `ts_import_conditions` relation: a finding about the resolved graph that is a value, not a registry finding code; the step never refuses on it');
+}).describe('A row of the derived `ts_import_conditions` relation: a finding about the resolved graph that is a value, not a registry finding code; the step never refuses on it');
 
 export type TsImportConditionRow = z.infer<typeof TsImportConditionRowSchema>;

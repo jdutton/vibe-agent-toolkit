@@ -175,6 +175,18 @@ the kind of rule it unblocks.
   and are not in the store key, so an uncommitted edit inside one is served stale (a
   [known defect](../contributing/known-defects.md#an-uncommitted-edit-inside-a-submodule-is-served-stale)).
   What would bring it forward: a VAT user whose repository has submodules.
+- **Data rows of a changed file as it was at the merge base.** Data rows hold each file as the working
+  tree has it, so a check that asks what a change removed or lowered cannot name the earlier value. It
+  is the smaller half of reading the base tree (item 14): the `data__*` rows of the files that changed
+  since the merge base, and no other relation. Low priority: six guards could use it, and none of them
+  is slow. What would bring it forward: item 14's design for which base a run reads, or a slow guard
+  among them.
+- **The resolved path of each imported instruction file.** `harness_blob_imports` holds each `@`
+  import's authored text, target and line, never the file it leads to, so a check that follows imports
+  resolves the target itself in SQL. The path depends on where the importing file is, and that relation is
+  keyed by content, so it belongs in a relation keyed by path. It comes below the merge-base rows, and may
+  add at most 0.5 s to a warm run. What would bring it forward: a check that needs the path and cannot
+  state the rule in SQL.
 - **Speed-ups with diminishing returns.** Measured once the warm edit loop is done, each worth a
   fraction of a second per run:
   - an integer surrogate key for extent rows;

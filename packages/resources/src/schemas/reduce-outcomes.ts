@@ -19,34 +19,34 @@ const OutcomeSchema = z.enum(SUBJECT_OUTCOMES);
 export type SubjectOutcome = z.infer<typeof OutcomeSchema>;
 
 /** One demanded subject of one root's step. */
-const SubjectSchema = z.object({
+const SubjectSchema = z.strictObject({
   subject: z.string(),
   outcome: OutcomeSchema,
   /** The first reason a computed subject depends on the root; null when it does not (or was served). */
   rootDependence: RootDependenceSchema.nullable(),
   /** How many recorded calls its validation replayed. */
-  callsValidated: z.number().int().nonnegative(),
+  callsValidated: z.int().nonnegative(),
   /** How many files a computed resolve subject walked; null for a served or tsconfig subject. */
-  walkedFiles: z.number().int().nonnegative().nullable(),
+  walkedFiles: z.int().nonnegative().nullable(),
   /** The outside paths a computed resolve subject asked: how many distinct, and the first 20; null for a served or tsconfig subject. */
-  outsideAsked: z.object({ total: z.number().int().nonnegative(), first: z.array(z.string()) }).strict().nullable(),
-}).strict();
+  outsideAsked: z.strictObject({ total: z.int().nonnegative(), first: z.array(z.string()) }).nullable(),
+});
 
-const RootSchema = z.object({
+const RootSchema = z.strictObject({
   root: z.string(),
   subjects: z.array(SubjectSchema),
-}).strict();
+});
 
 /** One staged run: each step's roots. */
-const RunSchema = z.object({
+const RunSchema = z.strictObject({
   tsconfig: z.array(RootSchema),
   tsResolve: z.array(RootSchema),
-}).strict();
+});
 
 /** One process's dump. */
-export const ReduceOutcomesDumpSchema = z.object({
-  pid: z.number().int(),
+export const ReduceOutcomesDumpSchema = z.strictObject({
+  pid: z.int(),
   runs: z.array(RunSchema),
-}).strict();
+});
 
 export type ReduceOutcomesDump = z.infer<typeof ReduceOutcomesDumpSchema>;

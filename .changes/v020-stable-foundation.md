@@ -643,7 +643,7 @@
   `INPUT_UNREADABLE`, exit 2, before anything under `~/.claude` changes. A hostile version used to
   be refused `USAGE_INVALID` only after the marketplace directory was already replaced, leaving it
   out of step with the registry; a dot-led version installed and was then invisible to
-  `vat inventory --user`. The library install (`planPackageInstall`) refuses a dot-led version
+  `vat inventory --user`. The library install (`withPackageInstallPlan`) refuses a dot-led version
   (`PLUGIN_KEY_INVALID`), and `@vibe-agent-toolkit/claude-marketplace` exports
   `requirePluginInstallNames`, the check it runs.
 - **`vat claude plugin uninstall --all` refuses a registry key of the package that is not
@@ -758,7 +758,7 @@
 - **Every verb's `TREE_CLEANUP_INCOMPLETE` leftover finding carries the leftover in `link`, not `location`:**
   it is an absolute path (a temporary directory, a staged tree), which `location` (project-relative) may not
   hold — a report naming one there failed its own schema (`INTERNAL_ERROR`).
-- **`@vibe-agent-toolkit/claude-marketplace`: `planPackageInstall` is the one install** (with the
+- **`@vibe-agent-toolkit/claude-marketplace`: `withPackageInstallPlan` is the one install** (with the
   `PackageInstallOptions`, `PackageInstallPlan`, `PackageMarketplaceInstall`, `PackagePluginInstall` types): a
   package's marketplaces (each replaced whole, VAT's `.vat-marketplace` marker in its own fill), every
   plugin's cache, every `vat.replaces` plugin's removal and the registry edit, as one plan. `installPlugin`
@@ -767,7 +767,7 @@
 - **`@vibe-agent-toolkit/claude-marketplace` installs and uninstalls through the tree-change primitive.**
   Removed: `writeInstalledPlugins`, `writeKnownMarketplaces` (registry files are written only by a plan's
   registry edit), and `uninstallPlugin`.
-  Added: `planPluginUninstall`, `uninstallPlugins` and the `PluginUninstallPlan` and `RegistryEdit` types.
+  Added: `uninstallPlugins` and the `RegistryEdit` type.
 - **`uninstallPlugins({ pluginKeys, paths, dryRun? })` replaces `uninstallPlugin({ pluginKey, … })`** and
   resolves `{ results, changes, leftover? }`: one result per distinct key, the plan's `describe()` lines, and
   — when a moved-aside directory will not delete after the registry was rewritten — the fault, every key
@@ -1129,8 +1129,8 @@
     `'merge'` for an output directory written again (a file or link there is replaced, a real
     directory adopted). Two source entries that are one name at the destination (letter case,
     Unicode form) are refused as a `source` fault naming both.
-  - `@vibe-agent-toolkit/claude-marketplace`: `planPackageInstall` requires `force`;
-    `uninstallPlugins` / `planPluginUninstall` require `authority` (`{ kind: 'marker' }`,
+  - `@vibe-agent-toolkit/claude-marketplace`: `withPackageInstallPlan` requires `force`;
+    `uninstallPlugins` requires `authority` (`{ kind: 'marker' }`,
     `{ kind: 'package', name }` or `{ kind: 'force' }`); `UninstallPluginResult` gains `notVats`.
   - `@vibe-agent-toolkit/utils/testing` no longer exports the fault harness's op table (`OPS`,
     `OpSpec`, `PathShape`); the rest of its vocabulary is exported by name. `untracedFs` is new, and
@@ -1187,7 +1187,7 @@
   - `@vibe-agent-toolkit/claude-marketplace`: `codedUserStateWrite` → `writeUserState(action, mutate)`;
     `requirePluginSource` → `proveTreeReadable(dir, { links: 'preserve', side })`; `replaceDirectory`,
     `replaceDirectoryWith`, `planPluginInstall`, `PluginRegistryPlan` are gone (the install is
-    `planPackageInstall`); `isStagedReplaceLeftover` → `isTreeChangeResidue` from `@vibe-agent-toolkit/utils/io`;
+    `withPackageInstallPlan`); `isStagedReplaceLeftover` → `isTreeChangeResidue` from `@vibe-agent-toolkit/utils/io`;
     a tree plan's `PlannedChange` gains `unexaminedSibling`.
   - `@vibe-agent-toolkit/rag-lancedb`: `foreignDatabaseEntries(dbPath, entries)` takes the directory
     first and a typed listing (`readdirSync(dir, { withFileTypes: true })`, the `DatabaseDirectoryEntry`

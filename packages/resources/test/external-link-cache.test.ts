@@ -284,11 +284,11 @@ describe('ExternalLinkCache', () => {
 		// persists a digest and nothing should start.
 
 		/** The live schema's two fields, re-declared so a test can move one. */
-		const twin = (fields: z.ZodRawShape): z.ZodTypeAny => z.object(fields);
+		const twin = (fields: z.ZodRawShape): z.ZodType => z.object(fields);
 
 		const LIVE_FIELDS = {
-			statusCode: z.number().int().nonnegative(),
-			timestamp: z.number().int().nonnegative(),
+			statusCode: z.int().nonnegative(),
+			timestamp: z.int().nonnegative(),
 		};
 
 		it('does not move when only the prose is reworded', () => {
@@ -296,8 +296,8 @@ describe('ExternalLinkCache', () => {
 			// reddens, an editor fixing a typo has invalidated stored data.
 			const reworded = z
 				.object({
-					statusCode: z.number().int().nonnegative().describe('totally different words'),
-					timestamp: z.number().int().nonnegative().describe('reworded as well'),
+					statusCode: z.int().nonnegative().describe('totally different words'),
+					timestamp: z.int().nonnegative().describe('reworded as well'),
 				})
 				.describe('a rewritten summary of the very same entry');
 

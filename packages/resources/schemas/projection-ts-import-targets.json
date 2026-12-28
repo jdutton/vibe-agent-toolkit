@@ -75,18 +75,18 @@
           "description": "`file`: resolved into git content, not through member mapping; `member`: resolved through the member mapping into a workspace member, after the output map; `memberUndeclared`: a bare specifier naming a workspace member that neither the file's owning manifest nor a workspace manifest above it declares, so no link exists; `external`: a bare specifier that is no workspace member and that no `paths` key matches: third-party code lives in `node_modules`, never git content, so only its name is known; `builtin`: unresolved, and `node:`-prefixed or a builtin per the running Node's isBuiltin; `lib`: a `referenceLib` directive; TypeScript's bundled library files are not git content; `outputUnmapped`: resolved to a path under an emitting config's output directories that no demanded config's output map holds, such as a bundler's output; `unresolved`: resolution failed for a relative, absolute, `#` or `paths`-matched specifier, or for a member mapping"
         },
         "target": {
+          "description": "The resolved file, relative to its root, or null when the outcome names no git-content file",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The resolved file, relative to its root, or null when the outcome names no git-content file"
+          ]
         },
         "package": {
+          "description": "As in `ts_imports`: set for every bare specifier, whatever the resolution",
           "type": [
             "string",
             "null"
-          ],
-          "description": "As in `ts_imports`: set for every bare specifier, whatever the resolution"
+          ]
         },
         "pathsMatched": {
           "type": "boolean",

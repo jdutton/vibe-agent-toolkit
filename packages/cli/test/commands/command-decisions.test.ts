@@ -51,7 +51,7 @@ describe('install source strings', () => {
 
 describe('isGlobalNpmInstall', () => {
   const npmEnv = (global: string, event: string, command: string): void => {
-    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_lifecycle_event', 'NPM_LIFECYCLE_EVENT', 'npm_command', 'NPM_COMMAND']) vi.stubEnv(name, undefined as never);
+    for (const name of ['npm_config_global', 'NPM_CONFIG_GLOBAL', 'npm_config_location', 'NPM_CONFIG_LOCATION', 'npm_lifecycle_event', 'NPM_LIFECYCLE_EVENT', 'npm_command', 'NPM_COMMAND']) vi.stubEnv(name, undefined as never);
     vi.stubEnv('npm_config_global', global);
     vi.stubEnv('npm_lifecycle_event', event);
     vi.stubEnv('npm_command', command);
@@ -59,6 +59,12 @@ describe('isGlobalNpmInstall', () => {
 
   it('is true only for the postinstall of a global `npm install`', () => {
     npmEnv('true', 'postinstall', 'install');
+    expect(isGlobalNpmInstall()).toBe(true);
+  });
+
+  it('is true for `--location=global`, which sets no other setting', () => {
+    npmEnv('', 'postinstall', 'install');
+    vi.stubEnv('npm_config_location', 'global');
     expect(isGlobalNpmInstall()).toBe(true);
   });
 

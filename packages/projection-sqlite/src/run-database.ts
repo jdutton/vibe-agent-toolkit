@@ -145,8 +145,20 @@ export function isCopyEligible(spec: QueryableRelationSpec): boolean {
   return rest.every((column) => kinds.get(column)?.kind === 'integer' || isAsciiEnum(shape[column]));
 }
 
+/** A Zod check's definition, as far as it is read here. */
+type CheckDefinition = { readonly format?: unknown; readonly pattern?: unknown };
+
 /** A Zod schema's definition, read structurally: this package takes no dependency on Zod. */
-type SchemaDefinition = { readonly typeName?: unknown; readonly checks?: unknown; readonly values?: unknown } | undefined;
+type SchemaDefinition = {
+  readonly type?: unknown;
+  readonly checks?: readonly { readonly _zod: { readonly def: CheckDefinition } }[];
+  readonly entries?: Readonly<Record<string, unknown>>;
+} | undefined;
+
+/** @returns The schema's definition, or `undefined` for no schema */
+function definitionOf(schema: unknown): SchemaDefinition {
+  return (schema as { readonly _zod?: { readonly def?: SchemaDefinition } } | undefined)?._zod?.def;
+}
 
 /**
  * The pattern sources a string column's schema checks, or `undefined` for any other schema.
@@ -155,10 +167,9 @@ type SchemaDefinition = { readonly typeName?: unknown; readonly checks?: unknown
  * @returns Its regex checks' sources, in declaration order
  */
 function stringPatterns(schema: unknown): readonly string[] | undefined {
-  const definition = (schema as { readonly _def?: SchemaDefinition } | undefined)?._def;
-  if (definition?.typeName !== 'ZodString' || !Array.isArray(definition.checks)) return undefined;
-  return (definition.checks as readonly { readonly kind?: unknown; readonly regex?: unknown }[])
-    .flatMap((check) => (check.kind === 'regex' && check.regex instanceof RegExp ? [check.regex.source] : []));
+  const definition = definitionOf(schema);
+  if (definition?.type !== 'string') return undefined;
+  return (definition.checks ?? []).flatMap(({ _zod: { def } }) => (def.format === 'regex' && def.pattern instanceof RegExp ? [def.pattern.source] : []));
 }
 
 /**
@@ -184,9 +195,9 @@ const ASCII_LIMIT = 0x80;
  * @returns True for an enum of ASCII literals
  */
 function isAsciiEnum(schema: unknown): boolean {
-  const definition = (schema as { readonly _def?: SchemaDefinition } | undefined)?._def;
-  if (definition?.typeName !== 'ZodEnum' || !Array.isArray(definition.values)) return false;
-  return definition.values.every((value: unknown) => typeof value === 'string'
+  const definition = definitionOf(schema);
+  if (definition?.type !== 'enum' || definition.entries === undefined) return false;
+  return Object.values(definition.entries).every((value: unknown) => typeof value === 'string'
     && [...value].every((unit) => (unit.codePointAt(0) ?? ASCII_LIMIT) < ASCII_LIMIT));
 }
 

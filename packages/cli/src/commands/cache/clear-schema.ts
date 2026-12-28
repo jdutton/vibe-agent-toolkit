@@ -36,9 +36,9 @@ export const CACHE_PRUNE_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No cache root was considered, which is a defect in VAT — report it with the output of vat cache prune --debug.',
 };
 
-const byteCount = z.number().int().nonnegative();
+const byteCount = z.int().nonnegative();
 
-const CacheLocationClearedSchema = z.object({
+const CacheLocationClearedSchema = z.strictObject({
   /** Absolute path of the tree targeted. */
   cacheDir: z.string(),
   /** Whether the directory was there at all. */
@@ -49,25 +49,25 @@ const CacheLocationClearedSchema = z.object({
   entriesRemoved: byteCount,
   /** Bytes actually removed. */
   bytesRemoved: byteCount,
-}).strict();
+});
 
 export type CacheLocationCleared = z.infer<typeof CacheLocationClearedSchema>;
 
-const CacheClearDataSchema = z.object({
+const CacheClearDataSchema = z.strictObject({
   /** Each location cleared, cache root first. */
   locations: z.array(CacheLocationClearedSchema),
   /** Files removed across every location. */
   entriesRemoved: byteCount,
   /** Bytes removed across every location. */
   bytesRemoved: byteCount,
-}).strict();
+});
 
 export type CacheClearData = z.infer<typeof CacheClearDataSchema>;
 
 /** The document `vat cache clear` publishes. */
 export const CACHE_CLEAR_REPORT_SCHEMA = reportSchema(CacheClearDataSchema, FindingSchema);
 
-const CachePruneDataSchema = z.object({
+const CachePruneDataSchema = z.strictObject({
   /** Absolute path of the cache root pruned. */
   cacheDir: z.string(),
   /** The release namespace kept. */
@@ -88,7 +88,7 @@ const CachePruneDataSchema = z.object({
   entriesRemoved: byteCount,
   /** Bytes removed. */
   bytesRemoved: byteCount,
-}).strict();
+});
 
 export type CachePruneData = z.infer<typeof CachePruneDataSchema>;
 

@@ -1,4 +1,4 @@
-import { ValidationConfigSchema } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, numberOrInfinity, ValidationConfigSchema, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment } from '@vibe-agent-toolkit/utils';
 import { NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
@@ -25,7 +25,7 @@ import { ZoneKindSchema } from './projection-zones.js';
  *
  * Used as the JSON-Schema-friendly source of truth for plugin version
  * validation. A `.refine()` over `semver.valid()` would not survive
- * `zod-to-json-schema` export — external consumers validating against the
+ * `toJsonSchema` export — external consumers validating against the
  * exported JSON Schema would silently accept invalid versions. A `.regex()`
  * round-trips into JSON Schema as `pattern`, preserving the constraint.
  */
@@ -55,23 +55,23 @@ export type ValidationMode = z.infer<typeof ValidationModeSchema>;
  * - retryOn429: Whether to retry on rate limit (default: true)
  * - ignorePatterns: Regex patterns for URLs to skip (e.g., '^https://localhost')
  */
-export const ExternalUrlValidationSchema = z.object({
+export const ExternalUrlValidationSchema = z.strictObject({
   enabled: z.boolean().optional()
     .describe('Whether to validate external URLs (default: false)'),
-  timeout: z.number().int().positive().optional()
+  timeout: wholeNumber().positive().optional()
     .describe('Request timeout in milliseconds (default: 15000)'),
   retryOn429: z.boolean().optional()
     .describe('Whether to retry on rate limit (429) (default: true)'),
   ignorePatterns: z.array(z.string()).optional()
     .describe('Regex patterns for URLs to skip validation (e.g., "^https://localhost")'),
-}).strict().describe('External URL validation configuration');
+}).describe('External URL validation configuration');
 
 export type ExternalUrlValidation = z.infer<typeof ExternalUrlValidationSchema>;
 
 /**
  * Validation configuration for a collection.
  */
-export const CollectionValidationSchema = z.object({
+export const CollectionValidationSchema = z.strictObject({
   frontmatterSchema: z.string().optional()
     .describe('Path to JSON Schema file for frontmatter validation (relative to config file or package reference like @vibe-agent-toolkit/agent-skills/schemas/skill-frontmatter.json). Cross-file $refs resolve relative to the file holding them, then as an npm package path; VAT never fetches a remote $ref.'),
   dataSchema: z.string().optional()
@@ -88,7 +88,7 @@ export const CollectionValidationSchema = z.object({
     .describe('Whether to validate frontmatter values at JSON Schema positions with a URI-family format (default: true). Set to false to disable for this collection.'),
   externalUrls: ExternalUrlValidationSchema.optional()
     .describe('External URL validation configuration'),
-}).strict().describe('Validation configuration for a collection');
+}).describe('Validation configuration for a collection');
 
 export type CollectionValidation = z.infer<typeof CollectionValidationSchema>;
 
@@ -143,7 +143,7 @@ export type CollectionValidation = z.infer<typeof CollectionValidationSchema>;
  * belongs wherever the publishable unit is declared. See
  * `docs/concepts/knowledge-interop-formats.md`.
  */
-export const CollectionConfigSchema = z.object({
+export const CollectionConfigSchema = z.strictObject({
   include: z.array(z.string()).min(1)
     .describe('Include patterns (paths or globs like docs/**/*.md)'),
   exclude: z.array(z.string()).optional()
@@ -175,7 +175,7 @@ export const CollectionConfigSchema = z.object({
     .describe('MIME type every file this collection matches IS, overriding mime-type.ts\'s basename/extension tables — e.g. "text/markdown" for a corpus of prose files with an unhelpful extension. OPTIONAL, and omitting it is not the same as declaring a default: a collection that matches a file but declares nothing contributes nothing and can never conflict with another collection. Two collections that match one file and declare DIFFERENT values are a config error, reported per file and collected across the run. ⚠️ Declaring this makes the file\'s content key CONFIG-dependent: the parser kind is mixed into the key\'s digest preimage, so editing this value invalidates that file\'s cached parse facts automatically — which is the intended behaviour and needs no version constant.'),
   validation: CollectionValidationSchema.optional()
     .describe('Validation configuration for this collection'),
-}).strict().describe('Configuration for a named collection of resources');
+}).describe('Configuration for a named collection of resources');
 
 export type CollectionConfig = z.infer<typeof CollectionConfigSchema>;
 
@@ -198,7 +198,7 @@ export type CollectionConfig = z.infer<typeof CollectionConfigSchema>;
  */
 export const EXAMINED_ALLOWED = 'exactly one row with one column holding a non-negative integer, as SELECT COUNT(*) returns';
 
-const ResourceCheckObjectSchema = z.object({
+const ResourceCheckObjectSchema = z.strictObject({
   description: z.string().min(1)
     .describe('What this check asserts, in the author\'s own words. REQUIRED: it becomes the finding\'s message, and a check whose intent is only inferable from its SQL is one nobody can review or act on.'),
   with: z.string().min(1).optional()
@@ -212,7 +212,7 @@ const ResourceCheckObjectSchema = z.object({
     .describe(`A second read-only SQL statement over the same projection that returns ONE count — ${EXAMINED_ALLOWED} — of what this check ranged over, e.g. \`SELECT COUNT(*) FROM resource_realizations WHERE path LIKE 'skills/%'\` for a check about skills. Any other result is RESOURCE_CHECK_BROKEN with a \`reason\` naming what came back. The violations statement cannot reveal its own denominator: zero violations over a thousand files and zero violations over nothing are the same answer. Declared, the count is published on the check's \`checks[]\` entry as \`examined\`, and a count of 0 is refused as RESOURCE_CHECK_EXAMINED_NOTHING (error, not overridable) unless \`allowEmpty: true\`. Held to every rule \`sql\` is (it must begin with SELECT, WITH or VALUES; one statement), timed and charged to this check, and a failure to run it is RESOURCE_CHECK_BROKEN.`),
   allowEmpty: z.literal(true).optional()
     .describe('Declare that an `examined` count of 0 is a legitimate answer for this check — a rule about a directory that may not exist yet. The run then passes over zero and publishes `examined: 0` beside `allowEmpty: true`, so the exemption is visible in every report. Only valid with `examined`: without one there is no count for it to excuse, and the config is refused. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.'),
-}).strict();
+});
 
 export const ResourceCheckSchema = ResourceCheckObjectSchema.transform((declared, context) => {
   // 🔑 Refused rather than ignored: `allowEmpty` alone reads as protection the
@@ -220,7 +220,7 @@ export const ResourceCheckSchema = ResourceCheckObjectSchema.transform((declared
   // the line would sit in a config looking like a decision someone made.
   if (declared.allowEmpty === true && declared.examined === undefined) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['allowEmpty'],
       message: '`allowEmpty` only excuses an `examined` count of 0, and this check declares no `examined` statement.'
         + ` Either declare \`examined\` (a statement returning ${EXAMINED_ALLOWED}: the count of what the check`
@@ -248,13 +248,13 @@ function composedCheck(
   if (withCtes === undefined) return check;
   const sql = composeWithCtes(withCtes, check.sql, 'sql');
   if (!sql.ok) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['with'], message: sql.message });
+    context.addIssue({ code: 'custom', path: ['with'], message: sql.message });
     return check;
   }
   if (check.examined === undefined) return { ...check, sql: sql.sql };
   const examined = composeWithCtes(withCtes, check.examined, 'examined');
   if (!examined.ok) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['with'], message: examined.message });
+    context.addIssue({ code: 'custom', path: ['with'], message: examined.message });
     return check;
   }
   return { ...check, sql: sql.sql, examined: examined.sql };
@@ -275,7 +275,7 @@ export type ResourceCheck = z.infer<typeof ResourceCheckSchema>;
  * A credentials file a glob or a claim routes is then decided by the built-in credentials rule.
  * `**\/node_modules/**` is never routed.
  */
-const DataExtractorConfigSchema = z.object({
+const DataExtractorConfigSchema = z.strictObject({
   include: z.array(z.string()).optional()
     .describe('Globs, anchored at the project root, of further files the data instance reads beyond its defaults. A matched path is routed by its extension (case-insensitive): `.json` as strict JSON, `.jsonc` as JSONC, `.yaml` and `.yml` as YAML 1.2, `.jsonl` and `.ndjson` as JSON Lines (one strict JSON document per non-blank line); a path with any other extension is not routed. This is how YAML beyond the `**/pnpm-workspace.yaml` default is read, e.g. `.github/workflows/*.yml`. A `jsonc` glob, an `exclude` glob and the defaults all decide before `include` does, and `include` before a collection `validation.dataSchema` claim, which routes a claimed file no glob routes by the same extensions. `include` never routes a file as `ini`: only `**/.npmrc` is. A glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file in the bound extent is the DATA_INCLUDE_GLOB_INERT warning, naming the glob; the files the block does route still answer. A file of a named credentials kind (`.env*`, `.netrc`, `.git-credentials` and the like, a closed list matched by file name; see DATA_CREDENTIAL_FILE_NOT_ROUTED) is never routed, whatever glob matches it, and is that warning; an `.npmrc` routes as `ini` and a `.yarnrc.yml` as `yarnrc`, each through a key allowlist.'),
   jsonc: z.array(z.string()).optional()
@@ -284,7 +284,7 @@ const DataExtractorConfigSchema = z.object({
     .describe('Globs, anchored at the project root, of files the data instance never reads, defaults included. Beats every other rule. `**/node_modules/**` is always excluded and need not be listed.'),
   allowEmpty: z.literal(true).optional()
     .describe('Excuses two things: a declared `data` block that routes no file in the bound extent (otherwise a config error that refuses every data__* statement), and an `include` glob that matches no `.json`, `.jsonc`, `.yaml`, `.yml`, `.jsonl` or `.ndjson` file there while other files route (otherwise the DATA_INCLUDE_GLOB_INERT warning). One key covers both, so setting it for one also silences the other. Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.'),
-}).strict().describe('The data instance\'s routing: which JSON, JSONC, JSON Lines, YAML and `.npmrc` files become `data__*` rows, and as which variant');
+}).describe('The data instance\'s routing: which JSON, JSONC, JSON Lines, YAML and `.npmrc` files become `data__*` rows, and as which variant');
 
 /**
  * Which files the `ts` instance (TypeScript and JavaScript syntax rows, `ts__*` relations) reads.
@@ -293,12 +293,12 @@ const DataExtractorConfigSchema = z.object({
  * `include` and no per-glob variant override: one variant per path. `exclude` globs are anchored at
  * the project root and matched against the root-relative, forward-slash path.
  */
-const TsExtractorConfigSchema = z.object({
+const TsExtractorConfigSchema = z.strictObject({
   exclude: z.array(z.string()).optional()
     .describe('Globs, anchored at the project root, of files the ts instance never reads, e.g. `**/test/fixtures/invalid/**`. Beats every routed extension and variant. `**/node_modules/**` is always excluded and need not be listed.'),
   allowEmpty: z.literal(true).optional()
     .describe('Excuses a declared `ts` block that routes no file in the bound extent (otherwise a config error that refuses every statement naming a ts__* relation or ts_imports). Only `true` is accepted: `allowEmpty: false` is refused — omit the key instead.'),
-}).strict().describe('The ts instance\'s routing: which git-content files become `ts__*` rows. Routed by extension, case-sensitively: `.ts`, `.mts`, `.cts` as `ts`; declaration files as `dts` (a name ending in `.d.ts`, `.d.mts` or `.d.cts`, or ending in `.ts` with a base name containing `.d.`, as TypeScript\'s `isDeclarationFileName` decides, so `a.d.json.ts` is `dts`); `.tsx` as `tsx`; `.js`, `.jsx`, `.mjs`, `.cjs` as `js`. Git content only: a gitignored file is never routed, on any crawl lane.');
+}).describe('The ts instance\'s routing: which git-content files become `ts__*` rows. Routed by extension, case-sensitively: `.ts`, `.mts`, `.cts` as `ts`; declaration files as `dts` (a name ending in `.d.ts`, `.d.mts` or `.d.cts`, or ending in `.ts` with a base name containing `.d.`, as TypeScript\'s `isDeclarationFileName` decides, so `a.d.json.ts` is `dts`); `.tsx` as `tsx`; `.js`, `.jsx`, `.mjs`, `.cjs` as `js`. Git content only: a gitignored file is never routed, on any crawl lane.');
 
 /** The default data routes as the description writes them: each route's globs, quoted, and its variant. */
 const DEFAULT_ROUTES_PROSE = DEFAULT_DATA_ROUTE_GLOBS
@@ -309,12 +309,12 @@ const DEFAULT_ROUTES_PROSE = DEFAULT_DATA_ROUTE_GLOBS
  * Structured-row extractors. Strict: a misspelled or not-yet-built extractor is refused rather than
  * stripped, so a block that reads as a declaration always is one.
  */
-const ExtractorsConfigSchema = z.object({
+const ExtractorsConfigSchema = z.strictObject({
   data: DataExtractorConfigSchema.optional()
     .describe(`The data instance (JSON, JSONC, JSON Lines, YAML, \`.npmrc\`). Absent: the defaults (${DEFAULT_ROUTES_PROSE}; \`**/.npmrc\` as ini) still route, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.`),
   ts: TsExtractorConfigSchema.optional()
     .describe('The ts instance (TypeScript and JavaScript syntax). Absent: every git-content file with a routed extension outside `**/node_modules/**` still routes, and the instance is not declared, so examining nothing is not an error. Present, even empty: declared.'),
-}).strict().describe('Structured-row extractors over the projection\'s files');
+}).describe('Structured-row extractors over the projection\'s files');
 
 /**
  * Why a declared tsconfig entry must be a path: a package name resolves through what is installed,
@@ -335,12 +335,12 @@ const NO_BACKSLASH_RE = /^[^\\]*$/;
  * TypeScript module-resolution inputs: which commands in a script are read as the compiler, and the
  * configs demanded beside the ones the scripts compile.
  */
-const TypeScriptConfigSchema = z.object({
+const TypeScriptConfigSchema = z.strictObject({
   compilers: z.array(z.string().min(1)).optional()
     .describe(`Command names (basenames) a \`package.json\` script segment is read as invoking the TypeScript compiler, for \`tsconfig_invocations\`. Default: ${DEFAULT_TSCONFIG_COMPILERS.map((name) => '`' + name + '`').join(', ')}. A list replaces the default.`),
   configs: z.array(z.string().min(1).regex(NON_ABSOLUTE_ANY_PLATFORM_RE, DECLARED_TSCONFIG_RELATIVE_ONLY).regex(NON_BARE_SPECIFIER_RE, DECLARED_TSCONFIG_RELATIVE_ONLY).regex(NO_BACKSLASH_RE, DECLARED_TSCONFIG_RELATIVE_ONLY)).optional()
     .describe('tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file\'s directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file\'s directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation.'),
-}).strict().describe('TypeScript module-resolution inputs');
+}).describe('TypeScript module-resolution inputs');
 
 /**
  * Resources section of project configuration.
@@ -368,22 +368,22 @@ const TypeScriptConfigSchema = z.object({
  * in someone else's PR. Do not "restore" the old sentence; close the gap or
  * leave the warning.
  */
-export const ResourcesConfigSchema = z.object({
+export const ResourcesConfigSchema = z.strictObject({
   include: z.array(z.string()).optional()
     .describe('Global default include patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ It does NOT scope the projection, so it does not scope `vat resources query` or `vat resources check`: those read the tracked tree. See `exclude` for the measurement.'),
   exclude: z.array(z.string()).optional()
     .describe('Global default exclude patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ **It does NOT constrain the projection**, so `vat resources query` and `vat resources check` still see every path listed here. That is what a projection IS — the tree, not a view of it — and `.gitignore` IS honoured, so this is not a junk-enumeration problem. Measured on one adopter: `scan` reported 1,473 files while the same tree\'s projection held 11,685 members, 142 of them under a directory listed here. A check written against a path you excluded will fire on it; narrow the check\'s own SQL with a `WHERE path NOT LIKE …` predicate.'),
-  collections: z.record(z.string(), CollectionConfigSchema).optional()
+  collections: keyedRecord(z.string(), CollectionConfigSchema).optional()
     .describe('Named collections of resources'),
   validation: ValidationConfigSchema.optional()
     .describe('Validation framework config: severity overrides and per-code allow entries (applied inside ResourceRegistry.validate)'),
   linkAuth: LinkAuthConfigSchema.optional()
     .describe('Authenticated external link resolution config (issue #113 / link-auth engine)'),
-  checks: z.record(z.string(), ResourceCheckSchema).superRefine((checks, context) => {
+  checks: keyedRecord(z.string(), ResourceCheckSchema).superRefine((checks, context) => {
     // 🔑 One identity per check: findings, the progress log and cost records are keyed on the name.
     for (const name of Object.keys(checks).filter((key) => BUILTIN_CHECK_NAMES.includes(key))) {
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: [name],
         message: `"${name}" is a built-in check's name, and the built-in always runs, so rename this check`
           + ' (a copy of a built-in\'s sqlTwin needs a name of its own).',
@@ -395,7 +395,7 @@ export const ResourcesConfigSchema = z.object({
     .describe('Structured-row extractors: which files become rows in which relations. Absent: every extractor runs on its defaults only.'),
   typescript: TypeScriptConfigSchema.optional()
     .describe('TypeScript module-resolution inputs for the `tsconfig_*` relations'),
-}).strict().describe('Resources section of project configuration');
+}).describe('Resources section of project configuration');
 
 export type ResourcesConfig = z.infer<typeof ResourcesConfigSchema>;
 
@@ -406,22 +406,22 @@ export type ResourcesConfig = z.infer<typeof ResourcesConfigSchema>;
 /**
  * A rule for excluding references from a skill bundle.
  */
-export const ExcludeReferenceRuleSchema = z.object({
+export const ExcludeReferenceRuleSchema = z.strictObject({
   // ⚠️ Relative to the PROJECT root, not the skill root — this said "skill root" and was wrong.
   // `walk-link-graph.ts:650` matches against `safePath.relative(options.projectRoot, targetPath)`
   // and `skill-packager.ts:607` passes the project root, so a pattern written against the skill
   // root silently matches nothing.
   patterns: z.array(z.string()).describe('Glob patterns matched against path relative to project root'),
   template: z.string().optional().describe('Handlebars template for rewriting links to matched files'),
-}).strict();
+});
 
 /**
  * Configuration for excluding references from a skill bundle.
  */
-export const ExcludeReferencesFromBundleSchema = z.object({
+export const ExcludeReferencesFromBundleSchema = z.strictObject({
   rules: z.array(ExcludeReferenceRuleSchema).optional().default([]),
   defaultTemplate: z.string().optional().describe('Handlebars template for non-bundled links that don\'t match any rule'),
-}).strict();
+});
 
 /**
  * A file entry mapping a source path to a destination path in the skill output.
@@ -431,7 +431,7 @@ export const ExcludeReferencesFromBundleSchema = z.object({
  * - dest: path relative to the skill's output directory (sibling to SKILL.md)
  * - integrity (optional): byte-verify the copied set against the matched source set at build time
  */
-export const SkillFileEntrySchema = z.object({
+export const SkillFileEntrySchema = z.strictObject({
   source: z.string().min(1)
     // A `..` segment AFTER a glob's static base is a malformed PATTERN, not a
     // path. `glob` honors it and climbs above the base the pattern is resolved
@@ -450,7 +450,7 @@ export const SkillFileEntrySchema = z.object({
     .refine(
       (s) => !hasParentTraversalSegment(globMagicRemainder(s)),
       {
-        message:
+        error:
           "source must not contain a '..' segment after its static base: parent-directory " +
           'traversal inside the glob portion escapes the base the pattern is resolved against',
       },
@@ -465,14 +465,14 @@ export const SkillFileEntrySchema = z.object({
     .refine(
       (d) => !isAbsoluteAnyPlatform(d) && !hasParentTraversalSegment(d),
       {
-        message:
+        error:
           'dest must be a relative path contained in the skill output directory: ' +
           'no absolute paths (e.g. "/etc/x" or a Windows drive path) and no ".." traversal segments',
       },
     )
     .describe('Destination path relative to skill output directory'),
   integrity: z.boolean().optional().describe('When true, the build asserts the copied dest set exactly matches the matched source set and each file is byte-identical (a future copy-time check; late-bound)'),
-}).strict();
+});
 
 export type SkillFileEntry = z.infer<typeof SkillFileEntrySchema>;
 
@@ -489,13 +489,13 @@ export type SkillFileEntry = z.infer<typeof SkillFileEntrySchema>;
  *   check that a skill's documented invocation matches its declared executable
  *   kind (e.g. flagging a `python` executable documented as run via `node`).
  */
-export const SkillExecutableEntrySchema = z.object({
+export const SkillExecutableEntrySchema = z.strictObject({
   path: z.string().min(1).describe('Path to the executable, relative to the skill root'),
   kind: z.enum(['node', 'python', 'shell', 'pwsh', 'binary'])
     .describe('Executable kind (informs launch-guidance linting)'),
   howInvoked: z.string().min(1)
     .describe('Canonical human invocation, e.g. "uv run csvsum.py" or "node dist/csvsum.mjs"'),
-}).strict();
+});
 
 export type SkillExecutableEntry = z.infer<typeof SkillExecutableEntrySchema>;
 
@@ -507,11 +507,11 @@ export type SkillExecutableEntry = z.infer<typeof SkillExecutableEntrySchema>;
  * `configure`/`run` parse a single strict source of truth.
  */
 export const SkillSourceDescriptorSchema = z.union([
-  z.object({ workspace: z.string().min(1) }).strict(),
-  z.object({ npm: z.string().min(1) }).strict(),
-  z.object({ url: z.string().min(1), sha256: z.string().min(1).optional() }).strict(),
-  z.object({ path: z.string().min(1) }).strict(),
-  z.object({ vendored: z.literal(true) }).strict(),
+  z.strictObject({ workspace: z.string().min(1) }),
+  z.strictObject({ npm: z.string().min(1) }),
+  z.strictObject({ url: z.string().min(1), sha256: z.string().min(1).optional() }),
+  z.strictObject({ path: z.string().min(1) }),
+  z.strictObject({ vendored: z.literal(true) }),
 ]).describe('Typed skill source: workspace | npm | url(+sha256) | path | vendored');
 
 export type SkillSourceDescriptor = z.infer<typeof SkillSourceDescriptorSchema>;
@@ -521,16 +521,16 @@ export type SkillSourceDescriptor = z.infer<typeof SkillSourceDescriptorSchema>;
  * config error (Postel: this is vat-produced/validated data, §schema strategy).
  * Every field is optional; omitted knobs fall back to built-in defaults.
  */
-export const TestConfigSchema = z.object({
+export const TestConfigSchema = z.strictObject({
   model: z.string().min(1).optional()
     .describe('Pinned model for reproducibility (default: a fixed model, not "whatever the caller has")'),
-  maxTurns: z.number().int().positive().optional()
+  maxTurns: wholeNumber().positive().optional()
     .describe('Per-spawn cap on executor/grader turns'),
-  maxBudgetUsd: z.number().positive().optional()
+  maxBudgetUsd: numberOrInfinity().refine((value) => value > 0, { error: 'Too small: expected number to be >0' }).meta({ exclusiveMinimum: 0 }).optional()
     .describe('Hard USD budget cap passed to the CLI'),
-  timeout: z.number().int().positive().optional()
+  timeout: wholeNumber().positive().optional()
     .describe('Wall-clock timeout in seconds'),
-  stall: z.number().int().positive().optional()
+  stall: wholeNumber().positive().optional()
     .describe('Stall-watchdog seconds (kill on no stream output)'),
   evals: z.string().min(1).optional()
     .describe('Which evals.json to grade against: a path relative to the skill source, an absolute path, or an npm bare specifier (resolved via the target package\'s exports map). A suite outside the skill tree is the normal case when the skill is not the one you authored. The CLI flag --evals resolves against the current directory instead.'),
@@ -553,13 +553,13 @@ export const TestConfigSchema = z.object({
    * that is produced by a bundler step and not committed to source.
    * A non-zero exit code aborts the run (preflight failure, exit 2).
    */
-  env: z.record(z.string(), z.string()).optional()
+  env: keyedRecord(z.string(), z.string()).optional()
     .describe('Feature B: explicit env var injections for the executor spawn. Values support ${fixturesDir}, ${stagedSkillDir}, ${harnessRoot}, ${resultsDir} interpolation. ${fixturesDir} is PER-EVAL: it names the staged workspace for that one eval (a fixtures/ dir beneath the executor working directory), so the eval must declare input files; the other tokens are run-scoped. Protected names (PATH, auth, model, admin) cannot be overridden.'),
   passEnv: z.array(z.string().min(1)).optional()
     .describe('Feature A: names of host env vars to forward to the executor spawn if present. Protected names are ignored with a warning.'),
   build: z.string().min(1).optional()
     .describe('Shell command run once, before staging, to generate build artifacts (cwd = config root)'),
-}).strict().describe('Per-skill vat skill test configuration');
+}).describe('Per-skill vat skill test configuration');
 
 export type TestConfig = z.infer<typeof TestConfigSchema>;
 
@@ -574,7 +574,7 @@ const SkillValidationConfigSchema = ValidationConfigSchema.superRefine((config, 
     for (const code of Object.keys(config[field] ?? {})) {
       if (!(NOT_ADMITTED_CODE_LIST as readonly string[]).includes(code)) continue;
       context.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: [field, code],
         message: `\`${code}\` reports a file the resource crawl did not admit, and only`
           + ' `resources.validation` resolves it — a skill\'s `validation` never sees it.'
@@ -590,10 +590,10 @@ const SkillValidationConfigSchema = ValidationConfigSchema.superRefine((config, 
  * Controls how a skill is bundled: link-follow depth, resource naming,
  * reference exclusion rules, and validation overrides.
  */
-export const SkillPackagingConfigSchema = z.object({
+export const SkillPackagingConfigSchema = z.strictObject({
   publish: z.boolean().optional()
     .describe('Whether this skill is published for distribution (default: true). Set to false for in-development skills.'),
-  linkFollowDepth: z.union([z.number().int().min(0), z.literal('full')]).optional(),
+  linkFollowDepth: z.union([wholeNumber().min(0), z.literal('full')]).optional(),
   resourceNaming: z.enum(['basename', 'resource-id', 'preserve-path']).optional(),
   stripPrefix: z.string().optional(),
   excludeNavigationFiles: z.boolean().optional(),
@@ -607,7 +607,7 @@ export const SkillPackagingConfigSchema = z.object({
     .describe('vat skill test configuration for this skill'),
   executables: z.array(SkillExecutableEntrySchema).optional()
     .describe('Declared executables the skill ships — stable names for eval toolExpectations + launch-guidance linting'),
-}).strict().describe('Skill packaging configuration');
+}).describe('Skill packaging configuration');
 
 export type SkillPackagingConfig = z.infer<typeof SkillPackagingConfigSchema>;
 
@@ -618,12 +618,12 @@ export type SkillPackagingConfig = z.infer<typeof SkillPackagingConfigSchema>;
  *
  * Defines how to find SKILL.md files and how to package them.
  */
-export const SkillsConfigSchema = z.object({
+export const SkillsConfigSchema = z.strictObject({
   include: z.array(z.string()).min(1).describe('Glob patterns to find SKILL.md files (e.g., "skills/**/SKILL.md")'),
   exclude: z.array(z.string()).optional().describe('Glob patterns to exclude'),
   defaults: SkillPackagingConfigSchema.optional().describe('Default packaging config for all skills'),
-  config: z.record(z.string(), SkillPackagingConfigSchema).optional().describe('Per-skill packaging config overrides (keyed by skill name)'),
-}).strict().describe('Skills discovery and packaging configuration');
+  config: keyedRecord(z.string(), SkillPackagingConfigSchema).optional().describe('Per-skill packaging config overrides (keyed by skill name)'),
+}).describe('Skills discovery and packaging configuration');
 
 export type SkillsConfig = z.infer<typeof SkillsConfigSchema>;
 
@@ -734,7 +734,7 @@ export type SkillsConfig = z.infer<typeof SkillsConfigSchema>;
  * declaration is assignable to `JsonValue` with no cast at the seam that records
  * it verbatim on `zone_provenance.parameterSet`.
  */
-export const ExtentRefusalRuleSchema = z.object({
+export const ExtentRefusalRuleSchema = z.strictObject({
   label: z.string().min(1)
     .describe('OPAQUE name for this refusal, reported verbatim as the realization_conditions.code of every candidate this rule refuses. The primitive never interprets it: a caller that wants the shipped skill walker\'s vocabulary supplies that vocabulary here, and a caller with its own supplies its own. Required, because a refusal with no label is the payload-free verdict this rule shape exists to replace.'),
   patterns: z.array(z.string().min(1)).default([])
@@ -743,11 +743,11 @@ export const ExtentRefusalRuleSchema = z.object({
     .describe('Basenames matched CASE-INSENSITIVELY against a candidate member\'s basename, e.g. "README.md". Deliberately NOT a glob: patterns matches a root-relative PATH, and a brace alternation over that path cannot enumerate the spellings a case-insensitive filesystem generates freely (Readme.md, README.MD, ReadMe.md), so the glob approximation silently under-matches exactly the spellings that occur in the wild. Folding is toLowerCase(), never toLocaleLowerCase() — see basenameMatcher in agent-skills/src/validators/validation-rules.ts.'),
   kinds: z.array(z.string().min(1)).default([])
     .describe('resources.kind values refused, e.g. "directory". This is the only way a declaration can refuse a DIRECTORY target: a directory\'s path is shaped like any other path, so no glob over the path can express the distinction — the entity kind can.'),
-  flags: z.record(z.string().min(1), z.boolean()).default({})
+  flags: keyedRecord(z.string().min(1), z.boolean()).default({})
     .describe('BOOLEAN COLUMNS of the candidate\'s resource_realizations row, as column name → the value that refuses, e.g. { "gitignored": true } or { "gitignored": true, "exists": true }. CONJUNCTIVE within the record — every named column must equal its declared value — which is the only way to state a guarded rule such as walk-link-graph.ts\'s existence-gated gitignore branch; an empty record never matches. The column name is NOT an open vocabulary the way kinds is: a realization row has a fixed shape, so a name no boolean column carries is a rule that could never fire and the closure THROWS on it rather than silently refusing nothing.'),
   payload: JsonValueSchema.default(null)
     .describe('OPAQUE caller data about this rule, copied verbatim onto realization_conditions.matchedPayload for every candidate it refuses and NEVER interpreted by the primitive — the same contract label has, for facts that are not a name. It exists because a caller\'s rule carries vocabulary the primitive has no column for: the skill translation puts an excludeReferencesFromBundle rule\'s index and its template here, neither of which a closure could be taught without hardcoding one caller\'s domain. Null when the caller declares none.'),
-}).strict().describe('One labelled refusal rule of a closure extent\'s ordered cascade. The four matchers are unordered WITHIN a rule (they share the one label); ACROSS rules the array order is behaviour.');
+}).describe('One labelled refusal rule of a closure extent\'s ordered cascade. The four matchers are unordered WITHIN a rule (they share the one label); ACROSS rules the array order is behaviour.');
 
 export type ExtentRefusalRule = z.infer<typeof ExtentRefusalRuleSchema>;
 
@@ -771,7 +771,7 @@ export const ReferenceDialectSchema = z.enum(['href', 'claude-import'])
 
 export type ReferenceDialect = z.infer<typeof ReferenceDialectSchema>;
 
-export const ExtentDeclarationSchema = z.object({
+export const ExtentDeclarationSchema = z.strictObject({
   kind: ZoneKindSchema
     .describe('The resolution_contexts.kind this extent has, e.g. "skill". Open vocabulary; must match the kind the contributor is registered under.'),
   closureFrom: z.string().min(1)
@@ -780,7 +780,7 @@ export const ExtentDeclarationSchema = z.object({
     .describe('Which blob_references syntactic forms the closure traverses under the "href" dialect. Defaults to the three markdown forms; an @-prefixed or bare token is ambiguous at the blob layer, so following one is an explicit choice. MUST be [] under "claude-import", whose edges are harness_blob_imports rather than blob_references — a form list there would read as a filter that filters nothing.'),
   referenceDialect: ReferenceDialectSchema.default('href')
     .describe('Which edges this closure follows and how it INTERPRETS them. Defaults to "href": blob_references rows of the follow forms, resolved under RFC 3986 through resolveLocalHref. "claude-import" is Claude Code\'s own @-import reading of a CLAUDE.md, rules file or anything they import: the edges are harness_blob_imports rows — the harness\'s extractor, not VAT\'s lexer — resolved as the harness resolves them: ~ and ~/ expand to the home directory (landing OUTSIDE the corpus, which is the healthy state the vendor recommends for sharing instructions across worktrees), a leading / is filesystem-absolute, anything else is relative to the importing file\'s directory, with no percent-decoding. Inert data, so it rides onto zone_provenance.parameterSet verbatim and the store correctly treats two runs over one tree under different dialects as two different questions.'),
-  maxDepth: z.union([z.number().int().min(0), z.literal('full')]).default('full')
+  maxDepth: z.union([wholeNumber().min(0), z.literal('full')]).default('full')
     .describe('Reference hops from the root, or "full" for an unbounded closure. Same union as skills packaging linkFollowDepth, so one concept has one spelling.'),
   traverseGlobs: z.array(z.string().min(1)).min(1).nullable().default(null)
     .describe('Which targets this closure walks THROUGH, as root-relative globs (dot files included). A target matching none is a LEAF: admitted as a member WITHOUT being charged against maxDepth — bundling it enqueues nothing, so there is no hop for the budget to bound — and never traversed, so its own references are not this extent\'s edges. Checked BEFORE the depth bound and AFTER the refusal cascade, which is the order walk-link-graph.ts checks them in. Null (the default) means every target is a door and every target is charged. An EMPTY list is refused: it would walk through nothing while reading like "no restriction". The build lanes declare the glob their registry crawls (["**/*.md"]), because walk-link-graph.ts traverses registry MEMBERS — a parser-kind rule is wider, since .txt and README parse as markdown yet ship unopened. The root is always traversed.'),
@@ -788,12 +788,12 @@ export const ExtentDeclarationSchema = z.object({
     .describe('ORDERED refusal cascade — FIRST MATCH WINS, and the winning rule\'s label is what the refusal reports as its condition code. THE ORDER IS BEHAVIOUR: a candidate matching two rules is attributed to the earlier one, the same way walk-link-graph.ts\'s classifyExclusion attributes a directory that is also pattern-matched to "directory-target" rather than to "pattern-matched". Never rewrite this as a set or a record. A refused candidate is neither admitted nor traversed through, so the subtree reachable only through it is refused with it.'),
   admitPaths: z.array(z.string().min(1)).default([])
     .describe('Exact root-relative paths admitted even when a refusals rule matches them. The same rule closureFrom already gets: an explicit declaration outranks a net, because a glob never named the file it caught. Checked BEFORE the cascade, so an admitted path never reports a refusal label. Matched by exact string equality against the root-relative, forward-slashed path — never a prefix or glob test, since the explicit-vs-glob distinction is the whole point of the field.'),
-}).strict().superRefine((declaration, context) => {
+}).superRefine((declaration, context) => {
   // One field, one meaning: under `claude-import` the edges are not
   // blob_references rows, so a form list could only ever be ignored.
   if (declaration.referenceDialect === 'claude-import' && declaration.follow.length > 0) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['follow'],
       message: 'follow must be [] under referenceDialect "claude-import": its edges are harness_blob_imports rows, which no syntactic form selects',
     });
@@ -809,7 +809,7 @@ export type ExtentDeclaration = z.infer<typeof ExtentDeclarationSchema>;
  * `resolution_contexts.contextId` suffix — so two declarations under one root
  * cannot collide, and the same name under two federated roots stays distinct.
  */
-export const ExtentsConfigSchema = z.record(z.string().min(1), ExtentDeclarationSchema)
+export const ExtentsConfigSchema = keyedRecord(z.string().min(1), ExtentDeclarationSchema)
   .describe('Closure-defined extents, keyed by extent name');
 
 export type ExtentsConfig = z.infer<typeof ExtentsConfigSchema>;
@@ -833,30 +833,30 @@ export type ExtentsConfig = z.infer<typeof ExtentsConfigSchema>;
  * maintained.
  */
 export const ExternalPluginSourceSchema = z.discriminatedUnion('source', [
-  z.object({
+  z.strictObject({
     source: z.literal('github'),
     repo: z.string().min(1).describe('owner/repo'),
     ref: z.string().optional().describe('Branch or tag (default: the repo default branch)'),
     sha: z.string().optional().describe('Pin to an exact commit (overrides ref for reproducibility)'),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     source: z.literal('url'),
-    url: z.string().url(),
+    url: z.url(),
     ref: z.string().optional(),
     sha: z.string().optional(),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     source: z.literal('npm'),
     package: z.string().min(1),
     version: z.string().optional(),
     registry: z.string().optional(),
-  }).strict(),
-  z.object({
+  }),
+  z.strictObject({
     source: z.literal('pip'),
     package: z.string().min(1),
     version: z.string().optional(),
     registry: z.string().optional(),
-  }).strict(),
+  }),
 ]).describe('External plugin source, passed through verbatim to marketplace.json');
 
 export type ExternalPluginSource = z.infer<typeof ExternalPluginSourceSchema>;
@@ -879,7 +879,7 @@ export type ExternalPluginSource = z.infer<typeof ExternalPluginSourceSchema>;
  *   `changelog`, and `skills` must be `[]` — an external plugin is never built or copied by
  *   VAT, only referenced.
  */
-export const ClaudeMarketplacePluginEntrySchema = z.object({
+export const ClaudeMarketplacePluginEntrySchema = z.strictObject({
   name: z.string()
     .regex(/^[a-z0-9][a-z0-9-]*$/, 'Plugin name must be lowercase alphanumeric with hyphens (regex: ^[a-z0-9][a-z0-9-]*$)')
     .describe('Plugin name (lowercase alphanumeric with hyphens)'),
@@ -894,19 +894,19 @@ export const ClaudeMarketplacePluginEntrySchema = z.object({
   exclude: z.array(z.string()).optional()
     .describe('Patterns (relative to the plugin source dir) to leave out of the verbatim tree-copy: a glob ("scratch/**"), or a directory name with or without a trailing slash ("scratch", "scratch/") which covers that directory and everything under it. Incompatible with externalSource'),
   version: z.string().regex(SEMVER_REGEX, {
-    message: 'version must be a valid semver string (e.g., "1.2.3" or "1.0.0-rc.1")',
+    error: 'version must be a valid semver string (e.g., "1.2.3" or "1.0.0-rc.1")',
   }).optional()
     .describe('Per-plugin semver version (overrides root package.json:version for this plugin)'),
   changelog: z.string().optional()
     .describe('Path to per-plugin CHANGELOG (relative to plugin source dir; default: <source>/CHANGELOG.md if it exists). Incompatible with externalSource'),
   externalSource: ExternalPluginSourceSchema.optional()
     .describe('Reference a plugin published in another marketplace/repo. VAT never builds or copies it — the source object is emitted verbatim into marketplace.json. See ExternalPluginSourceSchema'),
-}).strict().superRefine((entry, ctx) => {
+}).superRefine((entry, ctx) => {
   if (entry.externalSource === undefined) return;
   const skillsIsEmpty = entry.skills !== '*' && entry.skills.length === 0;
   if (!skillsIsEmpty) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['skills'],
       message: 'skills must be [] when externalSource is set — an external plugin is never built locally',
     });
@@ -914,7 +914,7 @@ export const ClaudeMarketplacePluginEntrySchema = z.object({
   for (const field of ['source', 'exclude', 'changelog'] as const) {
     if (entry[field] !== undefined) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: [field],
         message: `${field} is incompatible with externalSource — an external plugin is never built locally`,
       });
@@ -922,7 +922,7 @@ export const ClaudeMarketplacePluginEntrySchema = z.object({
   }
   if (entry.files !== undefined && entry.files.length > 0) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['files'],
       message: 'files is incompatible with externalSource — an external plugin is never built locally',
     });
@@ -935,7 +935,7 @@ export type ClaudeMarketplacePluginEntry = z.infer<typeof ClaudeMarketplacePlugi
  * Publish configuration for a Claude marketplace.
  * Controls where and how the marketplace is published to a Git branch or repo.
  */
-export const ClaudeMarketplacePublishSchema = z.object({
+export const ClaudeMarketplacePublishSchema = z.strictObject({
   branch: z.string().optional()
     .describe('Target branch name (default: claude-marketplace)'),
   remote: z.string().optional()
@@ -948,18 +948,18 @@ export const ClaudeMarketplacePublishSchema = z.object({
     .describe('SPDX license identifier (e.g., "mit") or file path (e.g., "./LICENSE")'),
   sourceRepo: z.union([z.boolean(), z.string()]).optional()
     .describe('Source repo URL for commit metadata (false to disable, string to override)'),
-}).strict().describe('Publish configuration for marketplace distribution');
+}).describe('Publish configuration for marketplace distribution');
 
 export type ClaudeMarketplacePublish = z.infer<typeof ClaudeMarketplacePublishSchema>;
 
 /**
  * Configuration for a single Claude marketplace.
  */
-export const ClaudeMarketplaceSchema = z.object({
-  owner: z.object({
+export const ClaudeMarketplaceSchema = z.strictObject({
+  owner: z.strictObject({
     name: z.string(),
     email: z.string().optional(),
-  }).strict().describe('Marketplace owner information'),
+  }).describe('Marketplace owner information'),
 
   skills: z.union([z.literal('*'), z.array(z.string())]).optional()
     .describe('Default skill filter for the marketplace — restricts which skills are available when plugins use skills: "*". Omit to allow all skills. This does NOT add skills directly; skills are always selected per-plugin.'),
@@ -969,26 +969,26 @@ export const ClaudeMarketplaceSchema = z.object({
 
   plugins: z.array(ClaudeMarketplacePluginEntrySchema).min(1)
     .describe('Plugin groupings within this marketplace'),
-}).strict().describe('Configuration for a Claude plugin marketplace');
+}).describe('Configuration for a Claude plugin marketplace');
 
 export type ClaudeMarketplaceConfig = z.infer<typeof ClaudeMarketplaceSchema>;
 
 /**
  * Claude-specific section of project configuration.
  */
-export const ClaudeConfigSchema = z.object({
+export const ClaudeConfigSchema = z.strictObject({
   managedSettings: z.string().optional()
     .describe('Path to managed-settings.json for schema validation (relative to config file)'),
   // The name is a directory under dist/.claude/plugins/marketplaces/ that `vat claude plugin
   // build` removes and rebuilds, so it must be exactly one path segment.
-  marketplaces: z.record(
+  marketplaces: keyedRecord(
     z.string().refine(isSingleFsSegment, {
-      message: String.raw`marketplace name must be a single path segment (not empty, ".", or "..", and no "/", "\", NUL or drive prefix)`,
+      error: String.raw`marketplace name must be a single path segment (not empty, ".", or "..", and no "/", "\", NUL or drive prefix)`,
     }),
     ClaudeMarketplaceSchema,
   ).optional()
     .describe('Named map of Claude plugin marketplaces (never singleton)'),
-}).strict().describe('Claude-specific project configuration');
+}).describe('Claude-specific project configuration');
 
 export type ClaudeConfig = z.infer<typeof ClaudeConfigSchema>;
 
@@ -1001,12 +1001,12 @@ export type ClaudeConfig = z.infer<typeof ClaudeConfigSchema>;
  * skill. Mixing the two would let a per-skill override silently change the judge,
  * undermining cross-skill eval comparability.
  */
-export const SkillTestGlobalConfigSchema = z.object({
+export const SkillTestGlobalConfigSchema = z.strictObject({
   graderModel: z.string().min(1).optional()
     .describe('Pinned grader/judge model for `vat skill test` grading (default: DEFAULT_GRADER_MODEL)'),
-  concurrency: z.number().int().positive().optional()
+  concurrency: wholeNumber().positive().optional()
     .describe('Bounded-parallel executor→grader pipeline width (default: DEFAULT_CONCURRENCY)'),
-}).strict().describe('Global vat skill test configuration (graderModel, concurrency)');
+}).describe('Global vat skill test configuration (graderModel, concurrency)');
 
 export type SkillTestGlobalConfig = z.infer<typeof SkillTestGlobalConfigSchema>;
 
@@ -1055,22 +1055,22 @@ export type SkillTestGlobalConfig = z.infer<typeof SkillTestGlobalConfigSchema>;
  * An adopter may lower that per bundle. See
  * `docs/concepts/knowledge-interop-formats.md`.
  */
-export const OkfBundleConfigSchema = z.object({
+export const OkfBundleConfigSchema = z.strictObject({
   root: z.string().min(1)
     .describe('Bundle root directory, relative to the config file. Population is SPEC-DEFINED — every non-reserved .md beneath it — and is deliberately not narrowable by a glob.'),
   severity: z.enum(['error', 'warning', 'info']).optional()
     .describe('Severity for this bundle\'s conformance findings (default: "error"). VAT is producer-side, so it gates; §11\'s "MUST NOT reject" binds consumers, not publishers.'),
-}).strict().describe('One declared OKF bundle: a root directory whose population the spec defines');
+}).describe('One declared OKF bundle: a root directory whose population the spec defines');
 
 export type OkfBundleConfig = z.infer<typeof OkfBundleConfigSchema>;
 
 /**
  * OKF section of project configuration.
  */
-export const OkfConfigSchema = z.object({
-  bundles: z.record(z.string(), OkfBundleConfigSchema)
+export const OkfConfigSchema = z.strictObject({
+  bundles: keyedRecord(z.string(), OkfBundleConfigSchema)
     .describe('Named map of OKF bundles (never singleton, mirroring claude.marketplaces)'),
-}).strict().describe('Open Knowledge Format bundles this project publishes');
+}).describe('Open Knowledge Format bundles this project publishes');
 
 export type OkfConfig = z.infer<typeof OkfConfigSchema>;
 
@@ -1094,14 +1094,14 @@ export type OkfConfig = z.infer<typeof OkfConfigSchema>;
  * without them is exactly conformant and honest about what is missing. VAT may
  * PROPOSE candidates for a human to confirm; it must never write them silently.
  */
-export const ArdEntryOverridesSchema = z.object({
+export const ArdEntryOverridesSchema = z.strictObject({
   representativeQueries: z.array(z.string().min(1)).optional()
     .describe('2-5 sample natural-language queries this resource serves. AUTHORED — VAT never generates these. Omitting them emits a conformance warning, which is the honest outcome.'),
   capabilities: z.array(z.string().min(1)).optional()
     .describe('Short skill/tool tokens enabling structured filtering without fetching the artifact'),
   type: z.string().min(1).optional()
     .describe('Override the media type derived from the declaring surface. Needed only for a surface VAT cannot derive a defensible type for.'),
-}).strict().describe('Author-supplied fields for one ARD entry; everything derivable is deliberately absent');
+}).describe('Author-supplied fields for one ARD entry; everything derivable is deliberately absent');
 
 export type ArdEntryOverrides = z.infer<typeof ArdEntryOverridesSchema>;
 
@@ -1143,7 +1143,7 @@ export type ArdEntryOverrides = z.infer<typeof ArdEntryOverridesSchema>;
  * ⛔ An OKF bundle likewise has no blessed type — `application/okf-bundle` is an
  * open upstream issue (ards-project/ard-spec#27), not a fact.
  */
-export const ArdTrustManifestConfigSchema = z.object({
+export const ArdTrustManifestConfigSchema = z.strictObject({
   // 🚨 `.min(1)` accepted a bare `attacker.com`, which is none of the three
   // forms this description advertises and carries no authority to bind — so the
   // one security-relevant check in the ARD lane was the one refused LATEST, at
@@ -1157,11 +1157,11 @@ export const ArdTrustManifestConfigSchema = z.object({
     .describe('Cryptographic workload identifier (SPIFFE ID, DID, or HTTPS FQDN URI). Its trust domain MUST align with the publisher segment of every entry identifier.'),
   identityType: z.string().min(1).optional()
     .describe('Hint for the identity format (e.g. "spiffe", "did", "https")'),
-}).strict().describe('Org-level trust identity attached to emitted entries');
+}).describe('Org-level trust identity attached to emitted entries');
 
 export type ArdTrustManifestConfig = z.infer<typeof ArdTrustManifestConfigSchema>;
 
-export const ArdConfigSchema = z.object({
+export const ArdConfigSchema = z.strictObject({
   // The message spells out DOMAIN, because the field name alone reads as a
   // display name and the bare regex failure says only "Invalid". An adopter's
   // first attempt here is their organisation's name, spaces and capitals
@@ -1226,16 +1226,16 @@ export const ArdConfigSchema = z.object({
   // the skill was published typed as an OKF bundle at exit 0. A bare name stays
   // legal for the ordinary case where it names one surface; emission REFUSES it
   // the moment it names two.
-  entries: z.record(z.string(), ArdEntryOverridesSchema).optional()
+  entries: keyedRecord(z.string(), ArdEntryOverridesSchema).optional()
     .describe('Author-supplied fields, keyed by "<kind>:<name>" (e.g. "skill:expenses", "okf-bundle:handbook") or by a bare name when only one surface carries it. Everything derivable is derived and must not appear here.'),
-}).strict().describe('ARD entry emission configuration (emit, never depend — ARD is v0.91 Proposal)');
+}).describe('ARD entry emission configuration (emit, never depend — ARD is v0.91 Proposal)');
 
 export type ArdConfig = z.infer<typeof ArdConfigSchema>;
 
 /**
  * Complete project configuration schema.
  */
-export const ProjectConfigSchema = z.object({
+export const ProjectConfigSchema = z.strictObject({
   skills: SkillsConfigSchema.optional()
     .describe('Skills discovery and packaging configuration'),
   resources: ResourcesConfigSchema.optional()
@@ -1250,6 +1250,6 @@ export const ProjectConfigSchema = z.object({
     .describe('Open Knowledge Format bundles this project publishes'),
   ard: ArdConfigSchema.optional()
     .describe('Agentic Resource Discovery emission configuration'),
-}).strict().describe('vibe-agent-toolkit project configuration');
+}).describe('vibe-agent-toolkit project configuration');
 
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;

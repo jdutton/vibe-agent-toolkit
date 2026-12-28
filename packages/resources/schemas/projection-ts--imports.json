@@ -44,11 +44,11 @@
           "description": "The module reference: `import` an ImportDeclaration; `export` an ExportDeclaration with a module specifier; `importEquals` `import x = require('m')`; `dynamic` `import(...)`; `importType` a type-position `import('m')`; `require` a call whose callee is the identifier `require`, by spelling; `createRequire` a call `createRequire(...)('m')` or a call through a name a variable declarator anywhere in the file binds to a `createRequire(...)` result (the bare name, a local name a top-level import from `module` or `node:module` binds, or `X.createRequire`); `ambient` `declare module 'm'`; `referencePath`, `referenceTypes`, `referenceLib` a `/// <reference path|types|lib>` directive; `jsdocImport` a JSDoc `@import` tag (`js` only); `jsdocImportType` a JSDoc `import('m')` type (`js` only)"
         },
         "specifier": {
+          "description": "The text of the first argument or module specifier when it is a string literal or a template literal with no substitutions (for a call, seen through any parentheses around the argument), else null",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The text of the first argument or module specifier when it is a string literal or a template literal with no substitutions (for a call, seen through any parentheses around the argument), else null"
+          ]
         },
         "specifierForm": {
           "anyOf": [
@@ -133,11 +133,11 @@
           "description": "The `resolution-mode` attribute through TypeScript's getResolutionModeOverride (on `import`/`export` attributes, an `importType`'s attributes, a `referenceTypes` directive), or null"
         },
         "attributeType": {
+          "description": "The `with { type }` attribute's value, or null",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The `with { type }` attribute's value, or null"
+          ]
         },
         "scope": {
           "type": "string",

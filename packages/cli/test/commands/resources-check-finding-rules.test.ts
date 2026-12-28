@@ -7,7 +7,7 @@
  *
  * Beside them, every published finding's own rule: a `column` carries its `line`.
  *
- * `zod-to-json-schema` drops refinements, so the generator emits them through `presenceImplies`; the
+ * `toJsonSchema` drops refinements, so the generator emits them through `presenceImplies`; the
  * committed-file cases compile the COMMITTED schema and fail the day it stops.
  */
 
@@ -55,12 +55,15 @@ function committed(name: string): Record<string, unknown> {
 
 describe.each(['resources-check', 'orchestrator'])('the committed %s.json', (name) => {
   it('carries every rule on its findings', () => {
-    const document = committed(name) as {
-      definitions: Record<string, { anyOf: { properties: { findings: { items: { allOf?: unknown } } } }[] }>;
+    const document = committed(name) as { definitions: Record<string, unknown> };
+    /** One step down the document, through the `$ref` a shared subschema is named by. */
+    const step = (node: any, key: string): any => {
+      const below = node[key];
+      return below.$ref === undefined ? below : document.definitions[below.$ref.replace('#/definitions/', '')];
     };
-    const items = document.definitions[name]?.anyOf[0]?.properties.findings.items;
+    const items = ['definitions', name, 'oneOf', '0', 'properties', 'findings', 'items'].reduce(step, document);
 
-    expect(items?.allOf).toStrictEqual(EMITTED_RULES);
+    expect(items.allOf).toStrictEqual(EMITTED_RULES);
   });
 });
 

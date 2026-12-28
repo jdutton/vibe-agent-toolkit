@@ -1,10 +1,10 @@
 {
   "name": "@vibe-agent-toolkit/cli",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "description": "Command-line interface for vibe-agent-toolkit",
   "type": "module",
   "bin": {
-    "vat": "./dist/bin/vat.js"
+    "vat": "dist/bin/vat.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -60,7 +60,7 @@
     "picomatch": "^4.0.3",
     "semver": "^7.8.6",
     "yaml": "^2.9.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@vibe-agent-toolkit/dev-tools": "workspace:*",

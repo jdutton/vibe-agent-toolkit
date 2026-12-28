@@ -1,5 +1,5 @@
+import { toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 /**
  * vat-owned tool-expectation channel (C2). This is
@@ -11,17 +11,17 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
  * consumer (e.g. the grading reconciler) have to filter out data it doesn't
  * own.
  */
-const ToolRunCheckSchema = z.object({
+const ToolRunCheckSchema = z.strictObject({
   name: z.string().min(1),
   ran: z.boolean(),
   evidence: z.string().optional(),
-}).strict();
+});
 
-const ToolSequenceCheckSchema = z.object({
+const ToolSequenceCheckSchema = z.strictObject({
   steps: z.array(z.string().min(1)),
   satisfied: z.boolean(),
   evidence: z.string().optional(),
-}).strict();
+});
 
 /**
  * A single `mustSucceed` check: the named executable must have
@@ -30,11 +30,11 @@ const ToolSequenceCheckSchema = z.object({
  * that swallows a non-zero exit (e.g. `cmd || true`) can legitimately read as
  * succeeded — this channel judges what the transcript shows, not the real exit.
  */
-const ToolSucceedCheckSchema = z.object({
+const ToolSucceedCheckSchema = z.strictObject({
   name: z.string().min(1),
   succeeded: z.boolean(),
   evidence: z.string().optional(),
-}).strict();
+});
 
 /**
  * The body of a tool verdict, WITHOUT `evalId`. This is what a per-eval
@@ -45,7 +45,7 @@ const ToolSucceedCheckSchema = z.object({
  * merged, per-eval-keyed `tool-eval.json` report where there is no
  * surrounding fragment to source it from.
  */
-export const ToolVerdictBodySchema = z.object({
+export const ToolVerdictBodySchema = z.strictObject({
   mustRun: z.array(ToolRunCheckSchema).optional(),
   mustNotRun: z.array(ToolRunCheckSchema).optional(),
   mustSucceed: z.array(ToolSucceedCheckSchema).optional(),
@@ -59,7 +59,7 @@ export const ToolVerdictBodySchema = z.object({
    * `reconcileGrading`'s summary/expectations reconciliation.
    */
   passed: z.boolean(),
-}).strict();
+});
 
 export type ToolVerdictBody = z.infer<typeof ToolVerdictBodySchema>;
 
@@ -82,15 +82,15 @@ export function computeToolPassed(body: ToolVerdictBody): boolean {
 /** A single eval's tool verdict, keyed by `evalId` — one entry in {@link ToolEvalReportSchema}. */
 export const ToolVerdictSchema = ToolVerdictBodySchema.extend({
   evalId: z.string().min(1),
-}).strict();
+});
 
 export type ToolVerdict = z.infer<typeof ToolVerdictSchema>;
 
 /** vat-owned strict tool-eval report — vat's `tool-eval.json` output artifact. */
-export const ToolEvalReportSchema = z.object({
+export const ToolEvalReportSchema = z.strictObject({
   evals: z.array(ToolVerdictSchema),
-}).strict();
+});
 
 export type ToolEvalReport = z.infer<typeof ToolEvalReportSchema>;
 
-export const ToolEvalReportJsonSchema = zodToJsonSchema(ToolEvalReportSchema, 'tool-eval-report');
+export const ToolEvalReportJsonSchema = toJsonSchema(ToolEvalReportSchema, { name: 'tool-eval-report', target: 'draft-07' });

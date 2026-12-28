@@ -458,7 +458,7 @@ const KIND_SIBLING_ARM = 'sibling-arm';
 const KIND_VAT_PRIVATE_DIR = 'vat-private-dir';
 const KIND_SKILL_CONTENT = 'skill-content';
 
-export const BaselineContaminationHitSchema = z.object({
+export const BaselineContaminationHitSchema = z.strictObject({
   /**
    * What matched: a path under vat's harness root, a declared executable's name,
    * the OTHER arm's workspace directory, or one of vat's private tmp dirs.
@@ -516,15 +516,15 @@ export const BaselineContaminationHitSchema = z.object({
    * exposure, not a new one.
    */
   excerpt: z.string(),
-}).strict();
+});
 
 export type BaselineContaminationHit = z.infer<typeof BaselineContaminationHitSchema>;
 
 /** Per-eval contamination finding for the WITHOUT arm. */
-export const BaselineContaminationSchema = z.object({
+export const BaselineContaminationSchema = z.strictObject({
   evalId: z.string().min(1),
   hits: z.array(BaselineContaminationHitSchema).min(1),
-}).strict();
+});
 
 export type BaselineContamination = z.infer<typeof BaselineContaminationSchema>;
 
@@ -563,11 +563,11 @@ export const ContaminationSignalSchema = BaselineContaminationHitSchema.shape.ki
 export type ContaminationSignal = z.infer<typeof ContaminationSignalSchema>;
 
 /** One eval whose two arms were graded against a different number of expectations. */
-export const BaselineArmSkewSchema = z.object({
+export const BaselineArmSkewSchema = z.strictObject({
   evalId: z.string().min(1),
-  withTotal: z.number().int().nonnegative(),
-  withoutTotal: z.number().int().nonnegative(),
-}).strict();
+  withTotal: z.int().nonnegative(),
+  withoutTotal: z.int().nonnegative(),
+});
 
 export type BaselineArmSkew = z.infer<typeof BaselineArmSkewSchema>;
 
@@ -588,10 +588,10 @@ export type BaselineArmSkew = z.infer<typeof BaselineArmSkewSchema>;
  * and the failing stage, and it is the text an operator would otherwise have seen on
  * stderr before the run died.
  */
-export const BaselineControlArmFailureSchema = z.object({
+export const BaselineControlArmFailureSchema = z.strictObject({
   evalId: z.string().min(1),
   detail: z.string().min(1),
-}).strict();
+});
 
 export type BaselineControlArmFailure = z.infer<typeof BaselineControlArmFailureSchema>;
 
@@ -769,17 +769,17 @@ export const BASELINE_SCAN_DEGRADATION_REASONS = [
  * narrower flat scan.
  */
 
-export const BaselineScanDegradationSchema = z.object({
+export const BaselineScanDegradationSchema = z.strictObject({
   reason: z.enum(BASELINE_SCAN_DEGRADATION_REASONS),
   /** Human-readable specifics — the offending `cd`, or what the parse produced. */
   detail: z.string(),
   /** Which eval degraded. Absent on the value the detector returns; stamped by the caller. */
   evalId: z.string().min(1).optional(),
-}).strict();
+});
 
 export type BaselineScanDegradation = z.infer<typeof BaselineScanDegradationSchema>;
 
-export const BaselineIntegritySchema = z.object({
+export const BaselineIntegritySchema = z.strictObject({
   contaminated: z.boolean(),
   /**
    * The evals whose scan did not run at full strength, and why. Empty means every
@@ -832,7 +832,7 @@ export const BaselineIntegritySchema = z.object({
    */
   signals: z.array(ContaminationSignalSchema),
   findings: z.array(BaselineContaminationSchema),
-}).strict();
+});
 
 export type BaselineIntegrity = z.infer<typeof BaselineIntegritySchema>;
 

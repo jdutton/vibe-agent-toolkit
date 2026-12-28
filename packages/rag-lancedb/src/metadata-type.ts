@@ -1,52 +1,53 @@
 /**
  * What a metadata field's Zod type says: the type a column holds, whether a value fits it, and which
- * stored values it reads. By duck typing, for Zod 3 and 4 alike.
+ * stored values it reads. By duck typing: an adopter's schema may come from another installed copy of Zod 4.
  */
 
 import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
-import type { ZodTypeAny } from 'zod';
+import type { ZodType } from 'zod';
 
-/** What the definitions of the types that hold others name them by; Zod 3 and 4 differ. */
+/** What the definitions of the types that hold others name them by. */
 interface TypeDef {
-  readonly innerType?: ZodTypeAny;
-  readonly schema?: ZodTypeAny;
-  readonly type?: unknown;
-  readonly in?: ZodTypeAny;
-  readonly out?: ZodTypeAny;
-  readonly getter?: () => ZodTypeAny;
-  readonly items?: readonly ZodTypeAny[];
-  readonly options?: readonly ZodTypeAny[];
-  readonly left?: ZodTypeAny;
-  readonly right?: ZodTypeAny;
-  readonly valueType?: ZodTypeAny;
+  readonly innerType?: ZodType;
+  readonly in?: ZodType;
+  readonly out?: ZodType;
+  readonly getter?: () => ZodType;
+  readonly items?: readonly ZodType[];
+  readonly options?: readonly ZodType[];
+  readonly left?: ZodType;
+  readonly right?: ZodType;
+  readonly valueType?: ZodType;
   readonly coerce?: boolean;
-  readonly value?: unknown;
   readonly values?: readonly unknown[];
 }
 
-const defOf = (zodType: ZodTypeAny): TypeDef => zodType._def as TypeDef;
+/** A type's definition; throws for one Zod 4 did not make, whose values could be neither stored nor filtered. */
+function defOf(zodType: ZodType): TypeDef {
+  if (getZodTypeName(zodType) === undefined) {
+    throw new Error('A metadata field is not a Zod 4 schema: declare the metadata schema with the `zod` package at version 4.');
+  }
+  return zodType._zod.def as TypeDef;
+}
 
 /** What `zodType` wraps, on the side a document's value goes in; `undefined` when it wraps nothing. */
-function wrappedType(zodType: ZodTypeAny): ZodTypeAny | undefined {
+function wrappedType(zodType: ZodType): ZodType | undefined {
   const def = defOf(zodType);
-  // An array names its item type as a brand names what it wraps, so a brand is known by its name.
-  if (getZodTypeName(zodType) === ZodTypeNames.BRANDED) return def.type as ZodTypeAny;
-  // Zod 4 writes `preprocess` as a pipe out of a bare function, which has no type of its own.
-  const piped = getZodTypeName(def.in) === 'ZodTransform' ? def.out : def.in;
-  return def.innerType ?? def.schema ?? piped ?? def.getter?.();
+  // `z.preprocess()` is a pipe out of a bare function, which has no type of its own.
+  const piped = getZodTypeName(def.in) === ZodTypeNames.TRANSFORM ? def.out : def.in;
+  return def.innerType ?? piped ?? def.getter?.();
 }
 
 /** The type a column holds: `zodType` without its wrappers (optional, a default, a refinement, a brand...). */
-export function columnTypeOf(zodType: ZodTypeAny): ZodTypeAny {
+export function columnTypeOf(zodType: ZodType): ZodType {
   const inner = wrappedType(zodType);
   return inner === undefined ? zodType : columnTypeOf(inner);
 }
 
 /** The types an unwrapped type is made of, each with where its value is; at `''` when it is the value itself. */
-function partsOf(type: ZodTypeAny): ReadonlyArray<readonly [string, ZodTypeAny]> {
+function partsOf(type: ZodType): ReadonlyArray<readonly [string, ZodType]> {
   const { items, options, left, right, valueType } = defOf(type);
   const name = getZodTypeName(type);
-  if (name === ZodTypeNames.ARRAY) return [['[]', (type as unknown as { element: ZodTypeAny }).element]];
+  if (name === ZodTypeNames.ARRAY) return [['[]', (type as unknown as { element: ZodType }).element]];
   if (name === ZodTypeNames.OBJECT) return Object.entries(shapeOf(type)).map(([key, property]) => [`.${key}`, property]);
   if (left && right) return [['', left], ['', right]];
   if (options) return options.map((option) => ['', option]);
@@ -54,34 +55,35 @@ function partsOf(type: ZodTypeAny): ReadonlyArray<readonly [string, ZodTypeAny]>
   return valueType ? [['.*', valueType]] : [];
 }
 
-function shapeOf(type: ZodTypeAny): Readonly<Record<string, ZodTypeAny>> {
-  return (type as unknown as { shape: Record<string, ZodTypeAny> }).shape;
+function shapeOf(type: ZodType): Readonly<Record<string, ZodType>> {
+  return (type as unknown as { shape: Record<string, ZodType> }).shape;
 }
 
 const ANY = 'any';
 
 /** What a value of an unwrapped type is, as a column is told it: members count as what they are, null as nothing. */
-function kindsOf(type: ZodTypeAny): string[] {
-  const { value, values = [value] } = defOf(type);
+function kindsOf(type: ZodType): string[] {
+  const { values = [] } = defOf(type);
   const name = getZodTypeName(type);
-  if (name === ZodTypeNames.ENUM || name === ZodTypeNames.NATIVENUM) {
+  if (name === ZodTypeNames.ENUM) {
     return Object.values((type as unknown as { enum: object }).enum).map((member) => typeof member);
   }
   if (name === ZodTypeNames.LITERAL) return values.filter((member) => member !== null && member !== undefined).map((member) => typeof member);
   if (name === ZodTypeNames.NULL || name === ZodTypeNames.UNDEFINED) return [];
-  return [name === ZodTypeNames.UNKNOWN ? ANY : typeLabel(type)];
+  // `z.custom()` says nothing of what its value is.
+  return [name === ZodTypeNames.UNKNOWN || name === ZodTypeNames.CUSTOM ? ANY : typeLabel(type)];
 }
 
 /** A type's name as a message says it: `date`. */
-export function typeLabel(zodType: ZodTypeAny): string {
-  return getZodTypeName(columnTypeOf(zodType))?.replace(/^Zod/u, '').toLowerCase() ?? 'another type';
+export function typeLabel(zodType: ZodType): string {
+  return getZodTypeName(columnTypeOf(zodType)) ?? 'another type';
 }
 
 /** What is stored at each place in a field's value (`''`, `[]`, `.key`); a union has several kinds at one. */
 export type HeldKinds = Readonly<Record<string, readonly string[]>>;
 
 /** The whole declared shape of `zodType`, one entry for each place in it. */
-export function heldKinds(zodType: ZodTypeAny, path = '', within: readonly ZodTypeAny[] = [], held: Record<string, string[]> = {}): HeldKinds {
+export function heldKinds(zodType: ZodType, path = '', within: readonly ZodType[] = [], held: Record<string, string[]> = {}): HeldKinds {
   const type = columnTypeOf(zodType);
   // A lazy type may make what it holds anew each time, so the lazy type itself is looked for too.
   const again = within.includes(type) || within.includes(zodType);
@@ -129,7 +131,7 @@ function dateOf(value: unknown): Date {
  * and a date written as text, wherever it is, is a date where the schema says so. What is no date is an
  * invalid one, which every schema refuses, `z.coerce.date()` too.
  */
-export function asDeclared(zodType: ZodTypeAny, value: unknown): unknown {
+export function asDeclared(zodType: ZodType, value: unknown): unknown {
   if (value === null || value === undefined) return value;
   const type = columnTypeOf(zodType);
   const { items, options, left, right, valueType, coerce } = defOf(type);
@@ -137,7 +139,7 @@ export function asDeclared(zodType: ZodTypeAny, value: unknown): unknown {
   if (name === ZodTypeNames.DATE) return dateOf(value);
   if (name === ZodTypeNames.BIGINT && Number.isSafeInteger(value)) return BigInt(value as number);
   if (left && right) return asDeclared(right, asDeclared(left, value));
-  if (options) return options.map((option) => asDeclared(option, value)).find((item, index) => accepts(options[index] as ZodTypeAny, item)) ?? value;
+  if (options) return options.map((option) => asDeclared(option, value)).find((item, index) => accepts(options[index] as ZodType, item)) ?? value;
   if (Array.isArray(value)) {
     const element = partsOf(type)[0]?.[1];
     return value.map((item: unknown, index) => {
@@ -159,7 +161,7 @@ export function asDeclared(zodType: ZodTypeAny, value: unknown): unknown {
  * Why a field of `zodType` may not be `value`; `undefined` when it may. A schema that throws, or that has
  * to be awaited, has not accepted the value, and says so here instead of stopping the run.
  */
-function refusalOf(zodType: ZodTypeAny, value: unknown): string | undefined {
+function refusalOf(zodType: ZodType, value: unknown): string | undefined {
   try {
     const issue = zodType.safeParse(value).error?.issues[0];
     return issue && [issue.path.join('.'), issue.message].filter((part) => part !== '').join(': ');
@@ -169,7 +171,7 @@ function refusalOf(zodType: ZodTypeAny, value: unknown): string | undefined {
 }
 
 /** Whether a field of `zodType` may be `value`. */
-export function accepts(zodType: ZodTypeAny, value: unknown): boolean {
+export function accepts(zodType: ZodType, value: unknown): boolean {
   return refusalOf(zodType, value) === undefined;
 }
 
@@ -177,6 +179,6 @@ export function accepts(zodType: ZodTypeAny, value: unknown): boolean {
  * Why a document's present value is not one of its field's; `undefined` when it is. The type under the
  * wrappers is asked as well: `.catch()` accepts anything, and the column holds what the document gave.
  */
-export function misfitOf(zodType: ZodTypeAny, declared: unknown): string | undefined {
+export function misfitOf(zodType: ZodType, declared: unknown): string | undefined {
   return refusalOf(columnTypeOf(zodType), declared) ?? refusalOf(zodType, declared);
 }

@@ -1,6 +1,6 @@
 {
   "name": "@vibe-agent-toolkit/lab",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "description": "Quality lab: generate and compare analyzable reports across projects, project versions, and vat versions",
   "type": "module",
   "private": true,
@@ -39,13 +39,13 @@
     "commander": "^12.1.0",
     "semver": "^7.8.6",
     "yaml": "^2.9.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@vibe-agent-toolkit/resources": "workspace:*"
   },
   "license": "MIT",
   "bin": {
-    "vat-lab": "./dist/bin/vat-lab.js"
+    "vat-lab": "dist/bin/vat-lab.js"
   }
 }

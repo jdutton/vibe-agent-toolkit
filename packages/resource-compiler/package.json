@@ -1,12 +1,12 @@
 {
   "name": "@vibe-agent-toolkit/resource-compiler",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "description": "Compile markdown resources to TypeScript with full IDE support",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "vat-compile-resources": "./bin/vat-compile-resources"
+    "vat-compile-resources": "bin/vat-compile-resources"
   },
   "exports": {
     ".": {

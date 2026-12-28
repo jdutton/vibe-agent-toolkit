@@ -862,6 +862,9 @@ type TierTieBreak = 'insertion' | 'identity';
  * write's own. The running sum only grows, so the kept members are exactly a newest prefix: one
  * cut, never a knapsack. One pass over the ledger, never over the stored rows.
  *
+ * ⛔ The membership is a `CASE` condition, never a value: as a value, SQLite tells a tuple's miss from
+ * NULL by walking every held member, so the cost is held times unheld. No identity is NULL.
+ *
  * @param ledger - The tier's ledger
  * @param identity - The columns naming a member
  * @param tieBreak - Which of the members one write stamped goes first
@@ -883,7 +886,7 @@ export function tierPastBudgetSql(ledger: BookkeepingTable, identity: readonly s
     + ` SUM(${bytes}) OVER (ORDER BY "held" DESC, ${writtenAt} DESC, ${ties}`
     + ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "running"'
     + ` FROM (SELECT ${ids}, ${bytes}, ${writtenAt}${position},`
-    + ` (${ids}) IN (SELECT ${tuple} FROM json_each(?)) AS "held"`
+    + ` CASE WHEN (${ids}) IN (SELECT ${tuple} FROM json_each(?)) THEN 1 ELSE 0 END AS "held"`
     + ` FROM ${quoteIdentifier(ledger.name)})`
     + ') WHERE NOT "held" AND "running" > ?';
 }

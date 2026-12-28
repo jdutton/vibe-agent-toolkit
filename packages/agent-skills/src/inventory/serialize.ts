@@ -123,19 +123,19 @@ const PARSE_REFUSED_CODES = {
 	RESOURCE_PARSE_WORKER_DIED: true,
 } as const satisfies Record<NonNullable<ParseError['parseRefused']>, true>;
 
-const ParseErrorSchema = z.object({
+const ParseErrorSchema = z.strictObject({
 	path: z.string(),
 	message: z.string(),
-	line: z.number().int().optional(),
+	line: z.int().optional(),
 	unreadable: z.literal(true).optional(),
 	parseRefused: z.enum(Object.keys(PARSE_REFUSED_CODES) as [keyof typeof PARSE_REFUSED_CODES, ...Array<keyof typeof PARSE_REFUSED_CODES>]).optional(),
-}).strict();
+});
 
-const ComponentRefSchema = z.object({
+const ComponentRefSchema = z.strictObject({
 	manifestPath: z.string(),
 	resolvedPath: z.string(),
 	exists: z.boolean(),
-}).strict();
+});
 
 /**
  * A declared ref. `inline` is allowed on EVERY declared list, not only hooks,
@@ -147,23 +147,23 @@ const DeclaredListSchema = DeclaredRefSchema.array().nullable();
 
 const PluginRefSchema = ComponentRefSchema.extend({ source: z.enum(['path', 'git', 'npm', 'unknown']) });
 
-const ResolvedReferenceSchema = z.object({ from: z.string(), to: z.string(), exists: z.boolean() }).strict();
+const ResolvedReferenceSchema = z.strictObject({ from: z.string(), to: z.string(), exists: z.boolean() });
 
 const BASE = { vendor: z.string(), path: z.string(), parseErrors: z.array(ParseErrorSchema) };
 
-const SkillSchema = z.object({
+const SkillSchema = z.strictObject({
 	kind: z.literal('skill'),
 	...BASE,
-	manifest: z.object({ name: z.string(), description: z.string().optional() }).strict(),
-	files: z.object({ skillMd: z.string(), linked: z.array(z.string()), packaged: z.array(z.string()) }).strict(),
-}).strict();
+	manifest: z.strictObject({ name: z.string(), description: z.string().optional() }),
+	files: z.strictObject({ skillMd: z.string(), linked: z.array(z.string()), packaged: z.array(z.string()) }),
+});
 
-const PluginSchema = z.object({
+const PluginSchema = z.strictObject({
 	kind: z.literal('plugin'),
 	...BASE,
-	manifest: z.object({ name: z.string().optional(), version: z.string().optional(), description: z.string().optional() }).strict(),
+	manifest: z.strictObject({ name: z.string().optional(), version: z.string().optional(), description: z.string().optional() }),
 	shape: z.enum(['claude-plugin', 'skill-claude-plugin']),
-	declared: z.object({
+	declared: z.strictObject({
 		skills: DeclaredListSchema,
 		commands: DeclaredListSchema,
 		agents: DeclaredListSchema,
@@ -171,42 +171,42 @@ const PluginSchema = z.object({
 		mcpServers: DeclaredListSchema,
 		outputStyles: DeclaredListSchema,
 		lspServers: DeclaredListSchema,
-	}).strict(),
-	discovered: z.object({
+	}),
+	discovered: z.strictObject({
 		skills: z.array(SkillSchema),
 		commands: z.array(ComponentRefSchema),
 		agents: z.array(ComponentRefSchema),
-	}).strict(),
+	}),
 	references: z.array(ResolvedReferenceSchema),
-	unexpected: z.object({ skillManifests: z.array(z.string()), pluginManifests: z.array(z.string()) }).strict(),
-}).strict();
+	unexpected: z.strictObject({ skillManifests: z.array(z.string()), pluginManifests: z.array(z.string()) }),
+});
 
-const MarketplaceSchema = z.object({
+const MarketplaceSchema = z.strictObject({
 	kind: z.literal('marketplace'),
 	...BASE,
-	manifest: z.object({ name: z.string().optional(), description: z.string().optional() }).strict(),
-	declared: z.object({ plugins: z.array(PluginRefSchema) }).strict(),
-	discovered: z.object({ plugins: z.array(PluginSchema) }).strict(),
-}).strict();
+	manifest: z.strictObject({ name: z.string().optional(), description: z.string().optional() }),
+	declared: z.strictObject({ plugins: z.array(PluginRefSchema) }),
+	discovered: z.strictObject({ plugins: z.array(PluginSchema) }),
+});
 
-const InstallSchema = z.object({
+const InstallSchema = z.strictObject({
 	kind: z.literal('install'),
 	...BASE,
 	installRoot: z.string(),
 	marketplaces: z.array(MarketplaceSchema),
 	plugins: z.array(PluginSchema),
-}).strict();
+});
 
 // The shallow kinds: each unwalked list `null`; an install's children shallow too.
 const ShallowPluginSchema = PluginSchema.extend({ discovered: PluginSchema.shape.discovered.extend({ skills: z.null() }) });
-const ShallowMarketplaceSchema = MarketplaceSchema.extend({ discovered: z.object({ plugins: z.null() }).strict() });
+const ShallowMarketplaceSchema = MarketplaceSchema.extend({ discovered: z.strictObject({ plugins: z.null() }) });
 const ShallowInstallSchema = InstallSchema.extend({
 	marketplaces: z.array(ShallowMarketplaceSchema),
 	plugins: z.array(ShallowPluginSchema),
 });
 const SHALLOW_MARKER = { projection: z.literal('shallow') };
 
-/** `T` as Zod 3 infers it: every optional property also admits `undefined`, deeply. */
+/** `T` as Zod infers it: every optional property also admits `undefined`, deeply. */
 type AsZodInfers<T> = T extends readonly (infer U)[]
 	? AsZodInfers<U>[]
 	: T extends object
@@ -220,7 +220,7 @@ type Mutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
  * here): a schema whose inferred type and the model are not mutually
  * assignable is `never` as an argument, and the build fails.
  */
-function linkedToModel<S extends z.ZodTypeAny>(
+function linkedToModel<S extends z.ZodType>(
 	schema: S & (Mutual<z.infer<S>, AsZodInfers<InventorySerialized>> extends true ? unknown : never),
 ): S {
 	return schema;

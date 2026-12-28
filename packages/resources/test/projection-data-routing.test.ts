@@ -309,6 +309,7 @@ describe('dataRouteFor: a credentials file is never stored whole, whatever glob 
     '.terraformrc', 'terraform.rc', 'infra/terraform.rc', '.ssh/id_ed25519', '.ssh/config',
     'auth.json', 'php/auth.json', 'local.settings.json', 'func/Local.Settings.json', 'credentials.json',
     'client_secret.json', 'client_secret_123-abc.apps.googleusercontent.com.json', 'sa/prod-service-account.json', 'service-account-key.json',
+    'terraform.tfvars', 'infra/prod.auto.tfvars', 'terraform.tfvars.json', 'infra/prod.auto.tfvars.json', 'infra/PROD.TFVARS.JSON',
   ])('%s is not routed', (path) => {
     expect(routeOf(path, EVERY_ROUTE)).toBeUndefined();
   });
@@ -327,6 +328,7 @@ describe('dataRouteFor: a credentials file is never stored whole, whatever glob 
     'environment.yml', 'docs/env.json', '.envrc.example.md', 'docker/config.json', 'ssh/config.json', 'config/hosts.yml',
     'author.json', 'authors.json', 'auth.json.md', 'credentials.json5', 'my-credentials.json', 'client.json', 'clients_secret.json',
     'service.json', 'accounts.json', 'local.settings.example.json', 'terraform.rc.json', 'cargo/credentials.json.txt',
+    'tfvars.json', 'infra/variables.tf.json',
   ])('%s is an ordinary file', (path) => {
     expect(routeOf(path, EVERY_ROUTE)).toBeDefined();
   });

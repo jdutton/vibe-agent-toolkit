@@ -1,6 +1,6 @@
 {
   "name": "@vibe-agent-toolkit/rag-lancedb",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "type": "module",
   "description": "LanceDB implementation of RAG interfaces for vibe-agent-toolkit",
   "keywords": [
@@ -42,7 +42,7 @@
     "@vibe-agent-toolkit/resources": "workspace:*",
     "@vibe-agent-toolkit/utils": "workspace:*",
     "apache-arrow": "^18.1.0",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "repository": {
     "type": "git",

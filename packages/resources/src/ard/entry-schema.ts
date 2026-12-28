@@ -33,6 +33,7 @@
  * ARD entry back, and no VAT behaviour is derived from one.
  */
 
+import { isoTimestamp, numberOrInfinity } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import { isInvalidUrlError } from '../url-errors.js';
@@ -236,7 +237,7 @@ export function isArdBindableIdentity(value: string): boolean {
 /**
  * Whether a value can serve as the BASE that entry `url`s resolve against.
  *
- * 🚨 `z.string().url()` answers "is this a URL", which is a different question.
+ * 🚨 `z.url()` answers "is this a URL", which is a different question.
  * It admits `mailto:ops@example.com`, and it admits a base carrying a query or
  * a fragment — and a base's query and fragment do not survive relative
  * resolution, so every entry in a manifest built on one would resolve to the
@@ -270,7 +271,7 @@ export function isArdBaseUrl(value: string): boolean {
  */
 export const ArdMetadataValueSchema = z.union([
   z.string(),
-  z.number(),
+  numberOrInfinity(),
   z.boolean(),
   z.null(),
 ]);
@@ -297,7 +298,7 @@ export const ArdMetadataValueSchema = z.union([
  * framework a publisher adopts, and VAT does not have one.
  */
 export const ArdTrustManifestSchema = z
-  .object({
+  .strictObject({
     identity: z
       .string()
       .min(1)
@@ -307,27 +308,24 @@ export const ArdTrustManifestSchema = z
       .min(1)
       .optional()
       .describe('Hint for the identity format (e.g. "spiffe", "did", "https")'),
-  })
-  .strict();
+  });
 
 export type ArdTrustManifest = z.infer<typeof ArdTrustManifestSchema>;
 
 const ArdEntryFieldsSchema = z
-  .object({
-    '@context': z
-      .string()
-      .url()
+  .strictObject({
+    '@context': z.url()
       .optional()
       .describe('Optional per-entry JSON-LD context. OPTIONAL per §4.1; VAT carries it on the manifest instead.'),
     identifier: z
       .string()
       .refine(isArdIdentifier, {
-        message: `identifier must match ${ARD_IDENTIFIER_PATTERN_SOURCE}`,
+        error: `identifier must match ${ARD_IDENTIFIER_PATTERN_SOURCE}`,
       })
       .describe('Domain-anchored URN: urn:air:<publisher>:<namespace>:<name>'),
     displayName: z.string().min(1).describe('Human-readable name'),
     type: z.string().min(1).describe('Artifact type as an IANA media type'),
-    url: z.string().url().optional().describe('Reference to the full artifact document. Mutually exclusive with `data`.'),
+    url: z.url().optional().describe('Reference to the full artifact document. Mutually exclusive with `data`.'),
     data: z
       .record(z.string(), z.unknown())
       .optional()
@@ -344,9 +342,7 @@ const ArdEntryFieldsSchema = z
     // does not exist. A `package.json` carrying `"version": ""` reached this
     // schema and emitted `"version": ""` at exit 0.
     version: z.string().min(1).optional().describe('Version of the artifact'),
-    updatedAt: z
-      .string()
-      .datetime({ offset: true })
+    updatedAt: isoTimestamp({ offset: true })
       .optional()
       .describe('ISO 8601 timestamp of the last modification'),
     metadata: z
@@ -356,8 +352,7 @@ const ArdEntryFieldsSchema = z
     trustManifest: ArdTrustManifestSchema.optional().describe(
       'Trust identity, emitted under the spec-prose spelling (see the schema docstring)'
     ),
-  })
-  .strict();
+  });
 
 /**
  * A complete ARD entry as VAT emits it.
@@ -368,7 +363,7 @@ const ArdEntryFieldsSchema = z
  */
 export const ArdEntrySchema = ArdEntryFieldsSchema.refine(
   (entry) => (entry.url === undefined) !== (entry.data === undefined),
-  { message: 'An ARD entry carries exactly one of `url` or `data`' }
+  { error: 'An ARD entry carries exactly one of `url` or `data`' }
 );
 
 export type ArdEntry = z.infer<typeof ArdEntrySchema>;
@@ -382,10 +377,9 @@ export type ArdEntry = z.infer<typeof ArdEntrySchema>;
  * per-entry copy optional precisely so it can live here.
  */
 export const ArdManifestSchema = z
-  .object({
-    '@context': z.string().url().describe('The ARD JSON-LD context URI'),
+  .strictObject({
+    '@context': z.url().describe('The ARD JSON-LD context URI'),
     entries: z.array(ArdEntrySchema).describe('Every resource this publisher advertises'),
-  })
-  .strict();
+  });
 
 export type ArdManifest = z.infer<typeof ArdManifestSchema>;

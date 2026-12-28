@@ -200,7 +200,7 @@ describe('ClaudePluginSchema', () => {
         version: '1.0.0',
       };
 
-      expectSchemaError(invalid, 'name', 'Required');
+      expectSchemaError(invalid, 'name', 'received undefined');
     });
 
     it('should reject plugin with invalid version format', () => {
@@ -222,5 +222,15 @@ describe('ClaudePluginSchema', () => {
 
       expectSchemaError(invalid, 'name', 'lowercase');
     });
+  });
+});
+
+describe('ClaudePluginSchema description limit', () => {
+  // The limit counts UTF-16 code units, as `length` does: an emoji is two.
+  it.each([
+    [512, true],
+    [513, false],
+  ])('of %i emoji: accepted is %s', (emoji, accepted) => {
+    expect(ClaudePluginSchema.safeParse({ name: TEST_PLUGIN_NAME, description: '\u{1F600}'.repeat(emoji), version: '1.0.0' }).success).toBe(accepted);
   });
 });

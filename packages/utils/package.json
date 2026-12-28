@@ -1,6 +1,6 @@
 {
   "name": "@vibe-agent-toolkit/utils",
-  "version": "0.2.0-rc.21",
+  "version": "0.2.0-rc.22",
   "type": "module",
   "description": "Core utility functions shared across the vibe-agent-toolkit packages",
   "sideEffects": [
@@ -137,7 +137,7 @@
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",
     "@types/which": "^3.0.4",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "publishConfig": {
     "access": "public"

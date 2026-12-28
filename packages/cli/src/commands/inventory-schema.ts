@@ -25,9 +25,9 @@ export const INVENTORY_EXAMINED: ExaminedDeclaration = {
   whenZero: 'Nothing was inventoried — point the command at a plugin, marketplace or install directory, or a SKILL.md.',
 };
 
-const InventoryDataSchema = z.object({
+const InventoryDataSchema = z.strictObject({
   inventory: InventorySerializedSchema,
-}).strict();
+});
 
 /** The command's `data`, typed by the inventory model agent-skills owns. */
 export interface InventoryData {

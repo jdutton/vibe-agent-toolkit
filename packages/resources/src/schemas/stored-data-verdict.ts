@@ -19,19 +19,19 @@ import type { RowSetVerdict } from '../collection-data-validation.js';
 import { BYTES_DECIDED_CAUSES, type BytesDecidedCause, PAIR_FAILURE_WORDS, type PairFailureCode } from '../projection/pair-failure-codes.js';
 import { RENDERED_PARAM_NAMES } from '../schema-error-message.js';
 
-const PositionSchema = z.object({ line: z.number().int(), column: z.number().int() }).strict();
+const PositionSchema = z.strictObject({ line: z.int(), column: z.int() });
 
 /** Only the params a message renders, each as Ajv gave it. */
-const RenderedParamsSchema = z.object(Object.fromEntries(RENDERED_PARAM_NAMES.map((name) => [name, z.unknown().optional()]))).strict();
+const RenderedParamsSchema = z.strictObject(Object.fromEntries(RENDERED_PARAM_NAMES.map((name) => [name, z.unknown().optional()])));
 
-const DataSchemaErrorSchema = z.object({
-  doc: z.number().int().nonnegative(),
+const DataSchemaErrorSchema = z.strictObject({
+  doc: z.int().nonnegative(),
   keyword: z.string(),
   instancePath: z.string(),
   params: RenderedParamsSchema,
   propertyName: z.string().optional(),
-  line: z.number().int(),
-}).strict();
+  line: z.int(),
+});
 
 const PAIR_FAILURE_CODES = Object.keys(PAIR_FAILURE_WORDS) as [PairFailureCode, ...PairFailureCode[]];
 
@@ -40,9 +40,9 @@ const STORED_CAUSES = BYTES_DECIDED_CAUSES as [BytesDecidedCause, ...BytesDecide
 
 /** A reason the bytes alone decide. */
 const StoredReasonSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('duplicate-key'), at: PositionSchema }).strict(),
-  z.object({ kind: z.literal('indistinct-keys'), at: PositionSchema }).strict(),
-  z.object({ kind: z.literal('defective'), code: z.enum(PAIR_FAILURE_CODES), at: PositionSchema.optional(), cause: z.enum(STORED_CAUSES) }).strict(),
+  z.strictObject({ kind: z.literal('duplicate-key'), at: PositionSchema }),
+  z.strictObject({ kind: z.literal('indistinct-keys'), at: PositionSchema }),
+  z.strictObject({ kind: z.literal('defective'), code: z.enum(PAIR_FAILURE_CODES), at: PositionSchema.optional(), cause: z.enum(STORED_CAUSES) }),
 ]);
 
 /**
@@ -54,8 +54,8 @@ function withoutUndefined<T extends object>(value: T): { [K in keyof T]: Exclude
 }
 
 const StoredDocumentSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('checked'), documents: z.number().int().nonnegative(), errors: z.array(DataSchemaErrorSchema).readonly() }).strict(),
-  z.object({ kind: z.literal('unvalidated'), reason: StoredReasonSchema }).strict(),
+  z.strictObject({ kind: z.literal('checked'), documents: z.int().nonnegative(), errors: z.array(DataSchemaErrorSchema).readonly() }),
+  z.strictObject({ kind: z.literal('unvalidated'), reason: StoredReasonSchema }),
 ]);
 
 /** The verdict a stored document holds. Typed `RowSetVerdict`, so a document field no verdict holds, or of another type, does not compile. */
@@ -73,4 +73,4 @@ function verdictOf(stored: z.infer<typeof StoredDocumentSchema>): RowSetVerdict 
 export type StoredDataVerdictInput = z.input<typeof StoredDocumentSchema>;
 
 /** One stored data-schema verdict, read as the verdict it holds. */
-export const StoredDataVerdictSchema: z.ZodType<RowSetVerdict, z.ZodTypeDef, unknown> = StoredDocumentSchema.transform(verdictOf);
+export const StoredDataVerdictSchema: z.ZodType<RowSetVerdict, unknown> = StoredDocumentSchema.transform(verdictOf);

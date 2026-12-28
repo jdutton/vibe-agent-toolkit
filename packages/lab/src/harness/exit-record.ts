@@ -35,25 +35,24 @@ export type RecordedExit = {
 
 /** Runtime schema for {@link ExitCommitment}. */
 const ExitCommitmentSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('exact'), code: z.number().int() }).strict(),
-  z.object({ kind: z.literal('observed'), completed: z.array(z.number().int()).min(1) }).strict(),
+  z.strictObject({ kind: z.literal('exact'), code: z.int() }),
+  z.strictObject({ kind: z.literal('observed'), completed: z.array(z.int()).min(1) }),
 ]) satisfies z.ZodType<ExitCommitment>;
 
 const RECORDED_STEP = { step: z.string().min(1), commitment: ExitCommitmentSchema };
 
 /** Runtime schema for {@link RecordedExit}. */
 export const RecordedExitSchema = z.discriminatedUnion('outcome', [
-  z.object({ ...RECORDED_STEP, outcome: z.literal('shared'), code: z.number().int() }).strict(),
-  z.object({ ...RECORDED_STEP, outcome: z.literal('not-run'), code: z.null() }).strict(),
-  z.object({ ...RECORDED_STEP, outcome: z.literal('killed'), code: z.null() }).strict(),
+  z.strictObject({ ...RECORDED_STEP, outcome: z.literal('shared'), code: z.int() }),
+  z.strictObject({ ...RECORDED_STEP, outcome: z.literal('not-run'), code: z.null() }),
+  z.strictObject({ ...RECORDED_STEP, outcome: z.literal('killed'), code: z.null() }),
   z
-    .object({
+    .strictObject({
       ...RECORDED_STEP,
       outcome: z.literal('disagreed'),
       code: z.null(),
-      seen: z.array(z.union([z.number().int(), z.literal('killed'), z.literal('not-run')])).min(2),
-    })
-    .strict(),
+      seen: z.array(z.union([z.int(), z.literal('killed'), z.literal('not-run')])).min(2),
+    }),
 ]) satisfies z.ZodType<RecordedExit>;
 
 /**

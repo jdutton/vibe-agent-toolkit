@@ -5,8 +5,7 @@
 import type { CoreRAGChunk, DefaultRAGMetadata } from '@vibe-agent-toolkit/rag';
 import { DefaultRAGMetadataSchema } from '@vibe-agent-toolkit/rag';
 import { describe, it, expect, vi } from 'vitest';
-import { z, type ZodObject, type ZodRawShape, type ZodTypeAny } from 'zod';
-import { z as z4 } from 'zod/v4';
+import { z, type ZodType } from 'zod';
 
 import {
   chunkToLanceRow,
@@ -238,7 +237,6 @@ describe('a value and its column', () => {
     ['an object', z.object({ k: z.string() }), { k: 5 }],
     ['a union', z.union([z.string(), z.number()]), [true]],
     ['a refinement', z.number().max(3), 5],
-    ['Zod 4\'s idea of an enum', z4.enum(['p']) as unknown as ZodTypeAny, 'zzz'],
     ['a schema that throws', z.string().refine(() => { throw new Error('no answer'); }), 'a'],
     ['a schema that has to be awaited', z.string().refine(() => Promise.resolve(true)), 'a'],
   ])('a value that does not fit %s is stored as missing', (_what, field, value) => {
@@ -260,14 +258,14 @@ describe('a value and its column', () => {
 enum Level { Low, High }
 
 /** One field of each type, with the present values a stand-in for "missing" would be mistaken for. */
-const FIELD_TYPES: ReadonlyArray<{ type: string; field: ZodTypeAny; present: readonly unknown[] }> = [
+const FIELD_TYPES: ReadonlyArray<{ type: string; field: ZodType; present: readonly unknown[] }> = [
   { type: 'string', field: z.string(), present: ['', 'null', 'text'] },
   { type: 'number', field: z.number(), present: [0, -1, 1.5] },
   { type: 'bigint', field: z.bigint(), present: [0n, -1n, 9_007_199_254_740_993n] },
   { type: 'boolean', field: z.boolean(), present: [false, true] },
   { type: 'date', field: z.date(), present: [new Date(0), new Date(-1), TEST_DATE] },
   { type: 'enum', field: z.enum(['', 'draft']), present: ['', 'draft'] },
-  { type: 'numeric enum', field: z.nativeEnum(Level), present: [Level.Low, Level.High] },
+  { type: 'numeric enum', field: z.enum(Level), present: [Level.Low, Level.High] },
   { type: 'array of text', field: z.array(z.string()), present: [[], [''], ['a', 'b'], ['a, b', 'say "c"'], ['[1]']] },
   { type: 'array of numbers', field: z.array(z.number()), present: [[], [0], [1, 2]] },
   { type: 'object', field: z.object({ key: z.string().optional() }), present: [{}, { key: '' }] },
@@ -280,7 +278,7 @@ const FIELD_TYPES: ReadonlyArray<{ type: string; field: ZodTypeAny; present: rea
 ];
 
 /** What `metadata` reads back as, checked against its own schema. */
-function roundTrip(field: ZodTypeAny, metadata: Record<string, unknown>): Record<string, unknown> {
+function roundTrip(field: ZodType, metadata: Record<string, unknown>): Record<string, unknown> {
   const schema = z.object({ field });
   const restored = deserializeMetadata(serializeMetadata(metadata, schema), schema);
   expect(schema.safeParse(restored).error?.issues).toBeUndefined();
@@ -288,7 +286,7 @@ function roundTrip(field: ZodTypeAny, metadata: Record<string, unknown>): Record
 }
 
 /** Every wrapper Zod puts around a type, none of which changes what a document holds. */
-const WRAPPERS: ReadonlyArray<[string, (field: ZodTypeAny) => ZodTypeAny]> = [
+const WRAPPERS: ReadonlyArray<[string, (field: ZodType) => ZodType]> = [
   ['refine', (field) => field.refine(() => true)],
   ['transform', (field) => field.transform((value: unknown) => value)],
   ['preprocess', (field) => z.preprocess((value) => value, field)],
@@ -297,19 +295,8 @@ const WRAPPERS: ReadonlyArray<[string, (field: ZodTypeAny) => ZodTypeAny]> = [
   ['readonly', (field) => field.readonly()],
   ['catch', (field) => field.catch(null)],
   ['lazy', (field) => z.lazy(() => field)],
-  ['several at once', (field) => field.refine(() => true).optional().readonly().default(null).brand('b')],
-];
-
-/** The same wrappers from Zod 4, whose types an adopter may pass. */
-const WRAPPERS_4: ReadonlyArray<[string, (field: z4.ZodType) => z4.ZodType]> = [
-  ['refine', (field) => field.refine(() => true)],
-  ['transform', (field) => field.transform((value: unknown) => value)],
-  ['preprocess', (field) => z4.preprocess((value) => value, field)],
-  ['pipe', (field) => field.pipe(z4.any())],
-  ['readonly', (field) => field.readonly()],
-  ['catch', (field) => field.catch(null)],
-  ['lazy', (field) => z4.lazy(() => field)],
   ['prefault', (field) => field.prefault(null)],
+  ['several at once', (field) => field.refine(() => true).optional().default(null).readonly().brand('b')],
 ];
 
 describe('a wrapped type is stored as the type itself', () => {
@@ -317,13 +304,6 @@ describe('a wrapped type is stored as the type itself', () => {
     expect(serializeMetadata({ field: TEST_DATE }, z.object({ field: wrap(z.date()) }))).toEqual({ field: TEST_DATE.getTime() });
     expect(roundTrip(wrap(z.date()), { field: TEST_DATE })).toEqual({ field: TEST_DATE });
     expect(roundTrip(wrap(z.bigint()), { field: 5n })).toEqual({ field: 5n });
-  });
-
-  it.each(WRAPPERS_4)('under Zod 4 %s', (_wrapper, wrap) => {
-    const schema = z4.object({ date: wrap(z4.date()), big: wrap(z4.bigint()) }) as unknown as ZodObject<ZodRawShape>;
-    const stored = serializeMetadata({ date: TEST_DATE, big: 5n }, schema);
-    expect(stored).toEqual({ date: TEST_DATE.getTime(), big: '5' });
-    expect(deserializeMetadata(stored, schema)).toEqual({ date: TEST_DATE, big: 5n });
   });
 });
 
@@ -352,7 +332,7 @@ describe('a date a document gives as text', () => {
     },
   );
 
-  it.each<[string, ZodTypeAny, unknown, unknown]>([
+  it.each<[string, ZodType, unknown, unknown]>([
     ['a list', z.array(z.date()), ['2025-01-01'], [TEST_DATE]],
     ['an object', z.object({ at: z.date().optional(), note: z.string() }), { at: '2025-01-01', note: '2025-01-01' }, { at: TEST_DATE, note: '2025-01-01' }],
     ['a record', z.record(z.string(), z.date()), { at: '2025-01-01' }, { at: TEST_DATE }],
@@ -365,7 +345,7 @@ describe('a date a document gives as text', () => {
 });
 
 describe('a value the schema converts', () => {
-  it.each<[string, ZodTypeAny, unknown, unknown]>([
+  it.each<[string, ZodType, unknown, unknown]>([
     ['a whole number, which is how Markdown gives a bigint', z.bigint(), 5, 5n],
     ['text for z.coerce.number()', z.coerce.number(), '5', 5],
     ['a number for z.coerce.string()', z.array(z.coerce.string()), [5], ['5']],

@@ -186,7 +186,7 @@ describe('lintToolExpectationExecutables', () => {
 
   /**
    * `toolExpectations.*` is `z.array(z.string().min(1))` with NO charset constraint,
-   * on a `.passthrough()` entry, and `resolveEvalSuitePath` will harvest a suite out
+   * on a loose entry, and `resolveEvalSuitePath` will harvest a suite out
    * of a FETCHED artifact — i.e. out of the skill under test. `run-harness.ts` writes
    * this message to stderr verbatim, at Step 5.5, AHEAD of both the
    * `--i-understand-this-runs-skill-code` gate and the `--dry-run` short-circuit: the

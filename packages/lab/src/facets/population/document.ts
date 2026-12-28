@@ -67,7 +67,7 @@ type KeyScheme = Exclude<PopulationIdentityScheme, 'checksum'>;
  */
 const ScanDocumentSchema = LaneFieldsSchema.extend({
   root: z.string().min(1),
-  filesScanned: z.number().int().nonnegative().optional(),
+  filesScanned: z.int().nonnegative().optional(),
   files: z
     .array(
       z.object({
@@ -81,12 +81,12 @@ const ScanDocumentSchema = LaneFieldsSchema.extend({
          * only), so it cannot import the current build's definition.
          */
         contentKey: z.string().refine((text) => keySchemeOf(text) !== undefined, {
-          message: 'not a content key (`<kind>.<hex>` or `<kind>.<keyKind>.<hex>`)',
+          error: 'not a content key (`<kind>.<hex>` or `<kind>.<keyKind>.<hex>`)',
         }).optional(),
       })
         .strip() /* a row ANOTHER vat build printed: keep only the fields a population compares on */
         .refine((file) => (file.checksum === undefined) !== (file.contentKey === undefined), {
-          message: 'a file must carry exactly one of `checksum` (rc.17 and earlier) or `contentKey`',
+          error: 'a file must carry exactly one of `checksum` (rc.17 and earlier) or `contentKey`',
         }),
     )
     .optional(),

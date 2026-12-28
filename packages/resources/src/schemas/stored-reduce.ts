@@ -71,34 +71,34 @@ const TsconfigOptionsSchema = z.record(z.string(), z.unknown()).refine(
     const { configFile } = options;
     return configFile === undefined || (typeof configFile === 'object' && configFile !== null && typeof (configFile as { fileName?: unknown }).fileName === 'string');
   },
-  { message: 'configFile must be an object carrying a fileName' },
+  { error: 'configFile must be an object carrying a fileName' },
 ) as unknown as z.ZodType<TsconfigOptions>;
 
-const TsconfigAskedPathSchema: z.ZodType<TsconfigAskedPath> = z.object({
+const TsconfigAskedPathSchema: z.ZodType<TsconfigAskedPath> = z.strictObject({
   path: z.string(),
   call: z.enum(['fileExists', 'directoryExists', 'getFileSystemEntries', 'readFile', 'realpath', 'files']),
   phase: z.enum(['chain', 'inputs']),
-}).strict();
+});
 
-const TsconfigDiagnosticSchema: z.ZodType<TsconfigDiagnostic> = z.object({
-  code: z.number().int(),
-  category: z.number().int(),
-}).strict();
+const TsconfigDiagnosticSchema: z.ZodType<TsconfigDiagnostic> = z.strictObject({
+  code: z.int(),
+  category: z.int(),
+});
 
-const TsconfigReachOutsideGitSchema: z.ZodType<TsconfigReachOutsideGit> = z.object({
+const TsconfigReachOutsideGitSchema: z.ZodType<TsconfigReachOutsideGit> = z.strictObject({
   kind: z.enum(['files-entry', 'include-entry']),
   entry: z.string(),
   path: z.string(),
-}).strict();
+});
 
-const TsconfigProjectReferenceSchema: z.ZodType<TsconfigProjectReference> = z.object({
+const TsconfigProjectReferenceSchema: z.ZodType<TsconfigProjectReference> = z.strictObject({
   path: z.string(),
   originalPath: z.string(),
   circular: z.boolean(),
-}).strict();
+});
 
 /** A parsed tsconfig subject's stored document. */
-export const TsconfigDocumentSchema: z.ZodType<TsconfigDocument> = z.object({
+export const TsconfigDocumentSchema: z.ZodType<TsconfigDocument> = z.strictObject({
   path: z.string(),
   options: TsconfigOptionsSchema,
   fileNames: PathListSchema,
@@ -109,16 +109,16 @@ export const TsconfigDocumentSchema: z.ZodType<TsconfigDocument> = z.object({
   outsideAsks: z.array(TsconfigAskedPathSchema),
   outputs: z.array(z.tuple([z.string(), PathListSchema])),
   referenceOutputs: PathListSchema,
-}).strict();
+});
 
 /**
  * A resolve subject's stored document: the outcome without its rows, which the tier keeps in its
  * row tables. An outcome whose live absence is `retryable` is never stored.
  */
 export const ResolveDocumentSchema = z.discriminatedUnion('outcome', [
-  z.object({ outcome: z.literal('resolved') }).strict(),
-  z.object({ outcome: z.literal('stuck'), path: z.string(), variant: TsVariantSchema }).strict(),
-  z.object({ outcome: z.literal('packageNoRows'), path: z.string() }).strict(),
+  z.strictObject({ outcome: z.literal('resolved') }),
+  z.strictObject({ outcome: z.literal('stuck'), path: z.string(), variant: TsVariantSchema }),
+  z.strictObject({ outcome: z.literal('packageNoRows'), path: z.string() }),
 ]);
 
 /** A resolve subject's stored document. */

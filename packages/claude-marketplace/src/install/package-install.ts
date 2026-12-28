@@ -30,6 +30,7 @@ import {
   VAT_MARKETPLACE_MARKER,
   VAT_STATE,
 } from './plugin-registry.js';
+import { type PluginStateLockWait, withPluginStateLock } from './plugin-state-lock.js';
 import { parsePluginKey, splitPluginKey } from './plugin-uninstall.js';
 import { type RegistryEdit, registryEdit } from './registry-edit.js';
 
@@ -210,4 +211,28 @@ export function planPackageInstall(opts: PackageInstallOptions): PackageInstallP
     registry: installed.length === 0 && replacedKeys.length === 0 ? registryEdit(action, []) : registrationEdit(action, paths, files),
     replaced: replacedKeys.map((pluginKey, index) => ({ pluginKey, index: trees.length + index })),
   };
+}
+
+/** How {@link withPackageInstallPlan} runs. */
+export interface PackageInstallRun {
+  /** Only plan: `carryOut` changes nothing, so no other run is waited for. */
+  readonly dryRun: boolean;
+  /** How to wait for another install or uninstall. */
+  readonly wait?: PluginStateLockWait;
+}
+
+/**
+ * Plan a package install ({@link planPackageInstall}) and carry the plan out while no other VAT run
+ * changes the plugins of that Claude folder ({@link withPluginStateLock}). The one way to a plan: it
+ * is true only until the lock is let go, so `carryOut` applies it, registry edit included, before it settles.
+ *
+ * @param opts - What to install
+ * @param run - Whether it is a dry run, and how to wait
+ * @param carryOut - Applies the plan, or for a dry run describes it
+ * @returns What `carryOut` returns
+ * @throws What {@link planPackageInstall}, {@link withPluginStateLock} and `carryOut` throw
+ */
+export async function withPackageInstallPlan<T>(opts: PackageInstallOptions, run: PackageInstallRun, carryOut: (plan: PackageInstallPlan) => Promise<T>): Promise<T> {
+  const planned = (): Promise<T> => carryOut(planPackageInstall(opts));
+  return await (run.dryRun ? planned() : withPluginStateLock(opts.paths.claudeDir, planned, run.wait));
 }

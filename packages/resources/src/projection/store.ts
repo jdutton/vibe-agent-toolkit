@@ -73,7 +73,7 @@
 import { createHash } from 'node:crypto';
 
 import { deepFreeze } from '@vibe-agent-toolkit/utils';
-import type { ZodTypeAny } from 'zod';
+import type { ZodType } from 'zod';
 
 import type { ContentKey } from '../content-key.js';
 import { schemaShapeSource } from '../schemas/parse-facts.js';
@@ -294,7 +294,7 @@ export const STORED_REDUCE_RELATIONS = {
  * The schema each stored answer's document is read back through, strict: part of the store's shape
  * ({@link shapeDigestOf}), so a document schema that changes cools the store.
  */
-export const STORED_REDUCE_DOCUMENTS: Readonly<Record<StoredReduceName, ZodTypeAny>> = {
+export const STORED_REDUCE_DOCUMENTS: Readonly<Record<StoredReduceName, ZodType>> = {
   tsconfig: TsconfigDocumentSchema,
   tsResolve: ResolveDocumentSchema,
   dataSchemaVerdict: StoredDataVerdictSchema,
@@ -799,7 +799,7 @@ export function shapeDigestOf(
   layouts: StoredRowLayouts,
   measure: BlobByteMeasure,
   reduceSpecs: readonly StoredReduceSpec[],
-  documents: Readonly<Record<StoredReduceName, ZodTypeAny>>,
+  documents: Readonly<Record<StoredReduceName, ZodType>>,
 ): string {
   const hash = createHash('sha256').update('vat-projection-shape');
   // Registry declaration order, which is `Projection`'s own field order — a

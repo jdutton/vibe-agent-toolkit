@@ -1,6 +1,5 @@
-import { SeveritySchema } from '@vibe-agent-toolkit/schema';
+import { SeveritySchema, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 
 /**
  * Friction severities are the shared report vocabulary (`error|warning|info`) —
@@ -45,13 +44,13 @@ export const FrictionCategorySchema = z.enum([
   'tool-expectation',
 ]);
 
-export const FrictionItemSchema = z.object({
+export const FrictionItemSchema = z.strictObject({
   severity: FrictionSeveritySchema,
   category: FrictionCategorySchema,
   message: z.string().min(1),
   subjectFile: z.string().min(1).optional(),
   evidence: z.string().min(1).optional(),
-}).strict();
+});
 
 export type FrictionItem = z.infer<typeof FrictionItemSchema>;
 
@@ -64,10 +63,10 @@ export const GraderFrictionItemSchema = FrictionItemSchema.extend({
 }).transform((item): FrictionItem => ({ ...item, severity: graderSeverityToShared(item.severity) }));
 
 /** vat-owned strict friction report — the machine-usable primary output. */
-export const FrictionReportSchema = z.object({
+export const FrictionReportSchema = z.strictObject({
   items: z.array(FrictionItemSchema),
-}).strict();
+});
 
 export type FrictionReport = z.infer<typeof FrictionReportSchema>;
 
-export const FrictionReportJsonSchema = zodToJsonSchema(FrictionReportSchema, 'friction-report');
+export const FrictionReportJsonSchema = toJsonSchema(FrictionReportSchema, { name: 'friction-report', target: 'draft-07' });

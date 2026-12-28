@@ -89,8 +89,6 @@
               "type": "array",
               "items": {
                 "type": "array",
-                "minItems": 2,
-                "maxItems": 2,
                 "items": [
                   {
                     "type": "integer",
@@ -101,7 +99,10 @@
                     "minimum": 55296,
                     "maximum": 57343
                   }
-                ]
+                ],
+                "additionalItems": false,
+                "minItems": 2,
+                "maxItems": 2
               }
             },
             {

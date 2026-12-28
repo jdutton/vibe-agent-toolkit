@@ -16,6 +16,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
 import { parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
@@ -30,12 +31,12 @@ import { ProjectConfigSchema } from '../src/schemas/project-config.js';
  * lands past the render cap. That ordering is the whole point of the truncation
  * test below; do not reorder the shape.
  */
-const Schema = z.object({
+const Schema = z.strictObject({
   version: z.number(),
-  resources: z.object({ include: z.array(z.string()).optional() }).strict().optional(),
-  blocks: z.record(z.object({ note: z.string().optional() }).strict()).optional(),
-  test: z.object({ concurrency: z.number() }).strict().optional(),
-}).strict();
+  resources: z.strictObject({ include: z.array(z.string()).optional() }).optional(),
+  blocks: z.record(z.string(), z.strictObject({ note: z.string().optional() })).optional(),
+  test: z.strictObject({ concurrency: z.number() }).optional(),
+});
 
 /** Collect warnings so a test can assert one was raised — or that none was. */
 function sink(): { warn: (m: string) => void; messages: string[] } {
@@ -75,7 +76,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
     const s = sink();
 
     expect(() => parseConfigAllowingUnknownKeys(Schema, { version: 'one' }, s.warn))
-      .toThrow(/Expected number/);
+      .toThrow(/expected number/);
     expect(s.messages).toEqual([]);
   });
 
@@ -97,7 +98,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
     // mentioned the type error that caused the refusal. An unmatched `.toThrow()`
     // pins that a throw happened, not that the throw said anything true.
     expect(() => parseConfigAllowingUnknownKeys(Schema, { version: 'one', nope: 1 }, s.warn))
-      .toThrow(/Expected number/);
+      .toThrow(/expected number/);
     expect(s.messages).toEqual([]);
   });
 
@@ -127,7 +128,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
 
     // The issue that DECIDED the outcome has to survive the cap.
     expect(message).toContain('test.concurrency');
-    expect(message).toContain('Expected number');
+    expect(message).toContain('expected number');
     // The cap itself is untouched — this is a reordering, not a raised limit.
     expect(message).toContain('more issue(s)');
     expect(s.messages).toEqual([]);
@@ -150,14 +151,14 @@ describe('parseConfigAllowingUnknownKeys', () => {
         success: false as const,
         error: new z.ZodError([
           {
-            code: z.ZodIssueCode.unrecognized_keys,
+            code: 'unrecognized_keys',
             keys: ['extra'],
             path: [],
-            message: "Unrecognized key(s) in object: 'extra'",
+            message: 'Unrecognized key: "extra"',
           },
         ]),
       }),
-    } as unknown as z.ZodTypeAny;
+    } as unknown as z.ZodType;
 
     let message = '';
     try {
@@ -192,5 +193,91 @@ describe('parseConfigAllowingUnknownKeys', () => {
     expect(s.messages).toHaveLength(1);
     expect(s.messages[0]).toContain('unrecognized key "version"');
     expect(s.messages[0]).toContain(configPath);
+  });
+});
+
+/** What a config is refused with, and any warning raised on the way. */
+function refusalOf(config: unknown): { refusal: string; warnings: string[] } {
+  const s = sink();
+  try {
+    parseConfigAllowingUnknownKeys(ProjectConfigSchema, config, s.warn);
+  } catch (error) {
+    return { refusal: (error as Error).message, warnings: s.messages };
+  }
+  return { refusal: '', warnings: s.messages };
+}
+
+describe('a refused record key of the project config', () => {
+  // A code nothing emits is not a word VAT may drop: the allowance would silently never apply.
+  it('refuses a misspelled validation.allow code instead of warning about it', () => {
+    const { refusal, warnings } = refusalOf({
+      version: 1,
+      skills: { include: ['**/SKILL.md'], defaults: { validation: { allow: { SKILL_LENGHT: [{ paths: ['**'], reason: 'r' }] } } } },
+    });
+
+    expect(refusal).toContain('SKILL_LENGHT');
+    expect(warnings).toEqual([]);
+  });
+});
+
+describe('what a refused project config names', () => {
+  /** The lines of the refusal after the one naming the file, one per issue. */
+  const issuesOf = (config: unknown): string[] => refusalOf(config).refusal.split('\n').slice(1).map((line) => line.trim());
+
+  it('names the fraction inside a provider, which is one form of two', () => {
+    const provider = {
+      match: { host: 'example.com' },
+      rewrite: [{ when: '.*', to: 'https://example.com' }],
+      auth: { headers: {} },
+      token: [{ env: 'TOKEN' }],
+      check: { method: 'GET', notFoundMeaning: 'dead', aliveStatus: [200.5] },
+    };
+
+    expect(issuesOf({ resources: { linkAuth: { providers: [provider] } } })).toEqual([
+      'resources.linkAuth.providers.0.check.aliveStatus.0: Invalid input: expected int, received number',
+    ]);
+  });
+
+  it('names what is wrong under a refused key too', () => {
+    expect(issuesOf({ claude: { marketplaces: { 'a/b': { owner: { name: 1 }, plugins: [] } } } })).toMatchObject([
+      expect.stringMatching(/^claude\.marketplaces\.a\/b: marketplace name must be a single path segment/),
+      expect.stringMatching(/^claude\.marketplaces\.a\/b\.owner\.name: /),
+      expect.stringMatching(/^claude\.marketplaces\.a\/b\.plugins: /),
+    ]);
+  });
+
+  it.each([
+    ['skills.config', { skills: { include: ['**/SKILL.md'], config: {} } }],
+    ['resources.collections', { resources: { collections: {} } }],
+    ['resources.checks', { resources: { checks: {} } }],
+    ['okf.bundles', { okf: { bundles: {} } }],
+    ['ard.entries', { ard: { publisher: 'example.com', entries: {} } }],
+  ])('refuses a `__proto__` key in %s, which could only be dropped', (path, config) => {
+    const record = path.split('.').reduce((node, key) => node[key] as Record<string, unknown>, config as Record<string, unknown>);
+    Object.defineProperty(record, '__proto__', { value: {}, enumerable: true });
+
+    expect(issuesOf(config)[0]).toBe(`${path}.__proto__: \`__proto__\` cannot be used as a key here: rename it`);
+  });
+
+  it.each([
+    ['a date', 'test: !!timestamp 2001-01-01', 'date'],
+    ['a set', 'test: !!set {a, b}', 'set'],
+    ['an ordered map', 'skills: {include: [a], defaults: !!omap [a: 1]}', 'map'],
+  ])('refuses %s where a mapping belongs', (_what, yaml, received) => {
+    const config: unknown = parseYaml(yaml);
+
+    expect(issuesOf(config)).toEqual([expect.stringContaining(`: a YAML tag makes this a ${received}, which no setting takes`)]);
+  });
+
+  it('leaves a tagged value under an unknown key to the warning about the key', () => {
+    expect(issuesOf(parseYaml('mystery: !!set {a}'))).toEqual([]);
+  });
+
+  it('reads a config whose alias holds itself', () => {
+    expect(issuesOf(parseYaml('resources: {include: &i [*i]}'))).toEqual(['resources.include.0: Invalid input: expected string, received array']);
+  });
+
+  it('says once that a date is no text', () => {
+    expect(issuesOf(parseYaml('resources: {include: [!!timestamp 2001-01-01]}'))).toHaveLength(1);
   });
 });

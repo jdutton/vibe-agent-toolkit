@@ -45,7 +45,7 @@ export type VatSkillMetadata = z.infer<typeof VatSkillMetadataSchema>;
  * Complete metadata for a VAT package that distributes skills.
  */
 export const VatPackageMetadataSchema = z
-  .object({
+  .looseObject({
     version: z
       .string()
       .regex(/^\d+\.\d+$/)
@@ -64,14 +64,13 @@ export const VatPackageMetadataSchema = z
       .optional()
       .describe('Skill names for npm discoverability'),
     replaces: z
-      .object({
+      .strictObject({
         plugins: z.array(z.string()).optional().describe('Old plugin names (without marketplace) this package used to publish under'),
         flatSkills: z.array(z.string()).optional().describe('Old skill names installed to ~/.claude/skills/<name> (the legacy flat location); each must be a single path segment'),
       })
-      .strict()
       .optional()
       .describe('What `vat claude plugin install` removes before installing this package'),
-  }).passthrough() /* adopter-authored package.json `vat` block: a key stripped until now must not become a refusal */
+  }) /* adopter-authored package.json `vat` block: a key stripped until now must not become a refusal */
   .describe('VAT package metadata (package.json "vat" field)');
 
 export type VatPackageMetadata = z.infer<typeof VatPackageMetadataSchema>;
