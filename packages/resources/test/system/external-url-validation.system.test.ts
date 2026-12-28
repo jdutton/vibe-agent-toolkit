@@ -17,16 +17,22 @@ import { fileURLToPath } from 'node:url';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
 /**
  * Helper to run vat validation command.
+ *
+ * `spawnSync` blocks the loop the test's own timeout runs on, so a hung CLI is ended here.
  */
 function runValidate(binPathValue: string, cwd: string, args: string[]) {
-  return spawnSync(NODE_EXECUTABLE, [binPathValue, ...args], {
+  const result = spawnSync(NODE_EXECUTABLE, [binPathValue, ...args], {
     cwd,
     encoding: 'utf-8',
+    timeout: inject('tierTestTimeout'),
+    killSignal: 'SIGKILL',
   });
+  expect(result.error, `vat ${args.join(' ')} did not run to completion`).toBeUndefined();
+  return result;
 }
 
 describe('External URL validation CLI flags (system test)', () => {
