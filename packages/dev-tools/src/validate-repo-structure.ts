@@ -1502,7 +1502,7 @@ export function findBinsWithoutLastResort(
     }));
 }
 
-/** One finding per manifest whose `bin` npm would rewrite at publish, which it reports as an error it corrected. */
+/** One finding per manifest with a `bin` target that starts with `./`, which npm removes at publish and reports as an error it corrected. Its other rewrites are not looked for. */
 export function findBinsNpmRewrites(
   manifests: readonly { readonly path: string; readonly bin: Readonly<Record<string, string>> }[],
 ): ValidationError[] {

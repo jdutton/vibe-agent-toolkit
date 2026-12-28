@@ -1,65 +1,67 @@
 /**
- * The lock an install or uninstall of plugins holds: one at a time over one Claude folder, a killed
- * holder in nobody's way, and a holder that stays reported instead of waited for without end.
+ * The lock an install or uninstall of plugins holds: one at a time over one Claude folder, a holder that
+ * stays reported instead of waited for without end, and a lock file that cannot be used said as what it
+ * is. That a killed holder lets go is the SQLite lock's own test (`sqlite-lock.integration.test.ts`).
  */
 
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { chmodSync, writeFileSync } from 'node:fs';
 
 import { isFsFaultError, safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { NODE_EXECUTABLE, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { CANNOT_DENY_READS, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { pluginStateLockPath, withPluginStateLock } from '../../src/install/plugin-state-lock.js';
+import { lockFaultClass, pluginStateLockPath, withPluginStateLock } from '../../src/install/plugin-state-lock.js';
 
 const { create, cleanupAll } = tempDirTracker('plugin-state-lock-');
 afterAll(cleanupAll);
 
+const stubTmpdir = (dir: string): void => {
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, dir);
+};
+
+let root: string;
 let claudeDir: string;
 beforeEach(() => {
-  const root = create();
+  root = create();
   claudeDir = safePath.join(root, '.claude');
+  mkdirSyncReal(claudeDir);
   mkdirSyncReal(safePath.join(root, 'tmp'));
-  for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, safePath.join(root, 'tmp'));
+  stubTmpdir(safePath.join(root, 'tmp'));
   return () => {
     vi.unstubAllEnvs();
   };
 });
 
-/** Another process that holds the lock on `claudeDir` until it is killed. */
-async function holder(): Promise<{ kill: () => Promise<void> }> {
-  const child = spawn(NODE_EXECUTABLE, [
-    '--input-type=module', '-e',
-    `import { holdSqliteLock } from '@vibe-agent-toolkit/utils/sqlite';
-     globalThis.held = holdSqliteLock('vatState', process.argv[1], 'alone', 0);
-     process.stdout.write('held');
-     setInterval(() => {}, 1000);`,
-    pluginStateLockPath(claudeDir),
-  ], { cwd: import.meta.dirname, stdio: ['ignore', 'pipe', 'inherit'] });
-  onTestFinished(() => { child.kill('SIGKILL'); });
-  await Promise.race([once(child.stdout, 'data'), once(child, 'close')]);
-  return {
-    kill: async () => {
-      const closed = once(child, 'close');
-      child.kill('SIGKILL');
-      await closed;
-    },
-  };
+/** The refusal of a run at once, whose work must not have started: its side, class and path. */
+async function refusalOf(folder: string): Promise<unknown> {
+  const work = vi.fn(async () => 'ran');
+  const refused: unknown = await withPluginStateLock(folder, work, { limitMs: 0 }).catch((error: unknown) => error);
+  expect(work).not.toHaveBeenCalled();
+  return isFsFaultError(refused) ? [refused.side, refused.faultClass, refused.path] : refused;
 }
 
 describe('withPluginStateLock', () => {
-  it('runs work on one Claude folder one at a time, in one process too', async () => {
+  it('runs work on one Claude folder one at a time, and a run that waits says so once', async () => {
     const events: string[] = [];
-    const work = (name: string) => withPluginStateLock(claudeDir, async () => {
-      events.push(`${name} in`);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      events.push(`${name} out`);
-      return name;
+    const waits: string[] = [];
+    let second: Promise<number> | undefined;
+    await withPluginStateLock(claudeDir, async () => {
+      events.push('first in');
+      await new Promise<void>((waited) => {
+        second = withPluginStateLock(claudeDir, async () => events.push('second in'), {
+          onWait: (lock) => {
+            waits.push(lock);
+            waited();
+          },
+        });
+      });
+      events.push('first out');
     });
+    await second;
 
-    expect(await Promise.all([work('a'), work('b')])).toEqual(['a', 'b']);
-    expect(events.map((event) => event.split(' ')[1])).toEqual(['in', 'out', 'in', 'out']);
+    expect(events).toEqual(['first in', 'first out', 'second in']);
+    expect(waits).toEqual([pluginStateLockPath(claudeDir)]);
   });
 
   it('does not hold up work on another Claude folder', async () => {
@@ -73,36 +75,44 @@ describe('withPluginStateLock', () => {
     expect(await withPluginStateLock(claudeDir, async () => 'ran', { limitMs: 0 })).toBe('ran');
   });
 
-  it('waits for another process, says so once, and runs when that one is killed', async () => {
-    const other = await holder();
-    const waits: string[] = [];
-    let killed: Promise<void> | undefined;
-    const ran = await withPluginStateLock(claudeDir, async () => 'ran', {
-      onWait: (lock) => {
-        waits.push(lock);
-        killed = other.kill();
-      },
-    });
-    await killed;
-    expect(ran).toBe('ran');
-    expect(waits).toEqual([pluginStateLockPath(claudeDir)]);
+  it('gives up on a holder that stays, naming the lock', async () => {
+    const refusal = await withPluginStateLock(claudeDir, () => refusalOf(claudeDir));
+    expect(refusal).toEqual(['destination', 'busy', pluginStateLockPath(claudeDir)]);
   });
 
-  it('gives up on a process that stays, naming the lock, without running the work', async () => {
-    await holder();
-    const work = vi.fn(async () => 'ran');
-    const refused: unknown = await withPluginStateLock(claudeDir, work, { limitMs: 100 }).catch((error: unknown) => error);
+  it('is one lock for one folder, however its path is written, there or not yet', ({ skip }) => {
+    const link = safePath.join(root, 'link');
+    createSymlink(symlinkCapability() ?? skip(), root, link, 'dir');
+    for (const name of ['.claude', 'not-there-yet']) {
+      expect(pluginStateLockPath(safePath.join(link, name))).toBe(pluginStateLockPath(safePath.join(root, name)));
+    }
+  });
+});
 
-    expect(isFsFaultError(refused) && [refused.side, refused.faultClass, refused.path]).toEqual(['destination', 'busy', pluginStateLockPath(claudeDir)]);
-    expect(work).not.toHaveBeenCalled();
+describe('a lock file that cannot be used, by what is wrong', () => {
+  it('no temp directory: refused', async () => {
+    stubTmpdir(safePath.join(root, 'absent'));
+    expect(await refusalOf(claudeDir)).toEqual(['environment', 'refused', pluginStateLockPath(claudeDir)]);
   });
 
-  it('says so when the lock cannot be made, without running the work', async () => {
-    mkdirSyncReal(pluginStateLockPath(claudeDir));
-    const work = vi.fn(async () => 'ran');
-    const refused: unknown = await withPluginStateLock(claudeDir, work).catch((error: unknown) => error);
+  it.skipIf(CANNOT_DENY_READS)('one this user may not write: refused', async () => {
+    writeFileSync(pluginStateLockPath(claudeDir), '');
+    chmodSync(pluginStateLockPath(claudeDir), 0o444);
+    expect(await refusalOf(claudeDir)).toEqual(['environment', 'refused', pluginStateLockPath(claudeDir)]);
+  });
 
-    expect(isFsFaultError(refused) && [refused.side, refused.path]).toEqual(['environment', pluginStateLockPath(claudeDir)]);
-    expect(work).not.toHaveBeenCalled();
+  it('one that is another program\'s: the wrong type', async () => {
+    writeFileSync(pluginStateLockPath(claudeDir), 'not a lock file, and longer than a header of one hundred bytes, so that SQLite reads it and says what it is\n');
+    expect(await refusalOf(claudeDir)).toEqual(['environment', 'wrong-type', pluginStateLockPath(claudeDir)]);
+  });
+
+  it.each([
+    ['SQLITE_READONLY', 8, 'refused'],
+    ['SQLITE_CANTOPEN', 14, 'refused'],
+    ['SQLITE_NOTADB', 26, 'wrong-type'],
+    ['SQLITE_IOERR', 10, 'device'],
+    ['SQLITE_FULL', 13, 'device'],
+  ])('%s is %i: %s', (_name, code, faultClass) => {
+    expect(lockFaultClass(code)).toBe(faultClass);
   });
 });

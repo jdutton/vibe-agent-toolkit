@@ -7,14 +7,18 @@
  * the check stays for what it writes.
  *
  * The lock is a file in the temp directory and not in the Claude folder, which a refused install leaves
- * as it was. It is this user's own for each folder, stays when let go, and is empty.
+ * as it was; VAT has no other directory of the user's but its caches, which `vat cache clear` deletes. It
+ * is named by the user and the folder's real path, stays when let go, and is empty. So these do not wait
+ * for each other, and only the check is between them: runs with different temp directories (`TMPDIR`; `TEMP`
+ * or `TMP` on Windows), and runs of different users on one Claude folder. In a temp directory that users
+ * share, another user can hold or take the file, and installs are then refused.
  */
 
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { FsFaultError, type FsFaultClass, type FsSide, safePath } from '@vibe-agent-toolkit/utils';
-import { operatorUserName, tempDirectoryName } from '@vibe-agent-toolkit/utils/io';
+import { FsFaultError, type FsFaultClass, type FsSide, safePath, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { canonicalPath, operatorUserName, tempDirectoryName } from '@vibe-agent-toolkit/utils/io';
 import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 import type * as SqliteLocks from '@vibe-agent-toolkit/utils/sqlite';
 
@@ -34,10 +38,12 @@ export interface PluginStateLockWait {
 
 /**
  * @param claudeDir - A Claude folder
- * @returns The lock file of this user's installs into it
+ * @returns The lock file of this user's installs into it, one for every way to write its path
+ * @throws FsFaultError on the destination when the OS will not say where the folder is
  */
 export function pluginStateLockPath(claudeDir: string): string {
-  const digest = createHash('sha256').update(`${operatorUserName() ?? ''}\0${claudeDir}`).digest('hex').slice(0, 16);
+  const folder = withFsFaultSync({ side: 'destination', action: 'find the Claude folder', path: claudeDir }, () => canonicalPath(claudeDir, claudeDir));
+  const digest = createHash('sha256').update(`${operatorUserName() ?? ''}\0${folder}`).digest('hex').slice(0, 16);
   return safePath.join(tempDirectoryName(), `vat-plugin-install-${digest}.lock`);
 }
 
@@ -50,6 +56,19 @@ async function loadLock(): Promise<typeof SqliteLocks> {
     restoreWarnings();
   }
 }
+
+/**
+ * SQLite's primary result code for a lock file it could not use, as the class whose remedy is right:
+ * `SQLITE_READONLY` (8) and `SQLITE_CANTOPEN` (14) are a place this user may not write, `SQLITE_NOTADB`
+ * (26) is another program's file, and any other is the machine's.
+ */
+export function lockFaultClass(primaryResultCode: number): keyof typeof LOCK_ERRNO {
+  if (primaryResultCode === 8 || primaryResultCode === 14) return 'refused';
+  return primaryResultCode === 26 ? 'wrong-type' : 'device';
+}
+
+/** The errno each class is reported with, SQLite giving none. */
+const LOCK_ERRNO = { refused: 'EACCES', 'wrong-type': 'EFTYPE', device: 'EIO' } as const satisfies Partial<Record<FsFaultClass, string>>;
 
 function lockFault(side: FsSide, faultClass: FsFaultClass, errno: string, path: string, action: string, cause: unknown): FsFaultError {
   return new FsFaultError({ side, faultClass, errno, path, origin: 'argument', action, cause });
@@ -77,9 +96,11 @@ export async function withPluginStateLock<T>(claudeDir: string, work: () => Prom
       return holdSqliteLock('vatState', path, 'alone', 0);
     } catch (error) {
       if (isSqliteContended(error)) return undefined;
-      if (sqlitePrimaryResultCode(error) === undefined) throw error;
+      const code = sqlitePrimaryResultCode(error);
+      if (code === undefined) throw error;
       const said = (error as Error).message;
-      throw lockFault('environment', 'device', 'EIO', path, `lock ${claudeDir} for this run, so nothing was installed or removed: ${said}`, error);
+      const faultClass = lockFaultClass(code);
+      throw lockFault('environment', faultClass, LOCK_ERRNO[faultClass], path, `lock ${claudeDir} for this run, so nothing was installed or removed: ${said}`, error);
     }
   };
 

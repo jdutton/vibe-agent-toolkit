@@ -21,7 +21,8 @@
   never applied: put the rule on a field.
 - **`__proto__` is refused as a name you choose:** the key of a map such as `resources.collections`, `env`,
   `enabledPlugins` or the marketplaces of an install registry, and any key in an extent rule's `payload`. It was
-  dropped without a word. Elsewhere in those files nothing changes.
+  dropped without a word. Anywhere else in VAT's config, a plugin manifest (its inline `hooks`, `mcpServers` and
+  `lspServers` included), Claude's settings or an install registry, nothing changes.
 
 ### Added
 

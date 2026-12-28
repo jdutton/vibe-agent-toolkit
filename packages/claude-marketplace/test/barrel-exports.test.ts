@@ -80,7 +80,7 @@ const BARREL_EXPORTS = [
   'inventoryExtentContributorId',
   'inventoryExtentDeclaration',
   'inventoryExtentName',
-  'isLinkedStraightIn',
+  'isAskedOfNpm',
   'isSubsumedBy',
   'linkDevSkills',
   'listLocalPlugins',
@@ -91,9 +91,6 @@ const BARREL_EXPORTS = [
   'matchesPermissionRule',
   'mergeSettingsLayers',
   'parsePluginKey',
-  'planPackageInstall',
-  'planPluginUninstall',
-  'pluginStateLockPath',
   'probePathAccess',
   'projectionCrawlSelected',
   'readEffectiveSettings',
@@ -109,7 +106,7 @@ const BARREL_EXPORTS = [
   'uninstallPlugins',
   'validatePlugin',
   'validateSettingsFile',
-  'withPluginStateLock',
+  'withPackageInstallPlan',
   'writeUserState',
 ];
 

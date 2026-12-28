@@ -43,8 +43,11 @@ export type UninstallAuthority =
   | { readonly kind: 'force' };
 
 export interface UninstallPluginOptions {
-  /** Each "<pluginName>@<marketplace>"; all are uninstalled in one transaction. */
-  pluginKeys: readonly string[];
+  /**
+   * Each "<pluginName>@<marketplace>", or every plugin installed from an npm package
+   * ({@link findPluginsByPackage}, asked once no other run is at work); all are uninstalled in one transaction.
+   */
+  pluginKeys: readonly string[] | { readonly ofPackage: string };
   paths: ClaudeUserPaths;
   /** Required: no caller removes a plugin without deciding on whose word it is VAT's. */
   authority: UninstallAuthority;
@@ -54,6 +57,7 @@ export interface UninstallPluginOptions {
 }
 
 export interface UninstallPluginResult {
+  pluginKey: string;
   /** true if plugin was found (and removed, or would remove in dryRun) */
   removed: boolean;
   /** set if directory existed but was not in the VAT registry, or a directory was kept */
@@ -122,7 +126,7 @@ function otherMarketplaceDirs(files: RegistryFiles, paths: ClaudeUserPaths, drop
 }
 
 /** An uninstall, decided: the tree plan, the registry edit that agrees with it, and what the run reports for each key. */
-export interface PluginUninstallPlan {
+interface PluginUninstallPlan {
   readonly plan: TreePlan;
   readonly registry: RegistryEdit;
   /** One per distinct key, in the order given. */
@@ -293,6 +297,7 @@ function resultOf(target: UninstallTarget, decided: Decided, enabled: boolean, d
   const { pluginKey, marketplace, inRegistry, found, notVats } = target;
   if (notVats !== undefined) {
     return {
+      pluginKey,
       removed: false,
       notVats: `Plugin "${pluginKey}" was not uninstalled, and nothing of it was changed: ${notVats}. Remove it in Claude Code (/plugin), or pass --force to remove it anyway.`,
       keptForSibling: [],
@@ -306,7 +311,7 @@ function resultOf(target: UninstallTarget, decided: Decided, enabled: boolean, d
   const warning = found ? warningOf(target, keptOf([...own, marketplaceChange]), dryRun) : undefined;
   const keptForSibling = [...own, marketplaceChange].flatMap((each) =>
     (each?.action === 'keep' && each.unexaminedSibling !== undefined ? [{ path: each.change.dest, sibling: each.unexaminedSibling }] : []));
-  return { removed: found, ...(warning === undefined ? {} : { warning }), keptForSibling, artifacts };
+  return { pluginKey, removed: found, ...(warning === undefined ? {} : { warning }), keptForSibling, artifacts };
 }
 
 const sameRole = (a: Role, b: Role): boolean =>
@@ -340,7 +345,7 @@ const sameRole = (a: Role, b: Role): boolean =>
  */
 export async function planPluginUninstall(opts: UninstallPluginOptions): Promise<PluginUninstallPlan> {
   const { paths, dryRun = false } = opts;
-  const keys = [...new Set(opts.pluginKeys)];
+  const keys = [...new Set('ofPackage' in opts.pluginKeys ? findPluginsByPackage(opts.pluginKeys.ofPackage, paths) : opts.pluginKeys)];
   for (const key of keys) parsePluginKey(key);
   const files = readRegistryFiles(paths);
   const targets = keys.map((key) => targetOf(key, files, paths, opts.authority));

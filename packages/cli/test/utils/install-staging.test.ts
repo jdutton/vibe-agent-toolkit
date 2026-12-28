@@ -12,7 +12,7 @@ import { __internal } from '../../src/commands/claude/plugin/install.js';
 import { discardingOnFailure, withResolvedTempDirs } from '../../src/commands/skills/source-resolvers.js';
 import { inStaging } from '../../src/utils/install-plan.js';
 
-const { newInstallRun, planInstall, stagedIn } = __internal;
+const { newInstallRun, planSkillsInput, stagedIn } = __internal;
 
 const { withTempDir, disposeTempDir, disposeTempDirAfterFailure, pathPresent } = vi.hoisted(() => ({ withTempDir: vi.fn(), disposeTempDir: vi.fn(), disposeTempDirAfterFailure: vi.fn(), pathPresent: vi.fn() }));
 vi.mock('@vibe-agent-toolkit/utils/io', async (importOriginal) => ({ ...(await importOriginal<typeof Utils>()), withTempDir, disposeTempDir, disposeTempDirAfterFailure, pathPresent }));
@@ -143,14 +143,14 @@ describe('withResolvedTempDirs', () => {
   });
 });
 
-describe('planInstall (the skills lanes)', () => {
+describe('planSkillsInput', () => {
   const SKILLS_DIR = '/home/u/.claude/skills';
   const runWith = (options: Record<string, unknown> = {}) => newInstallRun({ skillsDir: SKILLS_DIR, ...options }, { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never);
 
-  it('a package\'s declared skills are one copy each, from its dist/skills under the fs-safe name, with no registry edit', async () => {
+  it('a package\'s declared skills are one copy each, from its dist/skills under the fs-safe name, with no registry edit', () => {
     pathPresent.mockReturnValue(true);
 
-    const planned = await planInstall(runWith(), { kind: 'skills', side: 'environment', rootDir: '/tmp/pkg', skillNames: ['plain', 'pkg:sub'] } as never, 'copy');
+    const planned = planSkillsInput(runWith(), { kind: 'skills', side: 'environment', rootDir: '/tmp/pkg', skillNames: ['plain', 'pkg:sub'] } as never);
 
     expect(planned.registry).toBeNull();
     expect(planned.replaced).toEqual([]);
@@ -169,10 +169,10 @@ describe('planInstall (the skills lanes)', () => {
     expect(['/tmp/pkg/dist/skills/plain', '/tmp/pkg/dist', '/tmp/pkg'].map((path) => sideOf?.(path))).toEqual(['environment', 'environment', 'environment']);
   });
 
-  it('one skill directory is one copy from that directory, and --force may take what is there', async () => {
+  it('one skill directory is one copy from that directory, and --force may take what is there', () => {
     pathPresent.mockReturnValue(true);
     // A skill extracted into staging: a tree in the operator's own directory is examined on disk first (`installUnit`).
-    const planned = await planInstall(runWith({ force: true }), { kind: 'skill-dir', side: 'environment', skillPath: '/tmp/staged/my-skill', skillName: 'my-skill' } as never, 'copy');
+    const planned = planSkillsInput(runWith({ force: true }), { kind: 'skill-dir', side: 'environment', skillPath: '/tmp/staged/my-skill', skillName: 'my-skill' } as never);
     expect(planned.changes).toEqual([expect.objectContaining({
       dest: `${SKILLS_DIR}/my-skill`,
       ownership: { kind: 'force' },
@@ -182,15 +182,13 @@ describe('planInstall (the skills lanes)', () => {
     })]);
   });
 
-  it('a declared skill with no build rejects as the invocation\'s mistake, naming the path', async () => {
+  it('a declared skill with no build rejects as the invocation\'s mistake, naming the path', () => {
     pathPresent.mockReturnValue(false);
-    await expect(planInstall(runWith(), { kind: 'skills', side: 'source', rootDir: '/proj', skillNames: ['unbuilt'] } as never, 'copy'))
-      .rejects.toMatchObject({ refusal: 'USAGE_INVALID', message: 'Skill "unbuilt" has no build to install. Path does not exist: /proj/dist/skills/unbuilt' });
+    expect(() => planSkillsInput(runWith(), { kind: 'skills', side: 'source', rootDir: '/proj', skillNames: ['unbuilt'] } as never)).toThrow(expect.objectContaining({ refusal: 'USAGE_INVALID', message: 'Skill "unbuilt" has no build to install. Path does not exist: /proj/dist/skills/unbuilt' }));
   });
 
-  it('a skill name that is not one path segment rejects before any destination is formed', async () => {
+  it('a skill name that is not one path segment rejects before any destination is formed', () => {
     pathPresent.mockReturnValue(true);
-    await expect(planInstall(runWith(), { kind: 'skill-dir', side: 'source', skillPath: '/src/x', skillName: '../victim' } as never, 'copy'))
-      .rejects.toMatchObject({ refusal: 'INPUT_UNREADABLE' });
+    expect(() => planSkillsInput(runWith(), { kind: 'skill-dir', side: 'source', skillPath: '/src/x', skillName: '../victim' } as never)).toThrow(expect.objectContaining({ refusal: 'INPUT_UNREADABLE' }));
   });
 });

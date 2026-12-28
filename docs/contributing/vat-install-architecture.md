@@ -210,7 +210,7 @@ the local node_modules binary in postinstall. Never assume `vat` is globally ins
 IT runs `npx vibe-agent-toolkit claude plugin install npm:@myorg/my-skills`, which needs no hook, or
 `npm install -g --allow-scripts=@myorg/my-skills @myorg/my-skills`. The flag is for npm 12, which blocks
 install scripts by default; npm 10 and 11 run the hook without it. One command may name several plugin
-packages: npm runs their hooks at once, and each waits for the one before it.
+packages: npm runs their hooks at once, and each waits for the others, for up to 30 s.
 
 For private GitHub Packages registries, IT pre-configures `.npmrc` with a read-only
 token for the `@myorg` scope. End users do not need to know about registries or tokens.
