@@ -338,11 +338,6 @@ export interface SuiteRun {
   readonly status: number;
 }
 
-/** The environment of one suite's vitest: this run's shard, or none, whatever the shell carries. */
-export function suiteEnv(env: NodeJS.ProcessEnv, shard: string | undefined): NodeJS.ProcessEnv {
-  return { ...env, [TEST_SHARD_ENV]: shard ?? '' };
-}
-
 /**
  * Run vitest with heap logging for one package+suite, over `shard`'s files or, when it is
  * `undefined`, all of them, whatever shard the caller's shell carries.
@@ -363,7 +358,7 @@ export function measureSuite(pkgDir: string, suite: TestSuite, shard: string | u
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: suiteEnv(process.env, shard),
+    env: { ...process.env, [TEST_SHARD_ENV]: shard ?? '' },
     // 🚨 EXPLICIT: `spawnSync`'s default `maxBuffer` is 1 MiB, and exceeding it
     // TRUNCATES stdout while still handing back the bytes it did capture;
     // `--reporter=verbose` prints one line per TEST. A truncated stream still parses SOME heap lines, so it would sail past a

@@ -10,13 +10,18 @@ import {
   findHeapBudgetViolations,
   findIncompleteMeasurement,
   guardLabel,
-  type measureSuite,
+  measureSuite,
   parseArgs,
   parseHeapUsage,
   parseTestFileSummary,
   runHeapGuard,
-  suiteEnv,
 } from '../src/check-test-heap-budget.js';
+import * as common from '../src/common.js';
+
+vi.mock('../src/common.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof common>()),
+  safeExecResult: vi.fn(),
+}));
 
 const SAMPLE_STDOUT = `
  RUN  v3.2.4 /repo/packages/resource-compiler
@@ -294,13 +299,22 @@ describe('parseArgs', () => {
   });
 });
 
-describe('suiteEnv', () => {
-  it('gives vitest this run\'s shard, over any the shell carries', () => {
-    expect(suiteEnv({ KEPT: 'yes', VAT_TEST_SHARD: '1/2' }, '2/2')).toEqual({ KEPT: 'yes', VAT_TEST_SHARD: '2/2' });
+describe('measureSuite', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
-  it('clears the shell\'s shard when this run has none, so it measures every file', () => {
-    expect(suiteEnv({ VAT_TEST_SHARD: '1/2' }, undefined)).toEqual({ VAT_TEST_SHARD: '' });
+  it.each([
+    ['this run\'s shard, over the one the shell carries', '2/2', '2/2'],
+    ['no shard when this run has none, so it measures every file', undefined, ''],
+  ])('gives vitest %s', (_what, shard, given) => {
+    vi.stubEnv('VAT_TEST_SHARD', '1/2');
+    vi.stubEnv('KEPT', 'yes');
+    const exec = vi.mocked(common.safeExecResult).mockReturnValue({ success: true, status: 0, stdout: '', stderr: '' });
+
+    measureSuite('packages/cli', 'integration', shard);
+
+    expect(exec.mock.lastCall?.[2]?.env).toMatchObject({ KEPT: 'yes', VAT_TEST_SHARD: given });
   });
 });
 
