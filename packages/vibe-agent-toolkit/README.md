@@ -12,6 +12,12 @@ indexes and queries them for RAG and through the resource projection. It is not 
 npm install -g vibe-agent-toolkit
 ```
 
+To add VAT's skills to Claude Code (npm 12 blocks the install hook that did it):
+
+```bash
+npx vibe-agent-toolkit claude plugin install npm:@vibe-agent-toolkit/vat-development-agents
+```
+
 ## Quick Start
 
 ```bash

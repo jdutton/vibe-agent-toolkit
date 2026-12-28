@@ -1,4 +1,4 @@
-import { SKILL_NAME_REGEX, SKILL_NAME_REGEX_MESSAGE, textUpTo, toJsonSchema } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, SKILL_NAME_REGEX, SKILL_NAME_REGEX_MESSAGE, textUpTo, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 /**
@@ -33,7 +33,7 @@ export const AgentSkillFrontmatterSchema = z.looseObject({
     .optional()
     .describe('Environment requirements (e.g., "Requires git, docker, jq")'),
 
-  metadata: z.record(z.string(), z.string())
+  metadata: keyedRecord(z.string(), z.string())
     .optional()
     .describe('Additional properties not defined by the spec'),
 
@@ -67,7 +67,7 @@ export const AgentSkillFrontmatterSchema = z.looseObject({
     .optional()
     .describe('Agent identity for multi-agent workflows'),
 
-  hooks: z.record(z.string(), z.unknown())
+  hooks: keyedRecord(z.string(), z.unknown())
     .optional()
     .describe('Lifecycle hooks (e.g., PostToolUse)'),
 }); // Accept unknown fields for forward compatibility

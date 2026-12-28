@@ -188,7 +188,7 @@ export function parseEvalFragment(raw: unknown, onWarn: (message: string) => voi
     const firstIssue = result.error.issues[0];
     // Both halves quote grader-chosen text. The path names the offending FIELD,
     // and a `.strict()` failure puts the offending KEY inside zod's own issue
-    // MESSAGE ("Unrecognized key(s) in object: '<key>'") — the key never becomes
+    // MESSAGE (`Unrecognized key: "<key>"`) — the key never becomes
     // fragment data, so the deep walk above cannot reach it, and it is the only
     // route by which an unparseable fragment can still paint the terminal.
     const path = sanitizeGraderText(firstIssue?.path.join('.') ?? '(root)');

@@ -25,7 +25,7 @@ export type RAGChunk = z.infer<typeof RAGChunkSchema>;
 /**
  * Helper function to create custom RAG chunk schemas
  *
- * @param metadataSchema - Custom metadata schema
+ * @param metadataSchema - Custom metadata schema. A refinement on it judges the whole chunk, core fields included
  * @returns Merged schema (CoreRAGChunk + custom metadata)
  *
  * @example
@@ -40,5 +40,7 @@ export type RAGChunk = z.infer<typeof RAGChunkSchema>;
 export function createCustomRAGChunkSchema<T extends z.core.$ZodLooseShape>(
   metadataSchema: z.ZodObject<T>
 ): z.ZodObject<z.core.util.Extend<typeof CoreRAGChunkSchema.shape, z.core.util.Writeable<T>>, z.core.$strip> {
-  return CoreRAGChunkSchema.extend(metadataSchema.shape);
+  // `.extend()` takes the fields alone; the refinements on the object as a whole are its checks.
+  const refinements = (metadataSchema.def.checks ?? []) as z.core.$ZodCheck<unknown>[];
+  return CoreRAGChunkSchema.extend(metadataSchema.shape).check(...refinements);
 }

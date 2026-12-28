@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "build:vat": "vat build",
-    "postinstall": "vat claude plugin install --npm-postinstall 2>/dev/null || exit 0"
+    "postinstall": "vat claude plugin install --npm-postinstall || exit 0"
   },
   "dependencies": {
     "vibe-agent-toolkit": "latest"

@@ -77,13 +77,66 @@ export function isoTimestamp(options: { offset?: boolean } = {}): z.ZodString {
     .meta({ format: 'date-time' });
 }
 
+/** What a record says of the one key it could only drop: assigning it sets an object's prototype. */
+const PROTO_KEY = '__proto__';
+const PROTO_KEY_REFUSAL = '`__proto__` cannot be used as a key here: rename it';
+
+type AnyRecord = z.ZodRecord<z.core.$ZodRecordKey, z.core.$ZodType>;
+
+/** The issues an entry whose key the record refused is reported with: the key's own, then its value's. */
+function refusedEntry(
+  record: AnyRecord,
+  key: PropertyKey,
+  keyIssues: readonly z.core.$ZodRawIssue[],
+  value: unknown,
+  context: z.core.ParseContextInternal,
+): z.core.$ZodRawIssue[] {
+  const checked = record._zod.def.valueType._zod.run({ value, issues: [] }, context);
+  if (checked instanceof Promise) throw new z.core.$ZodAsyncError();
+  return z.core.util.prefixIssues(key, [...keyIssues, ...checked.issues]);
+}
+
 /**
- * The `error` of a record whose key schema says why a key is refused: Zod reports a refused key
- * as "Invalid key in record" and holds the key schema's own answer beneath it.
- *
- * @param issue - The record's issue
- * @returns The key schema's message, or `undefined` for any other issue, which keeps Zod's
+ * Zod's record, but for the entries whose key it refuses. A subclass rather than a wrapper, so
+ * `.describe()`, `.optional()` and every reader of a record's definition treat it as a record.
  */
-export function recordKeyMessage(issue: z.core.$ZodRawIssue): string | undefined {
-  return issue.code === 'invalid_key' ? issue.issues[0]?.message : undefined;
+const KeyedRecord: z.core.$constructor<AnyRecord> = z.core.$constructor('KeyedRecord', (inst, def) => {
+  z.ZodRecord.init(inst, def);
+  const parseRecord = inst._zod.parse;
+
+  const withRefusedEntries = (payload: z.core.ParsePayload, input: Record<PropertyKey, unknown>, context: z.core.ParseContextInternal): z.core.ParsePayload => {
+    payload.issues = payload.issues.flatMap((issue) => {
+      const [key] = issue.path ?? [];
+      if (issue.code !== 'invalid_key' || issue.inst !== inst || key === undefined) return [issue];
+      return refusedEntry(inst, key, issue.issues.map((own) => ({ ...own, input: key }) as z.core.$ZodRawIssue), input[key], context);
+    });
+    if (Object.prototype.propertyIsEnumerable.call(input, PROTO_KEY)) {
+      const refusal: z.core.$ZodRawIssue = { code: 'custom', input: PROTO_KEY, inst, message: PROTO_KEY_REFUSAL };
+      for (const issue of refusedEntry(inst, PROTO_KEY, [refusal], input[PROTO_KEY], context)) payload.issues.push(issue);
+    }
+    return payload;
+  };
+
+  inst._zod.parse = (payload, context) => {
+    const input: unknown = payload.value;
+    const parsed = parseRecord(payload, context);
+    if (!z.core.util.isPlainObject(input)) return parsed;
+    return parsed instanceof Promise
+      ? parsed.then((settled) => withRefusedEntries(settled, input, context))
+      : withRefusedEntries(parsed, input, context);
+  };
+});
+
+/**
+ * A record an adopter writes, whose author sees everything wrong with an entry at once.
+ *
+ * Zod's `z.record()` reports a refused key only as "Invalid key in record", leaves the entry's
+ * value unchecked, and drops a `__proto__` key without a word. This one reports the key schema's
+ * own issues at the key, then the value's, and refuses `__proto__`.
+ *
+ * @param keyType - What a key may be, with the message for one that is not
+ * @param valueType - What each entry holds
+ */
+export function keyedRecord<K extends z.core.$ZodRecordKey, V extends z.core.$ZodType>(keyType: K, valueType: V): z.ZodRecord<K, V> {
+  return new KeyedRecord({ type: 'record', keyType, valueType }) as z.ZodRecord<K, V>;
 }

@@ -37,6 +37,12 @@ describe('what a column is told it holds', () => {
     const fromZod3 = { _def: { typeName: 'ZodString' }, safeParse: () => ({ success: true }) } as unknown as ZodType;
     expect(() => holds(fromZod3)).toThrow(/not a Zod 4 schema/u);
   });
+
+  it('refuses a refinement on the metadata as a whole, which no field could enforce', () => {
+    const range = z.object({ from: z.number(), to: z.number() });
+    expect(() => metadataColumns(range)).not.toThrow();
+    expect(() => metadataColumns(range.refine(({ from, to }) => from <= to))).toThrow(/^metadataSchema has a refinement on the whole object/u);
+  });
 });
 
 describe('a schema that would misread the stored values', () => {

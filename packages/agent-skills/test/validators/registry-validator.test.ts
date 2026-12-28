@@ -118,6 +118,20 @@ describe('validateInstalledPluginsRegistry', () => {
 		assertSingleUnreadable(result, 'unreadable.json', 'EISDIR');
 	});
 
+	it('reports a refused key and every error under it, each with its own fix', async () => {
+		const result = await createAndValidateRegistry(
+			getTempDir(),
+			'refused-key.json',
+			{ version: 2, plugins: { foo: [{ scope: 'user', installPath: '/p', version: '1.0.0', installedAt: 'x', lastUpdated: '2025-01-01T00:00:00Z' }] } },
+			validateInstalledPluginsRegistry,
+		) as ValidationResult;
+
+		expect(result.issues.map(({ field, fix }) => ({ field, fix }))).toEqual([
+			{ field: 'plugins.foo', fix: "Fix 'plugins.foo' format to match expected pattern" },
+			{ field: 'plugins.foo.0.installedAt', fix: "Fix 'plugins.foo.0.installedAt' to meet schema requirements" },
+		]);
+	});
+
 	it('should fail when registry is missing version field', async () => {
 		const result = await createAndValidateRegistry(
 			getTempDir(),

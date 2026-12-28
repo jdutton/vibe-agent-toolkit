@@ -1,4 +1,4 @@
-import { wholeNumber } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import { HooksConfigSchema } from './hooks-config.js';
@@ -79,7 +79,7 @@ const SharedSettingsSchema = z
     permissions: PermissionsConfigSchema.optional(),
 
     // Environment
-    env: z.record(z.string(), z.string()).optional(),
+    env: keyedRecord(z.string(), z.string()).optional(),
 
     // Hooks & automation
     hooks: HooksConfigSchema.optional(),
@@ -93,11 +93,11 @@ const SharedSettingsSchema = z
     deniedMcpServers: z.array(McpServerPolicySchema).optional(),
 
     // Plugins & marketplaces
-    extraKnownMarketplaces: z.record(z.string(), z.looseObject({
+    extraKnownMarketplaces: keyedRecord(z.string(), z.looseObject({
       source: MarketplaceSourceSchema,
       autoUpdate: z.boolean().optional(),
     })).optional(),
-    enabledPlugins: z.record(z.string(), z.boolean()).optional(),
+    enabledPlugins: keyedRecord(z.string(), z.boolean()).optional(),
 
     // Sandbox
     sandbox: SandboxConfigSchema.optional(),

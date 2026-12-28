@@ -6,8 +6,8 @@
  * `report-schemas.ts` describes).
  *
  * `examined` counts install sources resolved — one per run, the
- * `--npm-postinstall` lane included. A postinstall that skips (not a global
- * install, no plugin tree) resolved its source and installed nothing: `ok`
+ * `--npm-postinstall` lane included. A postinstall that skips (a package npm
+ * does not say the user named, no plugin tree) resolved its source and installed nothing: `ok`
  * with `skills: []`, never a failure inside `npm install -g`.
  */
 

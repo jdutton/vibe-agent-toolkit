@@ -255,6 +255,40 @@ function withoutUnrecognizedKeys(raw: unknown, issues: readonly z.core.$ZodIssue
   return copy;
 }
 
+/** What a YAML tag made of a value no config field takes: `!!timestamp` a `Date`, `!!set` a `Set`. */
+function taggedKind(value: object): string | undefined {
+  if (Array.isArray(value) || z.core.util.isPlainObject(value)) return undefined;
+  return value.constructor.name.toLowerCase();
+}
+
+/**
+ * An issue for each value an explicit YAML tag made into an object that is no mapping.
+ *
+ * Zod takes any object for a mapping, so a `test:` tagged `!!timestamp` would load as a `test`
+ * block with every setting left out.
+ *
+ * @param document - The parsed YAML document, less the keys VAT does not have
+ * @param refused - What the schema already said, whose paths need no second issue
+ */
+function taggedValueIssues(document: unknown, refused: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
+  const issues: z.core.$ZodIssue[] = [];
+  const said = new Set(refused.map((issue) => dottedPath(issue.path)));
+  // An alias can put one node in many places, itself included.
+  const seen = new Set<object>();
+  const visit = (value: unknown, path: PropertyKey[]): void => {
+    if (typeof value !== 'object' || value === null || seen.has(value)) return;
+    seen.add(value);
+    const kind = taggedKind(value);
+    if (kind === undefined) {
+      for (const [key, held] of Object.entries(value)) visit(held, [...path, key]);
+    } else if (!said.has(dottedPath(path))) {
+      issues.push({ code: 'custom', path, message: `a YAML tag makes this a ${kind}, which no setting takes: write it without the tag` });
+    }
+  };
+  visit(document, []);
+  return issues;
+}
+
 /**
  * The code every config refusal carries — a config that exists and does not
  * parse or validate — so a caller dispatches on it rather than on the message.
@@ -303,10 +337,13 @@ export function parseConfigAllowingUnknownKeys<S extends z.ZodType>(
   options: { configPath?: string } = {},
 ): z.infer<S> {
   const strict = schema.safeParse(raw);
-  if (strict.success) return strict.data;
+  const refused = strict.error?.issues ?? [];
+  const known = withoutUnrecognizedKeys(raw, refused);
+  const issues = [...refused, ...taggedValueIssues(known, refused)];
+  if (strict.success && issues.length === 0) return strict.data;
 
   const { configPath } = options;
-  const onlyUnknownKeys = strict.error.issues.every(
+  const onlyUnknownKeys = issues.every(
     (issue) => issue.code === 'unrecognized_keys',
   );
   if (!onlyUnknownKeys) {
@@ -314,15 +351,15 @@ export function parseConfigAllowingUnknownKeys<S extends z.ZodType>(
     // fatal survives the cap — see {@link fatalIssuesFirst}.
     throw new VatError(
       CONFIG_LOAD_CODE,
-      formatConfigValidationError(new z.ZodError(fatalIssuesFirst(strict.error.issues)), {
+      formatConfigValidationError(new z.ZodError(fatalIssuesFirst(issues)), {
         ...options,
         schema,
       }),
     );
   }
 
-  const formatted = formatConfigValidationError(strict.error, { ...options, schema });
-  const relaxed = schema.safeParse(withoutUnrecognizedKeys(raw, strict.error.issues));
+  const formatted = formatConfigValidationError(new z.ZodError(issues), { ...options, schema });
+  const relaxed = schema.safeParse(known);
   // Belt and braces: if dropping the refused keys does not produce a valid
   // config, the original diagnosis was wrong and the refusal stands. Reached
   // only if a schema rejects a key AND depends on it, which no schema here

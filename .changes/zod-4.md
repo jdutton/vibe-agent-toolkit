@@ -15,6 +15,24 @@
 - **Published JSON Schemas say the same in Zod 4's form:** a choice by one field is `oneOf`, not
   `anyOf`, and shared parts of the CLI's schemas are named under `definitions`. They accept and
   refuse the same documents; re-run any code generator you feed them to.
+- **Library: a RAG query's `limit` refuses `Infinity`.** Leave `limit` out for the default.
+- **Library: `createCustomRAGChunkSchema()` runs a refinement on your metadata schema against the whole
+  chunk.** The LanceDB provider refuses a metadata schema with a refinement on the whole object, which it
+  never applied: put the rule on a field.
+- **A `__proto__` key in a config, a plugin manifest, Claude settings or an install registry is refused.** It was
+  dropped without a word.
+
+### Added
+
+- **Library: `@vibe-agent-toolkit/schema` exports the schemas VAT uses for values people write:**
+  `keyedRecord`, `wholeNumber`, `numberOrInfinity`, `textUpTo` and `isoTimestamp`. They accept what VAT
+  accepted before, where Zod 4's own are narrower or say less. `FindingZodSchema` is exported too.
+
+### Changed
+
+- **A URL VAT reads through a schema comes back without surrounding spaces.** It was accepted with them
+  before, and still is.
+- **The store of facts rebuilds once.** The first run after the upgrade is a cold one.
 
 ### Security
 

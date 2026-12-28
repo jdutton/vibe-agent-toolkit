@@ -25,13 +25,20 @@ let root: string;
 /** Where `install` packs and installs, and what it packed. */
 const at = (...parts: string[]): string => safePath.join(root, ...parts);
 
+/**
+ * This process's environment without what npm told the script that runs the tests. Turbo hands those
+ * names on in capitals on Windows, where they would win over what npm tells the hook under test.
+ */
+const envWithoutNpm = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toLowerCase().startsWith('npm_')));
+
 /** Run npm away from the user's own cache, settings and home, and without the network. */
 function npm(args: string[], cwd: string, home: string): void {
   safeExecSync('npm', args, {
     cwd,
     encoding: 'utf-8',
     env: {
-      ...process.env,
+      ...envWithoutNpm(),
       ...fakeHomeEnv(home),
       npm_config_cache: at('cache'),
       npm_config_userconfig: at('npmrc'),
@@ -39,6 +46,8 @@ function npm(args: string[], cwd: string, home: string): void {
       npm_config_audit: 'false',
       npm_config_fund: 'false',
       npm_config_update_notifier: 'false',
+      // npm 12 runs no install script it was not told to; an older npm ignores the setting.
+      npm_config_dangerously_allow_all_scripts: 'true',
     },
   });
 }
@@ -67,12 +76,12 @@ function pack(name: string, options: { readonly plugin?: string; readonly depend
 const tarballOf = (name: string): string => at('packed', `${name.replace('@', '').replace('/', '-')}-1.0.0.tgz`);
 
 /** `npm install -g <spec>` into a new prefix and home; what it left in Claude Code's plugin registry. */
-function installGlobally(label: string, spec: string): { readonly plugins: readonly string[]; readonly said: (...place: string[]) => string } {
+function installGlobally(label: string, spec: string, globally = '-g'): { readonly plugins: readonly string[]; readonly said: (...place: string[]) => string } {
   const home = at(label, 'home');
   const prefix = at(label, 'prefix');
   mkdirSyncReal(home, { recursive: true });
   mkdirSyncReal(prefix, { recursive: true });
-  npm(['install', '-g', '--prefix', prefix, spec], root, home);
+  npm(['install', globally, '--prefix', prefix, spec], root, home);
   const registry = safePath.join(home, '.claude', 'plugins', 'installed_plugins.json');
   const modules = process.platform === 'win32' ? safePath.join(prefix, 'node_modules') : safePath.join(prefix, 'lib', 'node_modules');
   return {
@@ -112,7 +121,15 @@ describe('the plugin install hook under a real `npm install -g`', () => {
 
     expect(plugins).toEqual([]);
     const lines = said('uses-toolkit', 'node_modules', PLUGIN_PACKAGE).trim().split('\n');
-    expect(lines).toEqual([expect.stringMatching(new RegExp(`^Skipping .*npx vibe-agent-toolkit claude plugin install npm:${PLUGIN_PACKAGE}$`))]);
+    expect(lines).toEqual([`Skipping the Claude Code plugin of ${PLUGIN_PACKAGE}: npm does not say you asked for it by name. To add it: npx vibe-agent-toolkit claude plugin install npm:${PLUGIN_PACKAGE}`]);
+  });
+
+  it.each([
+    // The alias names the folder, as `mine@npm:@acme/tools` does; a file needs no registry.
+    ['under an alias', 'alias', `mine@file:`, '-g'],
+    ['with --location=global', 'location', '', '--location=global'],
+  ])('of a package %s', (_how, label, alias, globally) => {
+    expect(installGlobally(label, `${alias}${tarballOf(ORG_PACKAGE)}`, globally).plugins).toEqual(['acme@probe']);
   });
 
   it('of a package\'s own directory, which npm links into place', () => {

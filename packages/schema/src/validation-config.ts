@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { recordKeyMessage } from './adopter-values.js';
+import { keyedRecord } from './adopter-values.js';
 import { escapeRegExpLiteral } from './regexp-escape.js';
 import { FindingCodeSchema, IssueSeveritySchema, RefusalCodeSchema, type FindingCode, type IssueSeverity } from './validation-codes.js';
 import { CUSTOM_CHECK_CODE_PATTERN_SOURCE, type CustomCheckCode } from './validation-issue.js';
@@ -164,7 +164,7 @@ function allowKeyRefusal(code: string): string {
  * 🪤 A refined string rather than the enum itself. A record keyed by an enum reports a key it
  * does not have as `unrecognized_keys`, the one issue `parseConfigAllowingUnknownKeys`
  * (`resources/src/config-issues.ts`) downgrades to a warning: a misspelled code would drop the
- * exemption and load. A refused KEY is `invalid_key`, which refuses the config.
+ * exemption and load. A refinement's own issue refuses the config.
  */
 const AllowCodeSchema = z.string()
   .refine((code) => FindingCodeSchema.safeParse(code).success, { error: (issue) => allowKeyRefusal(String(issue.input)) })
@@ -173,7 +173,7 @@ const AllowCodeSchema = z.string()
 // The `unknown` INPUT parameter is deliberate: this validates a `validation:` block parsed out
 // of a YAML file, and a narrower type would only let a caller skip the check.
 export const ValidationConfigSchema: z.ZodType<ValidationConfig, unknown> = z.strictObject({
-  severity: z.record(SeverityOverrideCodeSchema, IssueSeveritySchema, { error: recordKeyMessage }).optional(),
+  severity: keyedRecord(SeverityOverrideCodeSchema, IssueSeveritySchema).optional(),
   // 🔑 `allow` stays keyed by the REGISTRY enum, and the asymmetry with
   // `severity` above is the decision, not an oversight. `severity` reaches a
   // `CUSTOM:` check's findings for real: `resolveFindings` resolves a
@@ -182,5 +182,5 @@ export const ValidationConfigSchema: z.ZodType<ValidationConfig, unknown> = z.st
   // so a `CUSTOM:` allow entry would parse and exempt nothing the adopter
   // meant — a loud config error is the honest answer.
   // Finding codes only, like `severity`: a refusal cannot be waived per path.
-  allow: z.record(AllowCodeSchema, z.array(AllowEntrySchema), { error: recordKeyMessage }).optional(),
+  allow: keyedRecord(AllowCodeSchema, z.array(AllowEntrySchema)).optional(),
 });

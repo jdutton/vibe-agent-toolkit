@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { isoTimestamp, numberOrInfinity, recordKeyMessage, textUpTo, wholeNumber } from '../src/index.js';
+import { isoTimestamp, keyedRecord, numberOrInfinity, textUpTo, toJsonSchema, wholeNumber } from '../src/index.js';
 
 const EMOJI = '\u{1F600}';
 const INFINITE = Number.POSITIVE_INFINITY;
@@ -69,14 +69,35 @@ describe('isoTimestamp', () => {
   });
 });
 
-describe('recordKeyMessage', () => {
-  const schema = z.record(z.string().regex(/^[a-z]+$/, 'letters only'), z.number(), { error: recordKeyMessage });
+describe('keyedRecord', () => {
+  const lettersOnly = z.string().regex(/^[a-z]+$/, 'letters only');
+  // Described and optional, as the config's records are: each wrapper copies the schema.
+  const schema = keyedRecord(lettersOnly, z.strictObject({ size: z.number() })).describe('sizes').optional();
+  const issuesOf = (value: unknown) => schema.safeParse(value).error?.issues.map(({ code, path, message }) => ({ code, path, message }));
 
-  it('says why the key is refused', () => {
-    expect(schema.safeParse({ A1: 1 }).error?.issues).toMatchObject([{ code: 'invalid_key', path: ['A1'], message: 'letters only' }]);
+  it('accepts what a record accepts', () => {
+    expect(schema.safeParse({ a: { size: 1 } })).toMatchObject({ success: true, data: { a: { size: 1 } } });
+    expect(schema.safeParse(undefined).success).toBe(true);
   });
 
-  it('leaves every other message to Zod', () => {
-    expect(schema.safeParse('text').error?.issues[0]?.message).toContain('expected record');
+  it('reports a refused key as its own schema does, and every error under it', () => {
+    expect(issuesOf({ A1: { size: 'x' }, b: { size: 'y' } })).toEqual([
+      { code: 'invalid_format', path: ['A1'], message: 'letters only' },
+      { code: 'invalid_type', path: ['A1', 'size'], message: expect.stringContaining('expected number') },
+      { code: 'invalid_type', path: ['b', 'size'], message: expect.stringContaining('expected number') },
+    ]);
+  });
+
+  it('refuses a `__proto__` key, whatever it holds', () => {
+    expect(issuesOf(JSON.parse('{"__proto__": {"size": 1}}'))).toMatchObject([{ code: 'custom', path: ['__proto__'] }]);
+    expect(issuesOf(JSON.parse('{"__proto__": 7}'))).toMatchObject([{ path: ['__proto__'] }, { code: 'invalid_type', path: ['__proto__'] }]);
+  });
+
+  it('refuses a value that is no record', () => {
+    expect(issuesOf('text')).toMatchObject([{ code: 'invalid_type', message: expect.stringContaining('expected record') }]);
+  });
+
+  it('keeps the key rule in the published JSON Schema', () => {
+    expect(toJsonSchema(schema)).toMatchObject({ propertyNames: { pattern: '^[a-z]+$' } });
   });
 });

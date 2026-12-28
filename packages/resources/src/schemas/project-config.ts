@@ -1,4 +1,4 @@
-import { numberOrInfinity, recordKeyMessage, ValidationConfigSchema, wholeNumber } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, numberOrInfinity, ValidationConfigSchema, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment } from '@vibe-agent-toolkit/utils';
 import { NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
@@ -373,13 +373,13 @@ export const ResourcesConfigSchema = z.strictObject({
     .describe('Global default include patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ It does NOT scope the projection, so it does not scope `vat resources query` or `vat resources check`: those read the tracked tree. See `exclude` for the measurement.'),
   exclude: z.array(z.string()).optional()
     .describe('Global default exclude patterns for the SCANNING lane — `vat resources scan` and `vat resources validate`. ⚠️ **It does NOT constrain the projection**, so `vat resources query` and `vat resources check` still see every path listed here. That is what a projection IS — the tree, not a view of it — and `.gitignore` IS honoured, so this is not a junk-enumeration problem. Measured on one adopter: `scan` reported 1,473 files while the same tree\'s projection held 11,685 members, 142 of them under a directory listed here. A check written against a path you excluded will fire on it; narrow the check\'s own SQL with a `WHERE path NOT LIKE …` predicate.'),
-  collections: z.record(z.string(), CollectionConfigSchema).optional()
+  collections: keyedRecord(z.string(), CollectionConfigSchema).optional()
     .describe('Named collections of resources'),
   validation: ValidationConfigSchema.optional()
     .describe('Validation framework config: severity overrides and per-code allow entries (applied inside ResourceRegistry.validate)'),
   linkAuth: LinkAuthConfigSchema.optional()
     .describe('Authenticated external link resolution config (issue #113 / link-auth engine)'),
-  checks: z.record(z.string(), ResourceCheckSchema).superRefine((checks, context) => {
+  checks: keyedRecord(z.string(), ResourceCheckSchema).superRefine((checks, context) => {
     // 🔑 One identity per check: findings, the progress log and cost records are keyed on the name.
     for (const name of Object.keys(checks).filter((key) => BUILTIN_CHECK_NAMES.includes(key))) {
       context.addIssue({
@@ -553,7 +553,7 @@ export const TestConfigSchema = z.strictObject({
    * that is produced by a bundler step and not committed to source.
    * A non-zero exit code aborts the run (preflight failure, exit 2).
    */
-  env: z.record(z.string(), z.string()).optional()
+  env: keyedRecord(z.string(), z.string()).optional()
     .describe('Feature B: explicit env var injections for the executor spawn. Values support ${fixturesDir}, ${stagedSkillDir}, ${harnessRoot}, ${resultsDir} interpolation. ${fixturesDir} is PER-EVAL: it names the staged workspace for that one eval (a fixtures/ dir beneath the executor working directory), so the eval must declare input files; the other tokens are run-scoped. Protected names (PATH, auth, model, admin) cannot be overridden.'),
   passEnv: z.array(z.string().min(1)).optional()
     .describe('Feature A: names of host env vars to forward to the executor spawn if present. Protected names are ignored with a warning.'),
@@ -622,7 +622,7 @@ export const SkillsConfigSchema = z.strictObject({
   include: z.array(z.string()).min(1).describe('Glob patterns to find SKILL.md files (e.g., "skills/**/SKILL.md")'),
   exclude: z.array(z.string()).optional().describe('Glob patterns to exclude'),
   defaults: SkillPackagingConfigSchema.optional().describe('Default packaging config for all skills'),
-  config: z.record(z.string(), SkillPackagingConfigSchema).optional().describe('Per-skill packaging config overrides (keyed by skill name)'),
+  config: keyedRecord(z.string(), SkillPackagingConfigSchema).optional().describe('Per-skill packaging config overrides (keyed by skill name)'),
 }).describe('Skills discovery and packaging configuration');
 
 export type SkillsConfig = z.infer<typeof SkillsConfigSchema>;
@@ -743,7 +743,7 @@ export const ExtentRefusalRuleSchema = z.strictObject({
     .describe('Basenames matched CASE-INSENSITIVELY against a candidate member\'s basename, e.g. "README.md". Deliberately NOT a glob: patterns matches a root-relative PATH, and a brace alternation over that path cannot enumerate the spellings a case-insensitive filesystem generates freely (Readme.md, README.MD, ReadMe.md), so the glob approximation silently under-matches exactly the spellings that occur in the wild. Folding is toLowerCase(), never toLocaleLowerCase() — see basenameMatcher in agent-skills/src/validators/validation-rules.ts.'),
   kinds: z.array(z.string().min(1)).default([])
     .describe('resources.kind values refused, e.g. "directory". This is the only way a declaration can refuse a DIRECTORY target: a directory\'s path is shaped like any other path, so no glob over the path can express the distinction — the entity kind can.'),
-  flags: z.record(z.string().min(1), z.boolean(), { error: recordKeyMessage }).default({})
+  flags: keyedRecord(z.string().min(1), z.boolean()).default({})
     .describe('BOOLEAN COLUMNS of the candidate\'s resource_realizations row, as column name → the value that refuses, e.g. { "gitignored": true } or { "gitignored": true, "exists": true }. CONJUNCTIVE within the record — every named column must equal its declared value — which is the only way to state a guarded rule such as walk-link-graph.ts\'s existence-gated gitignore branch; an empty record never matches. The column name is NOT an open vocabulary the way kinds is: a realization row has a fixed shape, so a name no boolean column carries is a rule that could never fire and the closure THROWS on it rather than silently refusing nothing.'),
   payload: JsonValueSchema.default(null)
     .describe('OPAQUE caller data about this rule, copied verbatim onto realization_conditions.matchedPayload for every candidate it refuses and NEVER interpreted by the primitive — the same contract label has, for facts that are not a name. It exists because a caller\'s rule carries vocabulary the primitive has no column for: the skill translation puts an excludeReferencesFromBundle rule\'s index and its template here, neither of which a closure could be taught without hardcoding one caller\'s domain. Null when the caller declares none.'),
@@ -809,7 +809,7 @@ export type ExtentDeclaration = z.infer<typeof ExtentDeclarationSchema>;
  * `resolution_contexts.contextId` suffix — so two declarations under one root
  * cannot collide, and the same name under two federated roots stays distinct.
  */
-export const ExtentsConfigSchema = z.record(z.string().min(1), ExtentDeclarationSchema, { error: recordKeyMessage })
+export const ExtentsConfigSchema = keyedRecord(z.string().min(1), ExtentDeclarationSchema)
   .describe('Closure-defined extents, keyed by extent name');
 
 export type ExtentsConfig = z.infer<typeof ExtentsConfigSchema>;
@@ -981,12 +981,11 @@ export const ClaudeConfigSchema = z.strictObject({
     .describe('Path to managed-settings.json for schema validation (relative to config file)'),
   // The name is a directory under dist/.claude/plugins/marketplaces/ that `vat claude plugin
   // build` removes and rebuilds, so it must be exactly one path segment.
-  marketplaces: z.record(
+  marketplaces: keyedRecord(
     z.string().refine(isSingleFsSegment, {
       error: String.raw`marketplace name must be a single path segment (not empty, ".", or "..", and no "/", "\", NUL or drive prefix)`,
     }),
     ClaudeMarketplaceSchema,
-    { error: recordKeyMessage },
   ).optional()
     .describe('Named map of Claude plugin marketplaces (never singleton)'),
 }).describe('Claude-specific project configuration');
@@ -1069,7 +1068,7 @@ export type OkfBundleConfig = z.infer<typeof OkfBundleConfigSchema>;
  * OKF section of project configuration.
  */
 export const OkfConfigSchema = z.strictObject({
-  bundles: z.record(z.string(), OkfBundleConfigSchema)
+  bundles: keyedRecord(z.string(), OkfBundleConfigSchema)
     .describe('Named map of OKF bundles (never singleton, mirroring claude.marketplaces)'),
 }).describe('Open Knowledge Format bundles this project publishes');
 
@@ -1227,7 +1226,7 @@ export const ArdConfigSchema = z.strictObject({
   // the skill was published typed as an OKF bundle at exit 0. A bare name stays
   // legal for the ordinary case where it names one surface; emission REFUSES it
   // the moment it names two.
-  entries: z.record(z.string(), ArdEntryOverridesSchema).optional()
+  entries: keyedRecord(z.string(), ArdEntryOverridesSchema).optional()
     .describe('Author-supplied fields, keyed by "<kind>:<name>" (e.g. "skill:expenses", "okf-bundle:handbook") or by a bare name when only one surface carries it. Everything derivable is derived and must not appear here.'),
 }).describe('ARD entry emission configuration (emit, never depend — ARD is v0.91 Proposal)');
 

@@ -23,6 +23,8 @@ bunx vibe-agent-toolkit <command>
 npm install --save vibe-agent-toolkit
 ```
 
+To add VAT's skills to Claude Code, run `npx vibe-agent-toolkit claude plugin install npm:@vibe-agent-toolkit/vat-development-agents`. On npm 10 and 11 the global install adds them too; npm 12 blocks install scripts unless you pass `--allow-scripts=@vibe-agent-toolkit/vat-development-agents`.
+
 Once installed, `vat --help` lists the top-level command groups. `vat <group> --help` and `vat <group> <cmd> --help --verbose` cover the rest.
 
 ## Recommended Repo Structure
@@ -141,7 +143,7 @@ For projects that publish skills via npm, three fields tie VAT into the npm life
 ```
 
 - **`dependencies.vibe-agent-toolkit`** — runtime dep, not dev. Needed so the postinstall hook can find `vat`.
-- **`scripts.postinstall`** — registers the built plugin into the user's `~/.claude/plugins/` tree after `npm install -g <this package>`; as a dependency, or in a local install, it installs nothing. The `|| exit 0` keeps `npm install` from aborting if the hook can't run (unusual but defensive).
+- **`scripts.postinstall`** — registers the built plugin into the user's `~/.claude/plugins/` tree after `npm install -g <this package>`; as a dependency, or in a local install, it installs nothing. npm 12 blocks it unless the user adds `--allow-scripts=<this package>`, so tell users to run `npx vibe-agent-toolkit claude plugin install npm:<this package>` instead. The `|| exit 0` keeps `npm install` from aborting if the hook can't run (unusual but defensive).
 - **`vat.skills`** — declares which skill names this package ships. `vat verify` cross-checks this list against `skills.include` in `vibe-agent-toolkit.config.yaml`; mismatches fire `PACKAGE_JSON_LISTS_UNKNOWN_SKILL` / `PACKAGE_JSON_MISSING_SKILL`. The list is a packaging contract with npm, not a build input — `vat build` discovers skills from the config globs.
 
 The full distribution pipeline (build, verify, npm publish, marketplace layout, managed settings) lives in `vibe-agent-toolkit:vat-skill-distribution`.

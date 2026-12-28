@@ -209,6 +209,11 @@ function columnRecord(zodType: ZodType, { holds }: ColumnFormat): HeldKinds {
 
 /** The metadata columns of a table: a value of each one's type, and what the table is told each holds. */
 export function metadataColumns(schema: ZodObject): TableColumns {
+  // Each field is stored and checked on its own, so a rule across fields would be dropped in silence.
+  // `def` is absent from a Zod 3 schema, which is refused at its fields.
+  if ((schema as Partial<ZodObject>).def?.checks?.length) {
+    throw new Error('metadataSchema has a refinement on the whole object, which is never applied: each field is stored on its own. Put the rule on a field, or pass `z.object(schema.shape)`.');
+  }
   const columns = Object.entries<ZodType>(schema.shape).map(([key, zodType]) => ({ name: key.toLowerCase(), zodType, format: columnFormatOf(columnTypeOf(zodType)) }));
   return {
     samples: Object.fromEntries(columns.map(({ name, format }) => [name, format.sample])),

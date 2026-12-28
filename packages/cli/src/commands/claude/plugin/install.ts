@@ -363,7 +363,7 @@ Description:
   - npm package: npm:@scope/package-name
   - Local ZIP file: ./path/to/skill.zip
   - Local directory: ./path/to/skill-dir
-  - npm postinstall: --npm-postinstall (automatic during global install)
+  - npm postinstall: --npm-postinstall (the hook of a package named in npm install -g)
   - Dev mode: --dev (symlinks from dist/skills/)
 
 Output (YAML report on stdout):
@@ -1078,7 +1078,7 @@ async function handleNpmPostinstall(run: InstallRun): Promise<void> {
   if (!(await isUserInstall(cwd))) {
     run.skipped = true;
     const name = await hookPackageName(cwd);
-    logger.info(`Skipping the Claude Code plugin of ${name}: not installed by name with npm install -g. To add it: npx vibe-agent-toolkit claude plugin install npm:${name}`);
+    logger.info(`Skipping the Claude Code plugin of ${name}: npm does not say you asked for it by name. To add it: npx vibe-agent-toolkit claude plugin install npm:${name}`);
     return;
   }
   logger.info(`📥 Running npm postinstall hook`);

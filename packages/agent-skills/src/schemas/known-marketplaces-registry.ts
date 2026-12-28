@@ -1,4 +1,4 @@
-import { isoTimestamp, recordKeyMessage, toJsonSchema } from '@vibe-agent-toolkit/schema';
+import { isoTimestamp, keyedRecord, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import {
@@ -96,8 +96,7 @@ const MarketplaceEntrySchema = z
  *
  * Format: { "marketplace-name": { source, installLocation, lastUpdated } }
  */
-export const KnownMarketplacesRegistrySchema = z
-	.record(z.string().min(1), MarketplaceEntrySchema, { error: recordKeyMessage })
+export const KnownMarketplacesRegistrySchema = keyedRecord(z.string().min(1), MarketplaceEntrySchema)
 	.describe('Known marketplaces registry structure');
 
 export type KnownMarketplacesRegistry = z.infer<

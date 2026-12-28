@@ -9,7 +9,7 @@
 import { z } from 'zod';
 
 /** The JSON Schema dialects VAT renders. */
-export type JsonSchemaTargetDialect = 'draft-07' | 'draft-2020-12';
+type JsonSchemaTargetDialect = 'draft-07' | 'draft-2020-12';
 
 /** Options for JSON Schema generation */
 export interface JsonSchemaOptions {

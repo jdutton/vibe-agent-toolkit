@@ -16,6 +16,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 
 import { parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
@@ -153,7 +154,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
             code: 'unrecognized_keys',
             keys: ['extra'],
             path: [],
-            message: "Unrecognized key(s) in object: 'extra'",
+            message: 'Unrecognized key: "extra"',
           },
         ]),
       }),
@@ -216,5 +217,67 @@ describe('a refused record key of the project config', () => {
 
     expect(refusal).toContain('SKILL_LENGHT');
     expect(warnings).toEqual([]);
+  });
+});
+
+describe('what a refused project config names', () => {
+  /** The lines of the refusal after the one naming the file, one per issue. */
+  const issuesOf = (config: unknown): string[] => refusalOf(config).refusal.split('\n').slice(1).map((line) => line.trim());
+
+  it('names the fraction inside a provider, which is one form of two', () => {
+    const provider = {
+      match: { host: 'example.com' },
+      rewrite: [{ when: '.*', to: 'https://example.com' }],
+      auth: { headers: {} },
+      token: [{ env: 'TOKEN' }],
+      check: { method: 'GET', notFoundMeaning: 'dead', aliveStatus: [200.5] },
+    };
+
+    expect(issuesOf({ resources: { linkAuth: { providers: [provider] } } })).toEqual([
+      'resources.linkAuth.providers.0.check.aliveStatus.0: Invalid input: expected int, received number',
+    ]);
+  });
+
+  it('names what is wrong under a refused key too', () => {
+    expect(issuesOf({ claude: { marketplaces: { 'a/b': { owner: { name: 1 }, plugins: [] } } } })).toMatchObject([
+      expect.stringMatching(/^claude\.marketplaces\.a\/b: marketplace name must be a single path segment/),
+      expect.stringMatching(/^claude\.marketplaces\.a\/b\.owner\.name: /),
+      expect.stringMatching(/^claude\.marketplaces\.a\/b\.plugins: /),
+    ]);
+  });
+
+  it.each([
+    ['skills.config', { skills: { include: ['**/SKILL.md'], config: {} } }],
+    ['resources.collections', { resources: { collections: {} } }],
+    ['resources.checks', { resources: { checks: {} } }],
+    ['okf.bundles', { okf: { bundles: {} } }],
+    ['ard.entries', { ard: { publisher: 'example.com', entries: {} } }],
+  ])('refuses a `__proto__` key in %s, which could only be dropped', (path, config) => {
+    const record = path.split('.').reduce((node, key) => node[key] as Record<string, unknown>, config as Record<string, unknown>);
+    Object.defineProperty(record, '__proto__', { value: {}, enumerable: true });
+
+    expect(issuesOf(config)[0]).toBe(`${path}.__proto__: \`__proto__\` cannot be used as a key here: rename it`);
+  });
+
+  it.each([
+    ['a date', 'test: !!timestamp 2001-01-01', 'date'],
+    ['a set', 'test: !!set {a, b}', 'set'],
+    ['an ordered map', 'skills: {include: [a], defaults: !!omap [a: 1]}', 'map'],
+  ])('refuses %s where a mapping belongs', (_what, yaml, received) => {
+    const config: unknown = parseYaml(yaml);
+
+    expect(issuesOf(config)).toEqual([expect.stringContaining(`: a YAML tag makes this a ${received}, which no setting takes`)]);
+  });
+
+  it('leaves a tagged value under an unknown key to the warning about the key', () => {
+    expect(issuesOf(parseYaml('mystery: !!set {a}'))).toEqual([]);
+  });
+
+  it('reads a config whose alias holds itself', () => {
+    expect(issuesOf(parseYaml('resources: {include: &i [*i]}'))).toEqual(['resources.include.0: Invalid input: expected string, received array']);
+  });
+
+  it('says once that a date is no text', () => {
+    expect(issuesOf(parseYaml('resources: {include: [!!timestamp 2001-01-01]}'))).toHaveLength(1);
   });
 });

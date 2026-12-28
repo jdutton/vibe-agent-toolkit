@@ -23,6 +23,7 @@
  * CLAUDE.md Postel's Law rule for adopter-facing configs.
  */
 
+import { keyedRecord, wholeNumber } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
@@ -42,8 +43,7 @@ export const ProviderMatchSchema = z
 export const RewriteRuleSchema = z
   .looseObject({
     when: z.string().min(1).describe('Regex source (RFC-style, JavaScript-compatible) matched against the URL'),
-    vars: z
-      .record(z.string(), z.string())
+    vars: keyedRecord(z.string(), z.string())
       .optional()
       .describe('Computed variables, each a template that references captures from `when`'),
     to: z.string().min(1).describe('URL template — interpolates ${capture} and ${var}'),
@@ -52,8 +52,7 @@ export const RewriteRuleSchema = z
 
 export const ProviderAuthSchema = z
   .looseObject({
-    headers: z
-      .record(z.string(), z.string())
+    headers: keyedRecord(z.string(), z.string())
       .describe('Header name → value template. Values interpolate ${token} and any capture/var.'),
   })
   .describe('Auth headers attached to the authenticated fetch');
@@ -66,8 +65,7 @@ export const ProviderAuthSchema = z
  */
 export const ProviderFetchSchema = z
   .looseObject({
-    headers: z
-      .record(z.string(), z.string())
+    headers: keyedRecord(z.string(), z.string())
       .describe('Header name → value template, same templating as auth.headers.'),
   })
   .describe('Optional content-fetch header overrides — distinct from health-check headers');
@@ -86,7 +84,7 @@ export const ProviderCheckSchema = z
   .looseObject({
     method: z.enum(['GET', 'HEAD']),
     aliveStatus: z
-      .array(z.int().min(100).max(599))
+      .array(wholeNumber().min(100).max(599))
       .min(1)
       .describe('HTTP status codes meaning the URL is alive (per host semantics)'),
     notFoundMeaning: z

@@ -8,6 +8,8 @@
  * - npm postinstall hook
  */
 
+import { basename, dirname } from 'node:path';
+
 import { everywhere, type FsSide, safePath, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { canonicalPath, outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -207,9 +209,10 @@ export async function downloadNpmPackage(packageName: string, tempDir: string): 
  * Returns true if running in global install context (but not during npm link)
  */
 export function isGlobalNpmInstall(): boolean {
-  // Check if npm_config_global is set (npm sets this during global installs).
+  // npm tells a hook of `-g` by the first setting and of `--location=global` by the second alone.
   // Found in any casing: npm sets the names lowercase, and Windows may hand a child the uppercase one.
-  const isGlobal = readOperatorEnv('npm_config_global', 'npmConfig') === 'true';
+  const isGlobal = readOperatorEnv('npm_config_global', 'npmConfig') === 'true'
+    || readOperatorEnv('npm_config_location', 'npmConfig') === 'global';
 
   // Check if running as postinstall script
   const isPostinstall = readOperatorEnv('npm_lifecycle_event', 'npmConfig') === 'postinstall';
@@ -227,15 +230,25 @@ export function isGlobalNpmInstall(): boolean {
 const TOOLKIT_PACKAGE = 'vibe-agent-toolkit';
 const TOOLKIT_PLUGIN_PACKAGE = '@vibe-agent-toolkit/vat-development-agents';
 
+/** The global `node_modules` of an npm `prefix`: the first on POSIX, the second on Windows. */
+const globalModules = (prefix: string): string[] => [safePath.join(prefix, 'lib', 'node_modules'), safePath.join(prefix, 'node_modules')];
+
+/**
+ * Whether `directory` is a package's own folder straight in `modules`, or in a scope's folder there.
+ * npm puts nothing but what the user named there, under its alias when it was given one.
+ */
+export function isStraightIn(modules: string, directory: string): boolean {
+  const holder = dirname(directory);
+  return holder === modules || (basename(holder).startsWith('@') && dirname(holder) === modules);
+}
+
 /**
  * Every directory npm gives `name` when the user asked for it with `npm install -g`: straight in the
- * global `node_modules` (`<prefix>/lib/node_modules`, or `<prefix>/node_modules` on Windows). A
- * dependency lies inside the package that brought it.
+ * global `node_modules`, or a link there to a directory the user gave. A dependency lies inside the package that brought it.
  */
 export function placesOfUserInstall(prefix: string, name: string): string[] {
   const brought = name === TOOLKIT_PLUGIN_PACKAGE ? [safePath.join(TOOLKIT_PACKAGE, 'node_modules', name)] : [];
-  return [safePath.join(prefix, 'lib', 'node_modules'), safePath.join(prefix, 'node_modules')]
-    .flatMap((modules) => [name, ...brought].map((place) => safePath.join(modules, place)));
+  return globalModules(prefix).flatMap((modules) => [name, ...brought].map((place) => safePath.join(modules, place)));
 }
 
 /** The package whose lifecycle script this is: npm and pnpm name it, bun leaves it to its `package.json`. */
@@ -256,6 +269,7 @@ export async function isUserInstall(packageDir: string): Promise<boolean> {
   const name = await hookPackageName(packageDir);
   return withFsFaultSync({ side: 'source', action: 'locate the package npm is installing', path: packageDir }, () => {
     const own = canonicalPath(packageDir, packageDir);
-    return placesOfUserInstall(prefix, name).some((place) => canonicalPath(place, prefix) === own);
+    return globalModules(prefix).some((modules) => isStraightIn(canonicalPath(modules, prefix), own))
+      || placesOfUserInstall(prefix, name).some((place) => canonicalPath(place, prefix) === own);
   });
 }

@@ -5,6 +5,7 @@
  * source's config while the entry is scanned; the source itself is never written.
  */
 
+import { keyedRecord } from '@vibe-agent-toolkit/schema';
 import { shownUrl } from '@vibe-agent-toolkit/utils';
 import * as yaml from 'yaml';
 import { z } from 'zod';
@@ -19,7 +20,7 @@ const ValidationAllowEntrySchema = z.strictObject({
 
 const ValidationBlockSchema = z
   .strictObject({
-    severity: z.record(z.string(), z.enum(['error', 'warning', 'info', 'ignore'])).optional(),
+    severity: keyedRecord(z.string(), z.enum(['error', 'warning', 'info', 'ignore'])).optional(),
     allow: z.array(ValidationAllowEntrySchema).optional(),
   });
 

@@ -1,4 +1,4 @@
-import { textUpTo, toJsonSchema } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, textUpTo, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 /**
@@ -22,7 +22,7 @@ const ComponentPathsSchema = z.union([
 const ComponentPathsOrConfigSchema = z.union([
   z.string(),
   z.array(z.string()),
-  z.record(z.string(), z.unknown()),
+  keyedRecord(z.string(), z.unknown()),
 ]);
 
 export const ClaudePluginSchema = z

@@ -43,7 +43,8 @@ A plain `.parse()` or `.safeParse()` needs none of this.
   `z.number()` refuses `Infinity`, a string's length limit counts code points, and
   `z.iso.datetime()` refuses a time without seconds. For a value an adopter writes, use the
   schemas in `packages/schema/src/adopter-values.ts`, which say what each accepts.
-- A record whose keys follow a pattern takes `{ error: recordKeyMessage }`, so the refusal says why
-  the key is wrong rather than "Invalid key in record".
+- A record an adopter writes is `keyedRecord()` from the same file, never `z.record()`. Zod 4's own says
+  only "Invalid key in record" for a refused key, says nothing of what is wrong under it, and drops a
+  `__proto__` key in silence.
 - JSON Schema comes from `toJsonSchema` in `@vibe-agent-toolkit/schema`, never from
   `z.toJSONSchema()` directly: it holds the options every published schema shares.

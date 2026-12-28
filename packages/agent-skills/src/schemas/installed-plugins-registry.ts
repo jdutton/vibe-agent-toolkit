@@ -1,4 +1,4 @@
-import { isoTimestamp, recordKeyMessage, toJsonSchema } from '@vibe-agent-toolkit/schema';
+import { isoTimestamp, keyedRecord, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import {
@@ -99,14 +99,12 @@ export const InstalledPluginsRegistrySchema = z
     // eslint-disable-next-line local/no-version-literal -- external format version declared by Claude Code's own file, not a VAT constant
     version: z.literal(2).describe('Registry format version as Claude Code writes it (currently 2)'),
 
-    plugins: z
-      .record(
-        z
-          .string()
-          .regex(/^[^@]+@[^@]+$/, 'Key must be in format "plugin@marketplace"'),
-        z.array(PluginInstallationSchema).min(1),
-        { error: recordKeyMessage },
-      )
+    plugins: keyedRecord(
+      z
+        .string()
+        .regex(/^[^@]+@[^@]+$/, 'Key must be in format "plugin@marketplace"'),
+      z.array(PluginInstallationSchema).min(1),
+    )
       .describe('Map of plugin@marketplace to installation entries'),
   })
   .describe('Installed plugins registry structure');
