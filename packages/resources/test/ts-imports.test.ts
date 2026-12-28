@@ -108,15 +108,18 @@ describe('lexicalTargetOf', () => {
   });
 });
 
-/** The derived facts `tsImportsRows` states for one `ts__imports` row of `kind` and `specifier`, in `path`. */
-function derivedOf(kind: TsImportRow['kind'], specifier: string, path = 'src/a.d.ts'): { package: string | null; builtin: boolean; lexicalTarget: string | null } {
-  const blob = keyContent('x', 'none').key;
-  const row: TsImportRow = {
-    blob, variant: 'dts', ordinal: 0, kind, specifier, specifierForm: 'string', argumentCount: null, typeOnly: false, hasClause: false,
+/** One `ts__imports` row of `kind` and `specifier`, every one of the same bytes and variant. */
+function importOf(kind: TsImportRow['kind'], specifier: string): TsImportRow {
+  return {
+    blob: keyContent('x', 'none').key, variant: 'dts', ordinal: 0, kind, specifier, specifierForm: 'string', argumentCount: null, typeOnly: false, hasClause: false,
     hasDefault: false, hasNamespace: false, namedBindings: null, typeOnlyNamed: null, resolutionMode: null, attributeType: null,
     scope: 'module', line: 1, column: 1, nodeLine: 1, nodeColumn: 1,
   };
-  const [derived] = tsImportsRows([{ root: 'r', path, blob, variant: 'dts', state: 'facts', code: null }], [row]);
+}
+
+/** The derived facts `tsImportsRows` states for one `ts__imports` row of `kind` and `specifier`, in `path`. */
+function derivedOf(kind: TsImportRow['kind'], specifier: string, path = 'src/a.d.ts'): { package: string | null; builtin: boolean; lexicalTarget: string | null } {
+  const [derived] = tsImportsRows([{ route: { root: 'r', path }, imports: [importOf(kind, specifier)] }]);
   if (derived === undefined) throw new Error('no derived row');
   return { package: derived.package, builtin: derived.builtin, lexicalTarget: derived.lexicalTarget };
 }
@@ -143,5 +146,16 @@ describe('ts_imports facts by kind', () => {
     ['jsdocImportType', '@a/b/c', '@a/b', false, null],
   ] as const)('%s %s -> package %s, builtin %s, lexicalTarget %s', (kind, specifier, pkg, builtin, target) => {
     expect(derivedOf(kind, specifier)).toEqual({ package: pkg, builtin, lexicalTarget: target });
+  });
+});
+
+describe('ts_imports rows', () => {
+  it('are each route\'s own, in route order, when two row sets of one blob and variant differ', () => {
+    const rows = tsImportsRows([
+      { route: { root: 'r', path: 'b.ts' }, imports: [importOf('import', 'one'), importOf('import', 'two')] },
+      { route: { root: 'r', path: 'a.ts' }, imports: [importOf('import', 'three')] },
+      { route: { root: 'r', path: 'c.ts' }, imports: [] },
+    ]);
+    expect(rows.map(({ path, specifier }) => [path, specifier])).toStrictEqual([['b.ts', 'one'], ['b.ts', 'two'], ['a.ts', 'three']]);
   });
 });

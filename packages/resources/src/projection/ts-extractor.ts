@@ -283,19 +283,6 @@ export function extractTsRowSets(typescript: VendoredTypeScript, input: TsExtrac
 }
 
 /**
- * Extract one file's `ts` row set alone, with the loaded (or a wrapped) TypeScript.
- *
- * @param typescript - The loaded TypeScript
- * @param input - The decoded text and its variant
- * @param limits - The output caps in force
- * @returns The rows, a `TS_PARSE_ERROR`, or the output cap breached
- * @throws {ParserUnavailableError} If an internal the extraction reads is missing
- */
-export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractInput, limits: Limits): TsExtraction {
-  return tsRowsOf(tsParseOf(typescript, input, limits));
-}
-
-/**
  * Parse one file: the nesting pre-scan, then the parse, then its diagnostics.
  *
  * @param loaded - The loaded TypeScript

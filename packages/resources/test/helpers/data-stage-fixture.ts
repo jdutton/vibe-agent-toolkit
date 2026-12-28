@@ -118,6 +118,9 @@ export interface FixtureConsumers {
   readonly ts: Parameters<typeof extractTsRowSets>[4];
 }
 
+/** The consumers the parse worker runs. */
+const PRODUCTION_CONSUMERS: FixtureConsumers = { data: DATA_CONSUMERS, ts: TS_CONSUMERS };
+
 /**
  * The real extractors in-thread, answering a breach as the pool does.
  *
@@ -127,7 +130,7 @@ export interface FixtureConsumers {
  */
 export function extractorOf(
   fail?: (variant: string, input: KeyedContent) => Error | undefined,
-  consumers: FixtureConsumers = { data: DATA_CONSUMERS, ts: TS_CONSUMERS },
+  consumers: FixtureConsumers = PRODUCTION_CONSUMERS,
 ): DataStageInput['extractor'] {
   return {
     rowSets: async (job, input) => {

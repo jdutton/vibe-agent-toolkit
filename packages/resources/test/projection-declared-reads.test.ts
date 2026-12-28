@@ -351,3 +351,34 @@ describe('declared reads: a file a collection claims', () => {
     expect(answer).toMatchObject({ state: 'absent', code: 'DATA_REQUEST_UNROUTED' });
   });
 });
+
+/** A `ts` file and a second of the same bytes, beside {@link FILES}: what `ts_imports` and a `ts` pair are read from. */
+const WITH_TS: readonly Realized[] = [...FILES, { path: 'src/a.ts', text: 'import \'./b.js\';\n' }, { path: 'src/deep/a.ts', text: 'import \'./b.js\';\n' }];
+
+/** The digests of the one run below whose instances are not the built-in ones. */
+const OTHER_DIGESTS = { parametersDigest: 'p', codeDigest: 'c', tablesDigest: 't' };
+
+describe.each([
+  ['store off', () => ({})],
+  ['store on', () => ({ store: new FakeFactStore(WIDE_STORE_BUDGETS) })],
+] as const)('an instance\'s row sets are read by the ids the stage gave them (%s)', (_name, backing) => {
+  it('whatever their digests: ts_imports, a declared read and a declared identity', async () => {
+    const declared = [pair(PACKAGE), pair(TSCONFIG), { root: ROOT_ID, path: 'src/a.ts', instance: 'ts', variant: 'ts' }] as const;
+    /** What a run whose instances carry `digests` answers of the three. */
+    const answersUnder = async (digests: typeof OTHER_DIGESTS) => {
+      const descriptors = ROW_SET_INSTANCES.map((descriptor) => ({ ...descriptor, ...digests }));
+      const run = await runDataStageWithReads(stageInput(WITH_TS, { ...backing(), demand: { ...ROUTES_ONLY, tsRoutes: true, tsImports: true } }), descriptors);
+      const handle = run.declaredReads?.(declared);
+      return {
+        imports: staged(run.result).derived.tsImports,
+        read: await handle?.read(declared, { tables: ['dataFiles', 'tsFiles'] }),
+        identities: [...await handle?.identify(declared) ?? []].map(([, identity]) => identity.split('\0').slice(3)),
+      };
+    };
+    const [builtIn, other] = [await answersUnder({ parametersDigest: '', codeDigest: '', tablesDigest: '' }), await answersUnder(OTHER_DIGESTS)];
+    expect(builtIn.imports?.map(({ path, lexicalTarget }) => [path, lexicalTarget])).toStrictEqual([['src/a.ts', 'src/b.js'], ['src/deep/a.ts', 'src/deep/b.js']]);
+    expect(other.imports).toStrictEqual(builtIn.imports);
+    expect(other.read).toStrictEqual(builtIn.read);
+    expect(other.identities).toStrictEqual(declared.map(() => ['p', 'c', 't']));
+  });
+});

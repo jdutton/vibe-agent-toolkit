@@ -15,10 +15,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, isParseLimitError, type ParseLimits, resolveDataOutputCaps } from '../../src/parse-limits.js';
 import { createParsePool, type ParsePool } from '../../src/parse-pool.js';
 import { __readParseTimingSnapshot, __setParseTimingForTest, __writeParseTimingDumpForTest, type ParseTimingDump } from '../../src/parse-timing.js';
-import { extractDataRows } from '../../src/projection/data-extractor.js';
 import type { DataVariant } from '../../src/schemas/projection-data.js';
 import { pastDataBytes } from '../../src/testing/data-cap-fixtures.js';
 import { dataCapFixture } from '../helpers/data-cap-fixture.js';
+import { extractDataRows } from '../helpers/data-rows.js';
 import { dataOnPool } from '../helpers/row-set-jobs.js';
 import { stubParkingMachine } from '../test-helpers.js';
 

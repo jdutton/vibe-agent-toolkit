@@ -9,9 +9,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, factsOutputSize, resolveDataOutputCaps } from '../src/parse-limits.js';
-import { extractDataRows } from '../src/projection/data-extractor.js';
 
 import { dataCapFixture } from './helpers/data-cap-fixture.js';
+import { extractDataRows } from './helpers/data-rows.js';
 
 describe('resolveDataOutputCaps', () => {
   it('gives a caller that named no cap the data job\'s own row and byte caps, and the shared depth', () => {

@@ -766,10 +766,11 @@ and the config of both are in
   the read and the write. It cannot: the write holds only that row set's id. Such a row set is left absent; the copy's ledger check
   finds it missing and the query lane's one retry extracts and writes it.
 - **Reader and coverage.** The run's one reader (`stored-reads.ts`) holds each table of a row set
-  from one read, the head table always included, and reads only what it does not hold, with ledger
-  presence in the same transaction; a row set found absent is forgotten whole and answered
-  uncovered. `rowSetCoverage` (`store-hydration.ts`) is the one predicate: a row set is covered
-  exactly when its head row is among the rows read.
+  from one read, and reads only what it was asked for and does not hold, adding no table. The answer
+  is a map: a row set has an entry exactly when the ledger held it, read in the rows' transaction,
+  and one found absent is forgotten whole. `rowSetCoverage` (`store-hydration.ts`) is the one
+  predicate: a row set is covered exactly when its entry has its head row, so the stage names the
+  head table when it judges coverage.
 - **Demand.** The row-set stage runs only when a statement names a relation of an instance
   (`rowSetDemandOf`, `instanceDemanded`): the `data` instance for a `data__*`, `workspace_*` or
   `tsconfig_*` relation (a `workspace_*` relation also demands the workspace step, a `tsconfig_*`
@@ -782,8 +783,9 @@ and the config of both are in
 - **One stage over instances.** `data-stage.ts` drives every instance through one route,
   coverage, extract, write and read-back path; an instance is a descriptor
   (`row-set-instances.ts`: its identity's digests, routing decision, parser, tables, routes
-  relation, and its no-rows finding and remedy), never a copy of the path. The stage takes its
-  descriptors as an argument and is typed for none of them; VAT's own list is `data` and `ts`. The
+  relation, and its no-rows finding and remedy), never a copy of the path. The stage's runner
+  (`runDataStageWithReads`) takes its descriptors as an argument and is typed for none of them; the
+  exported `runDataStage` hands it VAT's own list, `data` and `ts`. The
   instances that route a file to one parser under one variant share one parse job. A routed pair with no
   rows is one run-failing finding per instance (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`), and every
   relation of the instance answers from its other pairs. One batched writer serves every demanded

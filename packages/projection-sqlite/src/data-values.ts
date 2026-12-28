@@ -12,7 +12,7 @@
  * them all and no JavaScript derivation stands beside it.
  */
 
-import { BUILT_IN_DIGESTS, DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES } from '@vibe-agent-toolkit/resources';
+import { BUILT_IN_DIGESTS, DERIVED_TABLES, quoteIdentifier, ROW_SET_ID_FIELDS, ROW_SET_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
 
 import { joinedColumn, numberedJoinSql } from './schema-sql.js';
 
@@ -60,17 +60,33 @@ function nodeColumn(nodes: DataNodesAt, column: string): string {
 }
 
 /**
- * The join from a route `r` to its row set's nodes `n`, matched on the bytes and the variant. The
- * store's are reached through their ledger row, matched on the digests too: a route is the built-in
- * instance's, and the store may hold another row set of its bytes and variant.
+ * Where a route's row set has each part of its identity: a column of the route, or a value, since a
+ * route is the built-in instance's. A part with no entry does not compile.
+ */
+const IDENTITY_OF_ROUTE: Readonly<Record<keyof RowSetId, { readonly column: 'blob' | 'variant' } | { readonly value: string }>> = {
+  contentKey: { column: 'blob' },
+  instance: { value: ROW_SET_TABLES.dataNodes.instance },
+  variant: { column: 'variant' },
+  parametersDigest: { value: BUILT_IN_DIGESTS.parametersDigest },
+  codeDigest: { value: BUILT_IN_DIGESTS.codeDigest },
+  tablesDigest: { value: BUILT_IN_DIGESTS.tablesDigest },
+};
+
+/**
+ * The join from a route `r` to its row set's nodes `n`. The store's are reached through their ledger
+ * row, matched on the whole identity; the run's own table holds its routes' row sets and no other, and
+ * its rows carry only what a route does.
  *
  * @param nodes - Where the nodes are
  * @returns The `CROSS JOIN` terms
  */
 function nodesOfRouteSql(nodes: DataNodesAt): string {
   const table = ROW_SET_TABLES.dataNodes;
-  const ofRoute = ['blob', 'variant'].map((column) => `${nodeColumn(nodes, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
-  if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${ofRoute}`;
-  return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND ${ofRoute}`
-    + Object.entries<string>({ ...BUILT_IN_DIGESTS }).map(([digest, value]) => ` AND k.${quoteIdentifier(digest)} = '${value}'`).join('');
+  const terms = ROW_SET_ID_FIELDS.flatMap((field) => {
+    const held = IDENTITY_OF_ROUTE[field];
+    if ('column' in held) return [`${nodeColumn(nodes, held.column)} = r.${quoteIdentifier(held.column)}`];
+    return nodes.in === 'store' ? [`k.${quoteIdentifier(field)} = '${held.value}'`] : [];
+  }).join(' AND ');
+  if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${terms}`;
+  return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND ${terms}`;
 }

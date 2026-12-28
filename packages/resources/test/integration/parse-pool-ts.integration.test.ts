@@ -15,7 +15,6 @@ import { keyContent } from '../../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
 import { createParsePool } from '../../src/parse-pool.js';
 import { contentRoute } from '../../src/projection/document-facts.js';
-import { extractTsRows } from '../../src/projection/ts-extractor.js';
 import type { TsVariant } from '../../src/schemas/projection-ts.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { tsOnPool } from '../helpers/row-set-jobs.js';
@@ -28,6 +27,7 @@ import {
   nested,
   settled,
 } from '../helpers/ts-nesting.js';
+import { extractTsRows } from '../helpers/ts-rows.js';
 import { limitedPools, limitStoppedAt, sharedPool, TIGHT_LIMITS } from '../parse-limit-fixtures.js';
 
 const limitedPool = limitedPools();

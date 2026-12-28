@@ -17,6 +17,7 @@ import {
   parseContentKey,
   rowSetIdText,
   storedRelationSpecs,
+  storedRowBytes,
   type RowSetId,
   type RowSetIdText,
   type RowSetTableEntry,
@@ -38,6 +39,7 @@ import {
   type ProjectionCompileProbe,
   type RunDatabase,
 } from '../src/run-database.js';
+import { rowSetSpecs } from '../src/schema-sql.js';
 import type { SqliteResultValue } from '../src/values.js';
 
 /** A `markdown` content key for a fixture, minted by the one test-key helper. */
@@ -103,6 +105,49 @@ export function storedBlobRows(database: DatabaseSync, table: string): StoredMem
       if (text === undefined) throw new TypeError(`a stored row of ${table} names no content key: ${JSON.stringify(ledgerKey)}`);
       return { text, row };
     });
+}
+
+/** A second, read-only connection onto the store file in a directory. */
+export function openStoreFile(at: string): DatabaseSync {
+  return new DatabaseSync(safePath.join(at, 'projection.db'), { readOnly: true });
+}
+
+/** `storedRowBytes` summed over each member's stored rows, read from the file. */
+export function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => readonly StoredMemberRow<string>[]): Record<string, number> {
+  const database = openStoreFile(at);
+  try {
+    const bytes: Record<string, number> = {};
+    for (const { text, row } of rowsOf(database)) bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
+    return bytes;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * The row-set ledger as the file holds it, keyed as `rowSetIdText` keys a row set.
+ *
+ * @param at - The store directory
+ * @returns Each tracked row set's text and its recorded bytes
+ */
+export function rowSetLedgerBytes(at: string): Record<string, number> {
+  const database = openStoreFile(at);
+  try {
+    const rows = database.prepare(`SELECT ${LEDGER_IDENTITY}, "bytes" FROM "row_set_keys"`).all() as Record<string, string | number>[];
+    return Object.fromEntries(rows.map((row) => [storedRowSetText(row), Number(row['bytes'])]));
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * `storedRowBytes` over each row set's stored rows in every row-set table, read from the file.
+ *
+ * @param at - The store directory
+ * @returns Each row set's text and the bytes its rows measure
+ */
+export function rowSetStoredBytes(at: string): Record<string, number> {
+  return bytesByMember(at, (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec)));
 }
 
 /** One stored row as the file holds it, number included, with the ledger member its number names. */

@@ -6,7 +6,7 @@
 import { beforeAll } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
-import { extractTsRows, type ExtractedTsRows } from '../../src/projection/ts-extractor.js';
+import { type ExtractedTsRows, extractTsRowSets, TS_CONSUMERS, type TsExtraction, type TsExtractInput } from '../../src/projection/ts-extractor.js';
 import type { TsVariant } from '../../src/schemas/projection-ts.js';
 import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 
@@ -23,6 +23,12 @@ export function loadTypeScriptBeforeAll(): void {
 export function vendoredTypeScript(): VendoredTypeScript {
   if (loaded === undefined) throw new Error('call loadTypeScriptBeforeAll() in the test file first');
   return loaded;
+}
+
+/** One file's `ts` row set, from a job of that one consumer, with the loaded (or a wrapped) TypeScript. */
+export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractInput, limits: Parameters<typeof extractTsRowSets>[2]): TsExtraction {
+  const [extraction] = extractTsRowSets(typescript, input, limits, ['ts'], TS_CONSUMERS);
+  return extraction as TsExtraction;
 }
 
 /**

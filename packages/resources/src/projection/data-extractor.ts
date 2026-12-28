@@ -230,17 +230,6 @@ export function extractDataRowSets(input: DataExtractInput, limits: Limits, name
   return consumed(names, consumers, dataParseOf(input, limits, names.length));
 }
 
-/**
- * Extract one document's `data` row set alone.
- *
- * @param input - The decoded text, its variant and whether its bytes had a BOM
- * @param limits - The output caps in force
- * @returns The rows, a {@link DataDefectCode} defect, or the output cap breached
- */
-export function extractDataRows(input: DataExtractInput, limits: Limits): DataExtraction {
-  return dataRowsOf(dataParseOf(input, limits, 1));
-}
-
 /** The `data` instance's rows of one parsed file. */
 function dataRowsOf(parse: DataParse): DataExtraction {
   const { input, limits } = parse;

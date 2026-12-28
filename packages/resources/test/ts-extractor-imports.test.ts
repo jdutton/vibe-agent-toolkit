@@ -11,12 +11,12 @@ import { Linter, type Rule } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
-import { assertJsDocAttached, extractTsRows, type ExtractedTsImport } from '../src/projection/ts-extractor.js';
+import { assertJsDocAttached, type ExtractedTsImport } from '../src/projection/ts-extractor.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 import type ts from '../src/vendor/typescript.cjs';
 import type { VendoredTypeScript } from '../src/vendored-typescript.js';
 
-import { at, loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
+import { at, extractTsRows, loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
 
 loadTypeScriptBeforeAll();
 

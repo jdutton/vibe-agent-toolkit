@@ -19,11 +19,11 @@
  * documents.
  */
 
-import { appendAll, compareCodeUnits } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { callsDigest, createCallRecorder, type CallAnswer, type CallAnswers, type CallRecorder, type RecordedCall, type RecordedCalls } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { ROOT_DEPENDENCE_ORDER } from '@vibe-agent-toolkit/utils/reduce-outcomes';
 
-import type { TsFileRow, TsImportRow, TsImportsRow, TsRouteRow } from '../schemas/projection-ts.js';
+import type { TsRouteRow } from '../schemas/projection-ts.js';
 import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import type { TsFacade } from '../ts-facade.js';
 
@@ -289,31 +289,17 @@ async function holdFacts(run: ResolveRun, state: ResolveRunState, paths: readonl
   const pairs = paths.filter((path) => !state.facts.has(path) && !state.absentFiles.has(path)).flatMap((path) => tsPair(state, path) ?? []);
   if (pairs.length === 0) return;
   for (const [key, identity] of await run.declaredReads.identify(pairs)) state.identities.set(key, identity);
-  const imports: TsImportRow[] = [];
-  const heads = new Map<string, TsFileRow>();
-  // Files with the same bytes share one row set: its rows are taken once, and every route to it reads them.
-  const taken = new Set<string>();
   for (const answer of await run.declaredReads.read(pairs, TS_TABLES)) {
+    const { path } = answer.pair;
     if (answer.state !== 'present') {
-      state.absentFiles.set(answer.pair.path, answer);
+      state.absentFiles.set(path, answer);
       continue;
     }
-    const [head] = answer.rows.tsFiles;
-    if (head === undefined) continue;
-    heads.set(answer.pair.path, head);
-    const rowSet = [head.blob, head.variant].join(SEPARATOR);
-    if (taken.has(rowSet)) continue;
-    taken.add(rowSet);
-    appendAll(imports, answer.rows.tsImports);
+    const [file] = answer.rows.tsFiles;
+    const route = state.routes.get(path);
+    if (file === undefined || route === undefined) continue;
+    state.facts.set(path, { variant: file.variant, file, imports: tsImportsRows([{ route, imports: answer.rows.tsImports }]) });
   }
-  const routes = [...heads.keys()].flatMap((path) => state.routes.get(path) ?? []);
-  const byPath = new Map<string, TsImportsRow[]>();
-  for (const row of tsImportsRows(routes, imports)) {
-    const held = byPath.get(row.path);
-    if (held === undefined) byPath.set(row.path, [row]);
-    else held.push(row);
-  }
-  for (const [path, file] of heads) state.facts.set(path, { variant: file.variant, file, imports: byPath.get(path) ?? [] });
 }
 
 /**

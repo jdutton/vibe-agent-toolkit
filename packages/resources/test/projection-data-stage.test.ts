@@ -7,10 +7,9 @@
 import { readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { keyContent, type KeyedContent } from '../src/content-key.js';
+import { keyContent, orderContentKeys, type ContentKey, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError, type ParseLimitName, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
-import { extractDataRows } from '../src/projection/data-extractor.js';
 import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS } from '../src/projection/data-stage.js';
 import { CAUSE_DECIDED_BY, isBytesDecided, type NoRowsCause } from '../src/projection/pair-failure-codes.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
@@ -25,6 +24,7 @@ import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
+import { extractDataRows } from './helpers/data-rows.js';
 import { countersMovedBy, EVERYTHING, extractorOf, inProcessTsconfigParse, recordingStore, stage, staged, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
 import { dataStageOverCache } from './helpers/data-stage-over-cache.js';
 
@@ -391,6 +391,37 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
     expect(writes.map((write) => write.sets.map(({ rows }) => rows['dataNodes']?.length))).toStrictEqual([[2], [2], [2]]);
     expect(batched.defects).toStrictEqual([]);
     expect(batched.derived).toStrictEqual(staged(await stage(SAME_SIZE)).derived);
+  });
+
+  it('writes a batch in id order, whichever extraction settles first', async () => {
+    const real = extractorOf();
+    /** The stage's one batch, its extractions settling in the order `turns` names their content. */
+    const batchOf = async (turns: readonly string[]): Promise<readonly ContentKey[]> => {
+      const { store, writes } = recordingStore();
+      const settledTurns = turns.map(() => Promise.withResolvers<undefined>());
+      await stage(SAME_SIZE, {
+        store,
+        extractor: {
+          rowSets: async (job, input) => {
+            const turn = turns.findIndex((text) => text === input.content);
+            if (turn > 0) await settledTurns[turn - 1]?.promise;
+            const answers = await real.rowSets(job, input);
+            setImmediate(() => settledTurns[turn]?.resolve(undefined));
+            return answers;
+          },
+        },
+      });
+      expect(writes).toHaveLength(1);
+      return (writes[0]?.sets ?? []).map(({ id }) => id.contentKey);
+    };
+    const texts = SAME_SIZE.map(({ text }) => text ?? '');
+    const inOrder = await batchOf(texts);
+    expect(inOrder).toStrictEqual(inOrder.toSorted(orderContentKeys));
+    await expect(batchOf(texts.toReversed())).resolves.toStrictEqual(inOrder);
+  });
+
+  it('fails the run on a job that leaves a consumer unanswered, never reading it as a file with no rows', async () => {
+    await expect(stage(SAME_SIZE, { extractor: { rowSets: () => Promise.resolve([]) } })).rejects.toThrow('A row-set job left a consumer unanswered.');
   });
 
   it('store off, holds no more than the bytes it may, refusing each file past them by name', async () => {

@@ -852,7 +852,7 @@ type TierTieBreak = 'insertion' | 'identity';
  * byte-budgeted tier.
  *
  * The members the calling write holds are named BY IDENTITY, a tuple of the ledger's identity
- * columns bound as one JSON array of arrays (`[["k","data","json"], …]`) and read through
+ * columns bound as one JSON array of arrays (`[["k","data","json","","",""], …]` for the row-set tier) and read through
  * `json_each`, and are never selected; their bytes count first. The rest follow newest first
  * (`writtenAt`, then `tieBreak`), and one goes once the running sum of recorded bytes up to and
  * including it passes the budget. Bound as `(heldJson, budget)`.

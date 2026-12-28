@@ -566,6 +566,23 @@ export class FakeFactStore implements FactStore {
   }
 
   /**
+   * One table's rows of some row sets as a run database's copy answers them: matched by the whole
+   * identity, in primary-key order, and outside the port, so nothing is counted as decoded.
+   *
+   * @param ids - The run's row sets
+   * @param table - The table's key
+   * @returns The rows
+   * @throws Error When a row set is not held, where the real copy raises its eviction
+   */
+  copyRowSets(ids: readonly RowSetId[], table: string): readonly object[] {
+    return [...ids].sort(compareRowSetIds).flatMap((id) => {
+      const set = this.#rowSets.get(rowSetIdText(id));
+      if (set === undefined) throw new Error(`the store double holds no row set ${JSON.stringify(id)} to copy`);
+      return set.rows[table] ?? [];
+    });
+  }
+
+  /**
    * Read the requested tables of some row sets, of those the ledger holds: the ids in
    * {@link compareRowSetIds} order, each once; counts `rowSet.rows.decoded` and the rows an earlier
    * read decoded, as the real store does.

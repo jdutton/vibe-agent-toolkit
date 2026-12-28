@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { PlannedVerdict, RowSetLoad, RowSetVerdict } from '../src/collection-data-validation.js';
 import type { ContentKey } from '../src/content-key.js';
-import { rowSetIdOf } from '../src/projection/row-set-id.js';
+import { ROW_SET_ID_FIELDS, rowSetIdOf } from '../src/projection/row-set-id.js';
 import type { ReduceWrite } from '../src/projection/store.js';
 import { runStoredReads, type StoreReads } from '../src/projection/stored-reads.js';
 import { type CompiledSchema, compileSchema } from '../src/schema-loader.js';
@@ -163,6 +163,15 @@ describe('storedVerdictSource', () => {
     const computed = await runOnce(store, pairs);
     const served = await runOnce(store, pairs.map((pair) => ({ ...pair, load: UNLOADED })));
     expect(served).toStrictEqual(computed);
+  });
+
+  it.each(ROW_SET_ID_FIELDS)('serves no verdict to a row set that differs in %s alone', async (field) => {
+    const twin = { ...JSON_ID, [field]: field === 'contentKey' ? testContentKey('none', 'config/b.json') : `another-${field}` } as typeof JSON_ID;
+    const [filed] = await runOnce(store, [{ rowSetId: JSON_ID, compiled: OBJECT, load: loader('{}').load }]);
+    const another = loader('[]');
+    const [verdict] = await runOnce(store, [{ rowSetId: twin, compiled: OBJECT, load: another.load }]);
+    expect(another.calls).toBe(1);
+    expect(verdict).not.toStrictEqual(filed);
   });
 
   it('reads nothing and writes nothing when no pair is planned', async () => {

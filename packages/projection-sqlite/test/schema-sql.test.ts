@@ -8,7 +8,7 @@
  * a SQLite error message that names none of these decisions.
  */
 
-import { EXTENT_KEY_COLUMNS, PROJECTION_TABLES, ROW_SET_TABLES, type RowSetTableEntry, STORE_BOOKKEEPING_TABLES } from '@vibe-agent-toolkit/resources';
+import { EXTENT_KEY_COLUMNS, PROJECTION_TABLES, ROW_SET_ID_FIELDS, ROW_SET_TABLES, type RowSetTableEntry, STORE_BOOKKEEPING_TABLES } from '@vibe-agent-toolkit/resources';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -366,9 +366,12 @@ describe('the row-set tables', () => {
 
 describe('a tier\'s past-budget statement', () => {
   it('names held members by every identity column, as a tuple bound in one JSON array', () => {
-    const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ['contentKey', 'instance', 'variant'], 'identity');
-    expect(sql).toContain('("contentKey", "instance", "variant") IN (SELECT json_extract("value", \'$[0]\'),'
-      + ' json_extract("value", \'$[1]\'), json_extract("value", \'$[2]\') FROM json_each(?))');
+    const identity = STORE_BOOKKEEPING_TABLES.rowSetKeys.unique;
+    const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, identity, 'identity');
+    expect(identity).toEqual(ROW_SET_ID_FIELDS);
+    const columns = identity.map((column) => `"${column}"`).join(', ');
+    const bound = identity.map((_, index) => `json_extract("value", '$[${String(index)}]')`).join(', ');
+    expect(sql).toContain(`(${columns}) IN (SELECT ${bound} FROM json_each(?))`);
     expect(sql).toContain('FROM "row_set_keys"');
     expect(occurrences(sql, '?')).toBe(2);
   });

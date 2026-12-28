@@ -207,7 +207,7 @@ export function descriptorDemanded(demand: RowSetDemand, descriptor: RowSetInsta
 }
 
 /**
- * The head table's key: what coverage and presence are read from.
+ * The head table's key: what coverage is judged on.
  *
  * @param descriptor - An instance
  * @returns Its one head table's key

@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
+import { keyContent, type ContentKey } from '../src/content-key.js';
 import { declaredPairKey, declaredReadsOver, type DeclaredPair } from '../src/projection/declared-reads.js';
 import { dataRoutingFor, tsRoutingFor } from '../src/projection/router.js';
 import { rowSetIdOf, rowSetIdText } from '../src/projection/row-set-id.js';
@@ -35,16 +35,21 @@ function pair(path: string): DeclaredPair {
   return { root: ROOT, path, instance: 'data', variant: 'json' };
 }
 
-/** A handle over `declared`, with a backing read that counts. */
-function handleOver(declared: readonly DeclaredPair[]): { readonly handle: ReturnType<typeof declaredReadsOver>; readonly reads: { count: number } } {
+/** The backing read of a case that must make none. */
+function refusedRead(): Promise<never> {
+  return Promise.reject(new Error('identify must read no rows'));
+}
+
+/** A handle over `declared`, with a backing read that counts, then answers what `answer` does. */
+function handleOver(declared: readonly DeclaredPair[], answer: () => Promise<never> = refusedRead): { readonly handle: ReturnType<typeof declaredReadsOver>; readonly reads: { count: number } } {
   const reads = { count: 0 };
   const handle = declaredReadsOver(declared, {
     routing: { data: dataRoutingFor(CONFIG), ts: tsRoutingFor(CONFIG) },
-    routes: ROUTES,
+    routes: ROUTES.map((row) => ({ row, id: row.blob === null ? undefined : rowSetIdOf(row.blob as ContentKey, 'data', row.variant) })),
     tsRoutes: undefined,
     read: () => {
       reads.count++;
-      return Promise.reject(new Error('identify must read no rows'));
+      return answer();
     },
     noRows: () => ({ remedy: 'fix it', retryable: false }),
   });
@@ -77,5 +82,12 @@ describe('DeclaredReads.identify', () => {
     const { handle, reads } = handleOver([pair('package.json')]);
     await expect(handle.identify([pair('package.json'), pair('other/package.json')])).rejects.toThrow(/'other\/package\.json'.*not declared/u);
     expect(reads.count).toBe(0);
+  });
+});
+
+describe('DeclaredReads.read', () => {
+  it('refuses an answer without a facts pair\'s row set, never reading it as a file with no rows', async () => {
+    const { handle } = handleOver([pair('package.json')], () => Promise.resolve(new Map() as never));
+    await expect(handle.read([pair('package.json')], { tables: ['dataNodes'] })).rejects.toThrow(/holds no rows of the routed pair 'package\.json'/u);
   });
 });

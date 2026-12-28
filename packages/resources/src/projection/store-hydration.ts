@@ -269,7 +269,7 @@ export function uncoveredContentKeys(rows: BlobCoverageRows, contentKeys: readon
   return contentKeys.filter((key) => reader.answer(key).kind === 'uncovered');
 }
 
-/** What one read of the head tables covers of the ids it asked about. */
+/** What one read covers of the ids it asked about, their head tables among the tables read. */
 interface RowSetCoverage {
   /** The ids whose head row the read holds, in the asked order. */
   readonly covered: readonly RowSetId[];

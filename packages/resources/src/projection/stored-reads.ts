@@ -100,11 +100,11 @@ type HeldTierName = 'blob' | 'rowSet';
 /** Every stored tier a read can fail in: the held ones and the reduce tier, which holds nothing. */
 type ReadTierName = HeldTierName | 'reduce';
 
-/** What each held tier holds, and what it identifies its rows by, in a message. */
-const TIER_NOUNS: Readonly<Record<ReadTierName, { readonly facts: string; readonly ids: string }>> = {
-  blob: { facts: 'blob facts', ids: 'keys' },
-  rowSet: { facts: 'row sets', ids: 'row sets' },
-  reduce: { facts: 'stored reduce answers', ids: 'keys' },
+/** What each tier holds, in a message. */
+const TIER_NOUNS: Readonly<Record<ReadTierName, string>> = {
+  blob: 'blob facts',
+  rowSet: 'row sets',
+  reduce: 'stored reduce answers',
 };
 
 /**
@@ -120,7 +120,7 @@ class StoreTierReadError extends VatError {
   constructor(tier: ReadTierName, cause: unknown) {
     super(
       PROJECTION_STORE_READ_FAILED_CODE,
-      `The projection store's ${TIER_NOUNS[tier].facts} could not be read: ${cause instanceof Error ? cause.message : String(cause)}. `
+      `The projection store's ${TIER_NOUNS[tier]} could not be read: ${cause instanceof Error ? cause.message : String(cause)}. `
         + 'The store is a cache: clear it (`vat cache clear`) or point VAT_CACHE_DIR elsewhere.',
       { cause },
     );
@@ -369,7 +369,9 @@ const BLOB_TIER: HeldTier<ContentKey, BlobRequest<BlobScopedTableName>> = {
   read: async (store, keys, request) => {
     const { rows, present } = await store.readBlobFacts(keys, request);
     // Typed as present, but a backend is code outside this module: hold it to the port.
-    if (!((present as unknown) instanceof Set)) throw presenceUnmet('blob');
+    if (!((present as unknown) instanceof Set)) {
+      throw new StoreRequestUnmetError('blob', 'present', 'is absent from the answer, which must name the requested content keys the ledger holds');
+    }
     return { rows: blobRowsByKey(request.tables, rows), present };
   },
   heldOrder: (table) => (table === REFERENCES ? compareReferences : undefined),
@@ -389,17 +391,12 @@ const ROW_SET_TIER: HeldTier<RowSetId, RowSetRequest<string>> = {
   read: async (store, ids, request) => {
     const read: unknown = await store.readRowSets(ids, request);
     // As for the blob tier: a backend's answer is held to the port.
-    if (!(read instanceof Map)) throw presenceUnmet('rowSet');
+    if (!(read instanceof Map)) throw new StoreRequestUnmetError('rowSet', 'a map', 'of the row sets the ledger holds, by id, is required and is not what the store answered');
     return { rows: rowSetRowsByTable(request.tables, read as ReadonlyMap<string, TableRows>), present: new Set(read.keys() as Iterable<string>) };
   },
   // Each table of a row set is one unit, so it comes from one read.
   heldOrder: () => undefined,
 };
-
-/** The refusal of an answer that does not say which of the asked identities the ledger holds. */
-function presenceUnmet(tier: HeldTierName): StoreRequestUnmetError {
-  return new StoreRequestUnmetError(tier, 'present', `is absent from the answer, which must name the requested ${TIER_NOUNS[tier].ids} the ledger holds`);
-}
 
 /** The refusal of an answer without a table the request named. */
 function tableUnmet(tier: HeldTierName, table: string): StoreRequestUnmetError {

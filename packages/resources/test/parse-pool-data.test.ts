@@ -6,11 +6,13 @@
  * `parse-pool.test.ts` ("a thread that dies holding a data job").
  */
 
+import { countersMoved } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
-import { extractDataRows } from '../src/projection/data-extractor.js';
+import type { RowSetJob } from '../src/parse-pool.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
 
+import { extractDataRows } from './helpers/data-rows.js';
 import { dataOnPool } from './helpers/row-set-jobs.js';
 import { limitedPools, limitStoppedAt, TIGHT_LIMITS } from './parse-limit-fixtures.js';
 
@@ -37,6 +39,20 @@ describe('a data extraction on the parse pool', () => {
       expect(inProcess.outcome).toBe('rows');
       await expect(dataOnPool(pool, text, variant, bom)).resolves.toStrictEqual(inProcess);
     }
+  });
+
+  it('answers a job of two consumers once for each, and each one past an output cap as a counted refusal', async () => {
+    const text = '{"a":[1,2]}';
+    const job: RowSetJob = { parser: 'data', variant: 'json', consumers: ['data', 'data'] };
+    const alone = extractDataRows({ text, variant: 'json', bom: false }, TIGHT_LIMITS);
+    await expect(limitedPool().rowSets(job, text, text.length, false)).resolves.toStrictEqual([alone, alone]);
+
+    const capped = limitedPool({ outputRows: 3 });
+    const refused = { outcome: 'refused', error: { limit: 'outputRows' } };
+    let answers: unknown;
+    const moved = await countersMoved(['parse.refused.keyDetermined'], async () => { answers = await capped.rowSets(job, text, text.length, false); });
+    expect(answers).toMatchObject([refused, refused]);
+    expect(moved).toStrictEqual({ 'parse.refused.keyDetermined': 2 });
   });
 
   it('answers a parse error as the document\'s defect, not a rejection', async () => {

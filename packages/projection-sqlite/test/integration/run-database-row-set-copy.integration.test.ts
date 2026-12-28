@@ -36,7 +36,9 @@ import {
   type RowSetSource,
   type RowSetWrite,
   type StoredRowsEvictedError,
+  type WholeRowSet,
 } from '@vibe-agent-toolkit/resources';
+import { contractTsRowSet, contractTsRowSetId } from '@vibe-agent-toolkit/resources/testing';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
@@ -228,6 +230,29 @@ function thrownBy(sources: ReadonlyMap<string, RelationSource>): unknown {
   return undefined;
 }
 
+/**
+ * File the twin first and ask for `asked`: refused, never answered by the twin's rows. Then file both,
+ * and each copy answers its own rows, in every table.
+ *
+ * @param asked - One row set
+ * @param twin - Another, whose id differs in one part and whose rows differ
+ * @param tables - Each table of their instance, by SQL name, with the key its rows are under
+ */
+async function expectCopiedApart(asked: WholeRowSet, twin: WholeRowSet, tables: Readonly<Record<string, string>>): Promise<void> {
+  const [relation = ''] = Object.keys(tables);
+  await store.writeRowSets({ sets: [twin], coveredAtRead: [] });
+  const thrown = thrownBy(new Map([[relation, storedSource([asked.id])]]));
+  expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
+  expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation, ids: [asked.id] });
+
+  await store.writeRowSets({ sets: [asked], coveredAtRead: [] });
+  for (const { id, rows } of [asked, twin]) {
+    const from = (source: (key: string) => RelationSource): Map<string, RelationSource> => new Map(Object.entries(tables).map(([name, key]) => [name, source(key)]));
+    const copied = await answersOf(from(() => storedSource([id])));
+    expect(copied).toStrictEqual(await answersOf(from((key) => ({ rows: (rows[key] ?? []) as readonly Readonly<Record<string, unknown>>[] }))));
+  }
+}
+
 describe('copying a row-set table from the store', () => {
   it('answers exactly as the rows lane: the routed pairs only, never the foreign variant of the same bytes', async () => {
     const routedRows = rowsOf([A_JSON, B_JSONC]);
@@ -264,19 +289,18 @@ describe('copying a row-set table from the store', () => {
   });
 
   it.each(DIGESTS)('copies the row set asked for and never one that differs in %s alone, whichever was filed first', async (field) => {
-    const [{ id, rows }, foreign] = [{ id: idOf(B, 'json'), rows: rowSetOf(B, 'json', seedsFor('json')) }, rowSetOf(B, 'json', seedsFor('jsonc'))];
-    const twin = { id: { ...id, [field]: 'another' }, rows: foreign };
-    await store.writeRowSets({ sets: [twin], coveredAtRead: [] });
-    // Only the twin is held: the row set asked for is refused, never answered by the twin's rows.
-    const thrown = thrownBy(new Map([['data__nodes', storedSource([id])]]));
-    expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
-    expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation: 'data__nodes', ids: [id] });
+    const id = idOf(B, 'json');
+    await expectCopiedApart({ id, rows: rowSetOf(B, 'json', seedsFor('json')) }, { id: { ...id, [field]: 'another' }, rows: rowSetOf(B, 'json', seedsFor('jsonc')) }, {
+      data__files: 'dataFiles', data__documents: 'dataDocuments', data__nodes: 'dataNodes', data__conditions: 'dataConditions',
+    });
+  });
 
-    await store.writeRowSets({ sets: [{ id, rows }], coveredAtRead: [] });
-    for (const [asked, held] of [[id, rows], [twin.id, foreign]] as const) {
-      const fromRows = await answersOf(everyTable((relation) => ({ rows: tableRows(held, relation) })));
-      expect(await answersOf(everyTable(() => storedSource([asked])))).toStrictEqual(fromRows);
-    }
+  it.each(DIGESTS)('and so for a ts row set (%s)', async (field) => {
+    const { id, rows } = contractTsRowSet(contractTsRowSetId('copied'));
+    const foreign = { ...rows, tsImports: rows.tsImports.map((row) => ({ ...row, specifier: './foreign.js' })) };
+    await expectCopiedApart({ id, rows }, { id: { ...id, [field]: 'another' }, rows: foreign }, {
+      ts__files: 'tsFiles', ts__imports: 'tsImports', ts__import_names: 'tsImportNames', ts__exports: 'tsExports',
+    });
   });
 
   it('refuses a source of the wrong tier for the relation', () => {

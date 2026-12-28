@@ -248,39 +248,92 @@ function repeatedDecodes(): number {
   return readWorkCounters()['store.rows.decoded.repeated'];
 }
 
-/** Each part of an identity a built-in instance leaves empty, or a twin of it that does not. */
-const DIGEST_FIELDS = ROW_SET_ID_FIELDS.filter((field) => field.endsWith('Digest'));
+/** The row set every twin is a twin of. */
+const TWINNED = contractRowSet(contractRowSetId('twin'));
 
 /**
- * Two row sets of one instance's bytes and variant that differ in one digest alone are two: the case
- * for one digest.
+ * For each part of an identity, a whole row set whose id differs from {@link TWINNED}'s in that part
+ * alone. The other instance's keeps the variant, which no store checks: the two instances share none.
+ */
+const TWINS: Readonly<Record<keyof RowSetId, WholeRowSet>> = {
+  contentKey: contractRowSet(contractRowSetId('twin-of-other-bytes'), 9, 2),
+  instance: contractTsRowSet({ ...contractTsRowSetId('twin'), variant: TWINNED.id.variant as string as TsVariant }),
+  variant: contractRowSet(contractRowSetId('twin', 'jsonc'), 9, 2),
+  parametersDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, parametersDigest: 'another' } },
+  codeDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, codeDigest: 'another' } },
+  tablesDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, tablesDigest: 'another' } },
+};
+
+/** Each row set's id, in order. */
+function idsOf(sets: readonly WholeRowSet[]): readonly RowSetId[] {
+  return sets.map(({ id }) => id);
+}
+
+/** The bytes a ledger records, over every row set. */
+function totalOf(bytes: Readonly<Record<string, number>>): number {
+  return Object.values(bytes).reduce((total, own) => total + own, 0);
+}
+
+/**
+ * Two row sets whose ids differ in one part alone are two: read, filed and evicted apart, each held
+ * by a write that names it and by no write that names the other. The last two steps cover each of the
+ * two in turn: a store that confuses them stamps both alike, and then its tie-break keeps the right one
+ * in one of the two turns.
  *
  * @param field - The one part of the identity that differs
  * @returns The case
  */
-function twinCase(field: (typeof ROW_SET_ID_FIELDS)[number]): RowSetWriterContractCase {
+function twinCase(field: keyof RowSetId): RowSetWriterContractCase {
+  const twin = TWINS[field];
+  const both = [TWINNED, twin] as const;
+  const ids = idsOf(both);
+  /** What a store holds after it filed both and `then` ran, for each of the two in turn. */
+  const eachHeld = (open: RowSetWriterContractFactory, budget: number, then: (subject: RowSetWriterContractSubject, held: WholeRowSet) => Promise<readonly WholeRowSet[]>): Promise<void> =>
+    forEachInOrder(both, (held) => withStore(open, budget, async (subject) => {
+      await subject.store.writeRowSets(uncoveredRowSetWrite(...both));
+      const left = await then(subject, held);
+      deepStrictEqual(tracked(await subject.ledgerBytes()), idTexts(idsOf(left)), `holding one row set held, or let go, the one of another ${field}`);
+      await assertRowsMatchLedger(subject, 'a twin was evicted past the budget');
+    }));
   return {
     name: `two row sets that differ in ${field} alone never answer for each other`,
-    mutant: `match a row set by an identity without ${field}`,
-    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
-      const { store, evict, ledgerBytes } = subject;
-      const id = contractRowSetId('twin');
-      const twinId = { ...id, [field]: 'another' };
-      const [first, twin] = [contractRowSet(id), { ...contractRowSet(id, 9, 2), id: twinId }];
-      await store.writeRowSets(uncoveredRowSetWrite(first));
-      deepStrictEqual(await heldRows(store, [twinId]), answered(), `a read of a row set answered one of another ${field}`);
+    mutant: `match a row set by an identity without ${field}, in any one of the read, the write, the re-stamp and the two evictions`,
+    run: async (open) => {
+      const bytesOfBoth = await withStore(open, WIDE_BUDGET, async (subject) => {
+        const { store, evict, ledgerBytes } = subject;
+        await store.writeRowSets(uncoveredRowSetWrite(TWINNED));
+        deepStrictEqual(await heldRows(store, [twin.id]), answered(), `a read of a row set answered one of another ${field}`);
 
-      await store.writeRowSets({ sets: [], coveredAtRead: [twinId] });
-      deepStrictEqual(tracked(await ledgerBytes()), idTexts([id]), 'a covered twin the store never held was recorded');
+        await store.writeRowSets({ sets: [], coveredAtRead: [twin.id] });
+        deepStrictEqual(tracked(await ledgerBytes()), idTexts([TWINNED.id]), 'a covered twin the store never held was recorded');
 
-      await store.writeRowSets(uncoveredRowSetWrite(twin));
-      deepStrictEqual(await heldRows(store, [id, twinId]), answered(first, twin), `a write replaced a row set of another ${field}`);
-      await assertRowsMatchLedger(subject, 'a twin was filed');
+        await store.writeRowSets(uncoveredRowSetWrite(twin));
+        deepStrictEqual(await heldRows(store, ids), answered(...both), `a write replaced a row set of another ${field}`);
+        await assertRowsMatchLedger(subject, 'a twin was filed');
+        const bytes = totalOf(await ledgerBytes());
 
-      await evict(twinId);
-      deepStrictEqual(await heldRows(store, [id, twinId]), answered(first), `an eviction took a row set of another ${field}`);
-      await assertRowsMatchLedger(subject, 'a twin was evicted');
-    }),
+        await evict(twin.id);
+        deepStrictEqual(await heldRows(store, ids), answered(TWINNED), `an eviction took a row set of another ${field}`);
+        await assertRowsMatchLedger(subject, 'a twin was evicted');
+        return bytes;
+      });
+
+      // One byte: only being held keeps a row set.
+      await eachHeld(open, 1, async ({ store }, held) => {
+        await store.writeRowSets({ sets: [], coveredAtRead: [held.id] });
+        return [held];
+      });
+
+      // Room for the two. One of them is re-stamped, so a third no larger than either takes the other's place.
+      const third = contractRowSet(contractRowSetId('third'));
+      await eachHeld(open, bytesOfBoth, async ({ store, ageStamps }, held) => {
+        await ageStamps();
+        await store.writeRowSets({ sets: [], coveredAtRead: [held.id] });
+        await ageStamps();
+        await store.writeRowSets(uncoveredRowSetWrite(third));
+        return [held, third];
+      });
+    },
   };
 }
 
@@ -303,7 +356,7 @@ function malformedRowSets(): readonly (readonly [fault: string, set: WholeRowSet
 
 /** The writer cases, in the order the port's steps run, then the ledger's and the reader's. */
 export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
-  ...DIGEST_FIELDS.map((field) => twinCase(field)),
+  ...ROW_SET_ID_FIELDS.map((field) => twinCase(field)),
   {
     name: 'a row set that is not whole, or holds another\'s row, is refused and nothing of the write is stored',
     mutant: 'file a row set without checking its tables against its instance and its rows against its id',
@@ -461,7 +514,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
     // ids alone would evict the other instance's row set.
     run: (open) => withStore(open, 1, async ({ store, ledgerBytes }) => {
       const both = [contractRowSet(contractRowSetId('both-instances')), contractTsRowSet(contractTsRowSetId('both-instances'))];
-      const ids = both.map(({ id }) => id);
+      const ids = idsOf(both);
       await store.writeRowSets(uncoveredRowSetWrite(...both));
       deepStrictEqual(await heldRows(store, ids), answered(...both), 'a write holding two instances\' row sets did not store both whole');
 
@@ -509,6 +562,15 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       // contractRowSet holds no condition: a request for conditions alone returns no row of it.
       const narrow = await subject.store.readRowSets([kept], { tables: ['dataConditions'] });
       deepStrictEqual(narrow, new Map([[rowSetIdText(kept), { dataConditions: [] }]]), 'a row set with no row in the requested tables was called absent');
+    }),
+  },
+  {
+    name: 'a read of a table no instance has is refused, never answered without it',
+    mutant: 'leave a table the store does not know out of the answer',
+    run: (open) => withStore(open, WIDE_BUDGET, async ({ store }) => {
+      const id = contractRowSetId('unknown-table');
+      await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id)));
+      await rejects(store.readRowSets([id], { tables: ['dataFiles', 'absentTable'] as const }), TypeError, 'a read of an unknown table was answered');
     }),
   },
   {

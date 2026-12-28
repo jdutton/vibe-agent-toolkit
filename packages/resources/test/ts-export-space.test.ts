@@ -9,11 +9,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
-import { type ExtractedTsExport, extractTsRows } from '../src/projection/ts-extractor.js';
+import type { ExtractedTsExport } from '../src/projection/ts-extractor.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 import type ts from '../src/vendor/typescript.cjs';
 
-import { loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
+import { extractTsRows, loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
 
 loadTypeScriptBeforeAll();
 

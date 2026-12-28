@@ -79,10 +79,11 @@ import {
   sampleBlobRows,
   sampleExtentRows,
   sampleProjection,
+  bytesByMember,
+  openStoreFile,
+  rowSetLedgerBytes,
+  rowSetStoredBytes,
   storedBlobRows,
-  storedRowSetRows,
-  storedRowSetText,
-  LEDGER_IDENTITY,
 } from './fixtures.js';
 
 const KEY: ExtentKey = { rootId: 'root-1', treeHash: 'tree-aaa' };
@@ -968,7 +969,7 @@ describe('decoded rows are counted against the store they came from', () => {
  * @returns Table name to row count, for every extent-scoped table
  */
 function storedRowCounts(key: ExtentKey): Record<string, number> {
-  const database = openStoreFile();
+  const database = openStoreFile(directory);
   try {
     const counts: Record<string, number> = {};
     for (const spec of allSpecs()) {
@@ -978,11 +979,6 @@ function storedRowCounts(key: ExtentKey): Record<string, number> {
   } finally {
     database.close();
   }
-}
-
-/** A second, read-only connection onto the store file the suite is exercising. */
-function openStoreFile(at: string = directory): DatabaseSync {
-  return new DatabaseSync(safePath.join(at, 'projection.db'), { readOnly: true });
 }
 
 /**
@@ -1003,7 +999,7 @@ function countExtentRows(database: DatabaseSync, table: string, key: ExtentKey):
 
 /** Rows of every extent-scoped table that no tree lists, and groups with no rows of their own: both must be none. */
 function strandedExtentRows(): number {
-  const database = openStoreFile();
+  const database = openStoreFile(directory);
   try {
     const listed = '(SELECT "groupId" FROM "extent_tree_groups")';
     const count = (table: string): number => (database.prepare(`SELECT COUNT(*) AS total FROM "${table}" WHERE "groupId" NOT IN ${listed}`).get() as { total: number }).total;
@@ -1237,7 +1233,7 @@ describe('eviction', () => {
     const victim = treeKey('tree-1');
     await store.writeExtent(victim, extentBundle(BROAD));
 
-    const reader = openStoreFile();
+    const reader = openStoreFile(directory);
     try {
       reader.exec('BEGIN DEFERRED');
       const countFor = (table: string): number => countExtentRows(reader, table, victim);
@@ -1348,18 +1344,6 @@ function blobSpecs(): ReturnType<typeof allSpecs> {
   return allSpecs().filter(({ scope }) => scope === 'blob');
 }
 
-/** `storedRowBytes` summed over each member's stored rows, read from the file. */
-function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => readonly { readonly text: string; readonly row: Record<string, SqliteResultValue> }[]): Record<string, number> {
-  const database = openStoreFile(at);
-  try {
-    const bytes: Record<string, number> = {};
-    for (const { text, row } of rowsOf(database)) bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
-    return bytes;
-  } finally {
-    database.close();
-  }
-}
-
 /**
  * Rows held for one content key across every blob-scoped table, read from the
  * file rather than through the store.
@@ -1373,7 +1357,7 @@ function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => readonly 
  * @returns Table name to row count
  */
 function blobRowCounts(key: ContentKey): Record<string, number> {
-  const database = openStoreFile();
+  const database = openStoreFile(directory);
   try {
     return Object.fromEntries(blobSpecs().map(({ name }) => [name, storedBlobRows(database, name).filter(({ text }) => text === key).length]));
   } finally {
@@ -1388,7 +1372,7 @@ function blobRowTotal(key: ContentKey): number {
 
 /** How many content keys the blob manifest is tracking. */
 function trackedBlobKeys(): number {
-  const database = openStoreFile();
+  const database = openStoreFile(directory);
   try {
     return (database.prepare('SELECT COUNT(*) AS total FROM "blob_keys"').get() as { total: number }).total;
   } finally {
@@ -1497,7 +1481,7 @@ describe('the blob tier is bounded', () => {
     const many = uncoveredBlobWrite({ ...declinedBlobRows(), blobConditions: keys.flatMap((key) => declinedBlobRows(key).blobConditions) });
     const evicting = openWithBlobBudget(1);
     const storedConditions = (): number => {
-      const database = openStoreFile();
+      const database = openStoreFile(directory);
       try {
         return Number(database.prepare('SELECT COUNT(*) AS n FROM "blob_conditions"').get()?.['n']);
       } finally {
@@ -1811,32 +1795,6 @@ const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBy
   });
 };
 
-/**
- * The row-set ledger as the file holds it, keyed as `rowSetIdText` keys a row set.
- *
- * @param at - The store directory
- * @returns Each tracked row set's text and its recorded bytes
- */
-function rowSetLedgerBytes(at: string = directory): Record<string, number> {
-  const database = openStoreFile(at);
-  try {
-    const rows = database.prepare(`SELECT ${LEDGER_IDENTITY}, "bytes" FROM "row_set_keys"`).all() as Record<string, string | number>[];
-    return Object.fromEntries(rows.map((row) => [storedRowSetText(row), Number(row['bytes'])]));
-  } finally {
-    database.close();
-  }
-}
-
-/**
- * `storedRowBytes` over each row set's stored rows in every row-set table, read from the file.
- *
- * @param at - The store directory
- * @returns Each row set's text and the bytes its rows measure
- */
-function rowSetStoredBytes(at: string = directory): Record<string, number> {
-  return bytesByMember(at, (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec)));
-}
-
 /** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
 const openForExtentContract: ExtentWriterContractFactory = () => {
   const at = emptyStoreDirectory(safePath.join(directory, 'extent-contract-'));
@@ -1878,7 +1836,7 @@ describe('the stored tables', () => {
       reduce: storedReduceSpecs(),
     }[tier];
     expect(specs).not.toEqual([]);
-    const database = openStoreFile();
+    const database = openStoreFile(directory);
     try {
       for (const spec of specs) {
         const own = (columns: readonly string[]): string[] => columns.filter((column) => !Object.hasOwn(layout.inLedger, column));
@@ -1934,7 +1892,7 @@ describe('a scalar value is stored in the class its type and lexeme name', () =>
     const dataNodes = SCALAR_NODES.map(([type, value, lexeme], ordinal) => ({ ...template, ordinal, type, value, lexeme }));
     await store.writeRowSets(uncoveredRowSetWrite({ id, rows: { ...base.rows, dataNodes } }));
 
-    const database = openStoreFile();
+    const database = openStoreFile(directory);
     let stored: { storage: string; value: SqliteResultValue }[];
     try {
       stored = database.prepare('SELECT typeof("value") AS "storage", "value" FROM "data__nodes" ORDER BY "ordinal"').all() as typeof stored;
@@ -1992,7 +1950,7 @@ async function tierSurvivors(budgets: { blobTierBudgetBytes?: number; rowSetTier
   } finally {
     await bounded.close();
   }
-  return { keys: Object.keys(ledgerBytes()).sort(compareCodeUnits), rowSets: Object.keys(rowSetLedgerBytes()).sort(compareCodeUnits), reduces: reduceLedgerKeys() };
+  return { keys: Object.keys(ledgerBytes()).sort(compareCodeUnits), rowSets: Object.keys(rowSetLedgerBytes(directory)).sort(compareCodeUnits), reduces: reduceLedgerKeys() };
 }
 
 describe('the three tiers are bounded independently', () => {
@@ -2025,7 +1983,7 @@ describe('the three tiers are bounded independently', () => {
 
 /** The database file's page accounting, read outside the store. */
 function filePages(): { pageCount: number; freelist: number; autoVacuum: number } {
-  const database = openStoreFile();
+  const database = openStoreFile(directory);
   try {
     const read = (pragma: string, field: string): number =>
       Number((database.prepare(`PRAGMA ${pragma}`).get() as Record<string, unknown>)[field]);

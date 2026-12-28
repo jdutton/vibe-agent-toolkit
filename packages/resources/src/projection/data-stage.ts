@@ -42,7 +42,7 @@
  * ## Store on, every consumer reads through the run's reader
  *
  * The coverage read decodes head rows only, of every demanded instance. What the stage extracts it
- * writes through ONE writer across instances (with the head rows of what it was served and of every
+ * writes through ONE writer across instances (with the ids of what it was served and of every
  * earlier batch, of every instance, listed as covered at read, so no write evicts another instance's
  * row sets), then reads the head rows of what it wrote back through the reader, so the routes
  * relations and the states come from reader rows on every arm, and the named row-set tables are
@@ -66,12 +66,12 @@ import { DATA_OUTPUT_CAPS, isParseLimitError, isParseWorkerDiedError, resolvePar
 import type { RowSetJob, RowSetJobAnswer } from '../parse-pool.js';
 import { DATA_INSTANCE, type DataRouteRow } from '../schemas/projection-data.js';
 import type { GitContentRow } from '../schemas/projection-git-content.js';
-import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
+import { TS_INSTANCE, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
 
 import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_UNREADABLE } from './blob-condition-codes.js';
 import { isSizeRefusal, readKeyedContent, type RunContentCache } from './content-cache.js';
 import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js';
-import { declaredReadsOver, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor } from './declared-reads.js';
+import { declaredReadsOver, rowsOfFacts, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor, type RoutedPair, type RouteRow } from './declared-reads.js';
 import { allDerivedSpecs, DERIVED_TABLES } from './derived-table-registry.js';
 import { looksBinary } from './document-facts.js';
 import { compareRows, type RowComparator } from './export.js';
@@ -609,9 +609,6 @@ function noRowsRemedy({ descriptor, row }: Pick<RouteState, 'descriptor' | 'row'
 /** A route with its row set, or why it has none before any extraction. */
 type ResolvedRoute = { readonly route: Route; readonly id: RowSetId } | { readonly route: Route; readonly failure: PairFailure };
 
-/** Any instance's routes row: every instance's routes relation has the one shape, its variant one the instance's own routing named. */
-type RouteRow = Omit<DataRouteRow, 'variant'> & { readonly variant: string };
-
 /** The routes of the demanded instances, and the instances refused before any route. */
 interface InstanceRoutes {
   /** Every route, instance by instance, each in projection order. */
@@ -672,7 +669,9 @@ export async function runDataStageWithReads(input: DataStageInput, descriptors: 
   const states = resolved.map((entry) => routeState(entry, held));
   countRefusedPairs(states);
   const read = heldRead(input, held);
-  const routeRows = new Map(demanded.map((descriptor) => [descriptor.instance, states.filter((state) => state.descriptor === descriptor).map(({ row }) => row)] as const));
+  const statesOf = new Map(demanded.map((descriptor) => [descriptor.instance, states.filter((state) => state.descriptor === descriptor)] as const));
+  const routeRows = new Map([...statesOf].map(([instance, own]) => [instance, own.map(({ row }) => row)] as const));
+  const [dataStates, tsStates] = [statesOf.get(DATA_INSTANCE) ?? [], statesOf.get(TS_INSTANCE) ?? []];
   // Each built-in instance's routing names only its own variants, so its rows are its routes relation's.
   const dataRouteRows = (routeRows.get(DATA_INSTANCE) ?? []) as readonly DataRouteRow[];
   const tsRouteRows = (routeRows.get(TS_INSTANCE) ?? []) as readonly TsRouteRow[];
@@ -687,8 +686,8 @@ export async function runDataStageWithReads(input: DataStageInput, descriptors: 
     for (const pair of declared) if (pair.instance === DATA_INSTANCE) declaredPlaces.add(placeOf(pair));
     return declaredReadsOver(declared, {
       routing: input.routing,
-      routes: dataRouteRows,
-      tsRoutes: instanceDemanded(input.demand, TS_INSTANCE) ? tsRouteRows : undefined,
+      routes: dataStates,
+      tsRoutes: instanceDemanded(input.demand, TS_INSTANCE) ? tsStates : undefined,
       read: (ids, request) => read(ids, request, { relation: relationOf(request.tables, demanded), before: input.seams.beforeDeclaredRead }),
       noRows: (instance, route) => {
         const remedy = remedyAt.get(failureKey(instance, route));
@@ -727,7 +726,7 @@ export async function runDataStageWithReads(input: DataStageInput, descriptors: 
     derived: {
       ...(input.demand.dataRoutes ? { dataRoutes: dataRouteRows } : {}),
       ...(input.demand.tsRoutes ? { tsRoutes: tsRouteRows } : {}),
-      ...(input.demand.tsImports ? { tsImports: tsImportsRows(tsRouteRows, await importsOf(held, read)) } : {}),
+      ...(input.demand.tsImports ? { tsImports: tsImportsRows(await importsOf(tsStates, read)) } : {}),
     },
     ...(input.demand.dataValues ? { dataValues: { routes: dataRouteRows, nodes: sources.get('dataNodes') ?? sourceOf(input, held, demanded, 'dataNodes') } } : {}),
     defects: defectsOf(states, reported),
@@ -963,7 +962,7 @@ function headTablesOf(rowSets: readonly RoutedRowSet[]): string[] {
   return [...new Set(rowSets.map(({ descriptor }) => headTableOf(descriptor)))];
 }
 
-/** Read the head rows of some row sets through the reader: what coverage and presence are read from. */
+/** Read the head rows of some row sets through the reader: what coverage is judged on. */
 function headsOf(reads: StoreReads, rowSets: readonly RoutedRowSet[]): Promise<RowSetRead<string>> {
   return rowSets.length === 0 ? Promise.resolve(new Map()) : reads.rowSets(idsOf(rowSets), { tables: headTablesOf(rowSets) });
 }
@@ -1254,10 +1253,9 @@ function fsFailureOf(faultClass: FsFaultClass, detailOf: (words: string) => stri
   return { code: BLOB_UNREADABLE, detail: detailOf(words), state, cause: 'fs', fault: faultClass };
 }
 
-/** One route's routes row, its instance, and why it has no rows when it is not `facts`. */
-interface RouteState {
+/** One route's routes row and row set, its instance, and why it has no rows when it is not `facts`. */
+interface RouteState extends RoutedPair {
   readonly descriptor: RowSetInstanceDescriptor;
-  readonly row: RouteRow;
   readonly failure: PairFailure | undefined;
 }
 
@@ -1267,10 +1265,11 @@ function routeState(entry: ResolvedRoute, held: HeldRowSets): RouteState {
   const { descriptor } = route;
   const rowOf = (blob: ContentKey | null, state: RouteRow['state'], code: string | null): RouteRow =>
     ({ root: route.root, path: route.path, variant: route.variant, blob, state, code });
-  if ('failure' in entry) return { descriptor, row: rowOf(null, entry.failure.state, entry.failure.code), failure: entry.failure };
-  const failure = held.failures.get(rowSetIdText(entry.id));
-  if (failure !== undefined) return { descriptor, row: rowOf(entry.id.contentKey, failure.state, failure.code), failure };
-  return { descriptor, row: rowOf(entry.id.contentKey, 'facts', null), failure: undefined };
+  if ('failure' in entry) return { descriptor, row: rowOf(null, entry.failure.state, entry.failure.code), id: undefined, failure: entry.failure };
+  const { id } = entry;
+  const failure = held.failures.get(rowSetIdText(id));
+  if (failure !== undefined) return { descriptor, row: rowOf(id.contentKey, failure.state, failure.code), id, failure };
+  return { descriptor, row: rowOf(id.contentKey, 'facts', null), id, failure: undefined };
 }
 
 /**
@@ -1355,12 +1354,15 @@ function relationOf(keys: readonly string[], descriptors: readonly RowSetInstanc
 }
 
 /**
- * The imports of the run's `ts` `facts` row sets, for `ts_imports`, through the stage's one read.
+ * Each `facts` route of the `ts` instance with its own row set's imports, for `ts_imports`, through
+ * the stage's one read and by the id each route carries.
  *
  * @throws A {@link StoredRowsEvictedError} of the row-set tier when a row set left the store since its head row was read
  */
-async function importsOf(held: HeldRowSets, read: HeldReader): Promise<readonly TsImportRow[]> {
+async function importsOf(states: readonly RouteState[], read: HeldReader): Promise<Parameters<typeof tsImportsRows>[0]> {
+  const facts = states.flatMap(({ row, id, failure }) => (id === undefined || failure !== undefined ? [] : [{ route: row, id }]));
   const site = { relation: DERIVED_TABLES.tsImports.name, before: () => undefined };
-  const imports = await read(factsOf(held, rowSetInstance(TS_INSTANCE)), { tables: ['tsImports'] }, site);
-  return [...imports.values()].flatMap((rowSet) => rowSet.tsImports);
+  const ids = [...new Map(facts.map(({ id }) => [rowSetIdText(id), id] as const)).values()];
+  const held = await read(ids, { tables: ['tsImports'] }, site);
+  return facts.map(({ route, id }) => ({ route, imports: rowsOfFacts(held, id, route.path).tsImports }));
 }

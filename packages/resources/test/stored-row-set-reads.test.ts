@@ -299,7 +299,7 @@ describe('the reader holds the port to its answer', () => {
     const { a, store } = twoRowSets();
     store.withoutPresence = true;
 
-    await expect(runStoredReads().of(store).rowSets([a.id], { tables: ['dataFiles'] })).rejects.toMatchObject({ code: STORE_REQUEST_UNMET, tier: 'rowSet', table: 'present' });
+    await expect(runStoredReads().of(store).rowSets([a.id], { tables: ['dataFiles'] })).rejects.toMatchObject({ code: STORE_REQUEST_UNMET, tier: 'rowSet', table: 'a map' });
   });
 
   it('refuses an answer lacking a requested table', async () => {

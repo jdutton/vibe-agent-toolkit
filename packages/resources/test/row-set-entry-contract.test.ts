@@ -6,64 +6,29 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { DATA_CONSUMERS } from '../src/projection/data-extractor.js';
-import { runDataStageWithReads } from '../src/projection/data-stage.js';
-import { dataRoutingFor } from '../src/projection/router.js';
 import { ROW_SET_ID_FIELDS, rowSetIdText, type RowSetId } from '../src/projection/row-set-id.js';
-import { ROW_SET_INSTANCES, type RowSetDemand, type RowSetInstanceDescriptor } from '../src/projection/row-set-instances.js';
+import { ROW_SET_INSTANCES, type RowSetInstanceDescriptor } from '../src/projection/row-set-instances.js';
 import type { RowSetRead, RowSetRequest, RowSetWrite } from '../src/projection/store.js';
-import { TS_CONSUMERS } from '../src/projection/ts-extractor.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS, type SuppliedInstance } from './fake-fact-store.js';
-import { EVERYTHING, extractorOf, staged, stageInput } from './helpers/data-stage-fixture.js';
-import { OUTLINE, outlineOf } from './helpers/outline-entry.js';
-import { ROW_SET_ENTRY_CONTRACT, type EntrySubject } from './helpers/row-set-entry-contract.js';
-
-const JSON_FILES = {
-  good: { path: 'good.json', text: '{"a":1,"b":{"c":[true]}}' },
-  other: { path: 'other.json', text: '{"d":"other"}' },
-  broken: { path: 'broken.json', text: '{"a":' },
-};
-
-/** Each entry's files: one the list names without files fails the suite, never skips it. */
-const FILES: Readonly<Record<string, EntrySubject['files']>> = {
-  data: JSON_FILES,
-  outline: JSON_FILES,
-  ts: {
-    good: { path: 'good.ts', text: 'import a from \'./a.js\';\nexport const b = a;\n' },
-    other: { path: 'other.ts', text: 'import { c } from \'./c.js\';\nexport { c };\n' },
-    broken: { path: 'broken.ts', text: 'const = ;\n' },
-  },
-};
-
-/** Every JSON file routed, the names above included. */
-const ROUTING = dataRoutingFor({ resources: { extractors: { data: { include: ['**/*.json'] } } } });
+import { OUTLINE } from './helpers/outline-entry.js';
+import { ROW_SET_ENTRY_CONTRACT, type EntryStore, type EntrySubject } from './helpers/row-set-entry-contract.js';
+import { entrySubjectOf } from './helpers/row-set-entry-subject.js';
 
 /** Every instance the stage can be handed here: the production list, and the supplied entry. */
 const ENTRIES: readonly RowSetInstanceDescriptor[] = [...ROW_SET_INSTANCES, OUTLINE];
 
-/** A demand for every table of one entry, and for no other relation. */
-function demandOf(entry: RowSetInstanceDescriptor): RowSetDemand {
-  return { ...EVERYTHING, tables: entry.tables.map(({ key }) => key), dataRoutes: false, dataValues: false };
+/** A double as the contract takes a store. */
+function entryStoreOf(store: FakeFactStore): EntryStore {
+  return { store, ledgerBytes: () => store.rowSetLedgerBytes(), storedBytes: () => store.rowSetStoredBytes() };
 }
 
-/** The in-thread extractor with the supplied entry's consumer beside the production ones. */
-const EXTRACTOR = extractorOf(undefined, { data: { ...DATA_CONSUMERS, outline: outlineOf }, ts: TS_CONSUMERS });
-
-/** One entry as the contract takes it. */
+/** One entry over the store double. */
 function subjectOf(entry: RowSetInstanceDescriptor): EntrySubject {
-  const files = FILES[entry.instance];
-  if (files === undefined) throw new Error(`the "${entry.instance}" entry has no files under the contract`);
-  return {
-    entry,
-    files,
-    stage: async (realized, store) => {
-      const input = stageInput(realized, { demand: demandOf(entry), routing: ROUTING, extractor: EXTRACTOR, ...(store === undefined ? {} : { store }) });
-      const { result, routes } = await runDataStageWithReads(input, ENTRIES);
-      return { result: staged(result), routes: routes.get(entry.instance) ?? [] };
-    },
-    open: (rowSetTierBudgetBytes, others) => new FakeFactStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes }, [OUTLINE, ...others]),
-  };
+  return entrySubjectOf(entry, ENTRIES, {
+    open: (rowSetTierBudgetBytes, others) => entryStoreOf(new FakeFactStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes }, [OUTLINE, ...others])),
+    answer: (key, source) => Promise.resolve('rows' in source ? source.rows : (source.stored.store as FakeFactStore).copyRowSets(source.stored.ids, key)),
+  });
 }
 
 describe.each(ENTRIES.map((entry) => [entry.instance, entry] as const))('the %s entry', (_instance, entry) => {
@@ -74,12 +39,17 @@ describe.each(ENTRIES.map((entry) => [entry.instance, entry] as const))('the %s 
   }
 });
 
-/** A store that matches a row set by every field of its identity but one. */
+/** A store that matches a row set by every field of its identity but one, on the port's reads or on a copy. */
 class ForgetfulStore extends FakeFactStore {
   readonly #held: RowSetId[] = [];
 
-  constructor(private readonly ignored: (typeof ROW_SET_ID_FIELDS)[number], supplied: readonly SuppliedInstance[]) {
+  constructor(private readonly on: 'read' | 'copy', private readonly ignored: (typeof ROW_SET_ID_FIELDS)[number], supplied: readonly SuppliedInstance[]) {
     super(WIDE_STORE_BUDGETS, supplied);
+  }
+
+  /** Every held row set it takes for the one asked for, the first filed first. */
+  #takenFor(id: RowSetId): readonly RowSetId[] {
+    return this.#held.filter((held) => ROW_SET_ID_FIELDS.every((field) => field === this.ignored || held[field] === id[field]));
   }
 
   override writeRowSets(write: RowSetWrite): Promise<void> {
@@ -88,27 +58,35 @@ class ForgetfulStore extends FakeFactStore {
   }
 
   override async readRowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
-    const matched = ids.map((id) => [id, this.#held.find((held) => ROW_SET_ID_FIELDS.every((field) => field === this.ignored || held[field] === id[field])) ?? id] as const);
+    if (this.on !== 'read') return super.readRowSets(ids, request);
+    const matched = ids.map((id) => [id, this.#takenFor(id)[0] ?? id] as const);
     const read = await super.readRowSets(matched.map(([, held]) => held), request);
     return new Map(matched.flatMap(([id, held]) => {
       const rows = read.get(rowSetIdText(held));
       return rows === undefined ? [] : [[rowSetIdText(id), rows] as const];
     }));
   }
+
+  override copyRowSets(ids: readonly RowSetId[], table: string): readonly object[] {
+    return super.copyRowSets(this.on === 'copy' ? ids.flatMap((id) => this.#takenFor(id)) : ids, table);
+  }
 }
 
-/** The defect each case of the contract names, planted in an otherwise sound entry, and the failure it gives. */
+/** The defects each case of the contract names, planted in an otherwise sound entry, and the failure each gives. */
 const PLANTED: readonly { readonly case: string; readonly planted: (sound: EntrySubject) => EntrySubject; readonly failure: string }[] = [
-  ...ROW_SET_ID_FIELDS.map((field) => ({
+  ...ROW_SET_ID_FIELDS.flatMap((field) => ([
+    ['read', `a row set of another ${field} was served`],
+    ['copy', `a copy answered a row set of another ${field}`],
+  ] as const).map(([on, failure]) => ({
     case: `is never served a row set that differs in ${field} alone`,
-    planted: (sound: EntrySubject): EntrySubject => ({ ...sound, open: (_budget, others) => new ForgetfulStore(field, [OUTLINE, ...others]) }),
-    failure: `a row set of another ${field} was served`,
-  })),
+    planted: (sound: EntrySubject): EntrySubject => ({ ...sound, open: (_budget, others) => entryStoreOf(new ForgetfulStore(on, field, [OUTLINE, ...others])) }),
+    failure,
+  }))),
   {
     case: 'is served from the store by a second run, which reads, extracts and writes nothing of it',
     planted: (sound) => ({
       ...sound,
-      stage: (files, store) => sound.stage(files, store === undefined ? undefined : sound.open(WIDE_STORE_BUDGETS.rowSetTierBudgetBytes, [])),
+      stage: (files, store) => sound.stage(files, store === undefined ? undefined : sound.open(WIDE_STORE_BUDGETS.rowSetTierBudgetBytes, []).store),
     }),
     failure: 'a held row set was extracted again',
   },
@@ -142,12 +120,12 @@ const PLANTED: readonly { readonly case: string; readonly planted: (sound: Entry
 ];
 
 describe('the entry contract fails an entry with the defect a case names', () => {
-  it('plants one for every case', () => {
-    expect(PLANTED.map((defect) => defect.case)).toStrictEqual(ROW_SET_ENTRY_CONTRACT.map(({ name }) => name));
+  it('plants at least one for every case', () => {
+    expect([...new Set(PLANTED.map((defect) => defect.case))]).toStrictEqual(ROW_SET_ENTRY_CONTRACT.map(({ name }) => name));
   });
 
   describe.each(ENTRIES.map((entry) => [entry.instance, entry] as const))('in the %s entry', (_instance, entry) => {
-    it.each(PLANTED)('$case', async ({ case: name, planted, failure }) => {
+    it.each(PLANTED)('$case: $failure', async ({ case: name, planted, failure }) => {
       const contractCase = ROW_SET_ENTRY_CONTRACT.find((candidate) => candidate.name === name);
       await expect(contractCase?.run(planted(subjectOf(entry)))).rejects.toThrow(failure);
     });

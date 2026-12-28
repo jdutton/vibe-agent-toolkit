@@ -4,24 +4,28 @@
  * make one job and one read. The second consumer is a synthetic one; the production lists hold one each.
  */
 
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import jsonc from 'jsonc-parser';
 import type ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Parser } from 'yaml';
 
+import { keyContent } from '../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS, resolveDataOutputCaps } from '../src/parse-limits.js';
 import type { RowSetJob } from '../src/parse-pool.js';
-import { DATA_CONSUMERS, extractDataRows, extractDataRowSets } from '../src/projection/data-extractor.js';
+import { DATA_CONSUMERS, extractDataRowSets } from '../src/projection/data-extractor.js';
 import { runDataStageWithReads, type DataStageResult } from '../src/projection/data-stage.js';
 import { ROW_SET_INSTANCES, type RowSetDemand } from '../src/projection/row-set-instances.js';
 import type { FactStore } from '../src/projection/store.js';
-import { extractTsRows, extractTsRowSets, TS_CONSUMERS } from '../src/projection/ts-extractor.js';
+import { extractTsRowSets, TS_CONSUMERS } from '../src/projection/ts-extractor.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
+import { extractDataRows } from './helpers/data-rows.js';
 import { EVERYTHING, extractorOf, staged, stageInput, type FixtureConsumers, type Realized } from './helpers/data-stage-fixture.js';
 import { OUTLINE, outlineOf } from './helpers/outline-entry.js';
+import { extractTsRows } from './helpers/ts-rows.js';
 
 const CAPS = resolveDataOutputCaps(undefined);
 
@@ -95,13 +99,22 @@ const DEMAND: RowSetDemand = { ...EVERYTHING, tables: [...EVERYTHING.tables, ...
 const TEXT = '{"name":"@acme/app","private":true}';
 const FILES: readonly Realized[] = [{ path: 'package.json', text: TEXT }, { path: 'tsconfig.json', text: TEXT }];
 
+/** What {@link stagedTogether} takes beside the defaults. */
+interface Together {
+  readonly files?: readonly Realized[];
+  readonly store?: FactStore;
+  readonly tables?: readonly string[];
+  /** The second instance's consumer; the synthetic entry's own unless given. */
+  readonly outline?: FixtureConsumers['data'][string];
+}
+
 /** The stage over both instances: its answer, the jobs it dispatched and the reads it made. */
-async function stagedTogether(store?: FactStore, tables: readonly string[] = DEMAND.tables): Promise<{ readonly result: Extract<DataStageResult, { outcome: 'staged' }>; readonly jobs: readonly RowSetJob[]; readonly reads: number; readonly parses: number }> {
+async function stagedTogether({ files = FILES, store, tables = DEMAND.tables, outline = outlineOf }: Together): Promise<{ readonly result: Extract<DataStageResult, { outcome: 'staged' }>; readonly jobs: readonly RowSetJob[]; readonly reads: number; readonly parses: number }> {
   const jobs: RowSetJob[] = [];
-  const extractor = extractorOf(undefined, { data: { ...DATA_CONSUMERS, outline: outlineOf }, ts: TS_CONSUMERS });
+  const extractor = extractorOf(undefined, { data: { ...DATA_CONSUMERS, outline }, ts: TS_CONSUMERS });
   const contentReads = new Map<string, number>();
   const parser = vi.spyOn(jsonc, 'parseTree');
-  const input = stageInput(FILES, {
+  const input = stageInput(files, {
     demand: { ...DEMAND, tables },
     contentReads,
     extractor: { rowSets: (job, keyed) => { jobs.push(job); return extractor.rowSets(job, keyed); } },
@@ -113,9 +126,20 @@ async function stagedTogether(store?: FactStore, tables: readonly string[] = DEM
   return { result: staged(result), jobs, reads: [...contentReads.values()].reduce((total, count) => total + count, 0), parses };
 }
 
+/** The rows a run holds of one table. */
+function rowsIn(result: Extract<DataStageResult, { outcome: 'staged' }>, key: string): readonly object[] {
+  const source = result.sources.get(key);
+  return source !== undefined && 'rows' in source ? source.rows : [];
+}
+
+/** Each finding's instance and code. */
+function findingsOf(result: Extract<DataStageResult, { outcome: 'staged' }>): readonly string[] {
+  return result.defects.map(({ instance, code }) => `${instance} ${code}`).toSorted(compareCodeUnits);
+}
+
 describe('two instances that read one file by one parser, as one variant', () => {
   it.each([['store off', undefined], ['store on', new FakeFactStore(WIDE_STORE_BUDGETS, [OUTLINE])]] as const)('make one job, one read and one parse of it, %s', async (_arm, store) => {
-    const { result, jobs, reads, parses } = await stagedTogether(store);
+    const { result, jobs, reads, parses } = await stagedTogether(store === undefined ? {} : { store });
     expect(result.defects).toStrictEqual([]);
     // package.json is strict JSON to both; tsconfig.json is JSONC, which the second instance does not read.
     expect(jobs).toStrictEqual([
@@ -127,8 +151,24 @@ describe('two instances that read one file by one parser, as one variant', () =>
 
   it('asks a job of the one whose rows the store does not hold', async () => {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS, [OUTLINE]);
-    await stagedTogether(store, EVERYTHING.tables);
-    const { jobs } = await stagedTogether(store);
+    await stagedTogether({ store, tables: EVERYTHING.tables });
+    const { jobs } = await stagedTogether({ store });
     expect(jobs).toStrictEqual([{ parser: 'data', variant: 'json', consumers: ['outline'] }]);
+  });
+
+  it.each<[string, Realized, string]>([
+    ['is gone by its read', { path: 'package.json', recorded: keyContent(TEXT, 'none').key }, 'BLOB_UNREADABLE'],
+    ['does not parse', { path: 'package.json', text: '{"a":' }, 'DATA_PARSE_ERROR'],
+  ])('each get the finding of a file that %s, and neither a row', async (_what, file, code) => {
+    const { result, jobs } = await stagedTogether({ files: [file] });
+    expect(findingsOf(result)).toStrictEqual([`data ${code}`, `outline ${code}`]);
+    expect([rowsIn(result, 'dataFiles'), rowsIn(result, 'outlineFiles')]).toStrictEqual([[], []]);
+    expect(jobs.length).toBeLessThanOrEqual(1);
+  });
+
+  it('keep the rows of the one when the rows of the other alone pass an output cap', async () => {
+    const { result } = await stagedTogether({ files: FILES.slice(0, 1), outline: () => ({ outcome: 'breach', limit: 'outputRows', found: 9 }) });
+    expect(findingsOf(result)).toStrictEqual(['outline PARSE_LIMIT_EXCEEDED']);
+    expect([rowsIn(result, 'dataFiles').length, rowsIn(result, 'outlineFiles').length]).toStrictEqual([1, 0]);
   });
 });

@@ -11,6 +11,7 @@ import {
   EXTENT_WRITER_CONTRACT,
   REDUCE_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
+  contractRowSetId,
   type BlobWriterContractFactory,
   type ExtentWriterContractFactory,
   type ReduceWriterContractFactory,
@@ -102,6 +103,10 @@ describe('the store double keeps the row-set writer contract', () => {
       await expect(contractCase.run(openFakeForRowSets), contractCase.mutant).resolves.toBeUndefined();
     });
   }
+});
+
+it('the store double refuses to copy a row set it does not hold', () => {
+  expect(() => new FakeFactStore(WIDE_STORE_BUDGETS).copyRowSets([contractRowSetId('never-filed')], 'dataFiles')).toThrow(/holds no row set/u);
 });
 
 describe('the store double keeps the reduce writer contract', () => {

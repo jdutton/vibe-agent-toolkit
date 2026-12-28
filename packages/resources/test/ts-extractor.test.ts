@@ -14,7 +14,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import {
-  extractTsRows,
   loadTsExtract,
   nestingDepth,
   SYNTHETIC_NAMES,
@@ -23,6 +22,8 @@ import {
 import type { TsVariant } from '../src/schemas/projection-ts.js';
 import type ts from '../src/vendor/typescript.cjs';
 import { loadVendoredTypeScript, type VendoredTypeScript } from '../src/vendored-typescript.js';
+
+import { extractTsRows } from './helpers/ts-rows.js';
 
 let typescript: VendoredTypeScript;
 
