@@ -81,7 +81,7 @@ export function isAskedOfNpm({ prefix, name, directory }: HookedPackage): boolea
     const own = canonicalPath(directory, directory);
     return globalModules(prefix).some((modules) =>
       isStraightIn(canonicalPath(modules, prefix), own)
-      || isLinkedStraightIn(modules, own, prefix)
-      || (name === TOOLKIT_PLUGIN_PACKAGE && canonicalPath(safePath.join(modules, TOOLKIT_PACKAGE, 'node_modules', name), prefix) === own));
+      || (name === TOOLKIT_PLUGIN_PACKAGE && canonicalPath(safePath.join(modules, TOOLKIT_PACKAGE, 'node_modules', name), prefix) === own)
+      || isLinkedStraightIn(modules, own, prefix));
   });
 }

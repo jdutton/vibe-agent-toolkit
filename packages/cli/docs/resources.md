@@ -1283,7 +1283,7 @@ as `DATA_INCLUDE_GLOB_INERT` is; `exclude` the path or waive it per path rather 
 code's severity, which silences every credentials file. When the rule is why a declared block
 routed no file, the `CONFIG_INVALID` refusal says so.
 
-**If a broad glob already routed a file of one of these kinds** (a `.docker/config.json`, a
+**If a broad glob already routed a `.yarnrc.yml`, or a file of one of these kinds** (a `.docker/config.json`, a
 `*.tfvars.json`) in an earlier version, its secrets were stored in the projection store and may be in
 a CI cache. Rotate them, delete the CI `actions/cache` entries earlier releases saved (a `vat cache prune` cannot reach
 them), and run `vat cache clear` locally.
