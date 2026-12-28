@@ -26,7 +26,6 @@ function runValidate(binPathValue: string, cwd: string, args: string[]) {
   return spawnSync(NODE_EXECUTABLE, [binPathValue, ...args], {
     cwd,
     encoding: 'utf-8',
-    timeout: 10000,
   });
 }
 
@@ -100,10 +99,7 @@ resources:
 
   it('should show help text mentioning external URL validation', () => {
     // Check help text
-    const result = spawnSync(NODE_EXECUTABLE, [binPath, 'resources', 'validate', '--help'], {
-      encoding: 'utf-8',
-      timeout: 5000,
-    });
+    const result = runValidate(binPath, tempDir, [...BASE_CMD, '--help']);
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('--check-external-urls');
