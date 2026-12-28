@@ -24,7 +24,7 @@ jobs:
     name: Run vibe-validate validation
     runs-on: ${{ matrix.os }}
     # A hang must end the job with the test named, not burn GitHub's 6 h default: above the longest
-    # hook budget (60 min) plus the time to reach it, and well above the slowest part (about 32 min).
+    # hook budget (60 min) plus the time to reach it, and well above the slowest part (about 24 min).
     timeout-minutes: 90
     # NET_AVAILABLE: the suites that reach a public host skip unless it is set:
     # the GitHub clone suites (audit-git-url, corpus-scan) and, on a cold model
@@ -133,7 +133,8 @@ jobs:
           - "24"
         part:
           - "checks"
-          - "integration"
+          - "integration-1"
+          - "integration-2"
           - "system-1"
           - "system-2"
   all-validation-passed:

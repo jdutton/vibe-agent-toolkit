@@ -354,19 +354,28 @@ describe('derived-artifact rules on fixture trees', () => {
 });
 
 describe('checkGateParts', () => {
-  it('reads the config, both workflows and the test files of the tree it is given', () => {
+  it('reads the config, every workflow and the test files of the tree it is given', () => {
     const root = createTestTempDir({ prefix: 'gate-parts-' });
     try {
       writeWorkspace(root, { dir: 'alpha', scripts: GOOD_SCRIPTS }, {
         'vibe-validate.config.yaml': 'validation:\n  phases:\n    - { name: Stray, steps: [{ name: s, command: c }] }\n',
         '.github/workflows/validate.yml': 'jobs: {}\n',
         '.github/workflows/node-floor.yml': 'jobs: {}\n',
+        '.github/workflows/test-heap-guard.yml': 'jobs: {}\n',
       });
       const findings = checkGateParts(root, ['packages/alpha/test/system/a.system.test.ts']);
       expect(findings.map((finding) => finding.message).join('\n')).toContain('packages/alpha has 1 system test file');
       expect(findings.map((finding) => finding.message).join('\n')).toContain('Phase "Stray" belongs to no part');
+      expect(findings.map((finding) => finding.message).join('\n')).toContain('0 jobs are named "All Validation Passed"');
+      expect(findings.map((finding) => finding.message).join('\n')).toContain('0 jobs are named "Vitest heap-budget guard"');
       expect(new Set(findings.map((finding) => finding.path))).toEqual(
-        new Set(['vibe-validate.config.yaml', '.github/workflows/validate.yml', '.github/workflows/node-floor.yml', 'packages']),
+        new Set([
+          'vibe-validate.config.yaml',
+          '.github/workflows/validate.yml',
+          '.github/workflows/node-floor.yml',
+          '.github/workflows/test-heap-guard.yml',
+          'packages',
+        ]),
       );
     } finally {
       cleanupTestTempDir(root);

@@ -8,6 +8,7 @@ import {
   DEFAULT_TARGETS,
   findHeapBudgetViolations,
   findIncompleteMeasurement,
+  guardLabel,
   parseArgs,
   parseHeapUsage,
   parseTestFileSummary,
@@ -234,15 +235,27 @@ describe('parseArgs', () => {
   const FOO_DIR = 'packages/foo';
 
   it('falls back to the default budget and targets when no args are given', () => {
-    expect(parseArgs([])).toEqual({ budgetMB: DEFAULT_BUDGET_MB, targets: [...DEFAULT_TARGETS] });
+    expect(parseArgs([])).toEqual({ budgetMB: DEFAULT_BUDGET_MB, targets: [...DEFAULT_TARGETS], part: undefined });
+  });
+
+  it('takes the part a CI job runs, and names its shard in every verdict', () => {
+    const { part, targets } = parseArgs(['heap-2']);
+    expect(part).toMatchObject({ name: 'heap-2', shard: '2/2' });
+    expect(targets).toEqual(DEFAULT_TARGETS);
+    expect(guardLabel(part)).toBe('check-test-heap-budget (heap-2, shard 2/2)');
+    expect(guardLabel(undefined)).toBe('check-test-heap-budget (every file)');
+  });
+
+  it.each(['heap-3', 'system-1', '--shard=1/2', '--bugdet=5'])('refuses %s, which it would otherwise measure without', (arg) => {
+    expect(() => parseArgs([arg])).toThrow(`unknown argument "${arg}"`);
   });
 
   it('overrides the budget via --budget=', () => {
-    expect(parseArgs(['--budget=250'])).toEqual({ budgetMB: 250, targets: [...DEFAULT_TARGETS] });
+    expect(parseArgs(['--budget=250'])).toMatchObject({ budgetMB: 250, targets: [...DEFAULT_TARGETS] });
   });
 
   it('parses a --cwd/--suite pair, replacing the default target list', () => {
-    expect(parseArgs([`--cwd=${FOO_DIR}`, '--suite=integration'])).toEqual({
+    expect(parseArgs([`--cwd=${FOO_DIR}`, '--suite=integration'])).toMatchObject({
       budgetMB: DEFAULT_BUDGET_MB,
       targets: [{ dir: FOO_DIR, suites: ['integration'] }],
     });
@@ -251,7 +264,7 @@ describe('parseArgs', () => {
   it('parses multiple --cwd/--suite pairs alongside a --budget= override', () => {
     expect(
       parseArgs(['--budget=100', `--cwd=${FOO_DIR}`, '--suite=system', '--cwd=packages/bar', '--suite=integration']),
-    ).toEqual({
+    ).toMatchObject({
       budgetMB: 100,
       targets: [
         { dir: FOO_DIR, suites: ['system'] },

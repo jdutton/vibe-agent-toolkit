@@ -38,7 +38,18 @@ import {
 } from './built-output-edges.js';
 import { validateFragments } from './changelog-fragments.js';
 import { checkCommentDensity, nonDeletedGitListing } from './comment-density.js';
-import { findPartProblems, findShardFileProblems, findWorkflowPartProblems, GATE_CONFIG_PATH, readGatePhases } from './gate-parts.js';
+import {
+  findPartProblems,
+  findShardFileProblems,
+  findSummaryJobProblems,
+  findWorkflowPartProblems,
+  GATE_CONFIG_PATH,
+  GATE_RUN,
+  HEAP_GUARD_RUN,
+  HEAP_GUARD_WORKFLOW_PATH,
+  type PartRun,
+  readGatePhases,
+} from './gate-parts.js';
 import { GENERATED_DOCUMENTS, regenerateDocument } from './generate-claude-md.js';
 import { findStaleTsconfigs } from './generate-tsconfig-refs.js';
 import { checkValidateWorkflow, WORKFLOW_PATH } from './generate-workflow.js';
@@ -155,12 +166,19 @@ export function checkValidateWorkflowGenerated(repoRoot: string): ValidationErro
   ];
 }
 
-/** The workflows that run the gate split into parts. */
-const PART_WORKFLOWS = [WORKFLOW_PATH, '.github/workflows/node-floor.yml'];
+/**
+ * The workflows that run the gate, or the heap guard, split into parts. `summary` is the job a person
+ * reads as the verdict of all of them; the Node floor has none, and shows its parts.
+ */
+const PART_WORKFLOWS: ReadonlyArray<{ readonly path: string; readonly run: PartRun; readonly summary: string | undefined }> = [
+  { path: WORKFLOW_PATH, run: GATE_RUN, summary: 'All Validation Passed' },
+  { path: '.github/workflows/node-floor.yml', run: GATE_RUN, summary: undefined },
+  { path: HEAP_GUARD_WORKFLOW_PATH, run: HEAP_GUARD_RUN, summary: 'Vitest heap-budget guard' },
+];
 
 /**
- * Rule: the CI parts run every phase of the gate once, each workflow runs every part, and every
- * package's system tier has a file for each shard.
+ * Rule: the CI parts run every phase of the gate once, each workflow runs every part, a summary job is
+ * green only when they all are, and every package's integration and system tier has a file for each shard.
  */
 export function checkGateParts(
   repoRoot: string,
@@ -170,9 +188,11 @@ export function checkGateParts(
     ...findPartProblems(readGatePhases(repoRoot)).map((problem) =>
       stale(GATE_CONFIG_PATH, `${problem} The parts are GATE_PART_GROUPS in packages/dev-tools/src/gate-parts.ts.`),
     ),
-    ...PART_WORKFLOWS.flatMap((path) =>
-      findWorkflowPartProblems(readFileSync(safePath.join(repoRoot, path), 'utf8')).map((problem) => stale(path, problem)),
-    ),
+    ...PART_WORKFLOWS.flatMap(({ path, run, summary }) => {
+      const text = readFileSync(safePath.join(repoRoot, path), 'utf8');
+      const problems = [...findWorkflowPartProblems(text, run), ...(summary === undefined ? [] : findSummaryJobProblems(text, summary))];
+      return problems.map((problem) => stale(path, problem));
+    }),
     ...findShardFileProblems(files).map((problem) => stale('packages', problem)),
   ];
 }

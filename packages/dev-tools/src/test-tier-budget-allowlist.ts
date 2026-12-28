@@ -137,7 +137,10 @@ export interface TestTierBudgetEntry {
   readonly note?: string;
 }
 
-/** The system tier's files, from a package's own directory: what every system config collects. */
+/** The integration tier's files, from a package's own directory: what every integration config collects. */
+export const INTEGRATION_TEST_GLOBS: readonly string[] = ['test/**/*.integration.test.ts', 'src/**/*.integration.test.ts'];
+
+/** The system tier's, likewise. */
 export const SYSTEM_TEST_GLOBS: readonly string[] = ['test/**/*.system.test.ts', 'src/**/*.system.test.ts'];
 
 /** Tier a spec file belongs to, by its filename suffix; `undefined` for a non-spec file. */

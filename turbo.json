@@ -217,7 +217,7 @@
       // the reason: they are system tests gated on `NET_AVAILABLE` (`globalEnv`).
       // Every other task sees `CI` through `globalPassThroughEnv` without it
       // entering the hash — see that key below.
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     // --- Suites that read committed files OUTSIDE their package ---
     // A task's default inputs are its own package's files, so a suite that reads
@@ -244,7 +244,7 @@
       ],
       "outputs": [],
       "cache": true,
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     // lab: `committed-verdict-deltas.integration.test.ts` resolves every
     // `changelog:` reference of the committed deltas file against the changelog,
@@ -255,7 +255,7 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/CHANGELOG.md", "$TURBO_ROOT$/.changes/**"],
       "outputs": [],
       "cache": true,
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     // lab: `instrument.test.ts` resolves THIS checkout's
     // built CLI as a `dist:` arm and digest its whole module closure — the `dist/`
@@ -357,6 +357,7 @@
         "$TURBO_ROOT$/.github/actions/setup/action.yml",
         "$TURBO_ROOT$/.github/workflows/node-floor.yml",
         "$TURBO_ROOT$/.github/workflows/publish.yml",
+        "$TURBO_ROOT$/.github/workflows/test-heap-guard.yml",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/docs/contributing/debt.md",
         "$TURBO_ROOT$/eslint-config-support.js",
@@ -375,7 +376,7 @@
       ],
       "outputs": [],
       "cache": true,
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     // dev-tools: the check-port proofs (`system/check-ports*.system.test.ts`) and the repository arm
     // of the compiler differential (`system/ts-resolve-repository.system.test.ts`) run this checkout's
@@ -417,9 +418,10 @@
       "cache": true,
       "env": ["VAT_TEST_SHARD"]
     },
-    // `VAT_TEST_SHARD` names the half of the tier's files a CI job runs (`gate-parts.ts` in
-    // dev-tools). It is HASHED, never passed through: unhashed, one shard's pass would replay for
-    // the other. Every `<pkg>#test:system` entry repeats it (`checkBuiltOutputEdges`).
+    // `VAT_TEST_SHARD` names the half of a tier's files a CI job runs (`gate-parts.ts` in
+    // dev-tools), here and in `test:integration`. It is HASHED, never passed through: unhashed, one
+    // shard's pass would replay for the other. Every `<pkg>#test:system` and
+    // `<pkg>#test:integration` entry repeats it (`checkBuiltOutputEdges`).
     "test:system": {
       "dependsOn": ["^build", "build"],
       "outputs": [],
@@ -459,7 +461,7 @@
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/lab#build"],
       "outputs": [],
       "cache": true,
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     // --- Native-memory serialisation ---
     // The root `test:integration` / `test:system` scripts ran turbo with
@@ -482,13 +484,13 @@
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/rag#test:integration"],
       "outputs": [],
       "cache": true,
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     "@vibe-agent-toolkit/resource-compiler#test:integration": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/rag-lancedb#test:integration"],
       "outputs": [],
       "cache": true,
-      "env": ["CI"]
+      "env": ["CI", "VAT_TEST_SHARD"]
     },
     "test:coverage": {
       "dependsOn": ["^build"],

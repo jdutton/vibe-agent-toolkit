@@ -26,7 +26,7 @@ import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { parse as parseYaml } from 'yaml';
 
 import { isEntrypoint, log, PROJECT_ROOT } from './common.js';
-import { GATE_CONFIG_PATH as CONFIG_PATH, GATE_PART_GROUPS, partsOf } from './gate-parts.js';
+import { GATE_CONFIG_PATH as CONFIG_PATH, GATE_RUN } from './gate-parts.js';
 
 export const WORKFLOW_PATH = '.github/workflows/validate.yml';
 
@@ -77,8 +77,6 @@ const VAT_CACHE_KEY_PREFIX =
   "-${{ hashFiles('bun.lock') }}" +
   `-\${{ hashFiles(${VAT_SOURCE_GLOBS}) }}-`;
 
-const PARTS = partsOf(GATE_PART_GROUPS);
-
 /** The part that runs the `vat` dogfood steps, the only ones that read VAT's cache. */
 const VAT_CACHE_PART = "matrix.part == 'checks'";
 
@@ -117,7 +115,7 @@ jobs:
     name: Run vibe-validate validation
     runs-on: \${{ matrix.os }}
     # A hang must end the job with the test named, not burn GitHub's 6 h default: above the longest
-    # hook budget (60 min) plus the time to reach it, and well above the slowest part (about 32 min).
+    # hook budget (60 min) plus the time to reach it, and well above the slowest part (about 24 min).
     timeout-minutes: 90
     # NET_AVAILABLE: the suites that reach a public host skip unless it is set:
     # the GitHub clone suites (audit-git-url, corpus-scan) and, on a cold model
@@ -198,7 +196,7 @@ jobs:
       - name: Embedding model
         uses: ./.github/actions/embedding-model
       - name: Run validation
-        run: bun run validate:part \${{ matrix.part }}
+        run: ${GATE_RUN.command} \${{ matrix.part }}
         env:
           GH_TOKEN: \${{ github.token }}
       # actions/cache saves in its post step, after every step here: prune first so the
@@ -224,7 +222,7 @@ ${yamlList(matrix.os, '          ')}
         node:
 ${yamlList(matrix.nodeVersions, '          ')}
         part:
-${yamlList(PARTS.map((part) => part.name), '          ')}
+${yamlList(GATE_RUN.parts.map((part) => part.name), '          ')}
   all-validation-passed:
     name: All Validation Passed
     runs-on: ubuntu-latest

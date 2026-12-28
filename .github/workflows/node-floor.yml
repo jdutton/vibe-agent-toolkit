@@ -50,7 +50,8 @@ jobs:
       matrix:
         part:
           - checks
-          - integration
+          - integration-1
+          - integration-2
           - system-1
           - system-2
     steps:

@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify } from 'yaml';
 
 import { PROJECT_ROOT } from '../../src/common.js';
-import type { GatePartGroup } from '../../src/gate-parts.js';
+import { type GatePartGroup, HEAP_GUARD_WORKFLOW_PATH } from '../../src/gate-parts.js';
 import { renderValidateWorkflow } from '../../src/generate-workflow.js';
 import { runGatePart } from '../../src/validate-part.js';
 import { cleanupTestTempDir, createTestTempDir } from '../test-helpers.js';
@@ -114,10 +114,12 @@ describe('runGatePart', () => {
 });
 
 // win32: the job runs on ubuntu-latest, under bash.
-describe.skipIf(process.platform === 'win32')('the "All Validation Passed" script', () => {
-  const workflow = renderValidateWorkflow({ nodeVersions: ['24'], os: ['ubuntu-latest'], failFast: false });
-  const { jobs } = parseYaml(workflow) as { jobs: Record<string, { steps: Array<{ run?: string }> }> };
-  const script = jobs['all-validation-passed']?.steps[0]?.run ?? '';
+describe.skipIf(process.platform === 'win32').each([
+  ['All Validation Passed', 'validate', renderValidateWorkflow({ nodeVersions: ['24'], os: ['ubuntu-latest'], failFast: false })],
+  ['Vitest heap-budget guard', 'measure', readFileSync(safePath.join(PROJECT_ROOT, HEAP_GUARD_WORKFLOW_PATH), 'utf8')],
+])('the "%s" script', (name, needed, workflow) => {
+  const { jobs } = parseYaml(workflow) as { jobs: Record<string, { name: string; steps: Array<{ run?: string }> }> };
+  const script = Object.values(jobs).find((job) => job.name === name)?.steps[0]?.run ?? '';
 
   it.each([
     ['success', 0],
@@ -126,7 +128,8 @@ describe.skipIf(process.platform === 'win32')('the "All Validation Passed" scrip
     ['skipped', 1],
     ['', 1],
   ])('given "%s" exits %i', (result, status) => {
-    const rendered = script.replaceAll('${{ needs.validate.result }}', result);
+    const rendered = script.replaceAll(`\${{ needs.${needed}.result }}`, result);
+    expect(rendered).not.toBe(script);
     expect(rendered).not.toContain('${{');
     expect(safeExecResult('bash', ['-e', '-c', rendered]).status).toBe(status);
   });

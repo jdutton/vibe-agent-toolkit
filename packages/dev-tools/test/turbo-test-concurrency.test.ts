@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { cliIntegrationTestWorkers, createSystemTestConfig, forkRssBudgetMb, maxTestWorkers } from '../../../vitest.shared.js';
+import { cliIntegrationTestWorkers, createIntegrationTestConfig, createSystemTestConfig, forkRssBudgetMb, maxTestWorkers } from '../../../vitest.shared.js';
 import { PROJECT_ROOT } from '../src/common.js';
 import { TEST_SHARD_ENV } from '../src/gate-parts.js';
 
@@ -46,6 +46,7 @@ interface PackageTestBlock {
   maxWorkers: number;
   fileParallelism?: boolean;
   passWithNoTests?: boolean;
+  shard?: string;
   isolate?: boolean;
   setupFiles: string[];
   provide: { forkRssBudgetMb?: number };
@@ -121,6 +122,8 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
       const configPath = safePath.join(PROJECT_ROOT, 'packages', dir, 'vitest.integration.config.ts');
       if (!existsSync(configPath)) continue;
       const { test } = await loadPackageTestConfig(configPath);
+      // As in the system tier below: a shard that collects no file must fail its CI job.
+      expect(test.passWithNoTests, `${dir} integration tier`).not.toBe(true);
       if (nativeMemory.has(dir)) expect(test.maxWorkers, `${dir} holds native memory`).toBe(maxTestWorkers);
       if (test.maxWorkers <= maxTestWorkers) continue;
       raised.push(dir);
@@ -175,14 +178,14 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
   });
 });
 
-describe('system tier sharding (one CI job per shard)', () => {
+describe('test tier sharding (one CI job per shard)', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
 
-  // The `<pkg>#test:system` entries are held to this one by `checkBuiltOutputEdges`.
-  it('hashes the shard, so one shard never replays another\'s pass', () => {
-    expect(readTurboJson().tasks['test:system']?.env).toContain(TEST_SHARD_ENV);
+  // Every package entry of the tier is held to this one by `checkBuiltOutputEdges`.
+  it.each(['test:integration', 'test:system'])('hashes the shard for %s, so one shard never replays another\'s pass', (task) => {
+    expect(readTurboJson().tasks[task]?.env).toContain(TEST_SHARD_ENV);
   });
 
   // `bun run validate` is the whole gate: a shard left in the caller's shell would run half the tier and pass.
@@ -191,10 +194,21 @@ describe('system tier sharding (one CI job per shard)', () => {
     expect(scripts['validate']?.split(' ')).toContain(`${TEST_SHARD_ENV}=`);
   });
 
-  it('gives vitest the shard the environment names, and every file when it names none', () => {
+  it.each([
+    ['integration', createIntegrationTestConfig],
+    ['system', createSystemTestConfig],
+  ])('gives vitest the shard the environment names in the %s tier, and every file when it names none', (_tier, create) => {
     vi.stubEnv(TEST_SHARD_ENV, '2/2');
-    expect(createSystemTestConfig()).toMatchObject({ shard: '2/2' });
+    expect(create()).toMatchObject({ shard: '2/2' });
     vi.stubEnv(TEST_SHARD_ENV, '');
-    expect(createSystemTestConfig()).not.toHaveProperty('shard');
+    expect(create()).not.toHaveProperty('shard');
+  });
+
+  // The serial runs judge every file's duration, so a shard left in the shell must not halve them.
+  it.each(['integration', 'system'])('is ignored by the root %s config', async (tier) => {
+    vi.stubEnv(TEST_SHARD_ENV, '2/2');
+    vi.resetModules();
+    const { test } = await loadPackageTestConfig(safePath.join(PROJECT_ROOT, `vitest.${tier}.config.ts`));
+    expect(test.shard).toBe('');
   });
 });
