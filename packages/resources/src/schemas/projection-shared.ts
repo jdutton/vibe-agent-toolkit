@@ -1,3 +1,4 @@
+import { numberOrInfinity } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 /*
@@ -40,7 +41,7 @@ let memoizedJsonValueSchema: z.ZodType<JsonValue> | undefined;
 export const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   (memoizedJsonValueSchema ??= z.union([
     z.string(),
-    z.number(),
+    numberOrInfinity(),
     z.boolean(),
     z.null(),
     z.array(JsonValueSchema),

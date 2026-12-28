@@ -48,7 +48,7 @@ describe('parseFactsShapeSource', () => {
 
   it('ignores a reworded description, since prose is not shape', () => {
     const reworded = ParseFactsSchema.extend({
-      estimatedTokenCount: z.number().int().nonnegative().describe('a rewording, and nothing else'),
+      estimatedTokenCount: z.int().nonnegative().describe('a rewording, and nothing else'),
     });
 
     expect(schemaShapeSource(reworded)).toBe(parseFactsShapeSource());

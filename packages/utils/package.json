@@ -137,7 +137,7 @@
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",
     "@types/which": "^3.0.4",
-    "zod": "^3.25.0"
+    "zod": "^4.6.6"
   },
   "publishConfig": {
     "access": "public"

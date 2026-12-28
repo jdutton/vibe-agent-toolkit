@@ -25,11 +25,11 @@
           "description": "The range as written"
         },
         "targetPath": {
+          "description": "The package.json of the workspace member the dependency names, a structural fact and never an install outcome: for a `workspace:` path, `file:`, `link:` or a bare path the manager reads as one, the member at that directory; for anything else, the member whose name is the dependency's name (`npm:<name>@`, and pnpm's and bun's `workspace:<name>@`, name `<name>`; npm names a member with no `name` by its folder), the root only where the manager lets a name reach it, and under bun a member sharing the root's name before the root. No version is checked and no registry, catalog or link setting is read. Null when it names no one member: no member carries the name, two do (WORKSPACE_DUPLICATE_NAME), the path holds no member or is a bun link registration (WORKSPACE_PATH_UNRESOLVED), or the answer depends on an unknown manager (WORKSPACE_MANAGER_UNKNOWN). While a member's name is unknown (WORKSPACE_TARGET_UNKNOWN, once per root) every name match in the root is uncertain, null or not",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The package.json of the workspace member the dependency names, a structural fact and never an install outcome: for a `workspace:` path, `file:`, `link:` or a bare path the manager reads as one, the member at that directory; for anything else, the member whose name is the dependency's name (`npm:<name>@`, and pnpm's and bun's `workspace:<name>@`, name `<name>`; npm names a member with no `name` by its folder), the root only where the manager lets a name reach it, and under bun a member sharing the root's name before the root. No version is checked and no registry, catalog or link setting is read. Null when it names no one member: no member carries the name, two do (WORKSPACE_DUPLICATE_NAME), the path holds no member or is a bun link registration (WORKSPACE_PATH_UNRESOLVED), or the answer depends on an unknown manager (WORKSPACE_MANAGER_UNKNOWN). While a member's name is unknown (WORKSPACE_TARGET_UNKNOWN, once per root) every name match in the root is uncertain, null or not"
+          ]
         },
         "protocol": {
           "type": "string",

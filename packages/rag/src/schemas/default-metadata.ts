@@ -12,7 +12,7 @@ import { z } from 'zod';
  * Zod schema for default metadata fields.
  * Optimized for markdown documentation with headings and structure.
  */
-export const DefaultRAGMetadataSchema = z.object({
+export const DefaultRAGMetadataSchema = z.strictObject({
   // Source tracking
   filePath: z.string().describe('Source file path (or URL, package ref, S3 URI, etc.)'),
 
@@ -24,7 +24,7 @@ export const DefaultRAGMetadataSchema = z.object({
   headingLevel: z.number().optional().describe('Heading level (1-6) if chunk is under a heading'),
   startLine: z.number().optional().describe('Starting line number in source file'),
   endLine: z.number().optional().describe('Ending line number in source file'),
-}).strict();
+});
 
 /**
  * DefaultRAGMetadata TypeScript type (inferred from schema)

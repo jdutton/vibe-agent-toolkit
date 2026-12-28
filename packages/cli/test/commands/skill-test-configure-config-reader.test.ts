@@ -123,7 +123,7 @@ describe('updateSkillTestConfig (the third config reader)', () => {
 
     await expect(
       updateSkillTestConfig(configPath, 'my-skill', { maxTurns: 20 }, (m) => warnings.push(m), 'destination'),
-    ).rejects.toThrow(/Expected array/);
+    ).rejects.toThrow(/expected array/);
     expect(warnings).toEqual([]);
 
     // And the message is the shared formatter's, which names the file. A bare

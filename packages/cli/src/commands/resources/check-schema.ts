@@ -20,25 +20,25 @@ import { LENS_POPULATIONS } from '../../utils/lens-population.js';
 import { RUN_INTEGRITY_CODE, type ExaminedDeclaration } from '../../utils/run-integrity.js';
 
 /** What one rule cost, as the document publishes it. */
-const PublishedCheckCostSchema = z.object({
+const PublishedCheckCostSchema = z.strictObject({
   name: z.string(),
   /** Three significant figures, so a 0.4 ms rule serializes as 0.0004 rather than a zero that reads as "not measured". */
   durationSecs: z.number().nonnegative(),
   /** Rows the statement returned. ABSENT, never 0, when the statement did not complete. */
-  rows: z.number().int().nonnegative().optional(),
+  rows: z.int().nonnegative().optional(),
   /** Nothing reported. Without `rows`: the statement failed; with: `examined` or conversion failed, or the run was killed mid-check. */
   broken: z.literal(true).optional(),
   /** Present and `true` only for a rule VAT supplied — see `CheckCost.builtin` in `check.ts`. */
   builtin: z.literal(true).optional(),
   /** The one count the declared `examined` statement returned (`EXAMINED_ALLOWED`). ABSENT, never 0, unless it completed. */
-  examined: z.number().int().nonnegative().optional(),
+  examined: z.int().nonnegative().optional(),
   /** The check declares an `examined` count of 0 legitimate. */
   allowEmpty: z.literal(true).optional(),
   /** Selected columns that nearly name a reserved one (case and `_` aside, or a bare `severity`/`line`/`column`), as spelled — the stderr warning's. */
   nearMisses: z.array(z.string()).min(1).optional(),
   /** Exactly when this check produced a `RESOURCE_CHECK_EXAMINED_NOTHING` finding. */
   examinedNothing: z.literal(true).optional(),
-}).strict();
+});
 
 /**
  * A finding of `vat resources check`'s document, also used by the `vat validate` envelope.
@@ -46,10 +46,9 @@ const PublishedCheckCostSchema = z.object({
  * `path` when its text is no location — see `CheckIssue.evidence`). The evidence value and the
  * `reason` shapes are `@vibe-agent-toolkit/resources`' own schemas, never respelled here.
  *
- * Two cross-field rules, in ONE `superRefine` (a second `.refine` would nest the effects and hide
- * the object's `shape`): `evidence` names its `check`, and only a `RESOURCE_CHECK_BROKEN` finding
+ * Two cross-field rules, in ONE `superRefine`: `evidence` names its `check`, and only a `RESOURCE_CHECK_BROKEN` finding
  * carries a `reason`. Every document is re-parsed against this schema at publish, so both hold at
- * run time; `zod-to-json-schema` drops a refinement, so the generator emits
+ * run time; `toJsonSchema` drops a refinement, so the generator emits
  * {@link CHECK_FINDING_JSON_RULES} into the committed JSON Schemas.
  *
  * ⚠️ One object extended plus a refinement, NOT a union: a union emits every inherited key once
@@ -60,17 +59,17 @@ export const CHECK_FINDING_SCHEMA = FindingSchema.extend({
   evidence: z.record(z.string(), CHECK_EVIDENCE_VALUE_SCHEMA).optional(),
   /** Only on `RESOURCE_CHECK_BROKEN`: output it could not read (what, and what is allowed), or a relation's refusal code. */
   reason: CHECK_REFUSAL_REASON_SCHEMA.optional(),
-}).strict().superRefine((finding, context) => {
+}).superRefine((finding, context) => {
   if (finding.evidence !== undefined && finding.check === undefined) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: 'evidence is a check\'s row, so a finding carrying it must name the check',
       path: ['evidence'],
     });
   }
   if (finding.reason !== undefined && finding.code !== RUN_INTEGRITY_CODE) {
     context.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       message: `reason explains a broken check, so only a ${RUN_INTEGRITY_CODE} finding carries it`,
       path: ['reason'],
     });
@@ -95,11 +94,11 @@ export const CHECK_FINDING_JSON_RULES: readonly Record<string, unknown>[] = [
  * is the one list, tied to `StatedLimit['direction']` by `satisfies`, so a
  * fifth direction cannot leave this schema quietly rejecting it.
  */
-export const StatedLimitSchema = z.object({
+export const StatedLimitSchema = z.strictObject({
   id: z.string(),
   direction: z.enum(LIMIT_DIRECTIONS),
   statement: z.string(),
-}).strict();
+});
 
 /**
  * What the check run reports beyond its findings.
@@ -109,7 +108,7 @@ export const StatedLimitSchema = z.object({
  * are needed: zero findings is the pass condition and either number at zero
  * makes that pass vacuous.
  */
-const CheckDataSchema = z.object({
+const CheckDataSchema = z.strictObject({
   root: z.string(),
   /**
    * Whether the projection was derived this run or read from the store.
@@ -158,10 +157,10 @@ const CheckDataSchema = z.object({
    */
   limits: z.array(StatedLimitSchema).optional(),
   /** The number of rules that EXECUTED. Derived from `checks`, never carried beside it. */
-  checksRun: z.number().int().nonnegative(),
+  checksRun: z.int().nonnegative(),
   /** What each rule cost, directly under the denominator it is the breakdown of. */
   checks: z.array(PublishedCheckCostSchema),
-}).strict();
+});
 
 export type CheckData = z.infer<typeof CheckDataSchema>;
 

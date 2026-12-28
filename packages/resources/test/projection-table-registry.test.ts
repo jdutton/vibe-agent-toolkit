@@ -1,6 +1,7 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { type ContentKey, contentKeyParts, formatContentKey } from '../src/content-key.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
@@ -95,8 +96,7 @@ const EXPECTED_SQL_NAMES: Record<ProjectionTableName, string> = {
  *
  * Three rather than fifteen, chosen for what each one can break:
  * `resourceRealizations` and `resolutionContexts` are the two row schemas
- * wrapped in `.superRefine()`, so their shape sits one `ZodEffects` deep and a
- * registry that only looked for `.shape` would report nothing for them.
+ * refined by `.superRefine()`.
  * `blobReferences` is the one whose columns come partly from a spread
  * (`...LEXICAL_FEATURE_COLUMNS`), where "declaration order" is a claim about
  * spread order rather than about a single literal.
@@ -149,23 +149,12 @@ function specEntries(): readonly [ProjectionTableName, ProjectionTableEntry][] {
 }
 
 /**
- * The declared column order, reached through `_def` rather than through the
- * accessors production uses.
- *
- * A second route to the same fact, so the assertion is not the implementation
- * agreeing with itself: `_def.schema` is how a `ZodEffects` holds its inner
- * type and `_def.shape()` is how a `ZodObject` holds its literal, neither of
- * which is `innerType()` or `.shape`.
+ * The declared column order, read from the JSON Schema rather than from the
+ * shape production uses: a second route to the same fact, so the assertion is
+ * not the implementation agreeing with itself.
  */
-function declaredColumns(schema: any): readonly string[] {
-  const def = schema._def as { schema?: unknown; shape?: () => Record<string, unknown> };
-  if (def.schema !== undefined) {
-    return declaredColumns(def.schema);
-  }
-  if (def.shape === undefined) {
-    throw new TypeError('not an object schema');
-  }
-  return Object.keys(def.shape());
+function declaredColumns(schema: z.ZodType): readonly string[] {
+  return Object.keys(z.toJSONSchema(schema, { unrepresentable: 'any' }).properties ?? {});
 }
 
 describe('PROJECTION_TABLES', () => {
@@ -308,7 +297,7 @@ describe('PROJECTION_TABLES columns', () => {
     }
   });
 
-  it('never come back empty — the failure mode of an unwrapped ZodEffects', () => {
+  it('never come back empty — the failure mode of a schema read through its wrapper', () => {
     for (const [name, spec] of specEntries()) {
       expect(spec.columns.length, name).toBeGreaterThan(1);
     }

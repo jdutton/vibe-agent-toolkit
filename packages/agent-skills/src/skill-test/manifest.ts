@@ -1,17 +1,17 @@
 import { z } from 'zod';
 
-export const StagedEntrySchema = z.object({
+export const StagedEntrySchema = z.strictObject({
   name: z.string().min(1),
   identity: z.string().min(1),
   contentHash: z.string().min(1),
-}).strict();
+});
 
 export type StagedEntry = z.infer<typeof StagedEntrySchema>;
 
-export const StagedManifestSchema = z.object({
+export const StagedManifestSchema = z.strictObject({
   fingerprint: z.string().min(1),
   entries: z.array(StagedEntrySchema),
-}).strict();
+});
 
 export type StagedManifest = z.infer<typeof StagedManifestSchema>;
 

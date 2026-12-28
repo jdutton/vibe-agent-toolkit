@@ -1,15 +1,16 @@
 import { z } from 'zod';
 
+import { recordKeyMessage } from './adopter-values.js';
 import { escapeRegExpLiteral } from './regexp-escape.js';
 import { FindingCodeSchema, IssueSeveritySchema, RefusalCodeSchema, type FindingCode, type IssueSeverity } from './validation-codes.js';
 import { CUSTOM_CHECK_CODE_PATTERN_SOURCE, type CustomCheckCode } from './validation-issue.js';
 
 
-export const AllowEntrySchema = z.object({
+export const AllowEntrySchema = z.strictObject({
   paths: z.array(z.string().min(1)).min(1).default(['**/*']),
   reason: z.string().min(1),
   expires: z.string().optional(),
-}).strict();
+});
 export type AllowEntry = z.infer<typeof AllowEntrySchema>;
 
 /**
@@ -31,7 +32,7 @@ export type AllowEntry = z.infer<typeof AllowEntrySchema>;
  *
  * Runtime behaviour is unchanged: the value is still the same strict `ZodObject`,
  * so `safeParse` still rejects unknown codes and unknown top-level keys, and
- * `zod-to-json-schema` still walks the real schema when generating
+ * `toJsonSchema` still walks the real schema when generating
  * `schemas/validation-config.json`.
  */
 // The explicit `| undefined` is required by `exactOptionalPropertyTypes`, which
@@ -65,14 +66,10 @@ export interface ValidationConfig {
  *
  * ## Why one PATTERN and not a `z.union([enum, custom])`
  *
- * 🪤 **A union key emits nothing.** `zod-to-json-schema`'s record parser has
- * cases for a `ZodEnum` key and for a `ZodString` key carrying checks — and
- * none for a `ZodUnion`, so the emitted JSON Schema would lose its `severity`
- * key constraint. `test/emitted-json-schemas.test.ts` asserts on the artifact.
- *
  * One `z.string().regex(...)` over an alternation of the registry codes and the
- * `CUSTOM:` namespace is a shape that parser CAN emit, so both contracts say the
- * same thing. The alternation is composed from `FindingCodeSchema.options`, so
+ * `CUSTOM:` namespace is one constraint a reader of the emitted JSON Schema can
+ * check a key against, and `test/emitted-json-schemas.test.ts` holds the two
+ * contracts to it. The alternation is composed from `FindingCodeSchema.options`, so
  * a new finding code joins it with no human action — and a new refusal code
  * stays out of it with none either.
  *
@@ -146,27 +143,37 @@ const SEVERITY_KEY_PATTERN = new RegExp(
 );
 
 /**
- * 🪤 The tailored refusal is carried by an `errorMap` rather than by the
- * `.regex()` check, and that placement is load-bearing. A message on the check
- * is one static string, so the two refusals {@link severityKeyRefusal} exists to
- * tell apart would collapse back into one — the thing that "sent half the
- * readers to the wrong place". The map sees `ctx.data`, so it can still read the
- * key and answer about THAT key. A non-string key cannot reach a record's key
- * schema, so the type-error fallback is defensive only.
+ * 🪤 The tailored refusal is a function of the key, not one static string: the two
+ * refusals {@link severityKeyRefusal} exists to tell apart would otherwise collapse
+ * back into one — the thing that "sent half the readers to the wrong place".
  */
-export const SeverityOverrideCodeSchema = z.string({
-  errorMap: (_issue, ctx) => ({
-    message: typeof ctx.data === 'string' ? severityKeyRefusal(ctx.data) : ctx.defaultError,
-  }),
-}).regex(SEVERITY_KEY_PATTERN);
+export const SeverityOverrideCodeSchema = z.string()
+  .regex(SEVERITY_KEY_PATTERN, { error: (issue) => severityKeyRefusal(String(issue.input)) });
 
-// The `unknown` INPUT parameter is deliberate, not a leftover from satisfying the
-// compiler. This schema's job is to validate a `validation:` block parsed out of a
-// YAML file, which is `unknown` by construction — a caller that already had a
-// typed value would have no reason to parse it. Typing the input narrower would
-// only let a caller skip the check the schema exists to perform.
-export const ValidationConfigSchema: z.ZodType<ValidationConfig, z.ZodTypeDef, unknown> = z.object({
-  severity: z.record(SeverityOverrideCodeSchema, IssueSeveritySchema).optional(),
+/** Explain an `allow` key this schema will not take. */
+function allowKeyRefusal(code: string): string {
+  return RefusalCodeSchema.safeParse(code).success
+    ? severityKeyRefusal(code)
+    : `\`${code}\` is not a finding code, so it cannot be a \`validation.allow\` key:`
+      + ' check its spelling against docs/validation-codes.md.';
+}
+
+/**
+ * The key space of `validation.allow`: the finding codes.
+ *
+ * 🪤 A refined string rather than the enum itself. A record keyed by an enum reports a key it
+ * does not have as `unrecognized_keys`, the one issue `parseConfigAllowingUnknownKeys`
+ * (`resources/src/config-issues.ts`) downgrades to a warning: a misspelled code would drop the
+ * exemption and load. A refused KEY is `invalid_key`, which refuses the config.
+ */
+const AllowCodeSchema = z.string()
+  .refine((code) => FindingCodeSchema.safeParse(code).success, { error: (issue) => allowKeyRefusal(String(issue.input)) })
+  .meta({ enum: [...FindingCodeSchema.options] });
+
+// The `unknown` INPUT parameter is deliberate: this validates a `validation:` block parsed out
+// of a YAML file, and a narrower type would only let a caller skip the check.
+export const ValidationConfigSchema: z.ZodType<ValidationConfig, unknown> = z.strictObject({
+  severity: z.record(SeverityOverrideCodeSchema, IssueSeveritySchema, { error: recordKeyMessage }).optional(),
   // 🔑 `allow` stays keyed by the REGISTRY enum, and the asymmetry with
   // `severity` above is the decision, not an oversight. `severity` reaches a
   // `CUSTOM:` check's findings for real: `resolveFindings` resolves a
@@ -175,5 +182,5 @@ export const ValidationConfigSchema: z.ZodType<ValidationConfig, z.ZodTypeDef, u
   // so a `CUSTOM:` allow entry would parse and exempt nothing the adopter
   // meant — a loud config error is the honest answer.
   // Finding codes only, like `severity`: a refusal cannot be waived per path.
-  allow: z.record(FindingCodeSchema, z.array(AllowEntrySchema)).optional(),
-}).strict();
+  allow: z.record(AllowCodeSchema, z.array(AllowEntrySchema), { error: recordKeyMessage }).optional(),
+});

@@ -74,31 +74,31 @@ const NODE_VALUE_COLUMNS = {
 } as const;
 
 /** A row of the `data__files` table, the instance's head: one per stored row set. */
-export const DataFileRowSchema = z.object({
+export const DataFileRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: DataVariantSchema,
   documents: count().describe('Documents in the file; JSON has one, a YAML stream or a JSON Lines file any number, 0 when it holds none'),
   bom: z.boolean().describe('Whether the bytes began with a byte order mark'),
   nodeCount: count().describe(NODE_COUNT_DESC),
   maxDepth: count().describe(MAX_DEPTH_DESC),
-}).strict().describe('A row of the `data__files` table');
+}).describe('A row of the `data__files` table');
 
 export type DataFileRow = z.infer<typeof DataFileRowSchema>;
 
 /** A row of the `data__documents` table. */
-export const DataDocumentRowSchema = z.object({
+export const DataDocumentRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: DataVariantSchema,
   doc: count().describe(DOC_DESC),
   rootType: DataNodeTypeSchema,
   nodeCount: count().describe(NODE_COUNT_DESC),
   maxDepth: count().describe(MAX_DEPTH_DESC),
-}).strict().describe('A row of the `data__documents` table');
+}).describe('A row of the `data__documents` table');
 
 export type DataDocumentRow = z.infer<typeof DataDocumentRowSchema>;
 
 /** A row of the `data__nodes` table: one per node, pre-order, containers included. */
-export const DataNodeRowSchema = z.object({
+export const DataNodeRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: DataVariantSchema,
   doc: count().describe(DOC_DESC),
@@ -113,12 +113,12 @@ export const DataNodeRowSchema = z.object({
   shadowed: z.boolean().describe('Whether a later sibling with the same key shadows this node or an ancestor (the last occurrence wins)'),
   line: position().describe(`${LINE_DESC}; at the member's key when it has one`),
   column: position().describe(COLUMN_DESC),
-}).strict().describe('A row of the `data__nodes` table');
+}).describe('A row of the `data__nodes` table');
 
 export type DataNodeRow = z.infer<typeof DataNodeRowSchema>;
 
 /** A row of the `data__conditions` table. */
-export const DataConditionRowSchema = z.object({
+export const DataConditionRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: DataVariantSchema,
   doc: count().describe(DOC_DESC),
@@ -129,7 +129,7 @@ export const DataConditionRowSchema = z.object({
   message: z.string(),
   line: position().describe(LINE_DESC),
   column: position().describe(COLUMN_DESC),
-}).strict().describe('A row of the `data__conditions` table');
+}).describe('A row of the `data__conditions` table');
 
 export type DataConditionRow = z.infer<typeof DataConditionRowSchema>;
 
@@ -139,13 +139,13 @@ export const DataRouteRowSchema = routeRowSchema(DataVariantSchema, 'data__route
 export type DataRouteRow = z.infer<typeof DataRouteRowSchema>;
 
 /** A row of the derived `data__values` relation: the routes joined to the unshadowed nodes. */
-export const DataValueRowSchema = z.object({
+export const DataValueRowSchema = z.strictObject({
   ...ROOT_PATH_COLUMNS,
   variant: DataVariantSchema,
   doc: count().describe(DOC_DESC),
   ...NODE_PATH_COLUMNS,
   ...NODE_VALUE_COLUMNS,
   line: position().describe(LINE_DESC),
-}).strict().describe('A row of the derived `data__values` relation');
+}).describe('A row of the derived `data__values` relation');
 
 export type DataValueRow = z.infer<typeof DataValueRowSchema>;

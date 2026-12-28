@@ -34,10 +34,7 @@ export interface AcceptedAdvisory {
 }
 
 /** The scope of every `[[IgnoredVulns]]` entry in `osv-scanner.toml`, keyed by advisory id. */
-export const ACCEPTED_ADVISORIES: Readonly<Record<string, AcceptedAdvisory>> = {
-  // zod 3 has no fixed release; the fix is the zod 4 migration. See the entry's comment.
-  'GHSA-mrhx-c7xc-m3w5': { package: 'zod', accepted: ['3.25.76'] },
-};
+export const ACCEPTED_ADVISORIES: Readonly<Record<string, AcceptedAdvisory>> = {};
 
 /** One well-formed `[[IgnoredVulns]]` entry. */
 export interface IgnoreEntry {

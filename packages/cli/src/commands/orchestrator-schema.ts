@@ -53,25 +53,25 @@ export const ORCHESTRATOR_EXAMINED: ExaminedDeclaration = {
 };
 
 /** One phase of the run, as the orchestrator folds it. */
-const PhaseEntrySchema = z.object({
+const PhaseEntrySchema = z.strictObject({
   /** The phase's name, e.g. `skills`, `marketplace:<name>`, `packaged-content`. */
   name: z.string(),
   /** The phase's own envelope status. */
   status: ReportStatusSchema,
   /** What the phase examined, in its own unit. */
-  examined: z.number().int().nonnegative(),
+  examined: z.int().nonnegative(),
   /** The phase's findings, by severity — the findings themselves are on the envelope. */
   summary: SeverityCountsSchema,
   /** Why the phase did not finish, when it did not. */
-  error: z.object({ code: RefusalCodeSchema, message: z.string() }).strict().optional(),
+  error: z.strictObject({ code: RefusalCodeSchema, message: z.string() }).optional(),
   /** The phase's own `data`, as its own registered schema describes it. */
-  data: z.unknown(),
-}).strict();
+  data: z.unknown().optional(),
+});
 
-const OrchestratorDataSchema = z.object({
+const OrchestratorDataSchema = z.strictObject({
   /** Every phase that ran, finished or not, in execution order. */
   phases: z.array(PhaseEntrySchema),
-}).strict();
+});
 
 export type OrchestratorPhaseEntry = z.infer<typeof PhaseEntrySchema>;
 
@@ -88,14 +88,14 @@ export const ORCHESTRATOR_REPORT_SCHEMA = reportSchema(OrchestratorDataSchema, C
  * found. What it DID crawl is the phase's own `examined` (the built bundles on
  * disk), so it is not repeated here.
  */
-const PackagedContentDataSchema = z.object({
+const PackagedContentDataSchema = z.strictObject({
   /** Bundles `vat build` produces for the skills this run discovered. */
-  bundlesExpected: z.number().int().nonnegative(),
+  bundlesExpected: z.int().nonnegative(),
   /** Discovered skills that are in place (`publish: false`, not plugin-local): no bundle is expected. */
-  bundlesInPlace: z.number().int().nonnegative(),
+  bundlesInPlace: z.int().nonnegative(),
   /** Expected bundles absent from `dist/`, project-relative. Non-empty means the phase is not a verdict. */
   bundlesMissing: z.array(z.string()),
-}).strict();
+});
 
 export type PackagedContentData = z.infer<typeof PackagedContentDataSchema>;
 

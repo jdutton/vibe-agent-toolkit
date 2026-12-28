@@ -29,14 +29,13 @@ import { z } from 'zod';
  * A schema that required numbers here would force a capture to invent one.
  */
 export const LoadReadingsSchema = z
-  .object({
+  .strictObject({
     before: z.number().nullable(),
     after: z.number().nullable(),
-    cpus: z.number().int().positive(),
+    cpus: z.int().positive(),
     available: z.boolean(),
     contaminated: z.boolean(),
-  })
-  .strict();
+  });
 
 /**
  * The fields every measured-command row carries, whatever is being measured.
@@ -56,7 +55,7 @@ export const measuredCommandShape = {
   /** Arguments as actually run, so the report records what produced the number. */
   args: z.array(z.string()),
   cache: z.union([z.literal('warm'), z.literal('cold')]),
-  runs: z.number().int().nonnegative(),
+  runs: z.int().nonnegative(),
   /** True when the row produced no usable measurement; it is kept so the report says so. */
   failed: z.boolean(),
   failure: z.string().nullable(),

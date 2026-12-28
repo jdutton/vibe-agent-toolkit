@@ -1,3 +1,4 @@
+import { wholeNumber } from '@vibe-agent-toolkit/schema';
 import { VatError } from '@vibe-agent-toolkit/utils';
 import { z } from 'zod';
 
@@ -7,11 +8,11 @@ import { sanitizeGraderText, sanitizeGraderTextDeep } from './grader-text.js';
 import { ToolVerdictBodySchema } from './tool-eval-schema.js';
 
 /** One graded expectation inside a per-eval grader fragment. */
-export const EvalFragmentExpectationSchema = z.object({
+export const EvalFragmentExpectationSchema = z.strictObject({
   text: z.string(),
   passed: z.boolean(),
   evidence: z.string().optional(),
-}).strict();
+});
 
 export type EvalFragmentExpectation = z.infer<typeof EvalFragmentExpectationSchema>;
 
@@ -37,12 +38,12 @@ export type EvalFragmentExpectation = z.infer<typeof EvalFragmentExpectationSche
  * (`mergeFragmentsToToolEval` in fragment-merge.ts) re-attaches it from the
  * fragment when assembling vat's `tool-eval.json`.
  */
-export const EvalFragmentSchema = z.object({
+export const EvalFragmentSchema = z.strictObject({
   runNonce: z.string().min(1),
   // evals.json allows an integer id and every other layer carries it as a
   // string; a grader that echoes the number names the same eval, so it is
   // normalised here rather than refused as a forged fragment.
-  evalId: z.union([z.string().min(1), z.number().int()]).transform(String),
+  evalId: z.union([z.string().min(1), wholeNumber()]).transform(String),
   arm: z.enum(['with', 'without']).optional(),
   expectations: z.array(EvalFragmentExpectationSchema).min(1),
   // The grader answers high|medium|low; parsing maps it to error|warning|info (friction-schema.ts).
@@ -71,7 +72,7 @@ export const EvalFragmentSchema = z.object({
    * the end from fragments — the fragment is the only channel between the two.
    */
   degraded: BaselineScanDegradationSchema.optional(),
-}).strict();
+});
 
 export type EvalFragment = z.infer<typeof EvalFragmentSchema>;
 

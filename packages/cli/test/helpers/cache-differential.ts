@@ -418,17 +418,17 @@ export function normalizeDocument(verb: VerbName, document: Record<string, unkno
 
 /** What `vat claude context` prints. It publishes no schema yet (a legacy document), so this is the harness's. */
 const CONTEXT_DOCUMENT_SCHEMA = z.union([
-  z.object({
+  z.strictObject({
     kind: z.literal('context-answers'),
     root: z.string(),
-    answers: z.array(z.object({
+    answers: z.array(z.looseObject({
       kind: z.enum(['answer', 'unknown']),
-      refused: z.array(z.object({ path: z.string(), code: z.string(), reason: z.string() }).strict()).optional(),
-    }).passthrough()),
+      refused: z.array(z.strictObject({ path: z.string(), code: z.string(), reason: z.string() })).optional(),
+    })),
     boundsStatement: z.string(),
     limits: z.array(StatedLimitSchema),
     modelledBehaviours: z.array(z.unknown()),
-  }).strict(),
+  }),
   reportSchema(z.unknown(), FindingSchema),
 ]);
 
@@ -481,7 +481,7 @@ export interface VerbRow {
   readonly parse: (stdout: string) => unknown;
   /** Where the run says its answer came from, by field: what an arm's tell holds to its origin. */
   readonly originsOf: (document: Record<string, unknown>) => Record<string, unknown>;
-  readonly schema: z.ZodTypeAny;
+  readonly schema: z.ZodType;
   readonly normalize: (document: Record<string, unknown>) => Record<string, unknown>;
   readonly censusOf: (document: Record<string, unknown>) => AbsenceCensus;
   /** Every refusing code the run reported, one per finding: what a seed holds to its cause's own codes. */

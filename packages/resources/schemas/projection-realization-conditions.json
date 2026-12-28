@@ -67,18 +67,18 @@
           "description": "1-based line of that reference within sourcePath, or null when no reference provoked this condition. The reference's column is deliberately NOT carried: nothing consumes it, and a column with no consumer and no counterpart to compare against cannot be shown to be right."
         },
         "sourceRef": {
+          "description": "The reference exactly as authored (blob_references.rawRef — anchor and all), or null when no reference provoked this condition. Not min(1): an empty href is authorable markdown.",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The reference exactly as authored (blob_references.rawRef — anchor and all), or null when no reference provoked this condition. Not min(1): an empty href is authorable markdown."
+          ]
         },
         "targetExists": {
+          "description": "Whether the referenced target existed when the contributor classified it. Null when nothing observed the target — including CLOSURE_REFERENCE_UNRESOLVED, where \"no realization holds this path\" is a statement about the projection and not about the filesystem, and CLOSURE_REFERENCE_OUTSIDE_ROOT, where the target lies outside the population entirely. A consumer comparing this column against a walker that stats the path must exclude those two codes rather than read the null as \"absent\".",
           "type": [
             "boolean",
             "null"
-          ],
-          "description": "Whether the referenced target existed when the contributor classified it. Null when nothing observed the target — including CLOSURE_REFERENCE_UNRESOLVED, where \"no realization holds this path\" is a statement about the projection and not about the filesystem, and CLOSURE_REFERENCE_OUTSIDE_ROOT, where the target lies outside the population entirely. A consumer comparing this column against a walker that stats the path must exclude those two codes rather than read the null as \"absent\"."
+          ]
         },
         "matchedPattern": {
           "anyOf": [
@@ -93,34 +93,12 @@
           "description": "The FIRST glob declared by the refusal rule that matched — the rule's identifying pattern, read the same way packaging-validator.ts reads matchedRule.patterns[0]. Names WHICH rule, not which of its globs fired; the code column already says why. Null when the matching rule declares no patterns (it refused by basename, kind or flag), and for every condition no refusal rule produced."
         },
         "matchedPayload": {
-          "anyOf": [
+          "description": "The matched refusal rule's OPAQUE payload, copied verbatim from the declaration and never interpreted — the channel for caller vocabulary the primitive has no column for (the skill translation carries an excludeReferencesFromBundle rule's index and its template here). Null when the rule declared none, and for every condition no refusal rule produced.",
+          "allOf": [
             {
-              "type": "string"
-            },
-            {
-              "type": "number"
-            },
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/projection-realization-conditions/properties/matchedPayload",
-                "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)"
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/definitions/projection-realization-conditions/properties/matchedPayload/anyOf/4/items"
-              }
+              "$ref": "#/definitions/__schema0"
             }
-          ],
-          "description": "The matched refusal rule's OPAQUE payload, copied verbatim from the declaration and never interpreted — the channel for caller vocabulary the primitive has no column for (the skill translation carries an excludeReferencesFromBundle rule's index and its template here). Null when the rule declared none, and for every condition no refusal rule produced."
+          ]
         },
         "targetFaultClass": {
           "anyOf": [
@@ -160,6 +138,47 @@
       ],
       "additionalProperties": false,
       "description": "A row of the path-dependent `realization_conditions` table"
+    },
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)",
+            "allOf": [
+              {
+                "$ref": "#/definitions/__schema0"
+              }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)",
+            "allOf": [
+              {
+                "$ref": "#/definitions/__schema0"
+              }
+            ]
+          }
+        }
+      ]
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

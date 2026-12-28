@@ -163,3 +163,15 @@ describe('OkfConceptFrontmatterSchema', () => {
     });
   });
 });
+
+describe('usage_count', () => {
+  it.each([
+    [3, true],
+    [Number.POSITIVE_INFINITY, true],
+    [Number.NaN, false],
+    ['3', false],
+  ])('of %s: accepted is %s', (usageCount, accepted) => {
+    const concept = { type: 'concept', sources: [{ resource: 'https://example.com', usage_count: usageCount }] };
+    expect(OkfConceptFrontmatterSchema.safeParse(concept).success).toBe(accepted);
+  });
+});

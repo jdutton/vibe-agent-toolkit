@@ -1,0 +1,121 @@
+/**
+ * Which `npm install -g` adds a plugin to the user's Claude Code: real npm installs of packed probe
+ * packages, into a prefix and a home of the test's own. The packages carry the names and the
+ * dependencies of the published ones, and their hook runs the built `vat`.
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createTempDirTracker, fakeHomeEnv, getBinPath, writeTestFile } from './test-common.js';
+
+const PLUGIN_PACKAGE = '@vibe-agent-toolkit/vat-development-agents';
+const UMBRELLA_PACKAGE = 'vibe-agent-toolkit';
+const ORG_PACKAGE = '@acme/tools';
+const HOOK_LOG = 'hook.log';
+
+const { createTempDir, cleanupTempDirs } = createTempDirTracker('vat-npm-global-hook-');
+const binPath = getBinPath(import.meta.url);
+let root: string;
+
+/** Where `install` packs and installs, and what it packed. */
+const at = (...parts: string[]): string => safePath.join(root, ...parts);
+
+/** Run npm away from the user's own cache, settings and home, and without the network. */
+function npm(args: string[], cwd: string, home: string): void {
+  safeExecSync('npm', args, {
+    cwd,
+    encoding: 'utf-8',
+    env: {
+      ...process.env,
+      ...fakeHomeEnv(home),
+      npm_config_cache: at('cache'),
+      npm_config_userconfig: at('npmrc'),
+      npm_config_offline: 'true',
+      npm_config_audit: 'false',
+      npm_config_fund: 'false',
+      npm_config_update_notifier: 'false',
+    },
+  });
+}
+
+/** Write one package and pack it. A package with a plugin runs the install hook and logs what it said. */
+function pack(name: string, options: { readonly plugin?: string; readonly dependsOn?: string } = {}): string {
+  const file = name.replace('@', '').replace('/', '-');
+  const dir = at('src', file);
+  mkdirSyncReal(dir, { recursive: true });
+  const dependencies = options.dependsOn === undefined ? {} : { [options.dependsOn]: `file:${tarballOf(options.dependsOn)}` };
+  const hook = `node "${binPath}" claude plugin install --npm-postinstall 2>${HOOK_LOG}`;
+  writeTestFile(safePath.join(dir, 'package.json'), JSON.stringify({
+    name, version: '1.0.0', dependencies, ...(options.plugin === undefined ? {} : { scripts: { postinstall: hook } }),
+  }));
+  if (options.plugin !== undefined) {
+    const plugin = safePath.join(dir, 'dist', '.claude', 'plugins', 'marketplaces', 'probe', 'plugins', options.plugin);
+    mkdirSyncReal(safePath.join(plugin, '.claude-plugin'), { recursive: true });
+    mkdirSyncReal(safePath.join(plugin, 'skills', 'hello'), { recursive: true });
+    writeTestFile(safePath.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: options.plugin, description: 'Probe', author: { name: 'Probe' } }));
+    writeTestFile(safePath.join(plugin, 'skills', 'hello', 'SKILL.md'), '---\nname: hello\ndescription: A probe skill\n---\n\n# Hello\n');
+  }
+  npm(['pack', '--pack-destination', at('packed')], dir, at('home'));
+  return dir;
+}
+
+const tarballOf = (name: string): string => at('packed', `${name.replace('@', '').replace('/', '-')}-1.0.0.tgz`);
+
+/** `npm install -g <spec>` into a new prefix and home; what it left in Claude Code's plugin registry. */
+function installGlobally(label: string, spec: string): { readonly plugins: readonly string[]; readonly said: (...place: string[]) => string } {
+  const home = at(label, 'home');
+  const prefix = at(label, 'prefix');
+  mkdirSyncReal(home, { recursive: true });
+  mkdirSyncReal(prefix, { recursive: true });
+  npm(['install', '-g', '--prefix', prefix, spec], root, home);
+  const registry = safePath.join(home, '.claude', 'plugins', 'installed_plugins.json');
+  const modules = process.platform === 'win32' ? safePath.join(prefix, 'node_modules') : safePath.join(prefix, 'lib', 'node_modules');
+  return {
+    plugins: existsSync(registry) ? Object.keys((JSON.parse(readFileSync(registry, 'utf-8')) as { plugins: object }).plugins) : [],
+    said: (...place) => readFileSync(safePath.join(modules, ...place, HOOK_LOG), 'utf-8'),
+  };
+}
+
+describe('the plugin install hook under a real `npm install -g`', () => {
+  let orgSource: string;
+
+  beforeAll(() => {
+    root = createTempDir();
+    mkdirSyncReal(at('packed'), { recursive: true });
+    mkdirSyncReal(at('home'), { recursive: true });
+    writeTestFile(at('npmrc'), '');
+    pack(PLUGIN_PACKAGE, { plugin: 'toolkit' });
+    pack(UMBRELLA_PACKAGE, { dependsOn: PLUGIN_PACKAGE });
+    orgSource = pack(ORG_PACKAGE, { plugin: 'acme', dependsOn: UMBRELLA_PACKAGE });
+    pack('uses-toolkit', { dependsOn: UMBRELLA_PACKAGE });
+    pack('uses-acme', { dependsOn: ORG_PACKAGE });
+  });
+
+  afterAll(cleanupTempDirs);
+
+  it.each([
+    ['the plugin package itself', PLUGIN_PACKAGE, ['toolkit@probe']],
+    ['the toolkit', UMBRELLA_PACKAGE, ['toolkit@probe']],
+    ['a package that ships its own plugin through VAT: its plugin and not the toolkit\'s', ORG_PACKAGE, ['acme@probe']],
+    ['a package that only depends on such a one', 'uses-acme', []],
+  ])('of %s', (_what, name, plugins) => {
+    expect(installGlobally(name.replaceAll(/\W/g, '-'), tarballOf(name)).plugins).toEqual(plugins);
+  });
+
+  it('of a package that only depends on the toolkit adds nothing, and says how to add it', () => {
+    const { plugins, said } = installGlobally('dependent', tarballOf('uses-toolkit'));
+
+    expect(plugins).toEqual([]);
+    const lines = said('uses-toolkit', 'node_modules', PLUGIN_PACKAGE).trim().split('\n');
+    expect(lines).toEqual([expect.stringMatching(new RegExp(`^Skipping .*npx vibe-agent-toolkit claude plugin install npm:${PLUGIN_PACKAGE}$`))]);
+  });
+
+  it('of a package\'s own directory, which npm links into place', () => {
+    expect(installGlobally('directory', orgSource).plugins).toEqual(['acme@probe']);
+  });
+});

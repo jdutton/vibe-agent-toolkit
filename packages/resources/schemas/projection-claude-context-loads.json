@@ -37,11 +37,11 @@
           "description": "Kind of the DECIDING admission, or null when nothing admitted this row: \"ancestry\", \"root-rule\", \"nested-rule\", \"glob-rule\", \"glob-rule-covers-dir\", \"glob-rule-may-fire\", \"import\""
         },
         "pattern": {
+          "description": "The deciding admission's distinguishing string — a glob, a directory, or a closure root; null where its kind has none",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The deciding admission's distinguishing string — a glob, a directory, or a closure root; null where its kind has none"
+          ]
         },
         "depth": {
           "anyOf": [

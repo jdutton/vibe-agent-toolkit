@@ -2,24 +2,24 @@
 paths:
   - "packages/rag-lancedb/src/filter-builder.ts"
   - "packages/rag-lancedb/src/schema.ts"
+  - "packages/rag-lancedb/src/metadata-type.ts"
   - "packages/utils/src/zod-introspection.ts"
 ---
 
 # Introspect Zod schemas by duck typing, never `instanceof`
 
-VAT supports both Zod v3.25.0+ and v4.0.0+. `instanceof` checks against Zod classes **break**
-when the library's Zod version differs from the user's:
+VAT needs Zod 4. An adopter's own schema can still come from another installed copy of it, and an
+`instanceof` check against VAT's copy is then false:
 
 ```typescript
-// ❌ WRONG — never executes across a v3/v4 boundary
+// WRONG: false for a schema another copy of Zod built
 import { z } from 'zod';
 if (zodType instanceof z.ZodString) { /* ... */ }
 ```
 
-Use duck typing via `_def.typeName` instead, through the shared helpers:
+Read the schema's own type name through the shared helpers:
 
 ```typescript
-// ✅ CORRECT — works across all Zod versions
 import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
 
 const typeName = getZodTypeName(zodType);

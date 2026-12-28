@@ -19,11 +19,11 @@
           "description": "The reference exactly as authored — unresolved"
         },
         "text": {
+          "description": "Link text for a markdown form, or null for a bare autolink or any lexer-derived form",
           "type": [
             "string",
             "null"
-          ],
-          "description": "Link text for a markdown form, or null for a bare autolink or any lexer-derived form"
+          ]
         },
         "line": {
           "anyOf": [

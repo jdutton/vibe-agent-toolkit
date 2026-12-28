@@ -196,7 +196,7 @@ describe('readPopulationDocument', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.refusal).toContain(NOT_A_SCAN_DOCUMENT);
-    expect(result.refusal).toContain('extentSource: Expected string, received number');
+    expect(result.refusal).toContain('extentSource: Invalid input: expected string, received number');
   });
 
   it('REFUSES an empty-string extentSource, which names no enumerator', () => {
@@ -205,7 +205,7 @@ describe('readPopulationDocument', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.refusal).toContain(NOT_A_SCAN_DOCUMENT);
-    expect(result.refusal).toContain('extentSource: String must contain at least 1 character(s)');
+    expect(result.refusal).toContain('extentSource: Too small: expected string to have >=1 characters');
   });
 
   it('REFUSES an extentSource that is an object', () => {
@@ -214,7 +214,7 @@ describe('readPopulationDocument', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.refusal).toContain(NOT_A_SCAN_DOCUMENT);
-    expect(result.refusal).toContain('extentSource: Expected string, received object');
+    expect(result.refusal).toContain('extentSource: Invalid input: expected string, received object');
   });
 
   it('REFUSES a document that reported a count but listed no files', () => {

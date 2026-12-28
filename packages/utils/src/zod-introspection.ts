@@ -1,58 +1,54 @@
 /**
  * Zod type introspection utilities
  *
- * Provides version-agnostic type detection using duck typing instead of
- * instanceof checks, which fail across Zod v3/v4 boundaries.
+ * Reads a schema's type by duck typing instead of `instanceof`, which fails when the
+ * schema was built by another installed copy of Zod 4 than the one VAT resolves.
  *
  * @module zod-introspection
  */
 
 /**
- * Zod type names from _def.typeName
+ * Zod 4's own names for its types: what a schema's `def.type` holds.
  *
- * These internal type names are stable across Zod v3 and v4.
- * Using these constants instead of instanceof checks ensures
- * compatibility when user's Zod version differs from library's.
- *
- * @see https://github.com/colinhacks/zod/issues/2543
+ * A refinement is not a type: it lives in the schema's own `checks`. `.transform()` and
+ * `z.preprocess()` build a `PIPE`, a native enum is an `ENUM`, a discriminated union is a
+ * `UNION`, and a brand leaves no trace at runtime.
  */
 export const ZodTypeNames = {
-  STRING: 'ZodString',
-  NUMBER: 'ZodNumber',
-  BOOLEAN: 'ZodBoolean',
-  ARRAY: 'ZodArray',
-  OBJECT: 'ZodObject',
-  ENUM: 'ZodEnum',
-  OPTIONAL: 'ZodOptional',
-  NULLABLE: 'ZodNullable',
-  DATE: 'ZodDate',
-  LITERAL: 'ZodLiteral',
-  UNION: 'ZodUnion',
-  INTERSECTION: 'ZodIntersection',
-  TUPLE: 'ZodTuple',
-  RECORD: 'ZodRecord',
-  MAP: 'ZodMap',
-  SET: 'ZodSet',
-  FUNCTION: 'ZodFunction',
-  LAZY: 'ZodLazy',
-  PROMISE: 'ZodPromise',
-  BRANDED: 'ZodBranded',
-  PIPELINE: 'ZodPipeline',
-  READONLY: 'ZodReadonly',
-  SYMBOL: 'ZodSymbol',
-  UNDEFINED: 'ZodUndefined',
-  NULL: 'ZodNull',
-  ANY: 'ZodAny',
-  UNKNOWN: 'ZodUnknown',
-  NEVER: 'ZodNever',
-  VOID: 'ZodVoid',
-  BIGINT: 'ZodBigInt',
-  EFFECTS: 'ZodEffects',
-  NATIVENUM: 'ZodNativeEnum',
-  DISCRIMINATED_UNION: 'ZodDiscriminatedUnion',
-  DEFAULT: 'ZodDefault',
-  CATCH: 'ZodCatch',
-  NAN: 'ZodNaN',
+  STRING: 'string',
+  NUMBER: 'number',
+  BOOLEAN: 'boolean',
+  ARRAY: 'array',
+  OBJECT: 'object',
+  ENUM: 'enum',
+  OPTIONAL: 'optional',
+  NULLABLE: 'nullable',
+  DATE: 'date',
+  LITERAL: 'literal',
+  UNION: 'union',
+  INTERSECTION: 'intersection',
+  TUPLE: 'tuple',
+  RECORD: 'record',
+  MAP: 'map',
+  SET: 'set',
+  FUNCTION: 'function',
+  LAZY: 'lazy',
+  PROMISE: 'promise',
+  PIPE: 'pipe',
+  TRANSFORM: 'transform',
+  READONLY: 'readonly',
+  SYMBOL: 'symbol',
+  UNDEFINED: 'undefined',
+  NULL: 'null',
+  ANY: 'any',
+  UNKNOWN: 'unknown',
+  NEVER: 'never',
+  VOID: 'void',
+  BIGINT: 'bigint',
+  DEFAULT: 'default',
+  CATCH: 'catch',
+  NAN: 'nan',
+  CUSTOM: 'custom',
 } as const;
 
 /**
@@ -60,89 +56,38 @@ export const ZodTypeNames = {
  */
 export type ZodTypeName = (typeof ZodTypeNames)[keyof typeof ZodTypeNames];
 
-/**
- * Convert Zod v4 lowercase type to v3 PascalCase format
- *
- * Zod v4 changed from _def.typeName ('ZodString') to _def.type ('string').
- * This function normalizes v4 types to match v3 format for consistency.
- *
- * @param v4Type - Lowercase type from Zod v4 _def.type
- * @returns PascalCase type name with 'Zod' prefix
- * @internal
- *
- * @example
- * ```typescript
- * zodV4TypeToV3Name('string')  // 'ZodString'
- * zodV4TypeToV3Name('array')   // 'ZodArray'
- * zodV4TypeToV3Name('optional') // 'ZodOptional'
- * ```
- */
-function zodV4TypeToV3Name(v4Type: string): string {
-  // Handle special cases with different naming
-  const specialCases: Record<string, string> = {
-    nativeenum: 'ZodNativeEnum',
-    bigint: 'ZodBigInt',
-  };
+/** The part of a Zod 4 schema read here: its definition. */
+interface SchemaWithDefinition {
+  readonly _zod?: { readonly def?: { readonly type?: unknown; readonly innerType?: unknown } };
+}
 
-  if (specialCases[v4Type]) {
-    return specialCases[v4Type];
-  }
-
-  // Convert: 'string' → 'ZodString', 'array' → 'ZodArray'
-  return 'Zod' + v4Type.charAt(0).toUpperCase() + v4Type.slice(1);
+/** A schema's definition, or `undefined` for anything that is not a Zod 4 schema. */
+function definitionOf(zodType: unknown): { readonly type?: unknown; readonly innerType?: unknown } | undefined {
+  return (zodType as SchemaWithDefinition | null | undefined)?._zod?.def;
 }
 
 /**
- * Get Zod type name in version-agnostic way
- *
- * Supports both Zod v3 and v4:
- * - Zod v3: Uses _def.typeName (e.g., 'ZodString')
- * - Zod v4: Uses _def.type (e.g., 'string'), converts to v3 format
- *
- * Uses duck typing instead of instanceof checks, which fail when
- * user's Zod version differs from library's Zod version.
+ * Get a schema's Zod type name
  *
  * @param zodType - Zod type to introspect
- * @returns Type name string (e.g., 'ZodString') or undefined if not a Zod type
+ * @returns Zod's own type name (e.g., 'string'), or undefined for anything that is not a Zod 4
+ *   schema — a Zod 3 schema included
  *
  * @example
  * ```typescript
  * import { z } from 'zod';
  * import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
  *
- * const schema = z.string();
- * const typeName = getZodTypeName(schema);
- * console.log(typeName); // 'ZodString' (both v3 and v4)
- *
- * if (typeName === ZodTypeNames.STRING) {
- *   console.log('It\'s a string schema!');
- * }
+ * getZodTypeName(z.string()) === ZodTypeNames.STRING; // true
  * ```
  */
 export function getZodTypeName(zodType: unknown): string | undefined {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reading Zod's private _def across major versions; no public type names it
-  const def = (zodType as any)?._def;
-  if (!def) return undefined;
-
-  // Zod v3: uses _def.typeName (e.g., 'ZodString')
-  if (def.typeName) {
-    return def.typeName;
-  }
-
-  // Zod v4: uses _def.type (e.g., 'string')
-  // Convert to Zod v3 format for consistency
-  if (def.type) {
-    return zodV4TypeToV3Name(def.type);
-  }
-
-  return undefined;
+  const type = definitionOf(zodType)?.type;
+  return typeof type === 'string' ? type : undefined;
 }
 
 /**
  * Check if Zod type matches expected type name
- *
- * Version-agnostic type checking using duck typing.
- * Safer than instanceof when Zod versions may differ.
  *
  * @param zodType - Zod type to check
  * @param typeName - Expected type name constant from ZodTypeNames
@@ -153,11 +98,7 @@ export function getZodTypeName(zodType: unknown): string | undefined {
  * import { z } from 'zod';
  * import { isZodType, ZodTypeNames } from '@vibe-agent-toolkit/utils';
  *
- * const schema = z.array(z.string());
- *
- * if (isZodType(schema, ZodTypeNames.ARRAY)) {
- *   console.log('It\'s an array schema!');
- * }
+ * isZodType(z.array(z.string()), ZodTypeNames.ARRAY); // true
  * ```
  */
 export function isZodType(zodType: unknown, typeName: ZodTypeName): boolean {
@@ -167,7 +108,7 @@ export function isZodType(zodType: unknown, typeName: ZodTypeName): boolean {
 /**
  * Unwrap optional/nullable Zod types to get inner type
  *
- * Recursively unwraps ZodOptional and ZodNullable to reach
+ * Recursively unwraps optional and nullable types to reach
  * the underlying type. Returns original type if not wrapped.
  *
  * @param zodType - Zod type to unwrap
@@ -176,24 +117,14 @@ export function isZodType(zodType: unknown, typeName: ZodTypeName): boolean {
  * @example
  * ```typescript
  * import { z } from 'zod';
- * import { unwrapZodType, getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
+ * import { unwrapZodType, getZodTypeName } from '@vibe-agent-toolkit/utils';
  *
- * const schema = z.string().optional();
- * const unwrapped = unwrapZodType(schema);
- *
- * console.log(getZodTypeName(unwrapped)); // 'ZodString'
+ * getZodTypeName(unwrapZodType(z.string().optional())); // 'string'
  * ```
  */
 export function unwrapZodType(zodType: unknown): unknown {
-  const typeName = getZodTypeName(zodType);
-
-  if (typeName === ZodTypeNames.OPTIONAL || typeName === ZodTypeNames.NULLABLE) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- reading Zod's private _def across major versions; no public type names it
-    const inner = (zodType as any).unwrap?.() ?? (zodType as any)._def?.innerType;
-    return inner ? unwrapZodType(inner) : zodType;
-  }
-
-  return zodType;
+  if (!isZodOptional(zodType) && !isZodNullable(zodType)) return zodType;
+  return unwrapZodType(definitionOf(zodType)?.innerType);
 }
 
 /**

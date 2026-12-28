@@ -21,12 +21,12 @@ export const SKILL_TEST_CONFIGURE_EXAMINED: ExaminedDeclaration = {
   whenZero: 'Run the command from inside a project holding vibe-agent-toolkit.config.yaml.',
 };
 
-const SkillTestConfigureDataSchema = z.object({
+const SkillTestConfigureDataSchema = z.strictObject({
   /** The config file written, relative to the working directory. */
   configPath: z.string(),
   /** The key under `skills.config` whose `test` block was upserted. */
   skill: z.string(),
-}).strict();
+});
 
 /** The document this command publishes. */
 export const SKILL_TEST_CONFIGURE_REPORT_SCHEMA = reportSchema(SkillTestConfigureDataSchema, FindingSchema);

@@ -155,7 +155,7 @@ export interface ReportEnvelope<TBody = unknown> {
  * and so is one missing a field this build requires.
  */
 export const ReportEnvelopeSchema = z
-  .object({
+  .strictObject({
     facet: z.string().min(1),
     coordinate: CoordinateSchema,
     capturedAt: z.string().min(1),
@@ -163,19 +163,17 @@ export const ReportEnvelopeSchema = z
     npmNetworkEnv: z.array(z.string()),
     exits: z.array(RecordedExitSchema),
     host: z
-      .object({
+      .strictObject({
         platform: z.string().min(1),
         arch: z.string().min(1),
         node: z.string().min(1),
         nodeOptions: z.string(),
-        heapSizeLimit: z.number().int().positive(),
-        totalMem: z.number().int().positive(),
-        availableParallelism: z.number().int().positive(),
-      })
-      .strict(),
-    body: z.unknown(),
-  })
-  .strict();
+        heapSizeLimit: z.int().positive(),
+        totalMem: z.int().positive(),
+        availableParallelism: z.int().positive(),
+      }),
+    body: z.unknown().optional(),
+  });
 
 /** Why a stored report could not be read or compared. */
 export interface EnvelopeRefusal {

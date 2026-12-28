@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { __internal as publishInternal } from '../../src/commands/claude/marketplace/publish.js';
 import { __internal as buildInternal } from '../../src/commands/claude/plugin/build.js';
-import { detectSource, isGlobalNpmInstall } from '../../src/commands/claude/plugin/helpers.js';
+import { detectSource, isGlobalNpmInstall, placesOfUserInstall } from '../../src/commands/claude/plugin/helpers.js';
 import { __internal as installInternal } from '../../src/commands/claude/plugin/install.js';
 import { __internal as uninstallInternal } from '../../src/commands/claude/plugin/uninstall.js';
 import { __internal as supervisorInternal } from '../../src/commands/resources/check-supervisor.js';
@@ -77,6 +77,23 @@ describe('isGlobalNpmInstall', () => {
     vi.stubEnv('NPM_LIFECYCLE_EVENT', 'postinstall');
     vi.stubEnv('NPM_COMMAND', 'install');
     expect(isGlobalNpmInstall()).toBe(true);
+  });
+});
+
+describe('placesOfUserInstall', () => {
+  const PLUGIN = '@vibe-agent-toolkit/vat-development-agents';
+
+  it('is where npm puts a package the user named, on POSIX and on Windows', () => {
+    expect(placesOfUserInstall('/usr/local', '@acme/tools')).toEqual(['/usr/local/lib/node_modules/@acme/tools', '/usr/local/node_modules/@acme/tools']);
+  });
+
+  it('is also directly beneath vibe-agent-toolkit for the plugin that package brings', () => {
+    expect(placesOfUserInstall('/usr/local', PLUGIN)).toEqual([
+      `/usr/local/lib/node_modules/${PLUGIN}`,
+      `/usr/local/lib/node_modules/vibe-agent-toolkit/node_modules/${PLUGIN}`,
+      `/usr/local/node_modules/${PLUGIN}`,
+      `/usr/local/node_modules/vibe-agent-toolkit/node_modules/${PLUGIN}`,
+    ]);
   });
 });
 

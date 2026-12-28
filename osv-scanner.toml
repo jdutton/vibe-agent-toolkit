@@ -142,24 +142,9 @@
 # listed. domutils came only with the HTML stack of the package external links
 # were checked with, which is no longer a dependency. The css-what, undici and
 # parse5 pins in `overrides` were there for the same stack and went with it.
+#
+# Reconciled 2026-12-28: zod (GHSA-mrhx-c7xc-m3w5) DELETED under rule 3. Every
+# workspace declares `^4.6.6`, the first fixed release, and an `overrides` pin
+# keeps @vibe-validate's `^3.25.76` from bringing zod 3 back (its row in
+# override-register.ts says what that costs). The register is empty.
 # ---------------------------------------------------------------------------
-
-# --- zod 3 (GHSA-mrhx-c7xc-m3w5) ---------------------------------------------
-# Scope: zod@3.25.76 ONLY. Nested zod 4 copies (knip's, for one) resolve to a
-# patched 4.x under rule 1 — their declared ranges admit it. OSV-Scanner cannot
-# scope an IgnoredVulns entry to one package version (a PackageOverrides entry
-# would ignore EVERY advisory against 3.25.76, which is wider), so the scope is
-# ENFORCED by this entry's ACCEPTED_ADVISORIES row (rule 3): red when OSV reports
-# the advisory against any other zod, and red once 3.25.76 is gone.
-# Why it cannot be fixed now: VAT's workspaces declare zod `^3.25` and the
-# only fixed version is zod 4.6.6, a Breaking migration of every schema VAT
-# publishes — scheduled as its own PR after the next feature PR.
-# Exposure: VAT is a CLI that validates the operator's OWN config and files with
-# zod; no schema parses input from a remote party.
-# BLOCKER TO RE-CHECK (rule 4): the zod 4 migration PR. Delete this entry with it.
-# Last re-checked 2026-12-22: zod's newest 3.x is still 3.25.76 and the advisory
-# still names 4.6.6 as its only fix. `ignoreUntil` is the next re-check date.
-[[IgnoredVulns]]
-id = "GHSA-mrhx-c7xc-m3w5"
-ignoreUntil = 2027-01-31
-reason = "Only zod@3.25.76 remains affected (nested zod 4 copies resolve to a patched 4.x). VAT's workspaces declare zod ^3.25; the only fix is zod 4.6.6, a Breaking migration scheduled as its own PR after the next feature PR. Exposure: a CLI validating the operator's own config and files, no remote input."

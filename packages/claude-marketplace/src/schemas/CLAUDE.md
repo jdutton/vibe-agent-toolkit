@@ -23,7 +23,7 @@ When updating these schemas, fetch the official docs URL above and compare every
 
 ## Design Rules
 
-- All schemas use `.passthrough()` — Postel's Law (liberal reading of external files)
+- All schemas are `z.looseObject` — Postel's Law (liberal reading of external files)
 - New fields should be `optional()` — settings files may omit any field
 - Enum values must match the docs exactly — typos cause silent validation failures
 - Managed-only fields go in `ManagedSettingsSchema.extend()`, not in `SharedSettingsSchema`

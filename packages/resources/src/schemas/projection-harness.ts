@@ -29,16 +29,16 @@ export const HarnessIdSchema = z.enum(['claude-code'])
  * absent row means "not derived", never zero: read it through
  * `harnessFactsIndex`, whose `requireFacts` throws rather than coercing.
  */
-export const HarnessBlobFactsRowSchema = z.object({
+export const HarnessBlobFactsRowSchema = z.strictObject({
   blob: ContentKeySchema.describe('Foreign key to blobs.contentKey'),
   harness: HarnessIdSchema,
-  injectedBytes: z.number().int().nonnegative()
+  injectedBytes: z.int().nonnegative()
     .describe('UTF-8 bytes of the text the harness named by `harness` INJECTS when it reads this blob as a memory file (a CLAUDE.md, a rules file or an @ import): the body after its frontmatter block, with every block-level HTML comment removed, trimmed — the shipped reader\'s own rule (`q7e`, then `s1n`\'s launch-path trim; docs/external/claude-code-memory-loader.md). 0 means the harness injects NOTHING for it and follows none of its imports. Path-independent: whether the harness reads the path at all (its extension, the 4 MiB cliff on `blobs.bytes`) is decided by the reader of the path, not here'),
-  injectedTokens: z.number().int().nonnegative()
+  injectedTokens: z.int().nonnegative()
     .describe('The token estimate (UTF-16 code units / 4, rounded up) of that same injected text — what `vat claude context` charges for this blob'),
   paths: z.array(z.string().min(1)).min(1).nullable()
     .describe('The `paths:` globs the harness named by `harness` scopes this blob by when it reads it as a memory file, or null when it scopes it by none (it then loads unconditionally wherever it is reached). Read the harness\'s way, whatever the file\'s extension — NOT from `frontmatter`, which is VAT\'s parser\'s answer and is absent for a file routed to no parser: its own frontmatter splitter and YAML parse (a block that fails to parse declares nothing), `paths:` normalised (arrays flattened, strings split on commas at brace depth zero, other values dropped), and null when every survivor of brace expansion and the trailing-`/**` strip is empty or `**` (`kyn`; docs/external/claude-code-rules-paths-behaviour.md). The patterns are VERBATIM, in declaration order; their index is `claude_rule_patterns.ordinal`'),
-}).strict().describe('A row of the blob-keyed `harness_blob_facts` table');
+}).describe('A row of the blob-keyed `harness_blob_facts` table');
 
 /**
  * A row of the `harness_blob_imports` table — one import the harness named by
@@ -59,18 +59,18 @@ export const HarnessBlobFactsRowSchema = z.object({
  * resolves against the importing file's directory, and resolution — which
  * needs a path — is the reader's.
  */
-export const HarnessBlobImportRowSchema = z.object({
+export const HarnessBlobImportRowSchema = z.strictObject({
   blob: ContentKeySchema.describe('Foreign key to blobs.contentKey'),
   harness: HarnessIdSchema,
-  ordinal: z.number().int().nonnegative()
+  ordinal: z.int().nonnegative()
     .describe('0-based document order of the FIRST occurrence of this target — the order the harness follows imports in'),
   rawRef: z.string().min(1)
     .describe('The token as authored, @ included and nothing unescaped or cut — what a condition row reports back to an author'),
   target: z.string()
     .describe('The path the harness resolves: rawRef without its @, its #fragment cut and every `\\ ` read as a space. Unique within a (blob, harness) — a repeated spelling is one import'),
-  line: z.number().int().positive()
+  line: z.int().positive()
     .describe('1-based line of the @ in the blob. Exact wherever the enclosing markdown tokens\' source text is verbatim; inside a construct marked rewrites before lexing its content (a blockquote\'s continuation lines, a comment block\'s residue) it is the line that construct starts on'),
-}).strict().describe('A row of the blob-keyed `harness_blob_imports` table');
+}).describe('A row of the blob-keyed `harness_blob_imports` table');
 
 export type HarnessBlobFactsRow = z.infer<typeof HarnessBlobFactsRowSchema>;
 export type HarnessBlobImportRow = z.infer<typeof HarnessBlobImportRowSchema>;

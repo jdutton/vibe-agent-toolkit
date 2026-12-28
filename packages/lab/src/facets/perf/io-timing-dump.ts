@@ -12,36 +12,33 @@ import { z } from 'zod';
 import type { DumpKind } from '../../harness/dumps.js';
 
 const milliseconds = z.number().nonnegative();
-const wholeCount = z.number().int().nonnegative();
+const wholeCount = z.int().nonnegative();
 
 const IoTimeRowSchema = z
-  .object({
+  .strictObject({
     op: z.string().min(1),
     place: z.string().min(1),
     mode: z.enum(['sync', 'async']),
     calls: wholeCount,
     ms: milliseconds,
-  })
-  .strict();
+  });
 
 /** One process's dump. */
 export const IoTimingDumpSchema = z
-  .object({
+  .strictObject({
     pid: wholeCount,
     role: z.enum(WORK_COUNTER_ROLES),
-    process: z.object({ wallMs: milliseconds, cpuUserMs: milliseconds, cpuSystemMs: milliseconds }).strict(),
+    process: z.strictObject({ wallMs: milliseconds, cpuUserMs: milliseconds, cpuSystemMs: milliseconds }),
     startupMs: milliseconds,
     idleMs: milliseconds,
-    clock: z.object({ pairs: wholeCount, pairMs: milliseconds }).strict(),
+    clock: z.strictObject({ pairs: wholeCount, pairMs: milliseconds }),
     own: z
-      .object({
+      .strictObject({
         rows: z.array(IoTimeRowSchema),
-        inFlight: z.array(z.object({ op: z.string().min(1), ms: milliseconds, open: wholeCount }).strict()),
-      })
-      .strict(),
+        inFlight: z.array(z.strictObject({ op: z.string().min(1), ms: milliseconds, open: wholeCount })),
+      }),
     workers: z.array(IoTimeRowSchema),
-  })
-  .strict();
+  });
 
 /** One process's dump, as this lab reads it. */
 export type IoTimingDump = z.infer<typeof IoTimingDumpSchema>;

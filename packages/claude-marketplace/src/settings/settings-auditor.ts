@@ -355,7 +355,7 @@ export async function validateSettingsFile(
 
   const result = schema.safeParse(raw);
   if (!result.success) {
-    for (const e of result.error.errors) {
+    for (const e of result.error.issues) {
       // A violation at the document's root has no key path: the finding is about the whole file.
       const field = e.path.join('.');
       findings.push({ code: 'SETTINGS_FILE_INVALID', ...(field === '' ? {} : { field }), message: e.message, severity: 'error', fix: INVALID_FILE_FIX });

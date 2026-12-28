@@ -27,7 +27,7 @@ export const RESOURCES_QUERY_EXAMINED: ExaminedDeclaration = {
     + ' the project, and check that its files are tracked or not excluded.',
 };
 
-const ResourcesQueryDataSchema = z.object({
+const ResourcesQueryDataSchema = z.strictObject({
   /** The project the statement was asked about. */
   root: z.string(),
   /** The statement's result columns, in order — present even when it selected no row. */
@@ -50,7 +50,7 @@ const ResourcesQueryDataSchema = z.object({
   boundsStatement: z.string().optional(),
   /** What the derived rows do NOT settle; present exactly when a bounded lens ran. */
   limits: z.array(StatedLimitSchema).optional(),
-}).strict();
+});
 
 export type ResourcesQueryData = z.infer<typeof ResourcesQueryDataSchema>;
 

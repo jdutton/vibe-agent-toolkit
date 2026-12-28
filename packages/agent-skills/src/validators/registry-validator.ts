@@ -32,7 +32,7 @@ function validateRegistryFile(
 	schema: z.ZodType,
 	locationRoot: string | undefined,
 	/**
-	 * Reports what the schema's `.passthrough()` absorbed. Registries VAT does not
+	 * Reports what the loose schema absorbed. Registries VAT does not
 	 * own are parsed liberally; this is what keeps that liberality visible instead
 	 * of silently blind to Claude Code evolving the file.
 	 */

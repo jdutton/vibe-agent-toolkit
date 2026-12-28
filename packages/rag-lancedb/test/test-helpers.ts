@@ -15,7 +15,7 @@ import { computeContentKey, NO_GIT_MEMBERS, parseFileCached, parserKindForPath, 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createTempDirAsync } from '@vibe-agent-toolkit/utils/testing';
 import { expect } from 'vitest';
-import { z, type ZodObject, type ZodRawShape, type ZodTypeAny } from 'zod';
+import { z, type ZodObject, type ZodType } from 'zod';
 
 import { LanceDBRAGProvider } from '../src/lancedb-rag-provider.js';
 
@@ -309,14 +309,14 @@ export function suiteProvider(suite: { readonly provider: LanceDBRAGProvider | n
  * @param suite - The suite whose database to open
  * @param metadataSchema - The metadata schema to open it with
  */
-export function openWithSchema(suite: { readonly dbPath: string }, metadataSchema: ZodObject<ZodRawShape>): Promise<LanceDBRAGProvider> {
+export function openWithSchema(suite: { readonly dbPath: string }, metadataSchema: ZodObject): Promise<LanceDBRAGProvider> {
   return LanceDBRAGProvider.create({ dbPath: suite.dbPath, storeDocuments: true, embeddingProvider: createStubEmbeddingProvider(), metadataSchema });
 }
 
 /** Index one document whose metadata is `field`, declared as `type`, then close that provider. */
 export async function indexField(
   suite: { readonly dbPath: string; readonly tempDir: string; readonly content: RunContentCache },
-  type: ZodTypeAny,
+  type: ZodType,
   value: unknown,
   id = 'a',
 ): Promise<void> {

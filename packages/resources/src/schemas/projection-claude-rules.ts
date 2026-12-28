@@ -62,10 +62,10 @@ export type ClaudeRulePatternStatus = z.infer<typeof ClaudeRulePatternStatusSche
  * only when the stripped pattern has a `/` before its last character. Why each of those: `docs/architecture/zones.md` §4,
  * "The `claude_rule_patterns` table — four statuses, one witness".
  */
-export const ClaudeRulePatternRowSchema = z.object({
+export const ClaudeRulePatternRowSchema = z.strictObject({
   resourceId: z.string().min(1)
     .describe('Foreign key to resources.resourceId — the `.claude/rules` file that declares this pattern'),
-  ordinal: z.number().int().nonnegative()
+  ordinal: z.int().nonnegative()
     .describe('Zero-based index among the rule\'s declared patterns, after the harness\'s comma split — not a YAML `paths:` slot'),
   pattern: z.string().min(1)
     .describe('The `paths:` glob verbatim, exactly as the rule file declares it'),
@@ -74,14 +74,14 @@ export const ClaudeRulePatternRowSchema = z.object({
   witnessPath: z.string().min(1).nullable()
     .describe('First tree path this pattern matches — non-null exactly when status is "matched". Pinned by a superRefine that is NOT encoded in the generated JSON Schema'),
   status: ClaudeRulePatternStatusSchema,
-}).strict().describe('A row of the path-dependent `claude_rule_patterns` table. Note: witnessPath is non-null exactly when status is "matched"; this constraint is enforced by the Zod schema but not encoded in the generated JSON Schema.')
+}).describe('A row of the path-dependent `claude_rule_patterns` table. Note: witnessPath is non-null exactly when status is "matched"; this constraint is enforced by the Zod schema but not encoded in the generated JSON Schema.')
   .superRefine((row, ctx) => {
     // Both directions, as `resource_realizations` pins contentState ⟺
     // contentKey: a `matched` row with no witness is unfalsifiable, and a witness
     // beside any other status names a match the status says never happened.
     if ((row.status === 'matched') !== (row.witnessPath !== null)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: `status "${row.status}" requires witnessPath to be ${row.status === 'matched' ? 'non-null' : 'null'}`,
         path: ['witnessPath'],
       });

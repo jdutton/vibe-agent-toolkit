@@ -41,19 +41,19 @@ const IDLE_FRAME = '(idle)';
  * (`hitCount`, `positionTicks`, `scriptId`), so every object passes those
  * through rather than refusing a profile a newer Node writes.
  */
-export const CpuProfileSchema = z.object({
+export const CpuProfileSchema = z.looseObject({
   nodes: z.array(
-    z.object({
-      id: z.number().int(),
-      callFrame: z.object({ functionName: z.string(), url: z.string(), lineNumber: z.number().int() }).passthrough(),
-      children: z.array(z.number().int()).optional(),
-    }).passthrough(),
+    z.looseObject({
+      id: z.int(),
+      callFrame: z.looseObject({ functionName: z.string(), url: z.string(), lineNumber: z.int() }),
+      children: z.array(z.int()).optional(),
+    }),
   ),
   startTime: z.number(),
   endTime: z.number(),
-  samples: z.array(z.number().int()),
+  samples: z.array(z.int()),
   timeDeltas: z.array(z.number()),
-}).passthrough();
+});
 
 export type CpuProfile = z.infer<typeof CpuProfileSchema>;
 

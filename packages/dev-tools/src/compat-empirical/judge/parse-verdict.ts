@@ -12,12 +12,11 @@ import { z } from 'zod';
 import { JudgeVerdictSchema, type JudgeVerdict } from '../types.js';
 
 const VerdictObjectSchema = z
-  .object({
+  .strictObject({
     verdict: JudgeVerdictSchema,
     rationale: z.string(),
     confidence: z.enum(['high', 'medium', 'low']),
-  })
-  .strict();
+  });
 
 export interface ParsedVerdict {
   verdict: { verdict: JudgeVerdict; rationale: string; confidence: 'high' | 'medium' | 'low' };

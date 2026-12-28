@@ -1,19 +1,19 @@
 /**
  * Unit tests for Zod introspection utilities
  *
- * These utilities provide version-agnostic Zod type detection via duck typing,
- * supporting both Zod v3.25.0+ and v4.0.0+ simultaneously.
+ * They read a schema's own definition, so a schema built by another installed copy of
+ * Zod 4 is recognized, and a Zod 3 schema is not taken for one.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 
 import {
   getZodTypeName,
   isZodType,
   unwrapZodType,
-  ZodTypeNames,
   type ZodTypeName,
+  ZodTypeNames,
 } from '../src/zod-introspection.js';
 
 describe('Zod Introspection', () => {
@@ -82,7 +82,7 @@ describe('Zod Introspection', () => {
       });
 
       it('should detect record type', () => {
-        const schema = z.record(z.string());
+        const schema = z.record(z.string(), z.string());
         expect(getZodTypeName(schema)).toBe(ZodTypeNames.RECORD);
       });
 
@@ -112,8 +112,8 @@ describe('Zod Introspection', () => {
           Green = 'green',
           Blue = 'blue',
         }
-        const schema = z.nativeEnum(Color);
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.NATIVENUM);
+        const schema = z.enum(Color);
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.ENUM);
       });
 
       it('should detect literal type', () => {
@@ -131,7 +131,7 @@ describe('Zod Introspection', () => {
           z.object({ type: z.literal('a'), a: z.string() }),
           z.object({ type: z.literal('b'), b: z.number() }),
         ]);
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.DISCRIMINATED_UNION);
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.UNION);
       });
 
       it('should detect intersection type', () => {
@@ -148,7 +148,7 @@ describe('Zod Introspection', () => {
       });
 
       it('should detect function type', () => {
-        const schema = z.function().args(z.string()).returns(z.number());
+        const schema = z.function({ input: [z.string()], output: z.number() });
         expect(getZodTypeName(schema)).toBe(ZodTypeNames.FUNCTION);
       });
 
@@ -184,9 +184,9 @@ describe('Zod Introspection', () => {
         expect(getZodTypeName(schema)).toBe(ZodTypeNames.DEFAULT);
       });
 
-      it('should detect branded type', () => {
+      it('should see a branded type as the type it brands', () => {
         const schema = z.string().brand<'UserId'>();
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.BRANDED);
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.STRING);
       });
 
       it('should detect catch type', () => {
@@ -194,27 +194,27 @@ describe('Zod Introspection', () => {
         expect(getZodTypeName(schema)).toBe(ZodTypeNames.CATCH);
       });
 
-      it('should detect pipeline type', () => {
-        const schema = z.string().pipe(z.string().email());
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.PIPELINE);
+      it('should detect pipe type', () => {
+        const schema = z.string().pipe(z.email());
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.PIPE);
       });
     });
 
     describe('Special Types', () => {
-      it('should detect effects (preprocess) type', () => {
+      it('should detect preprocess as a pipe', () => {
         // Preprocess with direct function reference (no arrow function needed)
         const schema = z.preprocess(String, z.string());
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.EFFECTS);
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.PIPE);
       });
 
-      it('should detect effects (refine) type', () => {
+      it('should see a refined type as the type it refines', () => {
         const schema = z.string().refine((val: string) => val.length > 0);
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.EFFECTS);
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.STRING);
       });
 
-      it('should detect effects (transform) type', () => {
+      it('should detect transform as a pipe', () => {
         const schema = z.string().transform((val: string) => val.toUpperCase());
-        expect(getZodTypeName(schema)).toBe(ZodTypeNames.EFFECTS);
+        expect(getZodTypeName(schema)).toBe(ZodTypeNames.PIPE);
       });
 
       it('should detect nan type', () => {
@@ -226,8 +226,16 @@ describe('Zod Introspection', () => {
     describe('Edge Cases', () => {
       it('should return undefined for non-Zod objects', () => {
         expect(getZodTypeName({})).toBeUndefined();
-        expect(getZodTypeName({ _def: null })).toBeUndefined();
-        expect(getZodTypeName({ _def: {} })).toBeUndefined();
+        expect(getZodTypeName({ _zod: null })).toBeUndefined();
+        expect(getZodTypeName({ _zod: { def: {} } })).toBeUndefined();
+      });
+
+      it('should return undefined for a Zod 3 schema', () => {
+        expect(getZodTypeName({ _def: { typeName: 'ZodString' } })).toBeUndefined();
+      });
+
+      it('should read a schema by its definition, whichever copy of Zod 4 built it', () => {
+        expect(getZodTypeName({ _zod: { def: { type: 'string' } } })).toBe(ZodTypeNames.STRING);
       });
 
       it('should return undefined for null', () => {
@@ -242,11 +250,6 @@ describe('Zod Introspection', () => {
         expect(getZodTypeName('string')).toBeUndefined();
         expect(getZodTypeName(123)).toBeUndefined();
         expect(getZodTypeName(true)).toBeUndefined();
-      });
-
-      it('should handle objects with _def but no typeName or type', () => {
-        const fakeSchema = { _def: { somethingElse: 'value' } };
-        expect(getZodTypeName(fakeSchema)).toBeUndefined();
       });
     });
   });
@@ -302,13 +305,6 @@ describe('Zod Introspection', () => {
         const schema = z.string().default('hello');
         const unwrapped = unwrapZodType(schema);
         expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.DEFAULT);
-        expect(unwrapped).toBe(schema); // Returns original
-      });
-
-      it('should NOT unwrap branded types (only unwraps optional/nullable)', () => {
-        const schema = z.string().brand<'UserId'>();
-        const unwrapped = unwrapZodType(schema);
-        expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.BRANDED);
         expect(unwrapped).toBe(schema); // Returns original
       });
 
@@ -371,21 +367,21 @@ describe('Zod Introspection', () => {
         expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.OBJECT);
       });
 
-      it('should not unwrap effects (preprocess)', () => {
+      it('should not unwrap a pipe (preprocess)', () => {
         // Preprocess with direct function reference (no arrow function needed)
         const schema = z.preprocess(String, z.string());
         const unwrapped = unwrapZodType(schema);
-        // Effects are not unwrapped (contain logic that must run)
+        // Not unwrapped: it holds logic that must run
         expect(unwrapped).toBe(schema);
-        expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.EFFECTS);
+        expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.PIPE);
       });
 
-      it('should not unwrap effects (transform)', () => {
+      it('should not unwrap a pipe (transform)', () => {
         const schema = z.string().transform((val: string) => val.toUpperCase());
         const unwrapped = unwrapZodType(schema);
-        // Effects are not unwrapped (contain logic that must run)
+        // Not unwrapped: it holds logic that must run
         expect(unwrapped).toBe(schema);
-        expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.EFFECTS);
+        expect(getZodTypeName(unwrapped)).toBe(ZodTypeNames.PIPE);
       });
     });
 
@@ -432,61 +428,8 @@ describe('Zod Introspection', () => {
     });
   });
 
-  describe('ZodTypeNames Constants', () => {
-    it('should have all expected type names', () => {
-      const expectedTypes: ZodTypeName[] = [
-        'ZodString',
-        'ZodNumber',
-        'ZodBoolean',
-        'ZodBigInt',
-        'ZodDate',
-        'ZodUndefined',
-        'ZodNull',
-        'ZodAny',
-        'ZodUnknown',
-        'ZodNever',
-        'ZodVoid',
-        'ZodArray',
-        'ZodObject',
-        'ZodRecord',
-        'ZodMap',
-        'ZodSet',
-        'ZodTuple',
-        'ZodEnum',
-        'ZodNativeEnum',
-        'ZodLiteral',
-        'ZodUnion',
-        'ZodDiscriminatedUnion',
-        'ZodIntersection',
-        'ZodPromise',
-        'ZodFunction',
-        'ZodLazy',
-        'ZodOptional',
-        'ZodNullable',
-        'ZodDefault',
-        'ZodBranded',
-        'ZodCatch',
-        'ZodPipeline',
-        'ZodReadonly',
-        'ZodSymbol',
-        'ZodEffects',
-        'ZodNaN',
-      ];
-
-      const actualTypes = Object.values(ZodTypeNames);
-      // Create copies for sorting (avoid mutating original arrays)
-      const sortedActual = [...actualTypes].sort((a: string, b: string) => a.localeCompare(b));
-      const sortedExpected = [...expectedTypes].sort((a: string, b: string) =>
-        a.localeCompare(b),
-      );
-      expect(sortedActual).toEqual(sortedExpected);
-    });
-
-    it('should have unique values', () => {
-      const values = Object.values(ZodTypeNames);
-      const uniqueValues = new Set(values);
-      expect(uniqueValues.size).toBe(values.length);
-    });
+  it('names only types Zod has', () => {
+    expectTypeOf<ZodTypeName>().toExtend<z.core.$ZodTypeDef['type']>();
   });
 
   describe('Real-World Usage Patterns', () => {
@@ -520,7 +463,7 @@ describe('Zod Introspection', () => {
         z.object({ type: z.literal('text'), content: z.string() }),
         z.object({ type: z.literal('number'), value: z.number() }),
       ]);
-      expect(getZodTypeName(schema)).toBe(ZodTypeNames.DISCRIMINATED_UNION);
+      expect(getZodTypeName(schema)).toBe(ZodTypeNames.UNION);
     });
 
     it('should handle recursive schemas with lazy', () => {

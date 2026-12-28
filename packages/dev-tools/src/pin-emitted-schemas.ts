@@ -18,19 +18,21 @@
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
+import { type JsonSchemaOptions, toJsonSchema } from '@vibe-agent-toolkit/schema';
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import type { ZodTypeAny } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import type { ZodType } from 'zod';
 
 /** One Zod schema and the `<name>.json` artifact rendered from it. */
 export interface EmittedSchemaTarget {
   /** Basename of the emitted file, and the `definitions` key inside it. */
   readonly name: string;
-  readonly schema: ZodTypeAny;
+  readonly schema: ZodType;
+  /** How the artifact writes a subschema it uses in several places; written out at each when absent. */
+  readonly repeated?: JsonSchemaOptions['repeated'];
   /**
    * Applied to the rendered document before it is written. For constraints
-   * Zod expresses that `zod-to-json-schema` cannot (a `.refine()`), so the
+   * Zod expresses that JSON Schema output drops (a `.refine()`), so the
    * artifact carries them anyway.
    */
   readonly postProcess?: (document: Record<string, unknown>) => void;
@@ -38,7 +40,8 @@ export interface EmittedSchemaTarget {
 
 /** Render one target exactly as the generator writes it. */
 export function renderEmittedSchema(target: EmittedSchemaTarget): string {
-  const document = zodToJsonSchema(target.schema, target.name) as Record<string, unknown>;
+  const { name, schema, repeated = 'inline' } = target;
+  const document = toJsonSchema(schema, { name, target: 'draft-07', repeated });
   target.postProcess?.(document);
   return `${JSON.stringify(document, null, 2)}\n`;
 }

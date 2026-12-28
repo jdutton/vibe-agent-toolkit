@@ -44,10 +44,11 @@ import {
   type Gate,
   type RefusalCode,
   type Report,
+  type FindingZodSchema,
   type ReportZodSchema,
 } from '@vibe-agent-toolkit/schema';
 import { type Command, Option } from 'commander';
-import { z, type ZodTypeAny } from 'zod';
+import { z, type ZodType } from 'zod';
 
 import type { DocumentFormat } from '../report-schemas.js';
 import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js';
@@ -127,7 +128,7 @@ export interface ZeroIsAnAnswer {
 export type PhaseExamined = ExaminedDeclaration | ZeroIsAnAnswer;
 
 /** The schema a phase's report is held to: its own verb's registered report schema. */
-export type PhaseReportSchema = ReportZodSchema<ZodTypeAny, ZodTypeAny>;
+export type PhaseReportSchema = ReportZodSchema<ZodType, FindingZodSchema>;
 
 /**
  * The report schema of a phase that publishes no `data` of its own — verify's

@@ -125,22 +125,20 @@ export interface WorkBody {
  * shape decides what this build reads.
  */
 export const WorkBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
-          comparedRuns: z.number().int().nonnegative(),
+          comparedRuns: z.int().nonnegative(),
           stable: z.boolean().nullable(),
-          loadRefusedRepeats: z.number().int().nonnegative(),
-          processes: z.number().int().nonnegative(),
+          loadRefusedRepeats: z.int().nonnegative(),
+          processes: z.int().nonnegative(),
           counters: z.array(
-            z.object({ name: WorkCounterNameSchema, count: z.number().int().nonnegative() }).strict(),
+            z.strictObject({ name: WorkCounterNameSchema, count: z.int().nonnegative() }),
           ),
           varied: z.array(WorkCounterNameSchema),
-        })
-        .strict(),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });

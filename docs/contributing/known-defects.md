@@ -1805,20 +1805,6 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ## Dependencies
 
-### zod 3 carries an advisory fixed only in zod 4, and 18 workspaces declare zod `^3.25`
-
-- **Severity:** Important · **Effort:** L · **User-visible:** not today
-- **Mechanism:** GHSA-mrhx-c7xc-m3w5: zod through 4.6.5 holds one issue per failing element of an
-  unbounded array schema, so a large enough input exhausts memory. There is no fixed 3.x release.
-  18 of VAT's 25 workspaces declare `zod ^3.25`, and so do `@vibe-validate/*`, so the lockfile
-  holds `zod@3.25.76`. The nested zod 4 copies already resolve to a fixed 4.6.x. Exposure: VAT
-  validates the operator's own config and files with zod; no schema parses remote input. The
-  advisory is in `osv-scanner.toml`'s register, held to `zod@3.25.76` by `check:osv-ignores`.
-- **Reproduce:** `osv-scanner scan --lockfile=bun.lock` with the register entry removed
-- **Where:** every `packages/*/package.json` that declares `zod`
-- **Fix:** migrate those workspaces to zod ≥ 4.6.6 (a Breaking change to every exported schema),
-  as its own PR, and delete the register entry with it.
-
 ### An adopter installing rag-lancedb resolves sharp 0.33.5
 
 - **Severity:** Minor · **Effort:** S once upstream moves · **User-visible:** in an adopter's own audit

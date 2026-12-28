@@ -11,20 +11,20 @@ import { z } from 'zod';
 export const DEFAULT_TSCONFIG_COMPILERS: readonly string[] = ['tsc', 'tsc-native', 'ngc'];
 
 /** A row of the derived `tsconfig_invocations` relation: one per project a compiling script segment names. */
-export const TsconfigInvocationRowSchema = z.object({
+export const TsconfigInvocationRowSchema = z.strictObject({
   root: z.string().describe('The id of the root the path is under'),
   path: z.string().describe('The package.json holding the script, relative to its root'),
   script: z.string().describe('The script\'s name (its last occurrence when the key repeats)'),
-  segment: z.number().int().nonnegative().describe('0-based position of the compiling segment among the script\'s segments, split on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline outside quotes; an empty one is not counted'),
-  ordinal: z.number().int().nonnegative().describe('0-based position among the projects the segment names: 0 for a `-p` or default project, each build-mode positional in order'),
+  segment: z.int().nonnegative().describe('0-based position of the compiling segment among the script\'s segments, split on `&&`, `||`, `;`, `&`, `|`, `|&` and a newline outside quotes; an empty one is not counted'),
+  ordinal: z.int().nonnegative().describe('0-based position among the projects the segment names: 0 for a `-p` or default project, each build-mode positional in order'),
   package: z.string().nullable().describe('The package.json `name`, or null when absent or not a string'),
   packageDir: z.string().describe('The package\'s directory, relative to its root; `.` for the root package'),
   compiler: z.string().describe('The compiler token\'s basename, as written'),
   project: z.string().describe('The project as named, normalised and relative to the root: `-p`/`--project` value, a build-mode positional, or by default the package\'s `tsconfig.json` (build mode) or the nearest `tsconfig.json` at or above the package (a bare compiler, as tsc walks up). A path starting `..` leaves the root'),
   config: z.string().nullable().describe('The tsconfig file the project names, relative to its root (a directory resolves to its `tsconfig.json`); null when the file is not git content (TSCONFIG_INVOKED_MISSING) or the project leaves the root'),
   buildMode: z.boolean().describe('Whether the segment ran the compiler in build mode (`-b`, `--build`)'),
-  line: z.number().int().positive().describe('The 1-based line of the script\'s value in the package.json'),
-}).strict().describe('A row of the derived `tsconfig_invocations` relation');
+  line: z.int().positive().describe('The 1-based line of the script\'s value in the package.json'),
+}).describe('A row of the derived `tsconfig_invocations` relation');
 
 export type TsconfigInvocationRow = z.infer<typeof TsconfigInvocationRowSchema>;
 
@@ -43,11 +43,11 @@ const ROOT_DESC = 'The id of the root the paths are under';
 const CONFIG_DESC = 'The demanded config, relative to its root';
 
 /** A row of the derived `tsconfig_conditions` relation. */
-export const TsconfigConditionRowSchema = z.object({
+export const TsconfigConditionRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   path: z.string().describe('The file the condition is about, relative to its root: the package.json for TSCONFIG_INVOKED_MISSING and TSCONFIG_INVOKED_UNKNOWN, the config for TSCONFIG_REACHES_OUTSIDE_GIT'),
   code: TsconfigConditionCodeSchema,
-  seq: z.number().int().nonnegative().describe('0-based position among the path\'s conditions of this code'),
+  seq: z.int().nonnegative().describe('0-based position among the path\'s conditions of this code'),
   message: z.string(),
   kind: z.enum(['files-entry', 'include-entry', 'unsettled-project', 'unread-command', 'printed-text']).nullable().describe([
     'For TSCONFIG_REACHES_OUTSIDE_GIT, which literal entry reaches outside git content (`files-entry`, `include-entry`)',
@@ -55,33 +55,33 @@ export const TsconfigConditionRowSchema = z.object({
     'null otherwise',
   ].join('; ')),
   reached: z.string().nullable().describe('For TSCONFIG_REACHES_OUTSIDE_GIT, the path the entry names, relative to the root; null otherwise'),
-}).strict().describe('A row of the derived `tsconfig_conditions` relation');
+}).describe('A row of the derived `tsconfig_conditions` relation');
 
 export type TsconfigConditionRow = z.infer<typeof TsconfigConditionRowSchema>;
 
 /** A row of the derived `tsconfig_references` relation: one per `references` entry of a demanded config. */
-export const TsconfigReferenceRowSchema = z.object({
+export const TsconfigReferenceRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
-  ordinal: z.number().int().nonnegative().describe('0-based position in the config\'s `references`'),
+  ordinal: z.int().nonnegative().describe('0-based position in the config\'s `references`'),
   spec: z.string().describe('The entry\'s `path` as written'),
   path: z.string().describe('The config the entry names, relative to the root (a directory names its `tsconfig.json`)'),
-}).strict().describe('A row of the derived `tsconfig_references` relation');
+}).describe('A row of the derived `tsconfig_references` relation');
 
 export type TsconfigReferenceRow = z.infer<typeof TsconfigReferenceRowSchema>;
 
 /** A row of the derived `tsconfig_closure` relation. */
-export const TsconfigClosureRowSchema = z.object({
+export const TsconfigClosureRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
   member: z.string().describe('A config reachable from `config` through `references` edges, `config` itself included'),
-  distance: z.number().int().nonnegative().describe('The length of the shortest `references` path from `config` to `member`; 0 for the config itself'),
-}).strict().describe('A row of the derived `tsconfig_closure` relation');
+  distance: z.int().nonnegative().describe('The length of the shortest `references` path from `config` to `member`; 0 for the config itself'),
+}).describe('A row of the derived `tsconfig_closure` relation');
 
 export type TsconfigClosureRow = z.infer<typeof TsconfigClosureRowSchema>;
 
 /** A row of the derived `tsconfig_configs` relation: one per demanded config, as TypeScript parsed it. */
-export const TsconfigConfigRowSchema = z.object({
+export const TsconfigConfigRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   path: z.string().describe(CONFIG_DESC),
   outDir: z.string().nullable().describe('`compilerOptions.outDir` resolved, relative to the root (`.` for the root); null when unset'),
@@ -90,37 +90,37 @@ export const TsconfigConfigRowSchema = z.object({
   allowJs: z.boolean().nullable().describe('`compilerOptions.allowJs`, null when unset'),
   resolveJsonModule: z.boolean().nullable().describe('`compilerOptions.resolveJsonModule`, null when unset'),
   composite: z.boolean().nullable().describe('`compilerOptions.composite`, null when unset'),
-}).strict().describe('A row of the derived `tsconfig_configs` relation');
+}).describe('A row of the derived `tsconfig_configs` relation');
 
 export type TsconfigConfigRow = z.infer<typeof TsconfigConfigRowSchema>;
 
 /** A row of the derived `tsconfig_extends` relation. */
-export const TsconfigExtendsRowSchema = z.object({
+export const TsconfigExtendsRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
-  ordinal: z.number().int().nonnegative().describe('0-based position in the chain, in TypeScript\'s order: each base, then its own bases'),
+  ordinal: z.int().nonnegative().describe('0-based position in the chain, in TypeScript\'s order: each base, then its own bases'),
   path: z.string().describe('The base config, relative to the root'),
-}).strict().describe('A row of the derived `tsconfig_extends` relation');
+}).describe('A row of the derived `tsconfig_extends` relation');
 
 export type TsconfigExtendsRow = z.infer<typeof TsconfigExtendsRowSchema>;
 
 /** A row of the derived `tsconfig_files` relation. */
-export const TsconfigFileRowSchema = z.object({
+export const TsconfigFileRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
   path: z.string().describe('A root file of the config (TypeScript\'s `fileNames`), among git content, relative to the root'),
-}).strict().describe('A row of the derived `tsconfig_files` relation');
+}).describe('A row of the derived `tsconfig_files` relation');
 
 export type TsconfigFileRow = z.infer<typeof TsconfigFileRowSchema>;
 
 /** A row of the derived `tsconfig_paths` relation: one per target of a `paths` pattern. */
-export const TsconfigPathRowSchema = z.object({
+export const TsconfigPathRowSchema = z.strictObject({
   root: z.string().describe(ROOT_DESC),
   config: z.string().describe(CONFIG_DESC),
   pattern: z.string().describe('The `paths` key'),
-  ordinal: z.number().int().nonnegative().describe('0-based position of the target among the pattern\'s targets'),
+  ordinal: z.int().nonnegative().describe('0-based position of the target among the pattern\'s targets'),
   target: z.string().describe('The target as written, relative to `basePath`'),
   basePath: z.string().describe('The directory the targets resolve from (the `baseUrl` when set, else the directory of the config that set `paths`), relative to the root; `.` for the root'),
-}).strict().describe('A row of the derived `tsconfig_paths` relation');
+}).describe('A row of the derived `tsconfig_paths` relation');
 
 export type TsconfigPathRow = z.infer<typeof TsconfigPathRowSchema>;

@@ -30,12 +30,12 @@ import { ProjectConfigSchema } from '../src/schemas/project-config.js';
  * lands past the render cap. That ordering is the whole point of the truncation
  * test below; do not reorder the shape.
  */
-const Schema = z.object({
+const Schema = z.strictObject({
   version: z.number(),
-  resources: z.object({ include: z.array(z.string()).optional() }).strict().optional(),
-  blocks: z.record(z.object({ note: z.string().optional() }).strict()).optional(),
-  test: z.object({ concurrency: z.number() }).strict().optional(),
-}).strict();
+  resources: z.strictObject({ include: z.array(z.string()).optional() }).optional(),
+  blocks: z.record(z.string(), z.strictObject({ note: z.string().optional() })).optional(),
+  test: z.strictObject({ concurrency: z.number() }).optional(),
+});
 
 /** Collect warnings so a test can assert one was raised — or that none was. */
 function sink(): { warn: (m: string) => void; messages: string[] } {
@@ -75,7 +75,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
     const s = sink();
 
     expect(() => parseConfigAllowingUnknownKeys(Schema, { version: 'one' }, s.warn))
-      .toThrow(/Expected number/);
+      .toThrow(/expected number/);
     expect(s.messages).toEqual([]);
   });
 
@@ -97,7 +97,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
     // mentioned the type error that caused the refusal. An unmatched `.toThrow()`
     // pins that a throw happened, not that the throw said anything true.
     expect(() => parseConfigAllowingUnknownKeys(Schema, { version: 'one', nope: 1 }, s.warn))
-      .toThrow(/Expected number/);
+      .toThrow(/expected number/);
     expect(s.messages).toEqual([]);
   });
 
@@ -127,7 +127,7 @@ describe('parseConfigAllowingUnknownKeys', () => {
 
     // The issue that DECIDED the outcome has to survive the cap.
     expect(message).toContain('test.concurrency');
-    expect(message).toContain('Expected number');
+    expect(message).toContain('expected number');
     // The cap itself is untouched — this is a reordering, not a raised limit.
     expect(message).toContain('more issue(s)');
     expect(s.messages).toEqual([]);
@@ -150,14 +150,14 @@ describe('parseConfigAllowingUnknownKeys', () => {
         success: false as const,
         error: new z.ZodError([
           {
-            code: z.ZodIssueCode.unrecognized_keys,
+            code: 'unrecognized_keys',
             keys: ['extra'],
             path: [],
             message: "Unrecognized key(s) in object: 'extra'",
           },
         ]),
       }),
-    } as unknown as z.ZodTypeAny;
+    } as unknown as z.ZodType;
 
     let message = '';
     try {
@@ -192,5 +192,29 @@ describe('parseConfigAllowingUnknownKeys', () => {
     expect(s.messages).toHaveLength(1);
     expect(s.messages[0]).toContain('unrecognized key "version"');
     expect(s.messages[0]).toContain(configPath);
+  });
+});
+
+/** What a config is refused with, and any warning raised on the way. */
+function refusalOf(config: unknown): { refusal: string; warnings: string[] } {
+  const s = sink();
+  try {
+    parseConfigAllowingUnknownKeys(ProjectConfigSchema, config, s.warn);
+  } catch (error) {
+    return { refusal: (error as Error).message, warnings: s.messages };
+  }
+  return { refusal: '', warnings: s.messages };
+}
+
+describe('a refused record key of the project config', () => {
+  // A code nothing emits is not a word VAT may drop: the allowance would silently never apply.
+  it('refuses a misspelled validation.allow code instead of warning about it', () => {
+    const { refusal, warnings } = refusalOf({
+      version: 1,
+      skills: { include: ['**/SKILL.md'], defaults: { validation: { allow: { SKILL_LENGHT: [{ paths: ['**'], reason: 'r' }] } } } },
+    });
+
+    expect(refusal).toContain('SKILL_LENGHT');
+    expect(warnings).toEqual([]);
   });
 });

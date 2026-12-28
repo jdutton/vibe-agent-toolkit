@@ -93,7 +93,7 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
     // Validate with canonical schema from resources package.
     //
     // 🔑 The message comes from the shared formatter, NOT from `error.message`.
-    // In Zod 3 that property is a **JSON dump of the issue array**, and it was
+    // That property is a **JSON dump of the issue array**, and it was
     // what an adopter got: five verbs exiting 2 in under a second on a blob that
     // never named this file, never said which key was refused in words, and
     // offered no remedy. Every strict block in the schema is a refusal an

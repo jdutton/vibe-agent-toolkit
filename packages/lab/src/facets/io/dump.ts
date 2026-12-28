@@ -103,35 +103,33 @@ export interface IoDump {
 }
 
 const IoDumpRowSchema = z
-  .object({
+  .strictObject({
     cls: z.union([z.literal('user'), z.literal('loader')]),
     ...ioSiteShape,
   })
-  .strict()
   // Part of the contract, not a nicety: loader calls are bucketed in aggregate
   // and have no site to report. A loader row carrying a path would put an
   // absolute, machine-specific string into a field this reader never
   // normalizes, and it would do it silently.
   .refine((row) => row.cls !== 'loader' || row.site === '', {
-    message: "a 'loader' row must carry an empty site — loader calls are bucketed, not located",
+    error: "a 'loader' row must carry an empty site — loader calls are bucketed, not located",
   })
   // The other half of the same contract: no distinct-argument set is kept for
   // loader calls, so a number there would report a measurement never taken.
   .refine((row) => row.cls !== 'loader' || row.distinctArgs === null, {
-    message:
+    error:
       "a 'loader' row must carry no distinct-argument reading — loader calls are counted, not identified",
   })
-  .refine(cappedNeedsAReading, { message: CAPPED_WITHOUT_READING_MESSAGE });
+  .refine(cappedNeedsAReading, { error: CAPPED_WITHOUT_READING_MESSAGE });
 
 /** Runtime schema for {@link IoDump}. Strict: the counter is ours, so an unknown field is a bug. */
 export const IoDumpSchema = z
-  .object({
-    pid: z.number().int().nonnegative(),
+  .strictObject({
+    pid: z.int().nonnegative(),
     rows: z.array(IoDumpRowSchema),
-    threads: z.number().int().nonnegative(),
-    windows: z.number().int().nonnegative().optional(),
-  })
-  .strict();
+    threads: z.int().nonnegative(),
+    windows: z.int().nonnegative().optional(),
+  });
 
 /** The two roots a site is expressed relative to. Both must be absolute. */
 export interface SiteRoots {

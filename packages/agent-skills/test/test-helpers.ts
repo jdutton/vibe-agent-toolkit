@@ -527,7 +527,7 @@ export function cleanupTestFiles(): void {
  * @param expectedPath - Expected error path (field name)
  * @param expectedMessage - Expected error message substring
  */
-export function assertValidationError<T extends z.ZodTypeAny>(
+export function assertValidationError<T extends z.ZodType>(
 	schema: T,
 	data: unknown,
 	expectedPath: string,

@@ -100,8 +100,8 @@ export const ioSiteShape = {
   /** The Node API called — `fs.readFile`, `child_process.spawnSync`. Not a syscall name. */
   method: z.string().min(1),
   site: z.string(),
-  count: z.number().int().nonnegative(),
-  distinctArgs: z.number().int().nonnegative().nullable(),
+  count: z.int().nonnegative(),
+  distinctArgs: z.int().nonnegative().nullable(),
   argsCapped: z.boolean(),
 } as const;
 
@@ -273,42 +273,30 @@ export interface IoBody {
   readonly load: LoadReadings;
 }
 
-/**
- * Runtime schema for {@link IoBody}.
- *
- * The envelope reader deliberately does not validate bodies — it does not know
- * their shapes. Each facet validates its own after confirming the header names
- * it, which is why this lives here rather than beside the envelope.
- *
- * Strict, not passthrough: this validates data *we* wrote. An unrecognised field
- * means a producer this build does not model, and reading it as an `io` body
- * would be a guess.
- */
+/** Runtime schema for {@link IoBody}, checked by the facet and not by the envelope reader. Strict: it validates data *we* wrote. */
 export const IoBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
-          comparedRuns: z.number().int().nonnegative(),
+          comparedRuns: z.int().nonnegative(),
           stable: z.boolean().nullable(),
           // Required keys, nullable values. A report written before rows carried
           // their arm is refused HERE, by the shape moving — which is the
           // project's replacement for a version integer somebody would have had
           // to remember to bump. `null` is a value, not an absence.
           extentSource: z.string().min(1).nullable(),
-          processes: z.number().int().nonnegative(),
-          threadsPerRepeat: z.array(z.number().int().nonnegative()),
-          loaderCalls: z.number().int().nonnegative(),
-          userCalls: z.number().int().nonnegative(),
+          processes: z.int().nonnegative(),
+          threadsPerRepeat: z.array(z.int().nonnegative()),
+          loaderCalls: z.int().nonnegative(),
+          userCalls: z.int().nonnegative(),
           sites: z.array(
-            z.object(ioSiteShape).strict().refine(cappedNeedsAReading, {
-              message: CAPPED_WITHOUT_READING_MESSAGE,
+            z.strictObject(ioSiteShape).refine(cappedNeedsAReading, {
+              error: CAPPED_WITHOUT_READING_MESSAGE,
             }),
           ),
-        })
-        .strict(),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });

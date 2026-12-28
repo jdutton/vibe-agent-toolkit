@@ -21,19 +21,19 @@ import { z } from 'zod';
  * the run considered, so "nothing declared" (`examined: 0`) and "everything
  * declared was skipped" (`examined: N`, `entryCount: 0`) read differently too.
  */
-const ArdEmitDataSchema = z.object({
+const ArdEmitDataSchema = z.strictObject({
   /** Where the manifest was written — `null` when the project produced none. */
   outputPath: z.string().nullable(),
-  entryCount: z.number().int().nonnegative(),
+  entryCount: z.int().nonnegative(),
   /**
    * Counts BESIDE the findings. The count is what a CI step gates on without
    * a JSON path into an array; the finding is what the human it pages then
    * acts on. Publishing only one of them answers "how many" or "which", never
    * both.
    */
-  skippedCount: z.number().int().nonnegative(),
-  shadowedCount: z.number().int().nonnegative(),
-}).strict();
+  skippedCount: z.int().nonnegative(),
+  shadowedCount: z.int().nonnegative(),
+});
 
 export type ArdEmitData = z.infer<typeof ArdEmitDataSchema>;
 

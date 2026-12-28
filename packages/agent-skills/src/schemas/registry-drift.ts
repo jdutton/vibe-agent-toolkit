@@ -3,7 +3,7 @@
  *
  * Claude Code owns `installed_plugins.json` and `known_marketplaces.json`; VAT only
  * reads them. Per VAT's Postel's Law rule (CLAUDE.md: "Reading outside world →
- * liberal") both schemas `.passthrough()`, so an unrecognized field or kind is drift
+ * liberal") both schemas are loose, so an unrecognized field or kind is drift
  * in someone else's file rather than an error in the user's setup.
  *
  * Liberality alone would be blindness, so each registry pairs its schema with a

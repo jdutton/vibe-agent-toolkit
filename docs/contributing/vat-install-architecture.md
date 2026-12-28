@@ -22,7 +22,7 @@ not, and the architectural direction for each gap.
 |--------|----------|---------------|-------|
 | **File-based: Code CLI** | Developer / IT | ✅ Supported | `~/.claude/plugins/` — only supported method |
 | **File-based: Claude Desktop** | Developer / IT | ❌ Not supported | Different config path; same file structure expected |
-| **npm postinstall** | IT / end-user | ✅ Supported | Requires `vibe-agent-toolkit` as runtime dep |
+| **npm postinstall** | IT / end-user | ✅ Supported | Requires `vibe-agent-toolkit` as runtime dep. Acts only for the package named in `npm install -g`: npm tells a hook its directory, not what was asked for, so the place decides (`placesOfUserInstall`) |
 | **Managed settings file** | IT / Enterprise | ✅ Partial | `vat verify` validates; deployment is out of scope |
 | **MDM-driven npm install** | IT | ✅ Works (via postinstall) | Jamf/SCCM/Intune runs `npm install -g` |
 | **Anthropic Cloud / claude.ai org** | Org admin | ❌ Not supported | No API available; future Anthropic feature |

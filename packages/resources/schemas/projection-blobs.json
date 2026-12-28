@@ -47,34 +47,11 @@
           "anyOf": [
             {
               "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
               "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/definitions/projection-blobs/properties/frontmatter/anyOf/0/additionalProperties"
-                    }
-                  },
-                  {
-                    "type": "object",
-                    "additionalProperties": {
-                      "$ref": "#/definitions/projection-blobs/properties/frontmatter/anyOf/0/additionalProperties"
-                    }
-                  }
-                ],
-                "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)"
+                "$ref": "#/definitions/__schema0"
               }
             },
             {
@@ -84,18 +61,18 @@
           "description": "Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping: no block and an empty one alike, which skill_text_facts.frontmatterFence tells apart for a markdown blob. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue"
         },
         "frontmatterValue": {
+          "description": "The decoded frontmatter mapping in the frontmatter codec encoding (frontmatter-codec.ts), exact for every value YAML decodes to; null exactly when frontmatter is null. What a resource's frontmatter is rebuilt from",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The decoded frontmatter mapping in the frontmatter codec encoding (frontmatter-codec.ts), exact for every value YAML decodes to; null exactly when frontmatter is null. What a resource's frontmatter is rebuilt from"
+          ]
         },
         "frontmatterError": {
+          "description": "The YAML parser's own error for the frontmatter block, verbatim, or null when it parsed (including \"no block at all\" and a block that is not a mapping: see frontmatterNotAMapping)",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The YAML parser's own error for the frontmatter block, verbatim, or null when it parsed (including \"no block at all\" and a block that is not a mapping: see frontmatterNotAMapping)"
+          ]
         },
         "frontmatterNotAMapping": {
           "type": "boolean",
@@ -162,6 +139,38 @@
       ],
       "additionalProperties": false,
       "description": "A row of the blob-keyed `blobs` table"
+    },
+    "__schema0": {
+      "description": "An arbitrary JSON value (frontmatter, condition payloads, etc.)",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/__schema0"
+          }
+        }
+      ]
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#"

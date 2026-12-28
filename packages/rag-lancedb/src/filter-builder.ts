@@ -2,12 +2,11 @@
  * Filter Builder for LanceDB SQL WHERE clauses
  *
  * Introspects Zod schemas to build type-safe SQL filters.
- * Uses duck typing for Zod v3/v4 compatibility.
  */
 
 import { assertFiltersProducedConditions, type RAGMetadataFilter, RAGQuerySchema } from '@vibe-agent-toolkit/rag';
 import { getZodTypeName, ZodTypeNames } from '@vibe-agent-toolkit/utils';
-import type { ZodObject, ZodRawShape, ZodTypeAny } from 'zod';
+import type { ZodObject, ZodType } from 'zod';
 
 import { asDeclared, columnTypeOf } from './metadata-type.js';
 import { serializeMetadataValue, toJson } from './schema.js';
@@ -132,7 +131,7 @@ function memberText(member: unknown): string {
  * @param zodType - Zod type for this field
  * @returns A SQL fragment, or the always-false clause when nothing can satisfy it
  */
-function buildArrayFilter(fieldPath: string, value: unknown, zodType: ZodTypeAny): string {
+function buildArrayFilter(fieldPath: string, value: unknown, zodType: ZodType): string {
   const members = (asDeclared(zodType, Array.isArray(value) ? value : [value]) as unknown[]).map(memberText);
 
   // An empty pattern is `LIKE '%%'`, which is every row. Nothing can satisfy a request for a
@@ -168,7 +167,7 @@ function buildArrayFilter(fieldPath: string, value: unknown, zodType: ZodTypeAny
  * @param zodType - Zod type for this field
  * @returns SQL WHERE clause fragment
  */
-export function buildMetadataFilter(key: string, value: unknown, zodType: ZodTypeAny): string {
+export function buildMetadataFilter(key: string, value: unknown, zodType: ZodType): string {
   // Metadata fields are stored with lowercase column names following SQL convention
   // No quotes needed since lowercase columns are unambiguous
   const fieldPath = key.toLowerCase();
@@ -195,13 +194,14 @@ export function buildMetadataFilter(key: string, value: unknown, zodType: ZodTyp
  */
 export function buildMetadataWhereClause(
   metadataFilters: Record<string, unknown> | undefined,
-  schema: ZodObject<ZodRawShape>
+  schema: ZodObject
 ): string | null {
   if (!metadataFilters || Object.keys(metadataFilters).length === 0) {
     return null;
   }
 
   const conditions: string[] = [];
+  const shape: Readonly<Record<string, ZodType>> = schema.shape;
 
   for (const [key, value] of Object.entries(metadataFilters)) {
     if (value === undefined) {
@@ -209,7 +209,7 @@ export function buildMetadataWhereClause(
     }
 
     // Get Zod type for this field from schema
-    const zodType = schema.shape[key];
+    const zodType = shape[key];
     if (!zodType) {
       // 🚨 This used to `continue`, and skipping is the same silent-widening defect the
       // top-level guard refuses: a key with no branch contributes no condition, and a
@@ -253,7 +253,7 @@ export function buildWhereClause<TMetadata extends Record<string, unknown>>(
     resourceId?: string | string[];
     metadata?: RAGMetadataFilter<TMetadata>;
   } | undefined,
-  metadataSchema: ZodObject<ZodRawShape>
+  metadataSchema: ZodObject
 ): string | null {
   if (!filters) {
     return null;

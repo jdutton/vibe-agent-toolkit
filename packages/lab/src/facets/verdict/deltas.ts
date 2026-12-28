@@ -117,8 +117,8 @@ const ChangelogReferenceSchema = z
 const LocationDigestSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a locationDigest is the SHA-256 of the location, 64 lowercase hex characters');
 
 const DeclaredUnionFindingSchema: z.ZodType<DeclaredUnionFinding> = z.union([
-  z.object({ code: z.string(), severity: z.enum(FINDING_SEVERITIES), location: z.string().nullable(), line: z.number().int().nullable() }).strict(),
-  z.object({ code: z.string(), severity: z.enum(FINDING_SEVERITIES), locationDigest: LocationDigestSchema, line: z.number().int().nullable() }).strict(),
+  z.strictObject({ code: z.string(), severity: z.enum(FINDING_SEVERITIES), location: z.string().nullable(), line: z.int().nullable() }),
+  z.strictObject({ code: z.string(), severity: z.enum(FINDING_SEVERITIES), locationDigest: LocationDigestSchema, line: z.int().nullable() }),
 ]);
 
 /**
@@ -137,13 +137,12 @@ export function unionFindingIdentity(finding: DeclaredUnionFinding): string {
 const DeclaredFindingSchema: z.ZodType<DeclaredFinding> = z.union([
   FindingKeySchema,
   z
-    .object({
+    .strictObject({
       code: z.string(),
       severity: z.enum(FINDING_SEVERITIES),
       locationDigest: LocationDigestSchema,
       scope: z.string().nullable(),
-    })
-    .strict(),
+    }),
 ]);
 
 /** One kind of difference between two arms' verdicts on one (alias, verb) row. */
@@ -196,30 +195,29 @@ export interface DeclaredDelta {
 
 /** The committed deltas file — see this module's docstring. */
 export const VerdictDeltasSchema = z
-  .object({
+  .strictObject({
     /** The baseline `InstrumentVersion.version` every entry is against. */
     baseline: z.string().min(1),
     deltas: z.array(
       z
-        .object({
+        .strictObject({
           subject: z.string(),
           verb: z.string(),
           changelog: ChangelogReferenceSchema,
-          exit: z.object({ from: z.number().int(), to: z.number().int() }).strict().optional(),
-          refusal: z.object({ from: z.array(z.string().min(1)), to: z.array(z.string().min(1)) }).strict().optional(),
+          exit: z.strictObject({ from: z.int(), to: z.int() }).optional(),
+          refusal: z.strictObject({ from: z.array(z.string().min(1)), to: z.array(z.string().min(1)) }).optional(),
           findingsAdded: z.array(DeclaredFindingSchema).default([]),
           findingsRemoved: z.array(DeclaredFindingSchema).default([]),
           document: z.literal('reshaped').optional(),
           unmeasured: z.literal(true).optional(),
           findings: z.literal('itemized').optional(),
           reason: z.string().min(10),
-        })
-        .strict(),
+        }),
     ),
     unions: z
       .array(
         z
-          .object({
+          .strictObject({
             subject: z.string(),
             /** The left sequence's rows, as `verdict union --left` names them. */
             left: z.array(z.string().min(1)).min(1),
@@ -229,21 +227,18 @@ export const VerdictDeltasSchema = z
             findingsAdded: z.array(DeclaredUnionFindingSchema).default([]),
             /** The right's exit, moved from the left's first non-zero step exit; never to 2. */
             exit: z
-              .object({ from: z.number().int(), to: z.number().int() })
-              .strict()
-              .refine((move) => move.to !== ExitCode.ERROR, { message: 'a declared exit never moves to 2 — a run that did not complete' })
+              .strictObject({ from: z.int(), to: z.int() })
+              .refine((move) => move.to !== ExitCode.ERROR, { error: 'a declared exit never moves to 2 — a run that did not complete' })
               .optional(),
             changelog: ChangelogReferenceSchema,
             reason: z.string().min(10),
           })
-          .strict()
           .refine((entry) => entry.findingsAdded.length > 0 || entry.exit !== undefined, {
-            message: 'a unions entry declares neither findingsAdded nor an exit — it declares nothing',
+            error: 'a unions entry declares neither findingsAdded nor an exit — it declares nothing',
           }),
       )
       .default([]),
-  })
-  .strict();
+  });
 
 /** A parsed deltas file. */
 export type VerdictDeltas = z.infer<typeof VerdictDeltasSchema>;

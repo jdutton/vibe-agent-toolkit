@@ -84,14 +84,14 @@ export const ClaudeContextLaunchChargeSchema = z.string().min(1)
  * same way {@link representative} is: it is a fact of the CHAIN, and this is
  * the one relation keyed one row per location rather than one row per chain.
  */
-export const ClaudeContextChainRowSchema = z.object({
+export const ClaudeContextChainRowSchema = z.strictObject({
   chainId: z.string().min(1)
     .describe('The instruction chain\'s id, derived from its representative so it is stable and predictable'),
   directory: z.string()
     .describe('A working location that loads this chain at launch. `` is the corpus root'),
   representative: z.string()
     .describe('The instructed directory whose chain this is — itself one of the directories. `` is the corpus root'),
-  preambleTokens: z.number().int().nonnegative()
+  preambleTokens: z.int().nonnegative()
     .describe(
       'CLAUDE_CODE.launchPreamble, estimated, charged AT MOST ONCE for this chain — when at least '
       + 'one of its claude_context_loads rows is launchCharge = "charged" — and 0 for a chain that '
@@ -99,7 +99,7 @@ export const ClaudeContextChainRowSchema = z.object({
       + 'than on claude_context_loads; add it to SUM(tokens + headerTokens) WHERE chainId = this '
       + 'chain\'s AND launchCharge = "charged" to reproduce vat claude context\'s alwaysTokens',
     ),
-}).strict().describe('A row of the derived `claude_context_chains` relation');
+}).describe('A row of the derived `claude_context_chains` relation');
 
 export type ClaudeContextChainRow = z.infer<typeof ClaudeContextChainRowSchema>;
 
@@ -130,7 +130,7 @@ export type ClaudeContextChainRow = z.infer<typeof ClaudeContextChainRowSchema>;
  * zero. `harness_blob_facts.injectedTokens` is absent for a realization with no blob, and a
  * coalesced zero would assert a free file.
  */
-export const ClaudeContextLoadRowSchema = z.object({
+export const ClaudeContextLoadRowSchema = z.strictObject({
   chainId: z.string().min(1)
     .describe('Foreign key to claude_context_chains.chainId'),
   resourceId: z.string().min(1)
@@ -146,18 +146,18 @@ export const ClaudeContextLoadRowSchema = z.object({
     ),
   pattern: z.string().nullable()
     .describe('The deciding admission\'s distinguishing string — a glob, a directory, or a closure root; null where its kind has none'),
-  depth: z.number().int().nonnegative().nullable()
+  depth: z.int().nonnegative().nullable()
     .describe('Import hops from the closure root, for an `import` admission VAT could attribute; null otherwise'),
-  admissionCount: z.number().int().nonnegative()
+  admissionCount: z.int().nonnegative()
     .describe('How many admissions this row carries — the deciding one is a summary of them, not the whole list'),
   sizeCliff: z.enum(SIZE_CLIFF_STATES)
     .describe('The 4 MiB memory-file cliff\'s verdict on this file — NOT whether it is paid at launch; that is launchCharge. "unmeasured" means no blob, so no size'),
   launchCharge: ClaudeContextLaunchChargeSchema,
-  tokens: z.number().int().nonnegative().nullable()
+  tokens: z.int().nonnegative().nullable()
     .describe('harness_blob_facts.injectedTokens — the text Claude Code injects, frontmatter and HTML comment blocks removed — or null when this realization has no blob. Null is UNKNOWN, never zero'),
-  bytes: z.number().int().nonnegative().nullable()
+  bytes: z.int().nonnegative().nullable()
     .describe('blobs.bytes, or null when this realization has no blob'),
-  headerTokens: z.number().int().nonnegative()
+  headerTokens: z.int().nonnegative()
     .describe(
       'Tokens of the header line Claude Code renders immediately before this file\'s content — '
       + '`Contents of <absolute path>(<kind>):\\n` at launch, `Contents of <absolute path>:\\n` on '
@@ -165,7 +165,7 @@ export const ClaudeContextLoadRowSchema = z.object({
       + 'known: it depends only on the path, the kind (Project/Local) and the trigger '
       + '(launch/read), never on the content, so it is never null',
     ),
-}).strict().describe('A row of the derived `claude_context_loads` relation');
+}).describe('A row of the derived `claude_context_loads` relation');
 
 export type ClaudeContextLoadRow = z.infer<typeof ClaudeContextLoadRowSchema>;
 
@@ -200,7 +200,7 @@ export type ClaudeContextLoadRow = z.infer<typeof ClaudeContextLoadRowSchema>;
  * already). It is never re-derived from `sourcePath ?? path`: it IS the stored
  * row's own `path` when that differs.
  */
-export const ClaudeContextFindingSchema = z.object({
+export const ClaudeContextFindingSchema = z.strictObject({
   code: z.string().min(1)
     .describe('realization_conditions.code verbatim — an enum member or a refusal rule\'s label, open vocabulary'),
   severity: SeveritySchema
@@ -211,7 +211,7 @@ export const ClaudeContextFindingSchema = z.object({
     .describe('Root-relative file a reader opens to act on this finding: the referring file when a reference provoked the condition (realization_conditions.sourcePath), else the condition\'s own subject (realization_conditions.path). `\'\'` is the corpus root'),
   subject: z.string().nullable()
     .describe('realization_conditions.path when it differs from `path` above — the file the condition is actually ABOUT (a refused or escaping target), distinct from the file a reader opens to act on it. Null when the two coincide, including every CLOSURE_REFERENCE_UNRESOLVED finding, which is anchored to its referrer already'),
-  line: z.number().int().positive().nullable()
+  line: z.int().positive().nullable()
     .describe('1-based line of the reference within `path` — realization_conditions.sourceLine — or null when no reference provoked this finding'),
   ref: z.string().nullable()
     .describe('The reference exactly as authored — realization_conditions.sourceRef, `@` included — or null when no reference provoked this finding'),
@@ -219,14 +219,14 @@ export const ClaudeContextFindingSchema = z.object({
     .describe('WHAT is broken — realization_conditions.message verbatim'),
   why: z.string().min(1)
     .describe('WHICH harness loader rule makes it so, citing the loader function or branch by name (docs/external/claude-code-memory-loader.md) — or, for a condition no loader branch produced (a path collision, an absent declared root), which VAT check raised it, named honestly rather than papered over with a loader citation. Never a restatement of `message`'),
-  affects: z.object({
+  affects: z.strictObject({
     chain: z.array(z.string()).min(1)
       .describe('The import chain from this finding\'s closure entry point through `path`, root-relative, in load order'),
-    hop: z.number().int().nonnegative()
+    hop: z.int().nonnegative()
       .describe('Import hops from the chain\'s entry point (0) to `path`'),
-  }).strict().nullable()
+  }).nullable()
     .describe('The walked import closure `path` belongs to, or null when this finding has no import closure to attribute one from (a base-extent condition, or a closure member `closureProvenance` could not attribute)'),
-}).strict().describe(
+}).describe(
   'One condition graded for a `vat claude context` answer — what is broken, which harness loader'
   + ' rule (or VAT check) makes it so, and what import chain it affects',
 );

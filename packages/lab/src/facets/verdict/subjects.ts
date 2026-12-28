@@ -29,7 +29,7 @@ const SUBJECTS_FILE = 'a verdict subjects file';
 
 /** One subject, as the file declares it. */
 const VerdictSubjectSchema = z
-  .object({
+  .strictObject({
     alias: z.string().regex(/^[a-z0-9-]+$/, 'an alias is lowercase letters, digits and hyphens'),
     path: z.string().min(1),
     verbs: z.array(z.enum(VERDICT_VERB_NAMES)).min(1),
@@ -52,25 +52,24 @@ const VerdictSubjectSchema = z
      * disprove by measuring the verb fails the compare.
      */
     unmeasurableBuildVerbs: z
-      .record(
+      .partialRecord(
         z.enum(VERDICT_BUILD_VERB_NAMES),
         z.string().min(20, 'a reason says why the subject cannot complete the verb'),
       )
       .default({}),
   })
-  .strict()
   .superRefine((subject, ctx) => {
     const named = Object.keys(subject.unmeasurableBuildVerbs);
     if (named.length === 0) return;
     if (!subject.buildVerbs) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['unmeasurableBuildVerbs'],
         message: 'unmeasurableBuildVerbs is set but buildVerbs is false — it would be silently unused',
       });
     } else if (named.length === VERDICT_BUILD_VERB_NAMES.length) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         path: ['unmeasurableBuildVerbs'],
         message: 'every build verb is named unmeasurable — set buildVerbs: false instead of cloning the subject to measure nothing',
       });
@@ -84,7 +83,7 @@ const VerdictSubjectSchema = z
       for (const [index, value] of listed.entries()) {
         if (listed.indexOf(value) === index) continue;
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: [field, index],
           message: `'${value}' is listed twice — each names one row, and a row name is what the two captures are matched by`,
         });
@@ -95,7 +94,7 @@ const VerdictSubjectSchema = z
     const wantsPath = subject.verbs.includes('context-path');
     if (wantsPath === (subject.contextPath !== undefined)) return;
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['contextPath'],
       message: wantsPath
         ? "'context-path' is listed, so contextPath must name the path it asks about"
@@ -106,7 +105,7 @@ const VerdictSubjectSchema = z
     const wantsQueries = subject.verbs.includes('resources-query');
     if (wantsQueries === subject.sqlFiles.length > 0) return;
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['sqlFiles'],
       message: wantsQueries
         ? "'resources-query' is listed, so sqlFiles must name at least one SQL file"
@@ -116,16 +115,15 @@ const VerdictSubjectSchema = z
 
 /** The whole subjects file. */
 export const VerdictSubjectsSchema = z
-  .object({
+  .strictObject({
     subjects: z.array(VerdictSubjectSchema).min(1),
   })
-  .strict()
   .superRefine((file, ctx) => {
     const seen = new Set<string>();
     for (const [index, subject] of file.subjects.entries()) {
       if (seen.has(subject.alias)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['subjects', index, 'alias'],
           message: `alias '${subject.alias}' is declared twice — an alias is the key every stored report and every delta is filed under`,
         });

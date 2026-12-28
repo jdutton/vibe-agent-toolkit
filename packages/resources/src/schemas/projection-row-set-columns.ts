@@ -20,10 +20,10 @@ export const LINE_DESC = '1-based line, over the decoded text (BOM stripped); CR
 export const COLUMN_DESC = '1-based column in UTF-16 code units';
 
 /** @returns A count or an ordinal: a non-negative integer */
-export const count = (): z.ZodNumber => z.number().int().nonnegative();
+export const count = (): z.ZodNumber => z.int().nonnegative();
 
 /** @returns A 1-based position or depth: a positive integer */
-export const position = (): z.ZodNumber => z.number().int().positive();
+export const position = (): z.ZodNumber => z.int().positive();
 
 /**
  * Where a routed pair's facts stand, in every instance's routes relation. The one statement of what
@@ -40,7 +40,7 @@ export const ROOT_PATH_COLUMNS = {
 } as const;
 
 /** The columns of an instance's derived routes relation, its variant schema given. */
-type RouteRowShape<Variant extends z.ZodTypeAny> = typeof ROOT_PATH_COLUMNS & {
+type RouteRowShape<Variant extends z.ZodType> = typeof ROOT_PATH_COLUMNS & {
   blob: z.ZodNullable<typeof ContentKeySchema>;
   variant: Variant;
   state: typeof RouteStateSchema;
@@ -55,12 +55,12 @@ type RouteRowShape<Variant extends z.ZodTypeAny> = typeof ROOT_PATH_COLUMNS & {
  * @param relation - The relation's SQL name, for its description
  * @returns The row schema
  */
-export function routeRowSchema<Variant extends z.ZodTypeAny>(variant: Variant, relation: string): z.ZodObject<RouteRowShape<Variant>, 'strict'> {
-  return z.object({
+export function routeRowSchema<Variant extends z.ZodType>(variant: Variant, relation: string): z.ZodObject<RouteRowShape<Variant>, z.core.$strict> {
+  return z.strictObject({
     ...ROOT_PATH_COLUMNS,
     blob: ContentKeySchema.nullable().describe('The content key of the bytes, or null when the run holds none'),
     variant,
     state: RouteStateSchema,
     code: z.string().nullable().describe('Why the pair is not `facts`, or null when it is'),
-  }).strict().describe(`A row of the derived \`${relation}\` relation`);
+  }).describe(`A row of the derived \`${relation}\` relation`);
 }

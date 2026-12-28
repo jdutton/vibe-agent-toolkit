@@ -379,6 +379,8 @@ npm install -g @myorg/my-skills
 
 The postinstall hook fires automatically and registers the plugin in Claude. This is the correct path for IT-managed deployments — no other tools required on the user's machine.
 
+The hook installs only the package the user named. A package that arrives as someone else's dependency installs nothing, and neither does `pnpm add -g` or `bun add -g`, which do not say which package was asked for: the hook then prints the `npx` command below.
+
 ### Developer/IT one-off install via npx
 
 ```bash

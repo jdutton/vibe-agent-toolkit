@@ -21,16 +21,16 @@ export const CORPUS_SCAN_EXAMINED: ExaminedDeclaration = {
   whenZero: 'The seed lists no plugins — add at least one entry under plugins: in the seed file.',
 };
 
-const CorpusScanDataSchema = z.object({
+const CorpusScanDataSchema = z.strictObject({
   outDir: z.string(),
-  entries: z.array(z.object({
+  entries: z.array(z.strictObject({
     name: z.string(),
     audit: z.enum(['ok', 'findings', 'unloadable']),
     review: z.enum(['ok', 'skipped', 'error']),
     // The entry's `<name>-audit.yaml`, relative to `outDir` (`<run dir>/<name>-audit.yaml`); `null` when unloadable.
     outputPath: z.string().nullable(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export type CorpusScanData = z.infer<typeof CorpusScanDataSchema>;
 

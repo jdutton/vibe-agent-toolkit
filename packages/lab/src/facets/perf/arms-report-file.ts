@@ -37,9 +37,9 @@ const ArmStateSchema = z
 
 const RepetitionSchema = z
   .object({
-    exitCode: z.number().int().nullable(),
+    exitCode: z.int().nullable(),
     violation: z.string().nullable(),
-    steps: z.array(z.object({ name: z.string(), timed: z.boolean(), exitCode: z.number().int().nullable() }).strip()),
+    steps: z.array(z.object({ name: z.string(), timed: z.boolean(), exitCode: z.int().nullable() }).strip()),
   })
   .strip();
 
@@ -49,30 +49,28 @@ const RepetitionSchema = z
  * 1, the per-step timeout, and every edit arm's edit.
  */
 const ArmsInputsSchema = z
-  .object({
-    env: z.object({ set: z.record(z.string(), z.string()), unset: z.array(z.string()) }).strict(),
+  .strictObject({
+    env: z.strictObject({ set: z.record(z.string(), z.string()), unset: z.array(z.string()) }),
     expectedExits: z.array(
-      z.object({ build: z.string(), sequence: z.string(), step: z.string(), exit: z.number().int() }).strict(),
+      z.strictObject({ build: z.string(), sequence: z.string(), step: z.string(), exit: z.int() }),
     ),
     prerequisites: z.array(z.string()),
-    timeoutMs: z.number().int().positive().nullable(),
+    timeoutMs: z.int().positive().nullable(),
     /**
      * Every edit arm's edit, so the arm's identity carries it: `warm-edit1` over
      * `--edit docs/a.md` and over the default candidates are different arms with one name.
      */
     edits: z.array(
       z
-        .object({
+        .strictObject({
           arm: z.string(),
           kind: z.enum(['modify', 'create', 'delete']),
-          count: z.number().int().positive(),
+          count: z.int().positive(),
           /** `--edit` as given, or `null` for the first N tracked markdown files with no frontmatter. */
           paths: z.array(z.string()).nullable(),
-        })
-        .strict(),
+        }),
     ),
-  })
-  .strict();
+  });
 
 /** What {@link ArmsInputsSchema} records. */
 export type ArmsInputs = z.infer<typeof ArmsInputsSchema>;
@@ -86,9 +84,9 @@ const ArmsReportFileSchema = z
         .object({
           alias: z.string(),
           source: z.discriminatedUnion('kind', [
-            z.object({ kind: z.literal('tree'), path: z.string() }).strict(),
-            z.object({ kind: z.literal('dist'), path: z.string() }).strict(),
-            z.object({ kind: z.literal('npx'), spec: z.string() }).strict(),
+            z.strictObject({ kind: z.literal('tree'), path: z.string() }),
+            z.strictObject({ kind: z.literal('dist'), path: z.string() }),
+            z.strictObject({ kind: z.literal('npx'), spec: z.string() }),
           ]),
           instrument: InstrumentVersionSchema,
         })

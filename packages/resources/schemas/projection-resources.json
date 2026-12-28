@@ -28,11 +28,11 @@
           "description": "False for an entity first discovered during parse (e.g. a resolved link target) and back-filled afterward"
         },
         "vatId": {
+          "description": "VAT-assigned resource id (frontmatter id, or a generated fallback), or null when not yet assigned",
           "type": [
             "string",
             "null"
-          ],
-          "description": "VAT-assigned resource id (frontmatter id, or a generated fallback), or null when not yet assigned"
+          ]
         }
       },
       "required": [

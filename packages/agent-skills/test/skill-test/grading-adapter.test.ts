@@ -182,7 +182,7 @@ describe('parseGradingJson — the rejection message is not a paint surface', ()
   // attacker-controlled and lands in an operator-facing message.
   //
   // Measured, so nobody re-derives it: the unrecognized-KEY route does NOT exist here —
-  // GradingReportSchema is `.passthrough()`, so a forged key is accepted rather than
+  // GradingReportSchema is a `z.looseObject`, so a forged key is accepted rather than
   // reported (that route belongs to the `.strict()` fragment schema in a sibling module).
   // A type mismatch on `passed`/`text` names the type, never the value. An earlier draft
   // of this test used the forged-key fixture and passed with the sanitizer REMOVED.

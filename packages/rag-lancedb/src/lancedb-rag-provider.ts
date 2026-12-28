@@ -43,7 +43,7 @@ import {
   VatError,
   withFsFault,
 } from '@vibe-agent-toolkit/utils';
-import type { ZodObject, ZodRawShape } from 'zod';
+import type { ZodObject } from 'zod';
 
 import { chunkTableReadFailure, type ChunkTableShape, documentsTableRefusal, foreignTableRefusal } from './chunk-table-failure.js';
 import { resolveChunkingConfig } from './chunking-config.js';
@@ -101,7 +101,7 @@ export interface LanceDBConfig<_TMetadata extends Record<string, unknown> = Defa
   paddingFactor?: number;
 
   /** Metadata schema for validation and serialization (defaults to DefaultRAGMetadataSchema) */
-  metadataSchema?: ZodObject<ZodRawShape>;
+  metadataSchema?: ZodObject;
 
   /**
    * Content transform options applied before chunking and storage.
@@ -197,7 +197,7 @@ interface RequiredLanceDBConfig<_TMetadata extends Record<string, unknown>> {
   targetChunkSize?: number;
   /** Caller override only — the default is derived from `embeddingProvider`. */
   paddingFactor?: number;
-  metadataSchema: ZodObject<ZodRawShape>;
+  metadataSchema: ZodObject;
   contentTransform?: ContentTransformOptions;
   storeDocuments: boolean;
 }
@@ -211,7 +211,7 @@ interface RequiredLanceDBConfig<_TMetadata extends Record<string, unknown>> {
 export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = DefaultRAGMetadata>
   implements RAGAdminProvider<TMetadata> {
   private readonly config: RequiredLanceDBConfig<TMetadata>;
-  private readonly metadataSchema: ZodObject<ZodRawShape>;
+  private readonly metadataSchema: ZodObject;
   private connection: RagStore | null = null;
   private table: RagTable | null = null;
   private readonly tokenCounter = new ApproximateTokenCounter();

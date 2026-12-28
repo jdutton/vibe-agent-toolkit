@@ -52,13 +52,13 @@ const TsExportKindSchema = z.enum([
 const TsExportSpaceSchema = z.enum(['type', 'value', 'both']);
 
 /** A row of the `ts__files` table, the instance's head: one per stored row set. */
-export const TsFileRowSchema = z.object({
+export const TsFileRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: TsVariantSchema,
   moduleSyntax: z.boolean().describe('Whether the file has `import`, `export` or `import.meta` syntax (TypeScript\'s isFileProbablyExternalModule)'),
   hasJsx: z.boolean().describe('Whether the tree holds a JSX element, self-closing element or fragment (what TypeScript\'s module detection reads under `jsx` `react-jsx` or `react-jsxdev`)'),
   globalAugmentation: z.boolean().describe('Whether the file holds a `global` augmentation block (`declare global`, or `global` alone where `declare` may be left out) at top level or directly inside a `declare module \'m\'` body. By syntax, whether or not TypeScript accepts it there: it refuses one in a file that is not a module, for example, so a check wanting working augmentations also reads `moduleSyntax`'),
-}).strict().describe('A row of the `ts__files` table');
+}).describe('A row of the `ts__files` table');
 
 export type TsFileRow = z.infer<typeof TsFileRowSchema>;
 
@@ -90,15 +90,15 @@ const TS_IMPORT_COLUMNS = {
 } as const;
 
 /** A row of the `ts__imports` table: one per module reference, in source order. */
-export const TsImportRowSchema = z.object({
+export const TsImportRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   ...TS_IMPORT_COLUMNS,
-}).strict().describe('A row of the `ts__imports` table');
+}).describe('A row of the `ts__imports` table');
 
 export type TsImportRow = z.infer<typeof TsImportRowSchema>;
 
 /** A row of the `ts__import_names` table: one per local binding a module reference creates. */
-export const TsImportNameRowSchema = z.object({
+export const TsImportNameRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: TsVariantSchema,
   import: count().describe('The `ts__imports` ordinal of the reference that creates the binding'),
@@ -108,12 +108,12 @@ export const TsImportNameRowSchema = z.object({
   typeOnly: z.boolean().describe('Whether the binding is type-only, at statement level or by an inline `type`'),
   line: position().describe(`${LINE_DESC}; at the local name token`),
   column: position().describe(COLUMN_DESC),
-}).strict().describe('A row of the `ts__import_names` table');
+}).describe('A row of the `ts__import_names` table');
 
 export type TsImportNameRow = z.infer<typeof TsImportNameRowSchema>;
 
 /** A row of the `ts__exports` table: one per exported name or export form, in source order. */
-export const TsExportRowSchema = z.object({
+export const TsExportRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: TsVariantSchema,
   seq: count().describe('0-based position among the file\'s exports, in source order'),
@@ -126,7 +126,7 @@ export const TsExportRowSchema = z.object({
   space: TsExportSpaceSchema.nullable().describe('What this row exports: `type` (an interface, a type alias, a namespace holding only types, any type-only export); `value` (a variable, a function, an expression that is not a name); `both` (a class, a class expression assigned whole, an enum, `const enum` included, a namespace holding a value); or null when this file\'s syntax does not say, because the export names something to follow (`export { x }`, a re-export, `export *`, `import x =`, a bare or dotted name after `export default`, `export =` or a CommonJS `=`, `export as namespace`, a namespace holding no value of its own that exports a name from elsewhere, as `export { I }` does). `module.exports =` is `value` only for a function, an array, a literal or an object with no spread and no shorthand name, and null for any other value but a class (`require(\'m\')`, a call, `{ ...m }`, `{ a, b }`), which can hand on another module\'s types. Null never means `value`. In a `js` file what only a JSDoc comment types is not read, and an export the file uses as a constructor is `value` though it, or a member of it, is also a type: a function with `this.x =` or `@constructor`, and any function or variable export, whatever its initializer, when the file assigns to its `prototype` or to a member\'s (`C.prototype.m =`, `C.D.prototype.m =`). A name exported by two declarations has a row for each, so it is what its rows are together'),
   line: position().describe(`${LINE_DESC}; at the exported name token (the module specifier for \`star\`, the expression for \`assignment\`)`),
   column: position().describe(COLUMN_DESC),
-}).strict().describe('A row of the `ts__exports` table');
+}).describe('A row of the `ts__exports` table');
 
 export type TsExportRow = z.infer<typeof TsExportRowSchema>;
 
@@ -139,12 +139,12 @@ export type TsRouteRow = z.infer<typeof TsRouteRowSchema>;
  * A row of the derived `ts_imports` relation: every `ts__imports` column but `blob` for each routed
  * `facts` pair, plus the facts that depend on the path or the run and therefore cannot be stored.
  */
-export const TsImportsRowSchema = z.object({
+export const TsImportsRowSchema = z.strictObject({
   ...ROOT_PATH_COLUMNS,
   ...TS_IMPORT_COLUMNS,
   package: z.string().nullable().describe('For a bare specifier (one that starts with none of `.`, `/`, `#` or a `scheme:`): its first segment, or its first two when it starts with `@`; null otherwise, `node:` specifiers included. Always null for `referencePath`, `referenceTypes`, `referenceLib` and `ambient`, which declare or reference a module and do not import one by package (a `referenceTypes` name is not the package name: `node` resolves to `@types/node`)'),
   builtin: z.boolean().describe('Whether the specifier starts with `node:` or the running Node\'s isBuiltin (`node:module`) says it names a builtin; always false for `referencePath`, `referenceTypes`, `referenceLib` and `ambient`'),
   lexicalTarget: z.string().nullable().describe('A relative specifier folded against the file\'s directory (`.` and `..` segments only, no host; a `referencePath` reads `\\` as `/`), relative to the root; null otherwise. Set for `import`, `export`, `importEquals`, `dynamic`, `importType`, `require`, `createRequire`, `ambient`, `jsdocImport` and `jsdocImportType` when the specifier starts `.`, `..`, `./` or `../`; for `referencePath` set for any specifier that is not absolute (`globals.d.ts` is read as `./globals.d.ts`); always null for `referenceTypes` and `referenceLib`'),
-}).strict().describe('A row of the derived `ts_imports` relation');
+}).describe('A row of the derived `ts_imports` relation');
 
 export type TsImportsRow = z.infer<typeof TsImportsRowSchema>;

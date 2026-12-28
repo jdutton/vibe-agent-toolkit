@@ -27,11 +27,11 @@
           "description": "0-based position among the projects the segment names: 0 for a `-p` or default project, each build-mode positional in order"
         },
         "package": {
+          "description": "The package.json `name`, or null when absent or not a string",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The package.json `name`, or null when absent or not a string"
+          ]
         },
         "packageDir": {
           "type": "string",
@@ -46,11 +46,11 @@
           "description": "The project as named, normalised and relative to the root: `-p`/`--project` value, a build-mode positional, or by default the package's `tsconfig.json` (build mode) or the nearest `tsconfig.json` at or above the package (a bare compiler, as tsc walks up). A path starting `..` leaves the root"
         },
         "config": {
+          "description": "The tsconfig file the project names, relative to its root (a directory resolves to its `tsconfig.json`); null when the file is not git content (TSCONFIG_INVOKED_MISSING) or the project leaves the root",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The tsconfig file the project names, relative to its root (a directory resolves to its `tsconfig.json`); null when the file is not git content (TSCONFIG_INVOKED_MISSING) or the project leaves the root"
+          ]
         },
         "buildMode": {
           "type": "boolean",

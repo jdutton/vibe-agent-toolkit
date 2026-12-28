@@ -104,9 +104,8 @@ export function recaptureRefusal(what: string, error: z.ZodError): string {
 /**
  * The least a facet's schema has to expose to be read here.
  *
- * Structural rather than `z.ZodType<TDump>`: a schema carrying a `.refine()` is
- * a `ZodEffects`, its inferred output has mutable arrays where a facet's own
- * interface has readonly ones, and pinning the full Zod type would make every
+ * Structural rather than `z.ZodType<TDump>`: a schema's inferred output has
+ * mutable arrays where a facet's own interface has readonly ones, and pinning the full Zod type would make every
  * such schema fail to fit for reasons that have nothing to do with reading a
  * dump.
  */

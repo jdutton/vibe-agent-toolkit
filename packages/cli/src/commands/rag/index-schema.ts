@@ -26,16 +26,16 @@ export const RAG_INDEX_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No markdown file was found to index: check the path argument, or the resources include/exclude patterns in vibe-agent-toolkit.config.yaml.',
 };
 
-const count = z.number().int().nonnegative();
+const count = z.int().nonnegative();
 
-const RagIndexDataSchema = z.object({
+const RagIndexDataSchema = z.strictObject({
   resourcesIndexed: count,
   resourcesSkipped: count,
   resourcesEmpty: count,
   resourcesUpdated: count,
   chunksCreated: count,
   chunksDeleted: count,
-}).strict();
+});
 
 export type RagIndexData = z.infer<typeof RagIndexDataSchema>;
 

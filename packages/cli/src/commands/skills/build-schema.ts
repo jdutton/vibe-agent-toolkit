@@ -29,15 +29,15 @@ export const SKILLS_BUILD_EXAMINED: ExaminedDeclaration = {
     + ' `skills.exclude` that swallows every match). Fix the patterns so they discover the skills this project ships.',
 };
 
-const SkillsBuildDataSchema = z.object({
+const SkillsBuildDataSchema = z.strictObject({
   dryRun: z.boolean(),
   /** `false` on a dry run, and on a run refused before validating: nothing was validated. */
   validated: z.boolean(),
-  skillsBuilt: z.number().int().nonnegative(),
+  skillsBuilt: z.int().nonnegative(),
   /** Skills whose content the packager refused — no bundle exists for them. */
-  skillsFailed: z.number().int().nonnegative(),
+  skillsFailed: z.int().nonnegative(),
   /** Skills the PRE-build source validation rejected — packaging never ran for them. */
-  skillsFailedValidation: z.number().int().nonnegative(),
+  skillsFailedValidation: z.int().nonnegative(),
   /** `publish: false` skills this run set aside unbuilt (validated at source by `vat validate`). */
   skillsInPlace: z.array(z.string()),
   /** Plugin-local `publish: false` skills: set aside here, shipped with their plugin by the claude phase. */
@@ -46,15 +46,15 @@ const SkillsBuildDataSchema = z.object({
   outputCommitted: z.boolean(),
   /** Present only when the promotion/discard step itself failed: what is on disk and how to recover it. */
   promotionError: z.string().optional(),
-  skills: z.array(z.object({
+  skills: z.array(z.strictObject({
     name: z.string(),
     source: z.string(),
     /** Where the bundle lands once the run earns the swap — on disk only when `outputCommitted`. */
     output: z.string(),
     /** `not-built` when the run validated and built nothing (a refusal before the build, a dry run). */
     status: z.enum(['ok', 'findings', 'not-built']),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export type SkillsBuildData = z.infer<typeof SkillsBuildDataSchema>;
 

@@ -139,7 +139,7 @@ describe('buildReport', () => {
   });
 
   it('cannot be built without examined — the type requires it and the schema refuses its absence', () => {
-    const schema = reportSchema(z.object({ root: z.string() }).strict(), FindingSchema);
+    const schema = reportSchema(z.strictObject({ root: z.string() }), FindingSchema);
     const report = buildReport({ examined: 0, findings: [], data: { root: '.' }, gate: LENIENT });
     expect(schema.safeParse(report).success).toBe(true);
     const withoutExamined: Record<string, unknown> = { ...report };
@@ -225,7 +225,7 @@ describe('withAddedFindings', () => {
 });
 
 describe('reportSchema', () => {
-  const schema = reportSchema(z.object({ root: z.string() }).strict(), FindingSchema);
+  const schema = reportSchema(z.strictObject({ root: z.string() }), FindingSchema);
   const errorReport = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
     ...buildErrorReport({
       error: { code: 'INPUT_UNREADABLE', message: 'could not read docs/c.md' },
@@ -238,9 +238,8 @@ describe('reportSchema', () => {
   });
 
   it('constructs without throwing', () => {
-    // The regression a per-branch refinement would have caused: a ZodEffects
-    // cannot be a discriminatedUnion option, and zod throws at CONSTRUCTION.
-    expect(() => reportSchema(z.object({}).strict(), FindingSchema)).not.toThrow();
+    // zod reads a union's discriminator from its options at CONSTRUCTION and throws there.
+    expect(() => reportSchema(z.strictObject({}), FindingSchema)).not.toThrow();
   });
 
   it('reportSchema requires a finding schema', () => {
@@ -248,12 +247,11 @@ describe('reportSchema', () => {
     expect(() => reportSchema(z.object({}), undefined as never)).toThrow(/finding schema/);
   });
 
-  it('is a refinement over a per-status discriminated union whose every option is strict and carries every envelope key', () => {
-    const union = schema.innerType();
-    expect(union).toBeInstanceOf(z.ZodDiscriminatedUnion);
-    expect(union.options).toHaveLength(3);
-    for (const option of union.options) {
-      expect(option._def.unknownKeys).toBe('strict');
+  it('is a per-status discriminated union whose every option is strict and carries every envelope key', () => {
+    expect(schema).toBeInstanceOf(z.ZodDiscriminatedUnion);
+    expect(schema.options).toHaveLength(3);
+    for (const option of schema.options) {
+      expect(option.def.catchall).toBeInstanceOf(z.ZodNever);
       for (const key of REPORT_ENVELOPE_KEYS) expect(Object.keys(option.shape)).toContain(key);
     }
   });
@@ -334,7 +332,7 @@ describe('reportSchema', () => {
   });
 
   it('validates findings through the finding schema it was given', () => {
-    const narrowed = reportSchema(z.object({}).strict(), FindingSchema.extend({ line: z.number().int().positive() }).strict());
+    const narrowed = reportSchema(z.strictObject({}), FindingSchema.extend({ line: z.int().positive() }));
     const report = buildReport({ examined: 1, findings: [finding('error')], data: {}, gate: LENIENT });
     expect(narrowed.safeParse(report).success).toBe(false);
     expect(narrowed.safeParse({ ...report, findings: [{ ...finding('error'), line: 3 }] }).success).toBe(true);
@@ -343,7 +341,7 @@ describe('reportSchema', () => {
 
 describe('a published finding\'s column', () => {
   it('refuses a column with no line on every finding, whatever finding schema the verb passed', () => {
-    const schema = reportSchema(z.object({}).strict(), FindingSchema);
+    const schema = reportSchema(z.strictObject({}), FindingSchema);
     const report = buildReport({ examined: 1, findings: [{ ...finding('error'), location: 'docs/a.md', column: 4 }], data: {}, gate: LENIENT });
 
     expect(schema.safeParse(report).success).toBe(false);

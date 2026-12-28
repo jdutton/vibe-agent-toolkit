@@ -330,8 +330,8 @@ export interface CrawlBody {
 export const crawlSeamRowShape = {
   contributorId: z.string().min(1),
   stratum: z.string().min(1),
-  pass: z.number().int().nonnegative(),
-  calls: z.number().int().nonnegative(),
+  pass: z.int().nonnegative(),
+  calls: z.int().nonnegative(),
   // No `.int()`, no precision bound: the seam emits raw `performance.now()`
   // deltas and a schema that rounded them would move the numbers it validates.
   elapsedMs: z.number().nonnegative(),
@@ -355,54 +355,45 @@ export const crawlEntryShape = {
 
 /** The schema fields describing one class of row's totals. */
 const crawlRoleTotalsShape = z
-  .object({
-    calls: z.number().int().nonnegative(),
+  .strictObject({
+    calls: z.int().nonnegative(),
     elapsedMs: z.number().nonnegative(),
-  })
-  .strict();
+  });
 
 /** The schema fields describing one process's lifetime, shared with the dump reader. */
 export const crawlProcessShape = {
-  pid: z.number().int().nonnegative(),
+  pid: z.int().nonnegative(),
   wallMs: z.number().nonnegative(),
   cpuUserMs: z.number().nonnegative(),
   cpuSystemMs: z.number().nonnegative(),
 } as const;
 
-/**
- * Runtime schema for {@link CrawlBody}.
- *
- * Strict, not passthrough: this validates data *we* wrote. An unrecognised field
- * means a producer this build does not model.
- */
+/** Runtime schema for {@link CrawlBody}. Strict: it validates data *we* wrote. */
 export const CrawlBodySchema = z
-  .object({
+  .strictObject({
     commands: z.array(
       z
-        .object({
+        .strictObject({
           ...measuredCommandShape,
           stable: z.boolean().nullable(),
           attribution: z.enum(['measured', 'nothing-crawled', 'not-measured']),
-          charges: z.object(crawlChargesShape).strict(),
-          entries: z.array(z.object(crawlEntryShape).strict()),
+          charges: z.strictObject(crawlChargesShape),
+          entries: z.array(z.strictObject(crawlEntryShape)),
           strata: z.array(
             z
-              .object({
+              .strictObject({
                 stratum: z.string().min(1),
-                calls: z.number().int().nonnegative(),
+                calls: z.int().nonnegative(),
                 elapsedMs: z.number().nonnegative(),
                 nested: crawlRoleTotalsShape,
                 unclassified: crawlRoleTotalsShape,
-              })
-              .strict(),
+              }),
           ),
-          totalCalls: z.number().int().nonnegative(),
+          totalCalls: z.int().nonnegative(),
           totalMs: z.number().nonnegative(),
           totalMsSamples: z.array(z.number().nonnegative()),
-          processes: z.array(z.object(crawlProcessShape).strict()),
-        })
-        .strict(),
+          processes: z.array(z.strictObject(crawlProcessShape)),
+        }),
     ),
     load: LoadReadingsSchema,
-  })
-  .strict();
+  });

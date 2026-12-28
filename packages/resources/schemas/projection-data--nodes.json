@@ -48,11 +48,11 @@
           "description": "RFC 6901 JSON Pointer of the node; the empty string at the root"
         },
         "key": {
+          "description": "The member key, or null for an array element or the root",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The member key, or null for an array element or the root"
+          ]
         },
         "idx": {
           "anyOf": [
@@ -84,20 +84,20 @@
           "description": "The node's type as the source wrote it"
         },
         "value": {
+          "description": "A scalar node's value: the string, number or boolean; null for null, an object or an array",
           "type": [
             "string",
             "number",
             "boolean",
             "null"
-          ],
-          "description": "A scalar node's value: the string, number or boolean; null for null, an object or an array"
+          ]
         },
         "lexeme": {
+          "description": "A number's source text, or null for any other type",
           "type": [
             "string",
             "null"
-          ],
-          "description": "A number's source text, or null for any other type"
+          ]
         },
         "childCount": {
           "type": "integer",
@@ -105,11 +105,11 @@
           "description": "Direct children; 0 for a scalar"
         },
         "tag": {
+          "description": "The node's explicit tag as YAML resolves it (`!!str` is `tag:yaml.org,2002:str`, `!foo` stays `!foo`), or null when the source wrote none; always null for JSON",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The node's explicit tag as YAML resolves it (`!!str` is `tag:yaml.org,2002:str`, `!foo` stays `!foo`), or null when the source wrote none; always null for JSON"
+          ]
         },
         "aliasOf": {
           "anyOf": [

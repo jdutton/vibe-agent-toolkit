@@ -8,7 +8,7 @@ export const PermissionRuleSchema = z.string();
  * @see https://code.claude.com/docs/en/settings — "Permissions" section
  */
 export const PermissionsConfigSchema = z
-  .object({
+  .looseObject({
     allow: z.array(PermissionRuleSchema).optional(),
     deny: z.array(PermissionRuleSchema).optional(),
     ask: z.array(PermissionRuleSchema).optional(),
@@ -28,7 +28,6 @@ export const PermissionsConfigSchema = z
     defaultMode: z.string().optional(),
     disableBypassPermissionsMode: z.enum(['disable']).optional(),
     additionalDirectories: z.array(z.string()).optional(),
-  })
-  .passthrough();
+  });
 
 export type PermissionsConfig = z.infer<typeof PermissionsConfigSchema>;

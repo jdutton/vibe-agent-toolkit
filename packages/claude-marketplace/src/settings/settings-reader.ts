@@ -77,7 +77,7 @@ async function tryReadLayer(
   if (!result.success) {
     throw new VatError(
       CLAUDE_USER_STATE_UNREADABLE_CODE,
-      `Invalid settings file ${filePath}: ${JSON.stringify(result.error)}`
+      `Invalid settings file ${filePath}: ${JSON.stringify(result.error.issues)}`
     );
   }
 

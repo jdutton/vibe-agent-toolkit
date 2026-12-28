@@ -255,7 +255,7 @@ export const CONTENT_KEY_PATTERN =
  * because it is one of the format's mints.
  */
 export const ContentKeySchema = z.string().regex(CONTENT_KEY_PATTERN)
-  .describe('A content key: "<parserKind>.<keyKind>.<hex>" (keyKind sha256 | git-sha1 | git-sha256)') as unknown as z.ZodType<ContentKey, z.ZodStringDef, string>;
+  .describe('A content key: "<parserKind>.<keyKind>.<hex>" (keyKind sha256 | git-sha1 | git-sha256)') as unknown as z.ZodType<ContentKey, string>;
 
 /**
  * The one parser: `text` as a {@link ContentKey} when it is one, else `undefined`.

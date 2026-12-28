@@ -12,22 +12,21 @@ import { z } from 'zod';
 import { CommandRefusalError, errorMessageOf } from '../../utils/command-refusal.js';
 import { readOperatorFile } from '../../utils/project-root-policy.js';
 
-const ValidationAllowEntrySchema = z.object({
+const ValidationAllowEntrySchema = z.strictObject({
   code: z.string().min(1),
   reason: z.string().min(1),
-}).strict();
+});
 
 const ValidationBlockSchema = z
-  .object({
+  .strictObject({
     severity: z.record(z.string(), z.enum(['error', 'warning', 'info', 'ignore'])).optional(),
     allow: z.array(ValidationAllowEntrySchema).optional(),
-  })
-  .strict();
+  });
 
 // `bucket` is the reporting posture: `official` entries allow named findings;
 // `community` entries are aggregate-only.
 const PluginEntrySchema = z
-  .object({
+  .strictObject({
     source: z.string().min(1),
     name: z
       .string()
@@ -37,14 +36,12 @@ const PluginEntrySchema = z
     confidence: z.enum(['first-party', 'curated', 'listed']),
     maturity: z.enum(['production', 'experimental', 'example']),
     validation: ValidationBlockSchema.optional(),
-  })
-  .strict();
+  });
 
 const SeedSchema = z
-  .object({
+  .strictObject({
     plugins: z.array(PluginEntrySchema).min(1),
-  })
-  .strict();
+  });
 
 export type ValidationAllowEntry = z.infer<typeof ValidationAllowEntrySchema>;
 export type ValidationBlock = z.infer<typeof ValidationBlockSchema>;

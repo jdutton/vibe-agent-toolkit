@@ -8,7 +8,10 @@
  */
 
 // JSON Schema utilities
-export { presenceImplies, toJsonSchema, type JsonSchemaOptions } from './schema-utils.js';
+export { presenceImplies, toJsonSchema, type JsonSchemaOptions, type JsonSchemaTargetDialect } from './schema-utils.js';
+
+// Schemas for values an adopter or another tool wrote
+export * from './adopter-values.js';
 
 // Canonical validation code registry
 export * from './validation-codes.js';

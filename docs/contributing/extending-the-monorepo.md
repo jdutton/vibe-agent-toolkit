@@ -50,7 +50,7 @@ Path helpers follow the forward-slash convention in
 
 Each package owns its schemas: define them with Zod under `src/schemas/` (`resources`,
 `agent-skills`, `schema`) and export the TypeScript type as `z.infer<typeof XSchema>`. Strictness is
-explicit on every `z.object` — `.strict()` by default, `.passthrough()` only where the schema parses
+explicit on every object schema — `z.strictObject` by default, `z.looseObject` only where the schema parses
 a document owned by someone else, with a comment naming that owner
 (`.claude/rules/schema-strictness.md` fires when you touch one).
 

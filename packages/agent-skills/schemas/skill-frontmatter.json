@@ -5,66 +5,72 @@
       "type": "object",
       "properties": {
         "name": {
+          "description": "Skill identifier — defaults to parent directory name if omitted. Supports plugin:skill format.",
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$",
-          "description": "Skill identifier — defaults to parent directory name if omitted. Supports plugin:skill format."
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)?$"
         },
         "description": {
+          "description": "What the skill does and when to use it",
           "type": "string",
           "minLength": 1,
-          "maxLength": 1024,
-          "description": "What the skill does and when to use it"
+          "maxLength": 1024
         },
         "license": {
-          "type": "string",
-          "description": "License applied to this skill"
+          "description": "License applied to this skill",
+          "type": "string"
         },
         "compatibility": {
+          "description": "Environment requirements (e.g., \"Requires git, docker, jq\")",
           "type": "string",
-          "maxLength": 500,
-          "description": "Environment requirements (e.g., \"Requires git, docker, jq\")"
+          "maxLength": 500
         },
         "metadata": {
+          "description": "Additional properties not defined by the spec",
           "type": "object",
-          "additionalProperties": {
+          "propertyNames": {
             "type": "string"
           },
-          "description": "Additional properties not defined by the spec"
+          "additionalProperties": {
+            "type": "string"
+          }
         },
         "allowed-tools": {
-          "type": "string",
-          "description": "Space-separated list of pre-approved tools"
+          "description": "Space-separated list of pre-approved tools",
+          "type": "string"
         },
         "argument-hint": {
-          "type": "string",
-          "description": "Hint text shown to the user when invoking the skill"
+          "description": "Hint text shown to the user when invoking the skill",
+          "type": "string"
         },
         "disable-model-invocation": {
-          "type": "boolean",
-          "description": "Whether the model can invoke this skill automatically (default: false)"
+          "description": "Whether the model can invoke this skill automatically (default: false)",
+          "type": "boolean"
         },
         "user-invocable": {
-          "type": "boolean",
-          "description": "Whether the user can invoke this skill via slash command (default: true)"
+          "description": "Whether the user can invoke this skill via slash command (default: true)",
+          "type": "boolean"
         },
         "model": {
-          "type": "string",
-          "description": "Model to use when running this skill (e.g., \"sonnet\", \"opus\")"
+          "description": "Model to use when running this skill (e.g., \"sonnet\", \"opus\")",
+          "type": "string"
         },
         "context": {
-          "type": "string",
-          "description": "Execution context (e.g., \"fork\" for isolated context)"
+          "description": "Execution context (e.g., \"fork\" for isolated context)",
+          "type": "string"
         },
         "agent": {
-          "type": "string",
-          "description": "Agent identity for multi-agent workflows"
+          "description": "Agent identity for multi-agent workflows",
+          "type": "string"
         },
         "hooks": {
+          "description": "Lifecycle hooks (e.g., PostToolUse)",
           "type": "object",
-          "additionalProperties": {},
-          "description": "Lifecycle hooks (e.g., PostToolUse)"
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
         }
       },
       "additionalProperties": true

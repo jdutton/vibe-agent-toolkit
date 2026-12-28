@@ -42,7 +42,7 @@ const REPO_ROOT = resolveFromImportMeta(import.meta.url, '..', '..', '..', '..')
  */
 const CEILINGS: Readonly<Record<string, number>> = {
   '@typescript-eslint/explicit-module-boundary-types': 6,
-  '@typescript-eslint/no-explicit-any': 8,
+  '@typescript-eslint/no-explicit-any': 6,
   '@typescript-eslint/prefer-nullish-coalescing': 1,
   'local/no-bare-symlink-in-tests': 1,
   // `failure-reason.ts`: a property read that throws IS "declared nothing";

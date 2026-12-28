@@ -11,7 +11,7 @@
  * toolkit each formatted the same `ZodError` differently and none named the
  * file:
  *
- * - `cli/utils/config-loader.ts` interpolated `error.message`, which in Zod 3 is
+ * - `cli/utils/config-loader.ts` interpolated `error.message`, which is
  *   a **JSON dump of the issue array**. Measured on a real adopter carrying
  *   `resources.metadata` — a key VAT removed and had been silently discarding
  *   for releases — all five verbs (`resources scan/validate/query/check`,
@@ -67,13 +67,14 @@ const MAX_RENDERED_ISSUES = 20;
  * Strip the wrappers that sit between a declaration and the schema it describes.
  *
  * `resources` is a `ZodOptional<ZodObject>`, a collection's `validation` is a
- * `ZodOptional<ZodEffects<ZodObject>>`, and a walker that did not unwrap would
+ * `ZodOptional<ZodObject>`, a check is the input side of a `ZodPipe` (its
+ * `.transform()`), and a walker that did not unwrap would
  * give up on the first optional key — which is every key in this config.
  *
  * @param schema - Any schema
  * @returns The innermost schema it wraps, or itself
  */
-function unwrapSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
+function unwrapSchema(schema: z.ZodType): z.ZodType {
   if (
     schema instanceof z.ZodOptional
     || schema instanceof z.ZodNullable
@@ -81,9 +82,9 @@ function unwrapSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
     || schema instanceof z.ZodCatch
     || schema instanceof z.ZodReadonly
   ) {
-    return unwrapSchema(schema._def.innerType as z.ZodTypeAny);
+    return unwrapSchema(schema.def.innerType as z.ZodType);
   }
-  if (schema instanceof z.ZodEffects) return unwrapSchema(schema.innerType() as z.ZodTypeAny);
+  if (schema instanceof z.ZodPipe) return unwrapSchema(schema.def.in as z.ZodType);
   return schema;
 }
 
@@ -100,20 +101,20 @@ function unwrapSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
  *   or the walk met a shape this function does not model
  */
 function objectSchemaAt(
-  root: z.ZodTypeAny,
-  path: readonly (string | number)[],
-): z.ZodObject<z.ZodRawShape> | undefined {
+  root: z.ZodType,
+  path: readonly PropertyKey[],
+): z.ZodObject | undefined {
   let current = unwrapSchema(root);
   for (const segment of path) {
     if (current instanceof z.ZodObject) {
-      const shape = current.shape as Record<string, z.ZodTypeAny>;
+      const shape = current.shape as Record<string, z.ZodType>;
       const next = shape[String(segment)];
       if (next === undefined) return undefined;
       current = unwrapSchema(next);
     } else if (current instanceof z.ZodRecord) {
-      current = unwrapSchema(current.valueSchema as z.ZodTypeAny);
+      current = unwrapSchema(current.valueType as z.ZodType);
     } else if (current instanceof z.ZodArray) {
-      current = unwrapSchema(current.element as z.ZodTypeAny);
+      current = unwrapSchema(current.element as z.ZodType);
     } else {
       return undefined;
     }
@@ -130,8 +131,8 @@ const ROOT_LABEL = '(top level)';
  * @param path - A Zod issue path
  * @returns A dotted path, or {@link ROOT_LABEL} for the empty path
  */
-function dottedPath(path: readonly (string | number)[]): string {
-  return path.length === 0 ? ROOT_LABEL : path.join('.');
+function dottedPath(path: readonly PropertyKey[]): string {
+  return path.length === 0 ? ROOT_LABEL : path.map(String).join('.');
 }
 
 /**
@@ -162,9 +163,9 @@ function unrecognizedKeyRemedy(accepted: readonly string[] | undefined): string 
  * @param schema - The schema the document was parsed against, for key suggestions
  * @returns One or more lines, already indented
  */
-function renderIssue(issue: z.ZodIssue, schema: z.ZodTypeAny | undefined): string {
+function renderIssue(issue: z.core.$ZodIssue, schema: z.ZodType | undefined): string {
   const where = dottedPath(issue.path);
-  if (issue.code === z.ZodIssueCode.unrecognized_keys) {
+  if (issue.code === 'unrecognized_keys') {
     const keys = issue.keys.map((key) => `"${key}"`).join(', ');
     const accepted = schema === undefined ? undefined : objectSchemaAt(schema, issue.path)?.keyof().options;
     const noun = issue.keys.length === 1 ? 'key' : 'keys';
@@ -187,7 +188,7 @@ function renderIssue(issue: z.ZodIssue, schema: z.ZodTypeAny | undefined): strin
  */
 export function formatConfigValidationError(
   error: z.ZodError,
-  options: { configPath?: string; schema?: z.ZodTypeAny } = {},
+  options: { configPath?: string; schema?: z.ZodType } = {},
 ): string {
   const { configPath, schema } = options;
   const subject = configPath === undefined ? 'Invalid configuration' : `Invalid configuration in ${configPath}`;
@@ -220,8 +221,8 @@ export function formatConfigValidationError(
  * @returns The same issues, every non-`unrecognized_keys` one first, each
  *   group's relative order preserved
  */
-function fatalIssuesFirst(issues: readonly z.ZodIssue[]): z.ZodIssue[] {
-  const isUnknownKey = (issue: z.ZodIssue): boolean => issue.code === z.ZodIssueCode.unrecognized_keys;
+function fatalIssuesFirst(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
+  const isUnknownKey = (issue: z.core.$ZodIssue): boolean => issue.code === 'unrecognized_keys';
   return [...issues.filter((issue) => !isUnknownKey(issue)), ...issues.filter(isUnknownKey)];
 }
 
@@ -237,14 +238,14 @@ function fatalIssuesFirst(issues: readonly z.ZodIssue[]): z.ZodIssue[] {
  * @param issues - The issues from the failed strict parse
  * @returns A copy with every unrecognized key deleted
  */
-function withoutUnrecognizedKeys(raw: unknown, issues: readonly z.ZodIssue[]): unknown {
+function withoutUnrecognizedKeys(raw: unknown, issues: readonly z.core.$ZodIssue[]): unknown {
   const copy = structuredClone(raw);
   for (const issue of issues) {
-    if (issue.code !== z.ZodIssueCode.unrecognized_keys) continue;
+    if (issue.code !== 'unrecognized_keys') continue;
     let node: unknown = copy;
     for (const segment of issue.path) {
       if (node === null || typeof node !== 'object') break;
-      node = (node as Record<string | number, unknown>)[segment];
+      node = (node as Record<PropertyKey, unknown>)[segment];
     }
     if (node === null || typeof node !== 'object') continue;
     for (const key of issue.keys) {
@@ -295,7 +296,7 @@ export const CONFIG_LOAD_CODE = 'CONFIG_LOAD';
  * @returns The validated config, with unrecognized keys removed
  * @throws VatError `CONFIG_LOAD` when the config fails for any reason other than unknown keys
  */
-export function parseConfigAllowingUnknownKeys<S extends z.ZodTypeAny>(
+export function parseConfigAllowingUnknownKeys<S extends z.ZodType>(
   schema: S,
   raw: unknown,
   onUnknownKeys: (message: string) => void,
@@ -306,7 +307,7 @@ export function parseConfigAllowingUnknownKeys<S extends z.ZodTypeAny>(
 
   const { configPath } = options;
   const onlyUnknownKeys = strict.error.issues.every(
-    (issue) => issue.code === z.ZodIssueCode.unrecognized_keys,
+    (issue) => issue.code === 'unrecognized_keys',
   );
   if (!onlyUnknownKeys) {
     // Rendered from a REORDERED issue list, so the issue that made the config

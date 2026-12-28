@@ -25,11 +25,11 @@
           "description": "0-based position among the file's exports, in source order"
         },
         "name": {
+          "description": "The exported name, or null for `export *` and for `assignment` (`export =`, `module.exports =`), which replace the whole module and name no export",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The exported name, or null for `export *` and for `assignment` (`export =`, `module.exports =`), which replace the whole module and name no export"
+          ]
         },
         "kind": {
           "type": "string",
@@ -48,18 +48,18 @@
           "description": "The export form: `declaration` an `export` modifier (`export default function f` included); `local` `export { a as b }` or `export default ident`; `expression` `export default <other>`; `reexport` `export { a as b } from`; `star` `export * from`; `namespace` `export * as ns from`; `assignment` `export =` or `module.exports =`; `cjs` `exports.x =` or `module.exports.x =`; `globalNamespace` `export as namespace X`; `importAlias` `export import a = N.b`"
         },
         "local": {
+          "description": "The local name exported, or null when the form names none",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The local name exported, or null when the form names none"
+          ]
         },
         "imported": {
+          "description": "The source module's name for `reexport`, else null",
           "type": [
             "string",
             "null"
-          ],
-          "description": "The source module's name for `reexport`, else null"
+          ]
         },
         "import": {
           "anyOf": [

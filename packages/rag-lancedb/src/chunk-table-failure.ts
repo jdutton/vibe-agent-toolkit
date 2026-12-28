@@ -16,7 +16,7 @@ import type { Dirent } from 'node:fs';
 
 import { fsFaultOf, RAG_DATABASE_UNREADABLE_CODE, safePath, VatError } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
-import type { ZodObject, ZodRawShape } from 'zod';
+import type { ZodObject } from 'zod';
 
 import { DOCUMENTS_TABLE_NAME, TABLE_NAME } from './database-directory.js';
 import type { RagField, RagTable } from './lancedb-primitives.js';
@@ -35,7 +35,7 @@ const CORE_DOCUMENT_COLUMNS = ['resourceid', 'filepath', 'content', 'contenthash
 /** What this provider expects of the chunk table it reads. */
 export interface ChunkTableShape {
   readonly dbPath: string;
-  readonly metadataSchema: ZodObject<ZodRawShape>;
+  readonly metadataSchema: ZodObject;
   /** The embedding model's vector length. */
   readonly dimensions: number;
 }
@@ -112,7 +112,7 @@ function heldBy({ holds }: RagField): HeldKinds | null {
  * which a date shares with a boolean, and text with a bigint. A column only one side has is no difference
  * here, nor is one of `core`, which a metadata field of the same name never writes.
  */
-function metadataDifferences(fields: readonly RagField[], schema: ZodObject<ZodRawShape>, core: readonly string[]): string[] {
+function metadataDifferences(fields: readonly RagField[], schema: ZodObject, core: readonly string[]): string[] {
   const { holds } = metadataColumns(schema);
   const shared = fields.filter(({ name }) => !core.includes(name) && holds[name] !== undefined);
   const changed = shared.flatMap((field) => {
@@ -125,7 +125,7 @@ function metadataDifferences(fields: readonly RagField[], schema: ZodObject<ZodR
 /**
  * The refusal for a documents table whose metadata would be misread or lost; undefined when it would not.
  */
-export function documentsTableRefusal(dbPath: string, fields: readonly RagField[], schema: ZodObject<ZodRawShape>): VatError | undefined {
+export function documentsTableRefusal(dbPath: string, fields: readonly RagField[], schema: ZodObject): VatError | undefined {
   const differences = metadataDifferences(fields, schema, CORE_DOCUMENT_COLUMNS);
   return differences.length === 0 ? undefined : notThisBuilds(`The '${DOCUMENTS_TABLE_NAME}' table at ${dbPath}`, differences);
 }

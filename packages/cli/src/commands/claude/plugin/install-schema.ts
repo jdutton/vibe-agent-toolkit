@@ -22,20 +22,20 @@ export const PLUGIN_INSTALL_EXAMINED: ExaminedDeclaration = {
   whenZero: 'No install source was resolved — pass npm:<package>, a directory, a .zip or .tgz, or --dev from a built project.',
 };
 
-const PluginInstallDataSchema = z.object({
+const PluginInstallDataSchema = z.strictObject({
   /** The source as resolved: `npm:<pkg>`, `local:<dir>`, an archive path, the dev package, or the postinstall directory. */
   source: z.string(),
   sourceType: z.string(),
   dryRun: z.boolean(),
   /** `true` for `--dev`: each skill is a link to its build, not a copy. */
   symlink: z.boolean(),
-  skills: z.array(z.object({
+  skills: z.array(z.strictObject({
     name: z.string(),
     installPath: z.string(),
     /** The build a `--dev` link points at; `null` for a copy. */
     sourcePath: z.string().nullable(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export type PluginInstallData = z.infer<typeof PluginInstallDataSchema>;
 

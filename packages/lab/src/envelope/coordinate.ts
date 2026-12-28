@@ -94,23 +94,16 @@ export interface InstrumentVersion {
    * Whether the checkout the build came from had uncommitted changes, or `null`
    * when there was no checkout to ask.
    *
-   * **The same honesty axis B has already had, arriving late on axis C.** A
-   * `tree:` instrument built from a working tree with substantial uncommitted
-   * changes used to be stamped with its HEAD and nothing else, so the report
-   * claimed to describe a commit whose bytes never ran. The subject side had
-   * detected and printed `(DIRTY working tree)` for exactly this since it was
-   * written; the instrument side simply did not ask.
+   * A `tree:` arm built from uncommitted changes would otherwise be stamped with a
+   * commit whose bytes never ran.
    *
    * `null` is `commit === null` restated from the other end: a bare `dist/` and
    * a published tarball have no checkout, so there is nothing to be dirty.
    * {@link InstrumentVersionSchema} enforces the pairing, because a `false` on a
    * `dist:` arm would be a confident claim of cleanliness nobody checked.
    *
-   * A dirty arm's bytes are identified by {@link InstrumentVersion.closure},
-   * not by anything read from its source checkout: what ran is the BUILT
-   * output, and a fingerprint over the source would precisely identify
-   * something that is not the thing measured (you can edit source and never
-   * rebuild — the very failure this field exists to disclose).
+   * A dirty arm's bytes are identified by {@link InstrumentVersion.closure}: what
+   * ran is the BUILT output, which source can be edited without changing.
    */
   readonly dirty: boolean | null;
   /**
@@ -126,18 +119,11 @@ export interface InstrumentVersion {
    * definition compares as a different instrument: re-capture it. Nothing
    * detects that, and no version marker records the definition.
    *
-   * **The field that identifies the BYTES.** A `dist:` arm has no commit, so
-   * before this two `dist:` arms of one version were the same instrument to
-   * every comparison whatever they were built from; and a dependency's `dist/`
-   * can be rebuilt while every version string stays put. A dirty `tree:` arm
-   * is identified by it too, which is what lets two dirty builds at one commit
-   * finally compare unequal when their outputs differ.
+   * **The field that identifies the BYTES**: a `dist:` arm has no commit, and two dirty
+   * builds at one commit differ only here.
    *
-   * Every resolved build carries one. Required, never null, and `.strict()`: a
-   * stored report without one — from before the field existed, or an `npx:` report
-   * from before the lab installed the pin itself (`harness/npx-install.ts`), which
-   * may have measured another version than it names — is refused, not defaulted:
-   * the lab's documented refusal policy.
+   * Every resolved build carries one. A stored report without one may have measured
+   * another version than it names, so it is refused, not defaulted.
    */
   readonly closure: string;
 }
@@ -153,44 +139,40 @@ export interface Coordinate {
 export type Axis = 'subject' | 'subjectVersion' | 'instrument';
 
 export const SubjectRefSchema = z
-  .object({
+  .strictObject({
     id: z.string().min(1),
     source: z.string().min(1),
-  })
-  .strict();
+  });
 
 const SubjectVersionVariants = z.discriminatedUnion('kind', [
   z
-    .object({
+    .strictObject({
       kind: z.literal('git'),
       commit: z.string().min(1),
       ref: z.string().min(1).nullable(),
       dirty: z.boolean(),
       workingFingerprint: z.string().min(1).nullable(),
-    })
-    .strict(),
+    }),
   z
-    .object({
+    .strictObject({
       kind: z.literal('snapshot'),
       fingerprint: z.string().min(1),
-      fileCount: z.number().int().nonnegative(),
-    })
-    .strict(),
+      fileCount: z.int().nonnegative(),
+    }),
 ]);
 
 /**
  * Axis B, with the one cross-field rule the variants cannot express alone.
  *
  * The pairing IS the contract: a clean tree has nothing to fingerprint, and a
- * dirty one is comparable to itself only *because* of the fingerprint. A dirty
- * version without one would read as equal to every other dirty run at the same
- * commit — which is precisely the confusion the field was added to prevent.
+ * dirty one without a fingerprint would read as equal to every other dirty run at
+ * the same commit.
  */
 export const SubjectVersionSchema = SubjectVersionVariants.superRefine((value, ctx) => {
   if (value.kind !== 'git') return;
   if (value.dirty === (value.workingFingerprint !== null)) return;
   ctx.addIssue({
-    code: z.ZodIssueCode.custom,
+    code: 'custom',
     path: ['workingFingerprint'],
     message: value.dirty
       ? 'a dirty git subject must carry a workingFingerprint'
@@ -205,25 +187,21 @@ const NO_CLOSURE = 'the instrument has no closure digest: it may have measured a
  * Axis C, with the one cross-field rule the object shape cannot express alone.
  *
  * `dirty` is knowable exactly when `commit` is: both come from a checkout, and
- * neither exists without one. Allowing them to disagree would let a `dist:` arm
- * publish `dirty: false` — a confident claim of cleanliness over a build with no
- * working tree to have inspected — which is the same shape of lie as the missing
- * label this field was added to fix.
+ * neither exists without one.
  */
 export const InstrumentVersionSchema = z
-  .object({
+  .strictObject({
     version: z.string().min(1),
     commit: z.string().min(1).nullable(),
     dirty: z.boolean().nullable(),
     closure: z
-      .string({ invalid_type_error: NO_CLOSURE, required_error: NO_CLOSURE })
+      .string({ error: NO_CLOSURE })
       .regex(/^[0-9a-f]{64}$/, 'a closure digest is 64 lowercase hex characters'),
   })
-  .strict()
   .superRefine((value, ctx) => {
     if ((value.commit === null) === (value.dirty === null)) return;
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['dirty'],
       message:
         value.commit === null
@@ -233,12 +211,11 @@ export const InstrumentVersionSchema = z
   });
 
 export const CoordinateSchema = z
-  .object({
+  .strictObject({
     subject: SubjectRefSchema,
     subjectVersion: SubjectVersionSchema,
     instrument: InstrumentVersionSchema,
-  })
-  .strict();
+  });
 
 /**
  * Is this the same subject — the same entry in the same registry?

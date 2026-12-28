@@ -321,7 +321,7 @@ function isDirectory(dir: string, within: string): boolean {
  *
  * The schema refuses step 1's cases at the manifest before this runs, so here
  * step 1 is the belt to that suspender. The consumer keeps it because the
- * schema is `.passthrough()` Postel's-Law tolerant by design and this is the
+ * schema is loose, Postel's-Law tolerant by design and this is the
  * one place a wrong answer opens a directory.
  *
  * @returns `lexical` — the path as declared, resolved, which is what the
