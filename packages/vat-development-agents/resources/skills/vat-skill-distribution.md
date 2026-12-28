@@ -393,7 +393,7 @@ VAT's own plugin is a dependency of `vibe-agent-toolkit`, so the package to allo
 
 - npm hides what a hook prints, and the hook line exits 0 either way. Check with `vat claude plugin list`.
 - The hook acts only for a package named in the command. A dependency's hook adds nothing, nor does `pnpm add -g` or `bun add -g`, which do not say which package was asked for, and `npm update -g` does not refresh the plugin. Use the `npx` command for those.
-- Install one plugin package per command. npm runs hooks side by side, and two at once can lose one registration while both report success.
+- One command may name several plugin packages. npm runs their hooks at once, and each waits for the others, for up to 30 s.
 
 ### How plugin installation works
 

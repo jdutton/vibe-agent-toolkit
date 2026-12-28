@@ -93,6 +93,21 @@ describe('keyedRecord', () => {
     expect(issuesOf(JSON.parse('{"__proto__": 7}'))).toMatchObject([{ path: ['__proto__'] }, { code: 'invalid_type', path: ['__proto__'] }]);
   });
 
+  it('waits for an asynchronous value schema under a key it refuses', async () => {
+    const later = keyedRecord(lettersOnly, z.string().refine((value) => Promise.resolve(value === 'ok'), 'not ok'));
+    const parsed = await later.safeParseAsync(JSON.parse('{"a": "ok", "B1": "bad", "__proto__": "bad", "c": "bad"}'));
+
+    expect(parsed.error?.issues.map(({ path, message }) => [path, message])).toEqual([
+      [['B1'], 'letters only'],
+      [['B1'], 'not ok'],
+      [['c'], 'not ok'],
+      [['__proto__'], '`__proto__` cannot be used as a key here: rename it'],
+      [['__proto__'], 'not ok'],
+    ]);
+    // As every schema of Zod's does when it is not awaited.
+    expect(() => later.safeParse({ B1: 'bad' })).toThrow(z.core.$ZodAsyncError);
+  });
+
   it('refuses a value that is no record', () => {
     expect(issuesOf('text')).toMatchObject([{ code: 'invalid_type', message: expect.stringContaining('expected record') }]);
   });

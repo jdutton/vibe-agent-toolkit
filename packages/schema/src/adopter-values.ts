@@ -83,17 +83,19 @@ const PROTO_KEY_REFUSAL = '`__proto__` cannot be used as a key here: rename it';
 
 type AnyRecord = z.ZodRecord<z.core.$ZodRecordKey, z.core.$ZodType>;
 
-/** The issues an entry whose key the record refused is reported with: the key's own, then its value's. */
+type RawIssues = readonly z.core.$ZodRawIssue[];
+
+/** The issues an entry whose key the record refused is reported with: the key's own, then its value's, once it has them. */
 function refusedEntry(
   record: AnyRecord,
   key: PropertyKey,
-  keyIssues: readonly z.core.$ZodRawIssue[],
+  keyIssues: RawIssues,
   value: unknown,
   context: z.core.ParseContextInternal,
-): z.core.$ZodRawIssue[] {
+): RawIssues | Promise<RawIssues> {
+  const reported = (checked: z.core.ParsePayload): RawIssues => z.core.util.prefixIssues(key, [...keyIssues, ...checked.issues]);
   const checked = record._zod.def.valueType._zod.run({ value, issues: [] }, context);
-  if (checked instanceof Promise) throw new z.core.$ZodAsyncError();
-  return z.core.util.prefixIssues(key, [...keyIssues, ...checked.issues]);
+  return checked instanceof Promise ? checked.then(reported) : reported(checked);
 }
 
 /**
@@ -104,17 +106,30 @@ const KeyedRecord: z.core.$constructor<AnyRecord> = z.core.$constructor('KeyedRe
   z.ZodRecord.init(inst, def);
   const parseRecord = inst._zod.parse;
 
-  const withRefusedEntries = (payload: z.core.ParsePayload, input: Record<PropertyKey, unknown>, context: z.core.ParseContextInternal): z.core.ParsePayload => {
-    payload.issues = payload.issues.flatMap((issue) => {
+  // A promise when a refused entry's value answers later, as Zod's own record answers with one:
+  // whoever parses without awaiting is then told so by Zod.
+  const withRefusedEntries = (
+    payload: z.core.ParsePayload,
+    input: Record<PropertyKey, unknown>,
+    context: z.core.ParseContextInternal,
+  ): z.core.ParsePayload | Promise<z.core.ParsePayload> => {
+    const reports = payload.issues.map((issue) => {
       const [key] = issue.path ?? [];
       if (issue.code !== 'invalid_key' || issue.inst !== inst || key === undefined) return [issue];
       return refusedEntry(inst, key, issue.issues.map((own) => ({ ...own, input: key }) as z.core.$ZodRawIssue), input[key], context);
     });
     if (Object.prototype.propertyIsEnumerable.call(input, PROTO_KEY)) {
-      const refusal: z.core.$ZodRawIssue = { code: 'custom', input: PROTO_KEY, inst, message: PROTO_KEY_REFUSAL };
-      for (const issue of refusedEntry(inst, PROTO_KEY, [refusal], input[PROTO_KEY], context)) payload.issues.push(issue);
+      // `continue`, as a refinement's issue has it: the value is a record, so a union reports this issue and not every option it is not.
+      const refusal: z.core.$ZodRawIssue = { code: 'custom', input: PROTO_KEY, inst, message: PROTO_KEY_REFUSAL, continue: true };
+      reports.push(refusedEntry(inst, PROTO_KEY, [refusal], input[PROTO_KEY], context));
     }
-    return payload;
+    const withIssues = (settled: readonly RawIssues[]): z.core.ParsePayload => {
+      payload.issues = settled.flat();
+      return payload;
+    };
+    return reports.some((report) => report instanceof Promise)
+      ? Promise.all(reports.map((report) => Promise.resolve(report))).then(withIssues)
+      : withIssues(reports as RawIssues[]);
   };
 
   inst._zod.parse = (payload, context) => {

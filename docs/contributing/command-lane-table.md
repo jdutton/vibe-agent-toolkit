@@ -181,7 +181,8 @@ Three of these are on the list on a technicality worth stating — "does not enu
   `packages/cli/src/commands/cache/cache-measure.ts › listedOrVanished()`, driven from `clear.ts › clearCacheDirectory()` and `prune.ts › pruneCacheRoot()`
   (it measures the tree its remove plan then takes).
 - `vat claude plugin install` `readdirSync`s the source tree it copies (four sites in
-  `claude/plugin/install.ts`).
+  `claude/plugin/install.ts`), and its install hook lists npm's global `node_modules` for the link to
+  its own package (`packages/claude-marketplace/src/install/npm-placement.ts`, `isAskedOfNpm()`).
 - `vat ard emit` reads `vibe-agent-toolkit.config.yaml` plus the skill manifests that config already
   names, and never walks a tree to discover a population.
 - The `claude org skills list` / `delete` / `versions list` / `versions delete` verbs are pure

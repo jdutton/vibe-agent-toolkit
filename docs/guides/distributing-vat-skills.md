@@ -80,8 +80,8 @@ dependency of `vibe-agent-toolkit`, so the package to allow is the plugin's:
 
 npm hides what a hook prints, so check with `vat claude plugin list`. The hook acts only for a package named in
 the command. A dependency's hook adds nothing, nor does pnpm's or bun's, and `npm update -g` does not
-refresh the plugin: use the `npx` command for those. Install one plugin package per command: two hooks that
-run at once can lose one registration.
+refresh the plugin: use the `npx` command for those. One command may name several plugin packages: npm
+runs their hooks at once, and each waits for the others, for up to 30 s.
 
 Two installers exist and they write to different places:
 

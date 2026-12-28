@@ -85,20 +85,21 @@ export {
   writeUserState,
 } from './install/plugin-registry.js';
 export type { RegistryEdit } from './install/registry-edit.js';
-export type { PackageInstallOptions, PackageInstallPlan, PackageMarketplaceInstall, PackagePluginInstall } from './install/package-install.js';
-export { planPackageInstall } from './install/package-install.js';
+export { isAskedOfNpm } from './install/npm-placement.js';
+export type { PluginStateLockWait } from './install/plugin-state-lock.js';
+export type { PackageInstallOptions, PackageInstallPlan, PackageInstallRun, PackageMarketplaceInstall, PackagePluginInstall } from './install/package-install.js';
+export { withPackageInstallPlan } from './install/package-install.js';
 export type { DevSkillLink } from './install/dev-skill-links.js';
 export { linkDevSkills } from './install/dev-skill-links.js';
 
 // Plugin uninstall
 export type {
-  PluginUninstallPlan,
   UninstallAuthority,
   UninstallPluginsOutcome,
   UninstallPluginOptions,
   UninstallPluginResult,
 } from './install/plugin-uninstall.js';
-export { findPluginsByPackage, parsePluginKey, planPluginUninstall, uninstallPlugins } from './install/plugin-uninstall.js';
+export { findPluginsByPackage, parsePluginKey, uninstallPlugins } from './install/plugin-uninstall.js';
 
 // Plugin list
 export type {

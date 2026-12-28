@@ -1,4 +1,4 @@
-import { SeveritySchema } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, SeveritySchema } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import { ContentKeySchema } from '../content-key.js';
@@ -75,7 +75,7 @@ export const BlobRowSchema = z.strictObject({
   replacementCharacters: z.int().nonnegative()
     .describe('How many U+FFFD REPLACEMENT CHARACTERs the decode produced — a count of characters, not of malformed bytes, and one malformed run can collapse to a single U+FFFD. 0 for a clean decode, INCLUDING a document whose own text legitimately contains U+FFFD (the decode is attempted in fatal mode first, so valid input is never accused). Greater than 0 is proof the bytes are not valid in `encoding` — that much of this blob\'s indexed text is already garbage'),
   tokenEstimate: z.int().nonnegative().describe('Estimated token count for LLM context — over the WHOLE decoded text. What a harness charges for this blob as a memory file is `harness_blob_facts.injectedTokens`'),
-  frontmatter: z.record(z.string(), JsonValueSchema).nullable()
+  frontmatter: keyedRecord(z.string(), JsonValueSchema).nullable()
     .describe('Parsed frontmatter as JSON, for SQL, or null when the blob has no frontmatter mapping: no block and an empty one alike, which skill_text_facts.frontmatterFence tells apart for a markdown blob. LOSSY where JSON is: `.inf` and `.nan` read as null, `-0` as 0, a `!!timestamp` as a string, a `!!set` as an object. The exact value is frontmatterValue'),
   frontmatterValue: z.string().nullable()
     .describe('The decoded frontmatter mapping in the frontmatter codec encoding (frontmatter-codec.ts), exact for every value YAML decodes to; null exactly when frontmatter is null. What a resource\'s frontmatter is rebuilt from'),

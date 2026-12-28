@@ -1268,7 +1268,7 @@ built in and runs after the order above. The list is closed and matches by file 
 case-insensitively, at any depth; it is not a guarantee. A secret in a file under any other name
 (a `secrets.yml`, a `kubeconfig.yaml`), or a hard link to a listed file (a name check cannot see
 one), is routed like any ordinary file, so keep secrets out of files a glob routes. These kinds are
-not routed at all: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
+not routed at all: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
 `.yarnrc.yml` or `.yarnrc.yaml` is variant `yarnrc`: it is read as YAML and only these top-level
 keys are kept: `checksumBehavior`, `compressionLevel`, `defaultSemverRangePrefix`, `enableGlobalCache`, `enableImmutableInstalls`, `enableScripts`, `enableStrictSsl`, `enableTelemetry`, `nmHoistingLimits`, `nmMode`, `nodeLinker`, `npmPublishAccess`, `npmPublishRegistry`, `npmRegistries`, `npmRegistryServer`, `npmScopes`, `packageExtensions`, `plugins`, `pnpMode`, `supportedArchitectures`, `yarnPath`. Any other key answers zero rows, so a check about one (`enableHardenedMode`,
 `npmMinimalAgeGate`, `catalog`, `cacheFolder`) passes on nothing. Under a kept key every key starting
@@ -1283,9 +1283,9 @@ as `DATA_INCLUDE_GLOB_INERT` is; `exclude` the path or waive it per path rather 
 code's severity, which silences every credentials file. When the rule is why a declared block
 routed no file, the `CONFIG_INVALID` refusal says so.
 
-**If a broad glob already routed an untracked `.yarnrc.yml` or `.docker/config.json`** before this
-rule, its token was stored in the projection store and may be in a CI cache. Rotate the token,
-delete the CI `actions/cache` entries earlier releases saved (a `vat cache prune` cannot reach
+**If a broad glob already routed a `.yarnrc.yml`, or a file of one of these kinds** (a `.docker/config.json`, a
+`*.tfvars.json`) in an earlier version, its secrets were stored in the projection store and may be in
+a CI cache. Rotate them, delete the CI `actions/cache` entries earlier releases saved (a `vat cache prune` cannot reach
 them), and run `vat cache clear` locally.
 
 **Which files become TypeScript rows** (`resources.extractors.ts`). The extension decides, as the

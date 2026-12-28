@@ -54,6 +54,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/utils/src/io/git/git-root.ts',
   ],
   packageResolution: [
+    'packages/claude-marketplace/src/install/npm-placement.ts',
     'packages/rag/src/onnx-primitives.ts',
     'packages/resource-compiler/src/transformer/path-resolver.ts',
     'packages/utils/src/io/resolve/asset-reference.ts',

@@ -12,6 +12,7 @@ import { CANNOT_DENY_READS, diffSnapshots, type FaultRule, refuseSyncFs, snapsho
 import { describe, expect, it } from 'vitest';
 
 import { VAT_MARKETPLACE_MARKER } from '../../src/install/plugin-registry.js';
+import { withPluginStateLock } from '../../src/install/plugin-state-lock.js';
 import { findPluginsByPackage, parsePluginKey, planPluginUninstall, type UninstallAuthority, type UninstallPluginResult, uninstallPlugins } from '../../src/install/plugin-uninstall.js';
 import type { ClaudeUserPaths } from '../../src/paths/claude-paths.js';
 import { refusedRegistryWrite, rejectionOf, setupPluginTestPaths, underFaults } from '../test-helpers.js';
@@ -675,6 +676,30 @@ describe('a URL given as a plugin key', () => {
     }
     expect(isVatError(thrown, PLUGIN_KEY_INVALID_CODE), String(thrown)).toBe(true);
     expect(String(thrown)).not.toMatch(/operator|s3cret/);
+  });
+});
+
+describe('uninstallPlugins of a package', () => {
+  const { getPaths } = setupPluginTestPaths();
+
+  it('chooses the plugins once no other run is at work, and says which each result is of', async () => {
+    const paths = getPaths();
+    let uninstalled: ReturnType<typeof uninstallPlugins> | undefined;
+    await withPluginStateLock(paths.claudeDir, () => new Promise<void>((letGo) => {
+      uninstalled = uninstallPlugins({
+        pluginKeys: { ofPackage: '@test/pkg' },
+        paths,
+        authority: { kind: 'package', name: '@test/pkg' },
+        // The run it waits for installs a plugin of the package.
+        wait: { onWait: () => {
+          setupInstalledPlugin(paths, 'late', 'mp', '@test/pkg');
+          letGo();
+        } },
+      });
+    }));
+
+    expect((await uninstalled)?.results).toMatchObject([{ pluginKey: 'late@mp', removed: true }]);
+    expect(findPluginsByPackage('@test/pkg', paths)).toEqual([]);
   });
 });
 

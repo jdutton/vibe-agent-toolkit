@@ -68,6 +68,7 @@ const REFUSED_FILES: Readonly<Record<string, string>> = {
   'credentials.json': `{"token": "${SECRETS.refused}"}\n`,
   'client_secret_1.json': `{"installed": {"client_secret": "${SECRETS.refused}"}}\n`,
   'sa/prod-service-account.json': `{"private_key": "${SECRETS.refused}"}\n`,
+  'infra/prod.auto.tfvars.json': `{"db_password": "${SECRETS.refused}"}\n`,
   '.config/gh/hosts.yaml': `github.com:\n  oauth_token: ${SECRETS.refused}\n`,
   '.env': `NPM_TOKEN=${SECRETS.refused}\n`,
   '.env.local': `NPM_TOKEN=${SECRETS.refused}\n`,

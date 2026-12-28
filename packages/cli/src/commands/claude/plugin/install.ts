@@ -13,7 +13,7 @@
  * copying dist/skills/ to ~/.claude/skills/.
  *
  * Every lane resolves what it installs from (staging an archive under $TMPDIR first),
- * then calls {@link planInstall} and {@link executeInstall}: ONE plan of tree changes —
+ * then plans it and calls {@link executeInstall}: ONE plan of tree changes —
  * the marketplace copy, each plugin's cache, each skill, everything `vat.replaces`
  * removes — and the registry edit that agrees with it, applied as one transaction.
  */
@@ -26,10 +26,10 @@ import {
   type DevSkillLink,
   getClaudeUserPaths,
   linkDevSkills,
-  planPackageInstall,
   type PackageMarketplaceInstall,
   type RegistryEdit,
   requirePluginInstallNames,
+  withPackageInstallPlan,
 } from '@vibe-agent-toolkit/claude-marketplace';
 import {
   buildReport,
@@ -54,6 +54,7 @@ import { resolveVatBinPath } from '../../../utils/vat-bin-path.js';
 import { declaredNameOrRefuse } from '../../skills/skill-discovery.js';
 
 import {
+  announcedWait,
   detectSource,
   downloadNpmPackage,
   hookPackageName,
@@ -356,7 +357,8 @@ Description:
 
   One transaction: the marketplace copy, each plugin's cache, each skill, the
   registry files and everything vat.replaces removes change together, or not at
-  all. --dry-run prints the plan, one line per change ([dry-run] create|replace|
+  all. An install waits for another install or uninstall of plugins to finish, up
+  to 30 s. --dry-run prints the plan, one line per change ([dry-run] create|replace|
   remove|keep|subsumed <what> <path>), and changes nothing.
 
   Supported sources:
@@ -398,7 +400,9 @@ Exit Codes:
       its download included (EXTERNAL_API_FAILED); --build whose vat build failed,
       a staging copy under $TMPDIR it could not create or extract into (full,
       read-only, out of descriptors), a destination under ~/.claude (or -s) it
-      cannot examine or write (RUN_INCOMPLETE). Every such refusal changes
+      cannot examine or write, another install or uninstall of plugins still at
+      work after 30 s, a lock file under $TMPDIR a plugin install cannot make or
+      use (RUN_INCOMPLETE). Every such refusal changes
       nothing under ~/.claude. Only a tree vat.replaces removes that the OS will
       not delete once the registry is written refuses after the install
       (RUN_INCOMPLETE naming it), and then lists the installed skills. A plugin
@@ -542,6 +546,14 @@ const PLUGIN_TREE = 'plugin-tree';
 /** What a package's `package.json` must tell a plugin-tree install. */
 type PackageJsonForInstall = PackageJson;
 
+/** A package's built plugin marketplaces. */
+interface PluginTreeInput {
+  readonly kind: typeof PLUGIN_TREE;
+  readonly side: FsSide;
+  readonly rootDir: string;
+  readonly packageJson: PackageJsonForInstall;
+}
+
 /**
  * What a lane installs, once resolved — every path in it on `side`: the operator's tree
  * (`source`) or VAT's staging under $TMPDIR (`environment`).
@@ -550,7 +562,7 @@ type PackageJsonForInstall = PackageJson;
  * - `skill-dir`: one skill directory, installed under `skillName`.
  */
 type InstallInput =
-  | { readonly kind: typeof PLUGIN_TREE; readonly side: FsSide; readonly rootDir: string; readonly packageJson: PackageJsonForInstall }
+  | PluginTreeInput
   | { readonly kind: 'skills'; readonly side: FsSide; readonly rootDir: string; readonly skillNames: readonly string[] }
   | { readonly kind: 'skill-dir'; readonly side: FsSide; readonly skillPath: string; readonly skillName: string };
 
@@ -684,7 +696,7 @@ function copiedMarketplace(marketplaceName: string, srcMpDir: string, plugins: r
       write: (staged) => copyTree(srcMpDir, staged, '', { links: installLinks(side), side, onto: 'fresh' }),
       reads: [srcMpDir],
       // A `write` fill, not a `copy`: the planner proves every `copy` source again, and the whole package was
-      // proven readable once already ({@link planPluginTree}). The holding check still sees it (`reads`).
+      // proven readable once already ({@link installPluginTree}). The holding check still sees it (`reads`).
       plugins: plugins.map(({ pluginName, srcPluginDir }) => ({
         pluginName,
         cacheFill: { from: 'write', write: (staged) => copyTree(srcPluginDir, staged, '', { links: installLinks(side), side, onto: 'fresh' }), reads: [srcPluginDir] },
@@ -718,13 +730,13 @@ function devMarketplace(marketplaceName: string, srcMpDir: string, plugins: read
 }
 
 /**
- * Plan a plugin-tree install: every marketplace the package ships replaced whole (with
+ * Plan and execute a plugin-tree install: every marketplace the package ships replaced whole (with
  * VAT's marker), each plugin's cache, each `vat.replaces` plugin's cache and flat skill
  * removed, and the registry edit — one plan. Every name is checked and the whole source
  * proven readable before anything is decided. A marketplace directory already there is
  * replaced only when VAT installed it from this very package, or under `force` (`--force`).
  */
-async function planPluginTree(run: InstallRun, input: Extract<InstallInput, { kind: typeof PLUGIN_TREE }>, mode: 'copy' | 'dev'): Promise<PlannedInstall> {
+async function installPluginTree(run: InstallRun, input: PluginTreeInput, mode: 'copy' | 'dev'): Promise<void> {
   const { rootDir, packageJson, side } = input;
   const force = run.options.force === true;
   const marketplacesDir = safePath.join(rootDir, PLUGIN_MARKETPLACES_SUBPATH);
@@ -747,45 +759,42 @@ async function planPluginTree(run: InstallRun, input: Extract<InstallInput, { ki
   });
   const replaces = packageJson.vat?.replaces;
   const shipped = new Set(built.flatMap(({ install }) => install.plugins.map(({ pluginName }) => `${pluginName}@${install.marketplaceName}`)));
-  const planned = planPackageInstall({
+  await withPackageInstallPlan({
     marketplaces: built.map((each) => each.install),
     version,
     source: { source: 'npm', package: packageJson.name, version },
     replacedPluginKeys: marketplaceNames.flatMap((mp) => (replaces?.plugins ?? []).map((plugin) => `${plugin}@${mp}`)),
     force,
     paths,
-  });
-  const flatSkills = (replaces?.flatSkills ?? []).map((name): TreeChange => ({
-    op: 'remove',
-    dest: safePath.join(paths.skillsDir, assertSkillEntryName(name, 'vat.replaces.flatSkills')),
-    // The package says it replaces this legacy install: whatever is there goes.
-    ownership: { kind: 'force' },
-    label: `legacy flat skill ${name}`,
-  }));
-  return {
-    changes: [...planned.changes, ...flatSkills],
+  }, { dryRun: run.dryRun, wait: announcedWait(run.logger) }, (planned) => executeInstall(run, {
+    changes: [...planned.changes, ...flatSkillRemovals(paths.skillsDir, replaces?.flatSkills ?? [])],
     registry: planned.registry,
     replaced: planned.replaced.map((each) => ({ ...each, reinstalled: shipped.has(each.pluginKey) })),
     skills: built.flatMap((each) => each.skills),
     issues: built.flatMap((each) => each.issues),
-  };
+  }));
 }
 
-/**
- * Plan an install of `input`, with no side effect: the tree changes, the registry edit,
- * and what the run reports once they are done. `mode` is `dev` only for a plugin tree
- * whose skills are linked, not copied (`--dev`).
- */
-function planInstall(run: InstallRun, input: InstallInput, mode: 'copy' | 'dev'): Promise<PlannedInstall> {
-  if (input.kind === PLUGIN_TREE) return planPluginTree(run, input, mode);
-  // A skills lane plans synchronously; a refusal still rejects the returned promise.
-  return Promise.resolve().then(() => planSkills(run, input.side, input.kind === 'skills'
+/** The removal of each legacy flat skill the package's `vat.replaces` names. */
+function flatSkillRemovals(skillsDir: string, names: readonly string[]): TreeChange[] {
+  return names.map((name) => ({
+    op: 'remove',
+    dest: safePath.join(skillsDir, assertSkillEntryName(name, 'vat.replaces.flatSkills')),
+    // The package says it replaces this legacy install: whatever is there goes.
+    ownership: { kind: 'force' },
+    label: `legacy flat skill ${name}`,
+  }));
+}
+
+/** Plan an install of skills, with no side effect. */
+function planSkillsInput(run: InstallRun, input: Exclude<InstallInput, PluginTreeInput>): PlannedInstall {
+  return planSkills(run, input.side, input.kind === 'skills'
     ? input.skillNames.map((name) => ({ path: safePath.join(input.rootDir, 'dist', 'skills', skillNameToFsPath(name)), name, within: input.rootDir }))
     // The skill directory IS the input (the operator's own, or VAT's staging of an archive): its own `within`.
-    : [{ path: input.skillPath, name: input.skillName, within: input.skillPath }]));
+    : [{ path: input.skillPath, name: input.skillName, within: input.skillPath }]);
 }
 
-/** A package directory's plugin tree, as the input of {@link planInstall}. */
+/** A package directory's plugin tree, as the input of {@link install}. */
 function pluginTree(side: FsSide, rootDir: string, packageJson: PackageJsonForInstall): InstallInput {
   return { kind: PLUGIN_TREE, side, rootDir, packageJson };
 }
@@ -857,9 +866,13 @@ function leftover(run: InstallRun, issue: ValidationIssue): void {
   run.issues.push(issue);
 }
 
-/** Plan and execute `input`: every lane's last step. */
+/**
+ * Plan and execute `input`: every lane's last step. `mode` is `dev` only for a plugin tree whose
+ * skills are linked, not copied (`--dev`).
+ */
 async function install(run: InstallRun, input: InstallInput, mode: 'copy' | 'dev'): Promise<void> {
-  await executeInstall(run, await planInstall(run, input, mode));
+  if (input.kind === PLUGIN_TREE) await installPluginTree(run, input, mode);
+  else await executeInstall(run, planSkillsInput(run, input));
 }
 
 /** Run `work` in a fresh `$TMPDIR` staging directory (VAT's own: `environment`), disposed of after: see {@link inStaging}. */
@@ -1121,7 +1134,7 @@ export const __internal = {
   notPluginSkills,
   notSkills,
   outcomeOf,
-  planInstall,
+  planSkillsInput,
   record,
   replacedOutcome,
   selectSkills,

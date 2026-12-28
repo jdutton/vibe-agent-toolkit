@@ -1,4 +1,4 @@
-import { numberOrInfinity } from '@vibe-agent-toolkit/schema';
+import { keyedRecord, numberOrInfinity } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 /*
@@ -45,7 +45,7 @@ export const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
     z.boolean(),
     z.null(),
     z.array(JsonValueSchema),
-    z.record(z.string(), JsonValueSchema),
+    keyedRecord(z.string(), JsonValueSchema),
   ]))
 ).describe('An arbitrary JSON value (frontmatter, condition payloads, etc.)');
 

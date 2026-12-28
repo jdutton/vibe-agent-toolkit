@@ -71,7 +71,7 @@
       "name": "@vibe-agent-toolkit/cli",
       "version": "0.2.0-rc.22",
       "bin": {
-        "vat": "./dist/bin/vat.js",
+        "vat": "dist/bin/vat.js",
       },
       "dependencies": {
         "@vibe-agent-toolkit/agent-skills": "workspace:*",
@@ -142,7 +142,7 @@
       "name": "@vibe-agent-toolkit/lab",
       "version": "0.2.0-rc.22",
       "bin": {
-        "vat-lab": "./dist/bin/vat-lab.js",
+        "vat-lab": "dist/bin/vat-lab.js",
       },
       "dependencies": {
         "@vibe-agent-toolkit/schema": "workspace:*",
@@ -192,7 +192,7 @@
       "name": "@vibe-agent-toolkit/resource-compiler",
       "version": "0.2.0-rc.22",
       "bin": {
-        "vat-compile-resources": "./bin/vat-compile-resources",
+        "vat-compile-resources": "bin/vat-compile-resources",
       },
       "dependencies": {
         "@vibe-agent-toolkit/resources": "workspace:*",
@@ -286,7 +286,7 @@
       "name": "vibe-agent-toolkit",
       "version": "0.2.0-rc.22",
       "bin": {
-        "vat": "./bin/vat",
+        "vat": "bin/vat",
       },
       "dependencies": {
         "@vibe-agent-toolkit/cli": "workspace:*",

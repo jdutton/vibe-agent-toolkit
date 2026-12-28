@@ -57,6 +57,13 @@ describe('BlobRowSchema', () => {
     expect(BlobRowSchema.safeParse(row).success).toBe(true);
   });
 
+  it('refuses a `__proto__` key of the frontmatter, at the top as beneath', () => {
+    const own = JSON.parse('{"__proto__": 1}') as unknown;
+    for (const [frontmatter, path] of [[own, ['frontmatter', '__proto__']], [{ a: own }, ['frontmatter', 'a', '__proto__']]] as const) {
+      expect(BlobRowSchema.safeParse({ ...minimalBlob, frontmatter }).error?.issues).toMatchObject([{ path }]);
+    }
+  });
+
   it('accepts a blob with no frontmatter block', () => {
     expect(BlobRowSchema.safeParse(minimalBlob).success).toBe(true);
   });

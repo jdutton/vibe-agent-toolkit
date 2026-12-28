@@ -256,30 +256,41 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   - the lab's `arm-env.ts` and `verdict/compare.ts` import `compareByCodeUnit` from `fingerprint.ts`.
 - **Fix:** tidy them when the file is next touched.
 
+## Skill testing
+
+### A killed `vat skill test run` leaves its lock, and every later run of that skill is refused
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the lock is a file created only if absent (`.vat-skill-test.lock` in the harness root), and
+  removed on a normal exit or a terminating signal. A SIGKILL, an out-of-memory kill or a crash leaves it,
+  and nothing checks whether its owner is alive: each later run ends `HARNESS_LOCK_BUSY`, whose message
+  names the file to delete.
+- **Reproduce:** by reading; not run.
+- **Where:** `acquireHarnessLock` in
+  [`lock.ts`](../../packages/agent-skills/src/skill-test/lock.ts)
+- **Fix:** hold it with `holdSqliteLock` from `@vibe-agent-toolkit/utils/sqlite`, which the system lets go
+  when the process ends, however it ends.
+
 ## Plugin install and uninstall
 
-### Nothing holds a lock across an install's plan and its apply
+### A write Claude Code makes as a plugin's registry files are replaced can be lost
 
-- **Severity:** Important · **Effort:** M · **User-visible:** yes, as a plugin that is missing after an
-  install that reported success
-- **Mechanism:** an install or uninstall plans against the trees and registry files it reads, then
-  stages, swaps and rewrites them, with no lock across the plan and its apply. The apply re-examines
-  each destination before it parks or creates it, and the registry edit re-reads each registry file
-  and refuses when its bytes are no longer what the plan read — so a writer that lands BEFORE those
-  checks is refused, not overwritten. What is left is the instant between a check and the rename or
-  write it guards, and the fact that a second run is refused (`RUN_INCOMPLETE`, "changed by another
-  program … re-run") rather than made to wait. npm runs the install hooks of one command side by
-  side, so two plugin packages in one command meet it.
-- **Reproduce:** `npm install -g @acme/one @acme/two`, two packages that each ship a plugin through
-  VAT, with npm 10. Every run tried kept one registration of the two in `installed_plugins.json`. In
-  most, both hooks reported success; in the rest, the loser was refused, in output npm does not show.
-  npm exited 0 each time. Until this is fixed, install one plugin package per command.
-- **Where:** `requireUnchanged` in
-  [`registry-edit.ts`](../../packages/claude-marketplace/src/install/registry-edit.ts),
-  `requireAsPlanned` in [`apply.ts`](../../packages/utils/src/io/fs/tree-change/apply.ts)
-- **Fix:** take a lock file under the Claude plugins directory for the plan-and-apply, as the
-  skill-test harness lock does. It cannot cover Claude Code's own writes of `settings.json`, which
-  is why the byte comparison stays.
+- **Severity:** Minor · **Effort:** L · **User-visible:** yes, as a setting or a plugin that is missing
+- **Mechanism:** an install or uninstall holds a lock from its plan to its last write, but only against
+  another VAT run: Claude Code takes no lock VAT could wait for. The registry edit re-reads each file
+  and refuses when it is not what the plan read, so what is left is the instant between that check and
+  the rename that replaces the file. The lock file is in the temp directory, named by the user and the
+  Claude folder's real path, so these VAT runs do not wait for each other either: runs with different
+  temp directories (`TMPDIR`; `TEMP` or `TMP` on Windows), and runs of different users on one Claude
+  folder. In a temp directory that users share, another user can hold or take the file, and installs are
+  then refused.
+- **Reproduce:** by reading; not run.
+- **Where:** `pluginStateLockPath` in
+  [`plugin-state-lock.ts`](../../packages/claude-marketplace/src/install/plugin-state-lock.ts);
+  `requireUnchanged` in
+  [`registry-edit.ts`](../../packages/claude-marketplace/src/install/registry-edit.ts)
+- **Fix:** none for Claude Code without a lock it takes too; for VAT runs, a directory of the user's own
+  that `vat cache clear` does not delete.
 
 ### A `--dev` plugin's link into its own `skills/<name>/` resolves through the dev link once installed
 

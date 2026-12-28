@@ -26,6 +26,7 @@ import {
   type RegistryFiles,
   requirePluginPathSegment,
 } from './plugin-registry.js';
+import { type PluginStateLockWait, withPluginStateLock } from './plugin-state-lock.js';
 import { type RegistryEdit, registryEdit, type RegistryFileChange } from './registry-edit.js';
 
 /**
@@ -42,15 +43,21 @@ export type UninstallAuthority =
   | { readonly kind: 'force' };
 
 export interface UninstallPluginOptions {
-  /** Each "<pluginName>@<marketplace>"; all are uninstalled in one transaction. */
-  pluginKeys: readonly string[];
+  /**
+   * Each "<pluginName>@<marketplace>", or every plugin installed from an npm package
+   * ({@link findPluginsByPackage}, asked once no other run is at work); all are uninstalled in one transaction.
+   */
+  pluginKeys: readonly string[] | { readonly ofPackage: string };
   paths: ClaudeUserPaths;
   /** Required: no caller removes a plugin without deciding on whose word it is VAT's. */
   authority: UninstallAuthority;
   dryRun?: boolean;
+  /** How to wait for another install or uninstall. */
+  wait?: PluginStateLockWait;
 }
 
 export interface UninstallPluginResult {
+  pluginKey: string;
   /** true if plugin was found (and removed, or would remove in dryRun) */
   removed: boolean;
   /** set if directory existed but was not in the VAT registry, or a directory was kept */
@@ -119,7 +126,7 @@ function otherMarketplaceDirs(files: RegistryFiles, paths: ClaudeUserPaths, drop
 }
 
 /** An uninstall, decided: the tree plan, the registry edit that agrees with it, and what the run reports for each key. */
-export interface PluginUninstallPlan {
+interface PluginUninstallPlan {
   readonly plan: TreePlan;
   readonly registry: RegistryEdit;
   /** One per distinct key, in the order given. */
@@ -290,6 +297,7 @@ function resultOf(target: UninstallTarget, decided: Decided, enabled: boolean, d
   const { pluginKey, marketplace, inRegistry, found, notVats } = target;
   if (notVats !== undefined) {
     return {
+      pluginKey,
       removed: false,
       notVats: `Plugin "${pluginKey}" was not uninstalled, and nothing of it was changed: ${notVats}. Remove it in Claude Code (/plugin), or pass --force to remove it anyway.`,
       keptForSibling: [],
@@ -303,7 +311,7 @@ function resultOf(target: UninstallTarget, decided: Decided, enabled: boolean, d
   const warning = found ? warningOf(target, keptOf([...own, marketplaceChange]), dryRun) : undefined;
   const keptForSibling = [...own, marketplaceChange].flatMap((each) =>
     (each?.action === 'keep' && each.unexaminedSibling !== undefined ? [{ path: each.change.dest, sibling: each.unexaminedSibling }] : []));
-  return { removed: found, ...(warning === undefined ? {} : { warning }), keptForSibling, artifacts };
+  return { pluginKey, removed: found, ...(warning === undefined ? {} : { warning }), keptForSibling, artifacts };
 }
 
 const sameRole = (a: Role, b: Role): boolean =>
@@ -337,7 +345,7 @@ const sameRole = (a: Role, b: Role): boolean =>
  */
 export async function planPluginUninstall(opts: UninstallPluginOptions): Promise<PluginUninstallPlan> {
   const { paths, dryRun = false } = opts;
-  const keys = [...new Set(opts.pluginKeys)];
+  const keys = [...new Set('ofPackage' in opts.pluginKeys ? findPluginsByPackage(opts.pluginKeys.ofPackage, paths) : opts.pluginKeys)];
   for (const key of keys) parsePluginKey(key);
   const files = readRegistryFiles(paths);
   const targets = keys.map((key) => targetOf(key, files, paths, opts.authority));
@@ -366,15 +374,21 @@ export async function planPluginUninstall(opts: UninstallPluginOptions): Promise
  * file back, for every key, and is thrown. A failure after it (a moved-aside
  * directory the OS will not delete) cannot be undone and is not a refusal of the
  * uninstall: every key IS uninstalled, and the failure is returned as `leftover`,
- * naming what is left. Idempotent — a key not found is reported `removed: false`. A
- * dry run plans and stops.
+ * naming what is left. Idempotent — a key not found is reported `removed: false`. It
+ * waits for another install or uninstall ({@link withPluginStateLock}). A dry run plans and stops.
  *
  * @returns One result per distinct key in the order given, the plan's lines, and any leftover
  */
 export async function uninstallPlugins(opts: UninstallPluginOptions): Promise<UninstallPluginsOutcome> {
+  if (opts.dryRun !== true) return withPluginStateLock(opts.paths.claudeDir, () => uninstallNow(opts), opts.wait);
+  const { plan, results } = await planPluginUninstall(opts);
+  return { results, changes: plan.describe() };
+}
+
+/** {@link uninstallPlugins} once no other run is at work on the plugins. */
+async function uninstallNow(opts: UninstallPluginOptions): Promise<UninstallPluginsOutcome> {
   const { plan, registry, results } = await planPluginUninstall(opts);
   const changes = plan.describe();
-  if (opts.dryRun === true) return { results, changes };
   const { leftover } = await applyTreePlanOrLeftover(plan, { afterSwap: () => registry.apply() });
   return leftover === undefined ? { results, changes } : { results, changes, leftover };
 }

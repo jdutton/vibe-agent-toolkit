@@ -4,7 +4,7 @@
   "description": "Toolkit for skills, plugins, marketplaces and knowledge resources: audit, build, distribute, RAG and projection",
   "type": "module",
   "bin": {
-    "vat": "./bin/vat"
+    "vat": "bin/vat"
   },
   "files": [
     "bin",

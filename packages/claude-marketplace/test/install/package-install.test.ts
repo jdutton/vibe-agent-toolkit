@@ -14,8 +14,9 @@ import { type TreeFill, mkdirSyncReal, applyTreePlan, planTreeChanges, createSym
 import { diffSnapshots, snapshotTree } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
-import { planPackageInstall, type PackageInstallOptions } from '../../src/install/package-install.js';
+import { type PackageInstallOptions, type PackageInstallPlan, planPackageInstall, withPackageInstallPlan } from '../../src/install/package-install.js';
 import { VAT_MARKETPLACE_MARKER } from '../../src/install/plugin-registry.js';
+import { withPluginStateLock } from '../../src/install/plugin-state-lock.js';
 import type { ClaudeUserPaths } from '../../src/paths/claude-paths.js';
 import { rejectionOf, setupPluginTestPaths } from '../test-helpers.js';
 
@@ -67,10 +68,11 @@ function options(paths: ClaudeUserPaths, replaced: readonly string[] = []): Pack
 
 const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
 
-async function install(opts: PackageInstallOptions): Promise<void> {
-  const { changes, registry } = planPackageInstall(opts);
+async function applied({ changes, registry }: PackageInstallPlan): Promise<void> {
   await applyTreePlan(await planTreeChanges(changes), { afterSwap: () => registry.apply() });
 }
+
+const install = (opts: PackageInstallOptions): Promise<void> => applied(planPackageInstall(opts));
 
 describe('planPackageInstall', () => {
   const { getPaths } = setupPluginTestPaths();
@@ -182,6 +184,34 @@ describe('planPackageInstall', () => {
 // trees are in place — after a copy that can take a while. Anything written to a registry file in
 // between (another install, Claude Code saving settings.json) used to be overwritten from the stale
 // read, and a rollback put the stale bytes back over it.
+describe('withPackageInstallPlan', () => {
+  const { getPaths } = setupPluginTestPaths();
+
+  it('plans once no other run is at work, so that what that one registered stays', async () => {
+    const paths = getPaths();
+    let installed: Promise<void> | undefined;
+    await withPluginStateLock(paths.claudeDir, () => new Promise<void>((letGo) => {
+      installed = withPackageInstallPlan(options(paths), {
+        dryRun: false,
+        wait: { onWait: () => {
+          priorPlugin(paths, OLD);
+          letGo();
+        } },
+      }, applied);
+    }));
+    await installed;
+
+    expect(Object.keys(readJson(paths.installedPluginsPath)['plugins'] as object)).toEqual([OLD_KEY, NEW_KEY]);
+  });
+
+  it('waits for no one under a dry run, which changes nothing', async () => {
+    const paths = getPaths();
+    const changes = await withPluginStateLock(paths.claudeDir, () =>
+      withPackageInstallPlan(options(paths), { dryRun: true, wait: { limitMs: 0 } }, async (plan) => plan.changes));
+    expect(changes).not.toEqual([]);
+  });
+});
+
 describe('the registry edit never overwrites a registry file that changed since the plan read it', () => {
   const { getPaths } = setupPluginTestPaths();
 

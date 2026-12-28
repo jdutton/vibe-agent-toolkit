@@ -8,6 +8,8 @@
  * the case root (the temp-dir snapshot is keyed relative to the temp dir itself).
  */
 
+import { createHash } from 'node:crypto';
+
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
 import { fsFaultOf, isFsFaultError, isLayoutFault, toForwardSlash, toForwardSlashAnyPlatform, type FsFaultClass, type FsFaultError } from '@vibe-agent-toolkit/utils';
 import { diffSnapshots, subtree, type FsCall, type TreeSnapshot } from '@vibe-agent-toolkit/utils/testing';
@@ -123,6 +125,14 @@ function namesSegment(statement: string, segment: string): boolean {
     if (!/^[\w/-]/.test(next) && !/^\.\S/.test(next)) return true;
   }
   return false;
+}
+
+const EMPTY_FILE_SHA256 = createHash('sha256').digest('hex');
+
+/** Whether `key` is the lock file a plugin install or uninstall takes (`pluginStateLockPath`), which stays, empty, for the next one. */
+function isIdleLock(key: string, tmp: TreeSnapshot): boolean {
+  const entry = tmp.get(key);
+  return /^vat-plugin-install-[0-9a-f]{16}\.lock$/.test(key) && entry?.kind === 'file' && entry.sha256 === EMPTY_FILE_SHA256;
 }
 
 /**
@@ -356,7 +366,7 @@ export function violations(e: CaseEvidence): string[] {
   found.push(...((e.outcome.exitCode ?? 0) === 0 ? exitedZero(e) : exitedNonZero(e)), ...claimAgrees(e));
   const sources = diffSnapshots(e.sourcesBefore, e.sourcesAfter);
   if (sources.length > 0) found.push(`I5: a source tree changed:\n${sources.join('\n')}`);
-  const tmp = [...e.tmpAfter.keys()].filter((key) => key !== ROOT_KEY);
+  const tmp = [...e.tmpAfter.keys()].filter((key) => key !== ROOT_KEY && !isIdleLock(key, e.tmpAfter));
   for (const key of unnamedTmpResidue(tmp, e)) found.push(`I6: ${key} was left in TMPDIR`);
   for (const key of unnamedResidue(residueKeys(e.after), e.before, e)) found.push(`I6: staging residue ${key} was left behind and nothing names it`);
   found.push(...registryAgrees(e), ...refusalOwedByTable(e));

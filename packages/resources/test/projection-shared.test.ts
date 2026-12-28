@@ -52,6 +52,14 @@ describe('JsonValueSchema', () => {
     expect(JsonValueSchema.safeParse(value).success).toBe(true);
   });
 
+  it.each([
+    ['at the top', '{"__proto__": {"a": 1}}', ['__proto__']],
+    ['inside a list in an object', '{"a": [{"__proto__": 1}]}', ['a', 0, '__proto__']],
+  ])('refuses a `__proto__` key %s, saying which key and why', (_where, json, path) => {
+    // A record drops the key without a word, so the caller's payload would arrive with part of it gone.
+    expect(JsonValueSchema.safeParse(JSON.parse(json)).error?.issues).toMatchObject([{ path, message: expect.stringContaining('`__proto__` cannot be used as a key') }]);
+  });
+
   it('rejects a function', () => {
     expect(JsonValueSchema.safeParse(() => 'nope').success).toBe(false);
   });

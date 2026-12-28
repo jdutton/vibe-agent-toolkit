@@ -8,11 +8,10 @@
  * - npm postinstall hook
  */
 
-import { basename, dirname } from 'node:path';
-
-import { everywhere, type FsSide, safePath, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
+import { isAskedOfNpm, type PluginStateLockWait } from '@vibe-agent-toolkit/claude-marketplace';
+import { everywhere, type FsSide, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
-import { canonicalPath, outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
+import { outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
@@ -20,6 +19,11 @@ import { requireInputPath } from '../../../utils/project-root-policy.js';
 
 import { packNpmPackage } from './npm-pack.js';
 
+
+/** Say so when another install or uninstall of plugins holds this one up. */
+export function announcedWait(logger: { info: (message: string) => void }): PluginStateLockWait {
+  return { onWait: () => logger.info('   Waiting for another install or uninstall of Claude Code plugins to finish...') };
+}
 
 export type SkillSource = 'npm' | 'local' | 'zip' | 'tgz' | 'npm-postinstall' | 'dev';
 
@@ -226,31 +230,6 @@ export function isGlobalNpmInstall(): boolean {
   return isGlobal && isPostinstall && isInstallCommand;
 }
 
-/** The one package whose plugin comes with another: installing the toolkit is asking for its plugin. */
-const TOOLKIT_PACKAGE = 'vibe-agent-toolkit';
-const TOOLKIT_PLUGIN_PACKAGE = '@vibe-agent-toolkit/vat-development-agents';
-
-/** The global `node_modules` of an npm `prefix`: the first on POSIX, the second on Windows. */
-const globalModules = (prefix: string): string[] => [safePath.join(prefix, 'lib', 'node_modules'), safePath.join(prefix, 'node_modules')];
-
-/**
- * Whether `directory` is a package's own folder straight in `modules`, or in a scope's folder there.
- * npm puts nothing but what the user named there, under its alias when it was given one.
- */
-export function isStraightIn(modules: string, directory: string): boolean {
-  const holder = dirname(directory);
-  return holder === modules || (basename(holder).startsWith('@') && dirname(holder) === modules);
-}
-
-/**
- * Every directory npm gives `name` when the user asked for it with `npm install -g`: straight in the
- * global `node_modules`, or a link there to a directory the user gave. A dependency lies inside the package that brought it.
- */
-export function placesOfUserInstall(prefix: string, name: string): string[] {
-  const brought = name === TOOLKIT_PLUGIN_PACKAGE ? [safePath.join(TOOLKIT_PACKAGE, 'node_modules', name)] : [];
-  return globalModules(prefix).flatMap((modules) => [name, ...brought].map((place) => safePath.join(modules, place)));
-}
-
 /** The package whose lifecycle script this is: npm and pnpm name it, bun leaves it to its `package.json`. */
 export async function hookPackageName(packageDir: string): Promise<string> {
   const told = readOperatorEnv('npm_package_name', 'npmConfig') ?? '';
@@ -259,17 +238,12 @@ export async function hookPackageName(packageDir: string): Promise<string> {
 
 /**
  * Whether the user asked npm for the package at `packageDir`, whose hook this is, rather than for one
- * that depends on it. npm says so nowhere, so its place tells; no place (pnpm, bun) is `false`.
+ * that depends on it ({@link isAskedOfNpm}). Under pnpm and bun, which name no prefix, it is `false`.
  *
  * @throws FsFaultError on the source when the OS refuses to say where the package is
  */
 export async function isUserInstall(packageDir: string): Promise<boolean> {
   const prefix = readOperatorEnv('npm_config_global_prefix', 'npmConfig');
   if (!isGlobalNpmInstall() || prefix === undefined) return false;
-  const name = await hookPackageName(packageDir);
-  return withFsFaultSync({ side: 'source', action: 'locate the package npm is installing', path: packageDir }, () => {
-    const own = canonicalPath(packageDir, packageDir);
-    return globalModules(prefix).some((modules) => isStraightIn(canonicalPath(modules, prefix), own))
-      || placesOfUserInstall(prefix, name).some((place) => canonicalPath(place, prefix) === own);
-  });
+  return isAskedOfNpm({ prefix, name: await hookPackageName(packageDir), directory: packageDir });
 }

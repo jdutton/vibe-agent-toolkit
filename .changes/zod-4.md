@@ -19,8 +19,10 @@
 - **Library: `createCustomRAGChunkSchema()` runs a refinement on your metadata schema against the whole
   chunk.** The LanceDB provider refuses a metadata schema with a refinement on the whole object, which it
   never applied: put the rule on a field.
-- **A `__proto__` key in a config, a plugin manifest, Claude settings or an install registry is refused.** It was
-  dropped without a word.
+- **`__proto__` is refused as a name you choose:** the key of a map such as `resources.collections`, `env`,
+  `enabledPlugins` or the marketplaces of an install registry, and any key in an extent rule's `payload`. It was
+  dropped without a word. Anywhere else in VAT's config, a plugin manifest (its inline `hooks`, `mcpServers` and
+  `lspServers` included), Claude's settings or an install registry, nothing changes.
 
 ### Added
 

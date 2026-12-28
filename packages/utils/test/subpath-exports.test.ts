@@ -442,7 +442,7 @@ const TESTING_EXPORTS = [
 
 const NET_EXPORTS = ['NO_REQUEST_MADE', 'NetError', 'fetch', 'isKeyText', 'retryAfterMs', 'withoutKey'];
 
-const SQLITE_EXPORTS = ['openDatabase', 'openMemoryDatabase'];
+const SQLITE_EXPORTS = ['holdSqliteLock', 'isSqliteContended', 'openDatabase', 'openMemoryDatabase', 'sqlitePrimaryResultCode'];
 
 const ARCHIVE_EXPORTS = [
   'ARCHIVE_DOWNLOAD_MAX_BYTES',
@@ -693,7 +693,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'RecordedCalls',
   ],
   './reduce-outcomes': [],
-  './sqlite': [],
+  './sqlite': ['SqliteLockHold'],
   './testing': [
     'AbsenceObservation',
     'AbsenceRows',
