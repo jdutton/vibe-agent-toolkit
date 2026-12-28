@@ -32,7 +32,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { countWork } from '@vibe-agent-toolkit/utils';
 
 import { type PlannedVerdict, type RowSetVerdict, validateRowSet, type VerdictSource, type VerdictsFor } from './collection-data-validation.js';
-import type { RowSetId } from './projection/row-set-id.js';
+import { ROW_SET_ID_FIELDS, type RowSetId } from './projection/row-set-id.js';
 import { reduceSubjectText, type ReduceCandidate, type ReduceSubjectId, type StoredReduceName } from './projection/store.js';
 import type { StoreReads } from './projection/stored-reads.js';
 import { fileAnswer, flushReduces, isKeyedByItsCalls, parsedDocument, reduceKeyOf, reduceStageOf } from './projection/stored-reduce.js';
@@ -52,14 +52,14 @@ interface VerdictSubject {
 }
 
 /**
- * The subject a pair's verdict is filed under: the row set's identity as printable text (no NUL,
- * which a store's text column may not hold) and the schema set's digest, keyed as every stored
+ * The subject a pair's verdict is filed under: the row set's whole identity as printable text (every
+ * field, in a JSON array: no NUL, which a store's text column may not hold) and the schema set's digest, keyed as every stored
  * reduce is.
  */
 function subjectOf(rowSetId: RowSetId, compiled: CompiledSchema): VerdictSubject {
   const id: ReduceSubjectId = {
     reduce: VERDICT_REDUCE,
-    subject: `${rowSetId.instance}:${rowSetId.variant}:${String(rowSetId.contentKey)}`,
+    subject: JSON.stringify(ROW_SET_ID_FIELDS.map((field) => rowSetId[field])),
     anchor: compiled.schemaSetDigest,
   };
   return { id, key: reduceKeyOf(id, NO_CALLS) };

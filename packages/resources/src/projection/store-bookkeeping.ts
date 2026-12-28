@@ -17,6 +17,8 @@
  * (`autoIncrement`): SQLite never leaves that one null, and declares it by its own spelling.
  */
 
+import { ROW_SET_ID_FIELDS } from './row-set-id.js';
+
 /** A bookkeeping column's storage type: the two SQLite affinities these tables use. */
 export type BookkeepingColumnType = 'TEXT' | 'INTEGER';
 
@@ -216,11 +218,10 @@ const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
  *   orders nothing. It is never assigned twice, as defence in depth: a write clears a number's rows
  *   before it files its own under it.
  * - `row_set_keys` is the row-set tier's own ledger, the same record per row set
- *   (`contentKey`, `instance`, `variant`: the three fields of a `RowSetId`,
- *   never a hash of them), against its own budget. Presence is read from it;
+ *   (every field of a `RowSetId`, `ROW_SET_ID_FIELDS`, never a hash of them), against its own budget. Presence is read from it;
  *   one ledger per tier, so a large data corpus never evicts blob facts. `rowSetId` is the number its
  *   stored rows carry in place of the content key and the variant (the instance is the table's own),
- *   on `blobId`'s terms. Every read and join matches the instance too, so no row left behind could be
+ *   on `blobId`'s terms. Every read and join matches the whole identity too, so no row left behind could be
  *   read as another row set's even if a number were assigned twice.
  * - `reduce_keys` is the reduce tier's ledger: one row per stored subject answer, under the digest
  *   of its reduce, subject, anchor and recorded calls (`reduceKey`, `reduceKeyOf`), with the subject
@@ -261,10 +262,10 @@ export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
   },
   rowSetKeys: {
     name: 'row_set_keys',
-    columns: [ROW_SET_ID, CONTENT_KEY, { name: 'instance', type: 'TEXT' }, { name: 'variant', type: 'TEXT' }, WRITTEN_AT, BYTES],
+    columns: [ROW_SET_ID, ...ROW_SET_ID_FIELDS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, BYTES],
     primaryKey: [ROW_SET_ID.name],
     autoIncrement: true,
-    unique: [CONTENT_KEY.name, 'instance', 'variant'],
+    unique: [...ROW_SET_ID_FIELDS],
   },
   reduceKeys: {
     name: 'reduce_keys',

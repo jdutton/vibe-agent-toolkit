@@ -29,10 +29,11 @@ import { callsDigest } from '@vibe-agent-toolkit/utils/recorded-calls';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
-import { NO_DATA_STAGE_SEAMS, rowSetDefectIssues, type DataStageSeams, type RowSetDemand } from '../src/projection/data-stage.js';
+import { NO_DATA_STAGE_SEAMS, rowSetDefectIssues, type DataStageSeams } from '../src/projection/data-stage.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { __resetReduceOutcomesDumpForTest, installReduceOutcomesDump, writeReduceOutcomesDump } from '../src/projection/reduce-outcomes-dump.js';
 import { dataRoutingFor } from '../src/projection/router.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 import type { ReduceCandidate, ReduceSubjectId, ReduceWrite } from '../src/projection/store.js';
 import { reduceKeyOf } from '../src/projection/stored-reduce.js';
 import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';

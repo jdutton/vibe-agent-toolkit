@@ -83,7 +83,7 @@ function makeStore(): unknown {
     readExtent: guarded(undefined),
     writeRowSets: guarded(undefined),
     // Holds nothing, as the blob tier: every row set is absent.
-    readRowSets: guarded({ rows: {}, present: new Set() }),
+    readRowSets: guarded(new Map()),
     // Holds nothing, as the other tiers: every subject is a miss.
     readReduces: guarded(new Map()),
     // A re-stamp that lands, as the port's contract returns.

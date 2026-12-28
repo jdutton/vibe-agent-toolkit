@@ -45,6 +45,7 @@ import {
   projectionColumnTypes,
   projectionRowShape,
   quoteIdentifier,
+  ROW_SET_ID_FIELDS,
   ROW_SET_TABLES,
   rowSetIdText,
   STORE_BOOKKEEPING_TABLES,
@@ -685,32 +686,25 @@ function blobCopyFilter(spec: StoredTableSpec, contentKeys: readonly ContentKey[
   };
 }
 
-/** The row-set ledger. */
-const ROW_SET_LEDGER = STORE_BOOKKEEPING_TABLES.rowSetKeys;
+/** The row-set ledger, by its attached name. */
+const ROW_SET_LEDGER = `${STORE_SCHEMA}.${quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetKeys.name)}`;
 
-/**
- * One of the row-set ledger's identity columns, by the `RowSetId` field it holds, quoted: bound by NAME,
- * as `store.ts` binds the ledger key, so a reordered declaration cannot swap two columns here.
- *
- * @param name - The column, a `RowSetId` field
- * @returns The quoted column
- * @throws TypeError When the ledger's identity does not name the column
- */
-function rowSetLedgerColumn(name: keyof RowSetId): string {
-  if (!ROW_SET_LEDGER.unique.includes(name)) {
-    throw new TypeError(`"${ROW_SET_LEDGER.name}" keys a row set on no '${name}' column`);
-  }
-  return quoteIdentifier(name);
+/** @returns A row set's identity columns, `of` the ledger's alias, in the order {@link boundIdentity} answers them */
+function ledgerIdentity(of: string): string {
+  return ROW_SET_ID_FIELDS.map((field) => `${of}.${quoteIdentifier(field)}`).join(', ');
+}
+
+/** @returns The fields of one bound id, `source` its JSON array, in {@link ROW_SET_ID_FIELDS} order */
+function boundIdentity(source: string): string {
+  return ROW_SET_ID_FIELDS.map((_, index) => `json_extract(${source}, '$[${String(index)}]')`).join(', ');
 }
 
 /**
- * The row-set tier's filter: the ledger's rows of the table's instance, `(contentKey, variant)`
- * matched as a PAIR against the ids, and each one's stored rows found by its number. The number
- * joins and does nothing else: the copy orders by the relation's own key, so it fills the run
- * database alike whatever order the store was filled in.
+ * The row-set tier's filter: the ledger's rows of the run's ids, and each one's stored rows found by
+ * its number. The number only joins: the copy orders by the relation's own key.
  *
- * ⛔ Never `contentKey IN (...) AND variant IN (...)`: with `(A, json)` and `(B, jsonc)` routed, that
- * admits the store's `(A, jsonc)`, a foreign row set of the same bytes read as another variant.
+ * ⛔ The WHOLE identity, as one row value, never field by field: with `(A, json)` and `(B, jsonc)`
+ * routed, `contentKey IN (...) AND variant IN (...)` admits the store's `(A, jsonc)`.
  *
  * @param spec - The row-set table being copied
  * @param ids - The run's row sets; an id named twice is one
@@ -724,21 +718,18 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
     throw new TypeError(`"${spec.name}" holds the "${spec.instance}" instance's row sets, not "${foreign.instance}"'s.`);
   }
   const unique = [...new Map(ids.map((id) => [rowSetIdText(id), id])).values()].sort(compareRowSetIds);
-  const parameter = JSON.stringify(unique.map((id) => [id.contentKey, id.variant]));
-  const pair = (source: string): string => `json_extract(${source}, '$[0]'), json_extract(${source}, '$[1]')`;
-  const ledger = `${STORE_SCHEMA}.${quoteIdentifier(ROW_SET_LEDGER.name)}`;
-  const ledgerHolds = `${rowSetLedgerColumn('instance')} = ? AND (${rowSetLedgerColumn('contentKey')}, ${rowSetLedgerColumn('variant')}) = (${pair('ids.value')})`;
+  const parameter = JSON.stringify(unique.map((id) => ROW_SET_ID_FIELDS.map((field) => id[field])));
   return {
     from: numberedJoinSql(spec, STORE_SCHEMA),
     column: (column) => joinedColumn(spec, column),
-    where: `(k.${rowSetLedgerColumn('contentKey')}, k.${rowSetLedgerColumn('variant')}) IN (SELECT ${pair('value')} FROM json_each(?))`,
+    where: `(${ledgerIdentity('k')}) IN (SELECT ${boundIdentity('value')} FROM json_each(?))`,
     parameters: [parameter],
     assertHeld: (database) => {
       // Which ids the ledger does NOT hold, by their position in the bound array: exactly the
       // evicted ids, with no text form of an id rebuilt from a row.
       const gone = database
-        .prepare(`SELECT ids.key AS position FROM json_each(?) AS ids WHERE NOT EXISTS (SELECT 1 FROM ${ledger} WHERE ${ledgerHolds}) ORDER BY ids.key`)
-        .all(parameter, spec.instance) as { position: number }[];
+        .prepare(`SELECT ids.key AS position FROM json_each(?) AS ids WHERE NOT EXISTS (SELECT 1 FROM ${ROW_SET_LEDGER} AS k WHERE (${ledgerIdentity('k')}) = (${boundIdentity('ids.value')})) ORDER BY ids.key`)
+        .all(parameter) as { position: number }[];
       const missing = gone.flatMap(({ position }) => unique.slice(position, position + 1));
       if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation, ids: missing });
     },

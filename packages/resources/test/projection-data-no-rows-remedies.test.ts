@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { keyContent, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
-import type { RowSetDemand } from '../src/projection/data-stage.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 
 import { extractorOf, stage, staged, type Realized } from './helpers/data-stage-fixture.js';
 

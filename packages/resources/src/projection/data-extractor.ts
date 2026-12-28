@@ -12,6 +12,13 @@
  * It runs in the parse worker only (ADR I8): `parser-loader.ts` is its one
  * importer, held by `packages/dev-tools/test/parser-import-boundary.test.ts`.
  *
+ * ## One parse, every consumer
+ *
+ * What the parsers build is a {@link DataParse}, and the rows are made from it by a consumer
+ * ({@link DATA_CONSUMERS}). A job with several consumers of one file makes each parse once
+ * ({@link extractDataRowSets}). An `.npmrc` has no such parse: `data-ini.ts` decodes it line by line
+ * as it drops what may be a credential, so no consumer is handed the rest.
+ *
  * ## Structure before the parse
  *
  * `jsonc-parser`'s `parseTree` recurses once per open bracket or brace, and its
@@ -83,9 +90,10 @@ import {
   pushNodeConditions,
   settleRows,
 } from './data-row-rules.js';
-import { extractYamlRows } from './data-yaml.js';
+import { composeYaml, type ComposedYaml, extractYamlRows } from './data-yaml.js';
 import { keptYarnrcRows } from './data-yarnrc.js';
 import { lineStarts, positionOf } from './line-index.js';
+import { consumed, type ConsumerExtraction, once, type RowSetConsumers } from './row-set-consumers.js';
 
 /** A row of the instance's tables minus the pair the data stage adds: the extractor never sees the content key. */
 type WithoutPair<Row> = Omit<Row, 'blob' | 'variant'>;
@@ -138,12 +146,6 @@ export type RowSetExtraction<Rows, Code extends string> =
 /** What one data extraction answers ({@link RowSetExtraction}). */
 export type DataExtraction = RowSetExtraction<ExtractedDataRows, DataDefectCode>;
 
-/**
- * What a data job settles to on the pool: the rows or the document's defect. A
- * breach never resolves; the pool rejects it as a `ParseLimitError`.
- */
-export type DataRowsAnswer = Exclude<DataExtraction, { readonly outcome: 'breach' }>;
-
 /** One document to extract. */
 export interface DataExtractInput {
   /** The decoded text, BOM stripped. */
@@ -165,19 +167,88 @@ const PARSE_OPTIONS: Readonly<Record<JsonVariant, jsonc.ParseOptions>> = {
   jsonc: { disallowComments: false, allowTrailingComma: true, allowEmptyContent: false },
 };
 
+/** The output caps an extraction is held to. */
+type Limits = Pick<ParseLimits, OutputLimitName>;
+
+/** Why a text was not parsed to a tree: its defect, or the output cap its shape alone breaches. */
+type Unparsed = Exclude<DataExtraction, { readonly outcome: 'rows' }>;
+
+/** One JSON text's tree, and how deep its containers nest. */
+interface JsonTree {
+  readonly outcome: 'tree';
+  readonly root: jsonc.Node;
+  readonly depth: number;
+}
+
+/** One file as every consumer of it reads it: its text, and each parse of it made at most once. */
+interface DataParse {
+  readonly input: DataExtractInput;
+  /** The output caps the job runs under. */
+  readonly limits: Limits;
+  /** The file as one YAML stream. */
+  readonly yaml: () => ComposedYaml | Unparsed;
+  /** One JSON text of the file, the text `placement` starts, as a tree. */
+  readonly json: (text: string, variant: JsonVariant, placement: TextPlacement) => JsonTree | Unparsed;
+}
+
 /**
- * Extract one document's row set.
+ * A file's parses, none made yet.
+ *
+ * @param input - The decoded text, its variant and whether its bytes had a BOM
+ * @param limits - The output caps in force
+ * @param consumers - How many consumers read it: a tree is held only for a second one, so a JSON
+ *   Lines file read once never holds every record's tree at a time
+ * @returns The parses
+ */
+function dataParseOf(input: DataExtractInput, limits: Limits, consumers: number): DataParse {
+  const trees = new Map<number, JsonTree | Unparsed>();
+  return {
+    input,
+    limits,
+    yaml: once(() => composeYaml(input.text, limits)),
+    json: (text, variant, placement) => {
+      const tree = trees.get(placement.base) ?? jsonTree(text, variant, limits, placement);
+      if (consumers > 1) trees.set(placement.base, tree);
+      return tree;
+    },
+  };
+}
+
+/** The consumers of a data parse, by name: the `data` instance. */
+export const DATA_CONSUMERS: RowSetConsumers<DataParse> = { data: dataRowsOf };
+
+/**
+ * Extract one document's row set for each of a job's consumers, over one parse.
+ *
+ * @param input - The decoded text, its variant and whether its bytes had a BOM
+ * @param limits - The output caps in force, which hold each consumer's rows alone
+ * @param names - The job's consumers
+ * @param consumers - Every consumer of a data parse
+ * @returns Each named consumer's answer, in `names` order
+ */
+export function extractDataRowSets(input: DataExtractInput, limits: Limits, names: readonly string[], consumers: RowSetConsumers<DataParse>): readonly ConsumerExtraction[] {
+  return consumed(names, consumers, dataParseOf(input, limits, names.length));
+}
+
+/**
+ * Extract one document's `data` row set alone.
  *
  * @param input - The decoded text, its variant and whether its bytes had a BOM
  * @param limits - The output caps in force
  * @returns The rows, a {@link DataDefectCode} defect, or the output cap breached
  */
-export function extractDataRows(input: DataExtractInput, limits: Pick<ParseLimits, OutputLimitName>): DataExtraction {
-  if (input.variant === 'yaml') return extractYamlRows(input.text, input.bom, limits);
-  if (input.variant === 'yarnrc') return keptYarnrcRows(extractYamlRows(input.text, input.bom, limits), input.text, limits);
+export function extractDataRows(input: DataExtractInput, limits: Limits): DataExtraction {
+  return dataRowsOf(dataParseOf(input, limits, 1));
+}
+
+/** The `data` instance's rows of one parsed file. */
+function dataRowsOf(parse: DataParse): DataExtraction {
+  const { input, limits } = parse;
+  if (input.variant === 'yaml') return extractYamlRows(input, parse.yaml(), limits);
+  if (input.variant === 'yarnrc') return keptYarnrcRows(extractYamlRows(input, parse.yaml(), limits), input.text, limits);
   if (input.variant === 'ini') return extractIniRows(input.text, input.bom, limits);
-  if (input.variant === 'jsonl') return extractJsonlRows(input.text, input.bom, limits);
-  return extractJsonRows({ ...input, variant: input.variant }, limits);
+  if (input.variant === 'jsonl') return extractJsonlRows(parse);
+  return extractJsonRows(parse, input.variant);
 }
 
 /**
@@ -199,23 +270,17 @@ interface JsonDocumentRows {
 }
 
 /**
- * Read one JSON text as one document: the depth pre-scan, the parse, then the walk.
+ * Parse one JSON text: the depth pre-scan, then the parse.
  *
  * @param text - The document's text
  * @param variant - The parse options it is read under
  * @param limits - The output caps in force (only `outputDepth` is held here; the caller settles the row set)
  * @param placement - Where the text sits in its file
- * @returns The document's rows, a defect, or the `outputDepth` breach
+ * @returns The tree, a defect, or the `outputDepth` breach
  */
-function jsonDocument(
-  text: string,
-  variant: JsonVariant,
-  limits: Pick<ParseLimits, OutputLimitName>,
-  placement: TextPlacement,
-): JsonDocumentRows | Exclude<DataExtraction, { readonly outcome: 'rows' }> {
+function jsonTree(text: string, variant: JsonVariant, limits: Limits, placement: TextPlacement): JsonTree | Unparsed {
   const gate = depthGate(text, limits, placement);
   if (gate.outcome !== 'depth') return gate;
-  const { depth } = gate;
 
   const errors: jsonc.ParseError[] = [];
   const root = jsonc.parseTree(text, errors, PARSE_OPTIONS[variant]);
@@ -223,6 +288,22 @@ function jsonDocument(
   if (first !== undefined || root === undefined) {
     return parseErrorDefect(first, text.length, placement);
   }
+  return { outcome: 'tree', root, depth: gate.depth };
+}
+
+/**
+ * Read one JSON text as one document: its tree, then the walk.
+ *
+ * @param parse - The file's parses
+ * @param text - The document's text
+ * @param variant - The parse options it is read under
+ * @param placement - Where the text sits in its file
+ * @returns The document's rows, a defect, or the `outputDepth` breach
+ */
+function jsonDocument(parse: DataParse, text: string, variant: JsonVariant, placement: TextPlacement): JsonDocumentRows | Unparsed {
+  const tree = parse.json(text, variant, placement);
+  if (tree.outcome !== 'tree') return tree;
+  const { root, depth } = tree;
 
   const walked = walk(root, text, placement);
   if ('lone' in walked) return loneSurrogateDefect({ ...walked.lone, offset: placement.base + walked.lone.offset }, placement.starts);
@@ -232,12 +313,13 @@ function jsonDocument(
 }
 
 /**
- * @param input - A JSON or JSONC document
- * @param limits - The output caps in force
+ * @param parse - A JSON or JSONC document's parses
+ * @param variant - Which of the two it is
  * @returns The rows, a defect, or the output cap breached
  */
-function extractJsonRows(input: DataExtractInput & { readonly variant: JsonVariant }, limits: Pick<ParseLimits, OutputLimitName>): DataExtraction {
-  const read = jsonDocument(input.text, input.variant, limits, { doc: DOC, base: 0, starts: lineStarts(input.text) });
+function extractJsonRows(parse: DataParse, variant: JsonVariant): DataExtraction {
+  const { input, limits } = parse;
+  const read = jsonDocument(parse, input.text, variant, { doc: DOC, base: 0, starts: lineStarts(input.text) });
   if (read.outcome !== 'document') return read;
   const { document, nodes, conditions } = read;
   const rows: ExtractedDataRows = {
@@ -287,12 +369,11 @@ function jsonLines(text: string): JsonLine[] {
  * does not read is the file's answer, unless the records before it already pass `outputRows`: the
  * walk stops at the record that passes it, so a file of many records never holds more than the cap.
  *
- * @param text - The decoded text, BOM stripped
- * @param bom - Whether the bytes carried a BOM
- * @param limits - The output caps in force
+ * @param parse - The file's parses
  * @returns The rows, the first record's defect, or the output cap breached
  */
-function extractJsonlRows(text: string, bom: boolean, limits: Pick<ParseLimits, OutputLimitName>): DataExtraction {
+function extractJsonlRows(parse: DataParse): DataExtraction {
+  const { input: { text, bom }, limits } = parse;
   const starts = lineStarts(text);
   const documents: ExtractedDataDocument[] = [];
   const nodes: ExtractedDataNode[] = [];
@@ -300,7 +381,7 @@ function extractJsonlRows(text: string, bom: boolean, limits: Pick<ParseLimits, 
   let maxDepth = 0;
   for (const { text: record, base } of jsonLines(text)) {
     if (BLANK_LINE.test(record)) continue;
-    const read = jsonDocument(record, 'json', limits, { doc: documents.length, base, starts });
+    const read = jsonDocument(parse, record, 'json', { doc: documents.length, base, starts });
     if (read.outcome !== 'document') return read;
     documents.push(read.document);
     appendAll(nodes, read.nodes);
@@ -338,7 +419,7 @@ export type JsonDepthGate =
  * @param limits - The output caps in force
  * @returns The depth, the defect, or the breach
  */
-export function gateJsonDepth(text: string, limits: Pick<ParseLimits, OutputLimitName>): JsonDepthGate {
+export function gateJsonDepth(text: string, limits: Limits): JsonDepthGate {
   return depthGate(text, limits, { doc: DOC, base: 0, starts: lineStarts(text) });
 }
 
@@ -350,7 +431,7 @@ export function gateJsonDepth(text: string, limits: Pick<ParseLimits, OutputLimi
  * @param placement - Where the text sits in its file
  * @returns The depth, the defect, or the breach
  */
-function depthGate(text: string, limits: Pick<ParseLimits, OutputLimitName>, placement: TextPlacement): JsonDepthGate {
+function depthGate(text: string, limits: Limits, placement: TextPlacement): JsonDepthGate {
   const scan = scanStructure(text);
   if (typeof scan !== 'number') {
     return placedDefect('DATA_PARSE_ERROR', jsonc.printParseErrorCode(scan.error), placement.base + scan.offset, placement.starts);

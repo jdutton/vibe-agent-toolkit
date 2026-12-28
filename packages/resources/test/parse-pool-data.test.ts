@@ -8,18 +8,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { ParsePool } from '../src/parse-pool.js';
 import { extractDataRows } from '../src/projection/data-extractor.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
 
+import { dataOnPool } from './helpers/row-set-jobs.js';
 import { limitedPools, limitStoppedAt, TIGHT_LIMITS } from './parse-limit-fixtures.js';
 
 const limitedPool = limitedPools();
-
-/** `text`'s extraction on the pool. */
-function extractOnPool(pool: ParsePool, text: string, variant: DataVariant = 'json', bom = false): ReturnType<ParsePool['dataRows']> {
-  return pool.dataRows(variant, text, Buffer.byteLength(text, 'utf8'), bom);
-}
 
 /**
  * Documents covering every column the extractor fills: duplicates, a lossy number, CRLF, an astral key, a scalar
@@ -40,13 +35,13 @@ describe('a data extraction on the parse pool', () => {
     for (const { text, variant, bom } of DOCUMENTS) {
       const inProcess = extractDataRows({ text, variant, bom }, TIGHT_LIMITS);
       expect(inProcess.outcome).toBe('rows');
-      await expect(extractOnPool(pool, text, variant, bom)).resolves.toStrictEqual(inProcess);
+      await expect(dataOnPool(pool, text, variant, bom)).resolves.toStrictEqual(inProcess);
     }
   });
 
   it('answers a parse error as the document\'s defect, not a rejection', async () => {
     const pool = limitedPool();
-    await expect(extractOnPool(pool, '{"a": // no\n1}')).resolves.toStrictEqual({
+    await expect(dataOnPool(pool, '{"a": // no\n1}')).resolves.toStrictEqual({
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'InvalidCommentToken at line 1, column 7',
@@ -59,24 +54,24 @@ describe('a data extraction on the parse pool', () => {
     const text = '%YAML 1.1\n---\na: 1\n';
     const inProcess = extractDataRows({ text, variant: 'yaml', bom: false }, TIGHT_LIMITS);
     expect(inProcess).toMatchObject({ outcome: 'defect', code: 'DATA_YAML_VERSION' });
-    await expect(extractOnPool(pool, text, 'yaml')).resolves.toStrictEqual(inProcess);
+    await expect(dataOnPool(pool, text, 'yaml')).resolves.toStrictEqual(inProcess);
   });
 
   it('is stopped at its row cap by aliases that expand past it', async () => {
     const pool = limitedPool({ outputRows: 8 });
-    await expect(limitStoppedAt(extractOnPool(pool, 'a: &a [1, 2, 3]\nb: [*a, *a, *a]\n', 'yaml'))).resolves.toBe('outputRows');
+    await expect(limitStoppedAt(dataOnPool(pool, 'a: &a [1, 2, 3]\nb: [*a, *a, *a]\n', 'yaml'))).resolves.toBe('outputRows');
   });
 
   it('is stopped at outputDepth by a 100k-deep array, and the pool still extracts', async () => {
     const pool = limitedPool();
     const depth = 100_000;
-    await expect(limitStoppedAt(extractOnPool(pool, `${'['.repeat(depth)}${']'.repeat(depth)}`))).resolves.toBe('outputDepth');
-    await expect(extractOnPool(pool, '[1]')).resolves.toMatchObject({ outcome: 'rows' });
+    await expect(limitStoppedAt(dataOnPool(pool, `${'['.repeat(depth)}${']'.repeat(depth)}`))).resolves.toBe('outputDepth');
+    await expect(dataOnPool(pool, '[1]')).resolves.toMatchObject({ outcome: 'rows' });
   });
 
   it('answers mismatched closers as the document\'s defect, not a stack limit', async () => {
     const pool = limitedPool();
-    await expect(extractOnPool(pool, '[},'.repeat(100_000))).resolves.toStrictEqual({
+    await expect(dataOnPool(pool, '[},'.repeat(100_000))).resolves.toStrictEqual({
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
       message: 'CloseBracketExpected at line 1, column 2',
@@ -86,11 +81,11 @@ describe('a data extraction on the parse pool', () => {
 
   it('is stopped at its row cap over the whole row set', async () => {
     const pool = limitedPool({ outputRows: 4 });
-    await expect(limitStoppedAt(extractOnPool(pool, '[1, 2]'))).resolves.toBe('outputRows');
+    await expect(limitStoppedAt(dataOnPool(pool, '[1, 2]'))).resolves.toBe('outputRows');
   });
 
   it('is refused before dispatch when the file is past the input cap', async () => {
     const pool = limitedPool({ inputBytes: 8 });
-    await expect(limitStoppedAt(extractOnPool(pool, '[1, 2, 3, 4]'))).resolves.toBe('inputBytes');
+    await expect(limitStoppedAt(dataOnPool(pool, '[1, 2, 3, 4]'))).resolves.toBe('inputBytes');
   });
 });

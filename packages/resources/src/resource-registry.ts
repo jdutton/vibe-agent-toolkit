@@ -74,8 +74,9 @@ import type {
   ResourcePopulationSource,
 } from './projection/resource-population.js';
 import { type CollectionMimeResolver, type DataRouting, dataRoutingFor, parseRoutingFor, parserKindForResolvedPath } from './projection/router.js';
-import type { RowSetId } from './projection/row-set-id.js';
-import type { RowSetExtractor } from './projection/row-set-instances.js';
+import type { RowSetIdOf } from './projection/row-set-id.js';
+import type { ExtractedRowsOf, RowSetExtractor } from './projection/row-set-instances.js';
+import type { RowSetTableName } from './projection/row-set-table-registry.js';
 import { contentSourceOver, type AdmittedFacts, type AdmittedStat, type RunContentSource, type RunPopulation } from './projection/run-population.js';
 import type { ResourceCollectionInterface } from './resource-collection-interface.js';
 import { DEFAULT_RESOURCE_EXCLUDE, DEFAULT_RESOURCE_INCLUDE } from './resource-defaults.js';
@@ -625,7 +626,7 @@ const NO_CLAIMED_FILE_VERDICTS: ClaimVerdicts = {
  */
 export async function extractClaimedFile(
   file: ClaimedFile,
-  rowSetId: RowSetId,
+  rowSetId: RowSetIdOf<'data'>,
   content: RunContentSource,
   extractor: RowSetExtractor,
 ): Promise<ClaimExtraction> {
@@ -637,7 +638,8 @@ export async function extractClaimedFile(
     if (isBytesDecided(cause) && state === 'defective' && fault === undefined) return { failure: { decidedBy: 'bytes', state, code, ...placed, cause } };
     return { failure: { decidedBy: 'run', state, code, ...placed, ...(fault !== undefined && { fault }), cause } };
   }
-  const { dataDocuments = [], dataNodes = [], dataConditions = [] } = outcome.rows.tables;
+  // The `data` instance's own tables, typed by it: the stage carries every instance's rows as objects.
+  const { dataDocuments, dataNodes, dataConditions } = outcome.rows.tables as { readonly [Table in RowSetTableName]: ExtractedRowsOf<Table> };
   return { rows: { documents: dataDocuments, nodes: dataNodes, conditions: dataConditions } };
 }
 

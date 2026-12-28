@@ -26,10 +26,10 @@ import type { DataRouteRow, DataVariant } from '../schemas/projection-data.js';
 import type { TsRouteRow, TsVariant } from '../schemas/projection-ts.js';
 
 import { dataRouteDecision, tsRouteDecision } from './router.js';
-import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdText, type RowSetInstanceId } from './row-set-id.js';
+import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetRoutings } from './row-set-instances.js';
-import { ROW_SET_TABLES, type RowSetRows, type RowSetTableName } from './row-set-table-registry.js';
-import type { RowSetRequest } from './store.js';
+import type { RowSetRows, RowSetTableName } from './row-set-table-registry.js';
+import type { RowSetRead, RowSetRequest } from './store.js';
 
 /** One pair of one instance a step declares it reads: its own variants only, as {@link RowSetId} pairs them. */
 export type DeclaredPair = {
@@ -122,10 +122,10 @@ export interface DeclaredReads {
 export type DeclaredReadsFor = (declared: readonly DeclaredPair[], replayOnly?: readonly DeclaredPair[]) => DeclaredReads;
 
 /**
- * The data stage's one read of its `facts` row sets: the requested tables, in primary-key order,
- * through the run's reader or over the rows in hand.
+ * The data stage's one read of its `facts` row sets, by row set: the requested tables, each in
+ * primary-key order, through the run's reader or over the rows in hand.
  */
-type HeldRowSetRead = <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>) => Promise<Pick<RowSetRows, Table>>;
+type HeldRowSetRead = <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>) => Promise<RowSetRead<Table>>;
 
 /** Any instance's routes row. */
 type RouteRow = DataRouteRow | TsRouteRow;
@@ -186,10 +186,11 @@ export function declaredReadsOver(declared: readonly DeclaredPair[], basis: Decl
       assertDeclared(pairs);
       const resolved = pairs.map((pair) => resolvePair(pair, routeAt, basis));
       const ids = distinct(resolved.flatMap((entry) => ('id' in entry ? [entry.id] : [])));
-      const byId = ids.length === 0 ? new Map<RowSetIdText, Pick<RowSetRows, Table>>() : rowsById(await basis.read(ids, request), request.tables);
+      const byId: RowSetRead<Table> = ids.length === 0 ? new Map() : await basis.read(ids, request);
       return resolved.map((entry): DeclaredAnswer<Table> => {
         if (!('id' in entry)) return entry.absent;
-        const rows = byId.get(rowSetIdText(entry.id)) ?? emptyTables(request.tables);
+        const rows = byId.get(rowSetIdText(entry.id)) as Pick<RowSetRows, Table> | undefined;
+        if (rows === undefined) throw new Error(`The run holds no rows of the routed pair '${entry.pair.path}', which is facts.`);
         return entry.pair.variant === entry.id.variant ? { state: 'present', pair: entry.pair, rows } : { state: 'present', pair: entry.pair, rows, readAs: 'jsonc' };
       });
     },
@@ -285,33 +286,4 @@ function unrouted(pair: DeclaredPair, reason: DataRequestUnroutedReason): Resolv
 /** @returns Each id once, in first-seen order */
 function distinct(ids: readonly RowSetId[]): RowSetId[] {
   return [...new Map(ids.map((id) => [rowSetIdText(id), id] as const)).values()];
-}
-
-/** @returns Every requested table, empty */
-function emptyTables<Table extends RowSetTableName>(tables: readonly Table[]): Pick<RowSetRows, Table> {
-  return Object.fromEntries(tables.map((table) => [table, []])) as unknown as Pick<RowSetRows, Table>;
-}
-
-/**
- * One read's rows split by row set, each table keeping the read's primary-key order.
- *
- * @param answer - The read's rows
- * @param tables - The requested tables
- * @returns Each row set's rows
- */
-function rowsById<Table extends RowSetTableName>(answer: Pick<RowSetRows, Table>, tables: readonly Table[]): Map<RowSetIdText, Pick<RowSetRows, Table>> {
-  const byId = new Map<RowSetIdText, Record<string, unknown[]>>();
-  for (const table of tables) {
-    const { instance } = ROW_SET_TABLES[table];
-    for (const row of answer[table] as ReadonlyArray<{ readonly blob: RowSetId['contentKey']; readonly variant: string }>) {
-      const text = rowSetIdText(rowSetIdOf(row.blob, instance, row.variant));
-      let held = byId.get(text);
-      if (held === undefined) {
-        held = emptyTables(tables) as unknown as Record<string, unknown[]>;
-        byId.set(text, held);
-      }
-      held[table]?.push(row);
-    }
-  }
-  return byId as unknown as Map<RowSetIdText, Pick<RowSetRows, Table>>;
 }

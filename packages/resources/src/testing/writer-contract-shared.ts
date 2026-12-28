@@ -51,7 +51,7 @@ export async function assertEmptied<Rows extends object>(
   subject: LedgerAndRows,
   versions: readonly [first: Rows, emptied: Rows],
   write: (rows: Rows) => Promise<unknown>,
-  held: () => Promise<Rows>,
+  held: () => Promise<object>,
 ): Promise<void> {
   const [first, emptied] = versions;
   await write(first);

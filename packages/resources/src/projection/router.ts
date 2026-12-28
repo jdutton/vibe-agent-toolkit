@@ -33,7 +33,7 @@ import { credentialFileOf } from './data-credential-files.js';
 import { DATA_VARIANT_BY_EXTENSION, DEFAULT_DATA_ROUTE_GLOBS, dataExtensionOf } from './data-default-routes.js';
 import { canonicalJson } from './digest.js';
 import { relativize } from './root-relative-path.js';
-import type { RowSetInstance } from './row-set-table-registry.js';
+import type { RowSetInstanceId } from './row-set-id.js';
 import { tsVariantOf } from './ts-variant.js';
 
 /**
@@ -358,7 +358,7 @@ interface DeclaredRouting {
  * `allowEmpty: true` excuses it. For `data`, an `include` glob that matches nothing while the block
  * routes other files is not a refusal: it is the {@link dataIncludeGlobInertFindings} warning. Pure.
  */
-export function routingEmptiness(instance: RowSetInstance, routedCount: number, routing: DeclaredRouting, refusedCredentialFiles = 0): string | undefined {
+export function routingEmptiness(instance: RowSetInstanceId, routedCount: number, routing: DeclaredRouting, refusedCredentialFiles = 0): string | undefined {
   if (!routing.declared || routing.allowEmpty || routedCount > 0) return undefined;
   const why = refusedCredentialFiles === 0 ? ''
     : ` The built-in credentials rule refused ${String(refusedCredentialFiles)} file(s) its globs matched (DATA_CREDENTIAL_FILE_NOT_ROUTED), and a credentials file is never routed.`;

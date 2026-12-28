@@ -225,7 +225,7 @@ describe('RunContentCache over members', () => {
       realizations: [realization],
       cache,
       demand: { tables: ['dataFiles'], dataRoutes: true, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false },
-      extractor: { dataRows: () => Promise.reject(new Error('nothing is extracted')), tsRows: () => Promise.reject(new Error('nothing is extracted')) },
+      extractor: { rowSets: () => Promise.reject(new Error('nothing is extracted')) },
     })).rejects.toSatisfy((error) => isVatError(error, GitObjectMissingError.code));
   });
 

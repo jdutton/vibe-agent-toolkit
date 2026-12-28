@@ -170,8 +170,7 @@ function onPool(): { extractor: RowSetExtractor; parse: NonNullable<Parameters<t
   pools.push(pool);
   return {
     extractor: {
-      dataRows: (variant, input) => pool.dataRows(variant, input.content, input.byteLength, input.decoding.encodingSource === 'bom'),
-      tsRows: (variant, input) => pool.tsRows(variant, input.content, input.byteLength),
+      rowSets: (job, input) => pool.rowSets(job, input.content, input.byteLength, input.decoding.encodingSource === 'bom'),
     },
     parse: { gitContent: GIT_CONTENT, compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: (job) => pool.tsconfig({ ...job, limits: DEFAULT_PARSE_LIMITS }) },
   };

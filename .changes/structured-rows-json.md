@@ -30,7 +30,8 @@
 - **Work counters `rowSet.extracted`, `rowSet.storeServed`, `rowSet.refused` and
   `rowSet.rows.decoded`**, all zero in a run that names no `data__*` relation.
 - **Library (`@vibe-agent-toolkit/resources`): the row-set tier.** `ROW_SET_TABLES`,
-  `storedRelationSpecs()`, `isRowSetTable`, `RowSetId` (`rowSetIdText`, `compareRowSetIds`), the
+  `storedRelationSpecs()`, `isRowSetTable`, `RowSetId` (`rowSetIdText`,
+  `compareRowSetIds`, `ROW_SET_ID_FIELDS`; its three digests are `BUILT_IN_DIGESTS` for `data` and `ts`), the
   `data__*` row types, `StoredRowsEvictedError` with `isStoredRowsEvicted`, and in
   `@vibe-agent-toolkit/resources/testing` the row-set writer contract (`ROW_SET_WRITER_CONTRACT`).
 - **Library (`@vibe-agent-toolkit/resources`): the row-set stage.** `runDataStage`,
@@ -55,6 +56,7 @@
   (`row_set_keys`), so the first run after upgrading starts cold in a new store directory.
 - **Library (`@vibe-agent-toolkit/resources`): `FactStore` requires `readRowSets` and
   `writeRowSets`**; every implementation and wrapper must provide or forward them.
+  An implementation matches a row set by all six `RowSetId` fields, and refuses what `assertWholeRowSet` refuses.
   `blobRowBytes` is renamed `storedRowBytes`. `ProjectionColumnKind` gains `'scalar'` and
   `ProjectionColumnType` is a union: a `scalar` column also carries `companions`. A
   `QueryableRelationSpec` carries a required `kind` (`projection`, `rowSet`, `derived`), and

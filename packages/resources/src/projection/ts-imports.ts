@@ -11,7 +11,7 @@ import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
 
 import { bareSpecifierPackage, SCHEME_PREFIX, SLASH } from './bare-specifier.js';
-import { rowSetIdText, type RowSetIdText } from './row-set-id.js';
+import { rowSetIdOf, rowSetIdText, type RowSetIdText } from './row-set-id.js';
 import { normalizedKeepingClimbs } from './synthetic-root.js';
 
 /** 1 when the specifier starts with `node:` or the running Node says it is a built-in module. */
@@ -73,14 +73,14 @@ function lexicalTargetOfRow(kind: TsImportRow['kind'], path: string, authored: s
 export function tsImportsRows(routes: readonly TsRouteRow[], imports: readonly TsImportRow[]): TsImportsRow[] {
   const byPair = new Map<RowSetIdText, TsImportRow[]>();
   for (const row of imports) {
-    const text = rowSetIdText({ contentKey: row.blob, instance: TS_INSTANCE, variant: row.variant });
+    const text = rowSetIdText(rowSetIdOf(row.blob, TS_INSTANCE, row.variant));
     const held = byPair.get(text);
     if (held === undefined) byPair.set(text, [row]);
     else held.push(row);
   }
   return routes.flatMap((route) => {
     if (route.state !== 'facts' || route.blob === null) return [];
-    const pairRows = byPair.get(rowSetIdText({ contentKey: route.blob, instance: TS_INSTANCE, variant: route.variant })) ?? [];
+    const pairRows = byPair.get(rowSetIdText(rowSetIdOf(route.blob, TS_INSTANCE, route.variant))) ?? [];
     return pairRows.map(({ blob: _blob, ...row }): TsImportsRow => ({
       root: route.root,
       path: route.path,

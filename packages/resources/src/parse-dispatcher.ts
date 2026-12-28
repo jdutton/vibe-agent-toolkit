@@ -43,17 +43,15 @@ import {
   defaultParsePoolSize,
   type ParsePool,
   type ParsePoolOptions,
+  type RowSetJob,
+  type RowSetJobAnswer,
 } from './parse-pool.js';
 import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
-import type { DataRowsAnswer } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
-import type { TsRowsAnswer } from './projection/ts-extractor.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
-import type { DataVariant } from './schemas/projection-data.js';
-import type { TsVariant } from './schemas/projection-ts.js';
 
 /**
- * What {@link ParseDispatcher.dataRows} extracts from: decoded content measured in
+ * What {@link ParseDispatcher.rowSets} extracts from: decoded content measured in
  * its raw bytes, and its decode, whose `encodingSource` is the row set's `bom`. A
  * read's {@link KeyedContent} is one.
  */
@@ -569,40 +567,21 @@ export class ParseDispatcher {
   }
 
   /**
-   * Extract one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's row set on the run's pool, under its
-   * limits — the data stage's {@link parse}. Never cached here: the projection
-   * store files the rows per content key and variant, so an extraction reaching
-   * this is one the store could not answer. Content past {@link inputBytes} is
-   * refused before the pool is built, as a parse is.
+   * Parse one file once on the run's pool, under its limits, and extract the row set of each instance
+   * that reads it: the row-set stage's {@link parse}. Never cached here: the projection store files
+   * the rows per row set, so an extraction reaching this is one the store could not answer. Content
+   * past {@link inputBytes} is refused before the pool is built, as a parse is.
    *
-   * @param variant - Strict JSON, JSON with comments and trailing commas, JSON Lines, a YAML 1.2 stream, or an `.npmrc`
+   * @param job - The parser, the variant and the consumers
    * @param input - The decoded file, measured in the bytes it was read from, and its decode (a BOM is a column)
-   * @returns The rows, or the document's `DATA_PARSE_ERROR` or `DATA_LONE_SURROGATE`
-   * @throws A `ParseLimitError` for content past the input cap, an output cap or a run limit;
-   *   a `ParseWorkerDiedError`; a parser-unavailable error for a broken install
+   * @returns One answer per consumer, in the job's order: its rows, the document's defect, or the
+   *   output cap its rows breach
+   * @throws A `ParseLimitError` for content past the input cap or a run limit; a
+   *   `ParseWorkerDiedError`; a parser-unavailable error for a broken install
    */
-  dataRows(variant: DataVariant, input: DataContent): Promise<DataRowsAnswer> {
-    const refused = this.#refusedAtDispatch(input.byteLength);
-    if (refused !== undefined) return refused;
-    const bom = input.decoding.encodingSource === 'bom';
-    return this.#poolForMiss().dataRows(variant, input.content, input.byteLength, bom);
-  }
-
-  /**
-   * Extract one TypeScript or JavaScript file's row set on the run's pool with the vendored
-   * TypeScript, under its document limits — the `ts` instance's {@link dataRows}. Never cached
-   * here: the projection store files the rows per content key and variant. Content past
-   * {@link inputBytes} is refused before the pool is built.
-   *
-   * @param variant - `ts`, `dts`, `tsx` or `js`
-   * @param input - The decoded file, measured in the bytes it was read from
-   * @returns The rows, or the document's `TS_PARSE_ERROR`
-   * @throws A `ParseLimitError` for content past the input cap, an output cap (nesting past
-   *   `outputDepth` among them) or a run limit; a `ParseWorkerDiedError`; a parser-unavailable
-   *   error for a broken install
-   */
-  tsRows(variant: TsVariant, input: MeasuredContent): Promise<TsRowsAnswer> {
-    return this.#refusedAtDispatch(input.byteLength) ?? this.#poolForMiss().tsRows(variant, input.content, input.byteLength);
+  rowSets(job: RowSetJob, input: DataContent): Promise<readonly RowSetJobAnswer[]> {
+    return this.#refusedAtDispatch(input.byteLength)
+      ?? this.#poolForMiss().rowSets(job, input.content, input.byteLength, input.decoding.encodingSource === 'bom');
   }
 
   /**

@@ -1,6 +1,6 @@
 /**
  * A row-set table is hydrated by copying the store's rows inside SQLite, filtered by each row set's
- * `(content key, variant)` as a PAIR and checked against `row_set_keys` by the whole triple, and the
+ * whole identity and checked against `row_set_keys` by the same, and the
  * copy answers exactly as the rows lane does: the same rows, in the same scan order, `rowid`
  * included, for exactly the run's row sets.
  *
@@ -28,10 +28,13 @@ import {
   type DataRouteRow,
   type DataVariant,
   isStoredRowsEvicted,
+  ROW_SET_ID_FIELDS,
   type FactStore,
   type RowSetId,
+  rowSetIdOf,
   type RowSetRows,
   type RowSetSource,
+  type RowSetWrite,
   type StoredRowsEvictedError,
 } from '@vibe-agent-toolkit/resources';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
@@ -40,7 +43,7 @@ import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { hydrateRunDatabase, type RelationSource } from '../../src/run-database.js';
-import { contentKey } from '../fixtures.js';
+import { contentKey, LEDGER_IDENTITY } from '../fixtures.js';
 
 const A = contentKey('a');
 const B = contentKey('b');
@@ -84,7 +87,18 @@ const ABSOLUTE_CLASSES = [
 
 /** The id of one `data` row set. */
 function idOf(key: ContentKey, variant: Variant): RowSetId {
-  return { contentKey: key, instance: 'data', variant };
+  return rowSetIdOf(key, 'data', variant);
+}
+
+/** Some row sets as one write, none of them held before it: each is one content key and variant's rows. */
+function writeOf(...sets: readonly DataRowSets[]): RowSetWrite {
+  return { sets: sets.map((rows) => ({ id: headId(rows), rows })), coveredAtRead: [] };
+}
+
+/** The id a row set's head row names. */
+function headId({ dataFiles: [head] }: DataRowSets): RowSetId {
+  if (head === undefined) throw new Error('a row set without a head row');
+  return idOf(head.blob as ContentKey, head.variant);
 }
 
 /**
@@ -146,6 +160,9 @@ const B_JSONC = rowSetOf(B, 'jsonc', seedsFor('jsonc'));
 /** The routed row sets, listed out of order, so the copy's order is its own. */
 const ROUTED = [idOf(B, 'jsonc'), idOf(A, 'json')];
 
+/** The parts of an identity a built-in instance leaves empty. */
+const DIGESTS = ROW_SET_ID_FIELDS.filter((field) => field.endsWith('Digest'));
+
 let directory: string;
 let store: FactStore;
 
@@ -154,7 +171,7 @@ beforeEach(async () => {
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-row-set-copy-'));
   const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
   store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
-  await store.writeRowSets({ rows: rowsOf([B_JSONC, A_JSONC, A_JSON]), coveredAtRead: [] });
+  await store.writeRowSets(writeOf(B_JSONC, A_JSONC, A_JSON));
 });
 
 afterEach(async () => {
@@ -191,8 +208,8 @@ function storedSource(ids: readonly RowSetId[]): RelationSource {
 function evictFromAnotherConnection(id: RowSetId, options: { readonly keepRows: boolean }): void {
   const evictor = new DatabaseSync(safePath.join(directory, 'projection.db'));
   try {
-    const gone = evictor.prepare('DELETE FROM "row_set_keys" WHERE "contentKey" = ? AND "instance" = ? AND "variant" = ? RETURNING "rowSetId"')
-      .get(id.contentKey, id.instance, id.variant) as { rowSetId: number };
+    const gone = evictor.prepare(`DELETE FROM "row_set_keys" WHERE (${LEDGER_IDENTITY}) = (?, ?, ?, ?, ?, ?) RETURNING "rowSetId"`)
+      .get(...ROW_SET_ID_FIELDS.map((field) => id[field])) as { rowSetId: number };
     if (!options.keepRows) {
       for (const relation of ROW_SET_RELATIONS) evictor.prepare(`DELETE FROM "${relation}" WHERE "rowSetId" = ?`).run(gone.rowSetId);
     }
@@ -238,12 +255,28 @@ describe('copying a row-set table from the store', () => {
     expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation: 'data__files', ids: [idOf(B, 'jsonc')] });
   });
 
-  it('checks the ledger by the whole triple: another variant of the same bytes held does not hold the routed one', () => {
+  it('checks the ledger by the whole identity: another variant of the same bytes held does not hold the routed one', () => {
     // (A, jsonc) stays in the ledger; (A, json) leaves it, its rows left behind as a torn write would.
     evictFromAnotherConnection(idOf(A, 'json'), { keepRows: true });
     const thrown = thrownBy(new Map([['data__nodes', storedSource(ROUTED)]]));
     expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
     expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation: 'data__nodes', ids: [idOf(A, 'json')] });
+  });
+
+  it.each(DIGESTS)('copies the row set asked for and never one that differs in %s alone, whichever was filed first', async (field) => {
+    const [{ id, rows }, foreign] = [{ id: idOf(B, 'json'), rows: rowSetOf(B, 'json', seedsFor('json')) }, rowSetOf(B, 'json', seedsFor('jsonc'))];
+    const twin = { id: { ...id, [field]: 'another' }, rows: foreign };
+    await store.writeRowSets({ sets: [twin], coveredAtRead: [] });
+    // Only the twin is held: the row set asked for is refused, never answered by the twin's rows.
+    const thrown = thrownBy(new Map([['data__nodes', storedSource([id])]]));
+    expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
+    expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation: 'data__nodes', ids: [id] });
+
+    await store.writeRowSets({ sets: [{ id, rows }], coveredAtRead: [] });
+    for (const [asked, held] of [[id, rows], [twin.id, foreign]] as const) {
+      const fromRows = await answersOf(everyTable((relation) => ({ rows: tableRows(held, relation) })));
+      expect(await answersOf(everyTable(() => storedSource([asked])))).toStrictEqual(fromRows);
+    }
   });
 
   it('refuses a source of the wrong tier for the relation', () => {
@@ -276,7 +309,7 @@ describe('scalar classes through both hydration lanes', () => {
   });
 
   it('keeps the class the store bound on the copy lane', async () => {
-    await store.writeRowSets({ rows: scalars, coveredAtRead: [] });
+    await store.writeRowSets(writeOf(scalars));
     expect(await classesOf(storedSource([idOf(SCALARS_BLOB, 'json')]))).toStrictEqual(ABSOLUTE_CLASSES);
   });
 });
@@ -294,7 +327,6 @@ describe('data__values, joined from the routes and the nodes', () => {
     { ...routeOf('gone.json', A, 'json'), blob: null, state: 'refused', code: 'BLOB_UNREADABLE' },
     routeOf('twice.json', SCALARS_BLOB, 'json'),
   ];
-  const EVERY_ROW = 'SELECT rowid AS place, path, variant, pointer, value FROM "data__values"';
   const EXPECTED = [
     ['a.json', 'json', '', null], ['a.json', 'json', '/0', 'json-value'], ['a.json', 'json', '/1', 1],
     ['again/a.json', 'json', '', null], ['again/a.json', 'json', '/0', 'json-value'], ['again/a.json', 'json', '/1', 1],
@@ -303,7 +335,7 @@ describe('data__values, joined from the routes and the nodes', () => {
   ].map(([path, variant, pointer, value], at) => ({ place: at + 1, path, variant, pointer, value }));
 
   beforeEach(async () => {
-    await store.writeRowSets({ rows: TWICE, coveredAtRead: [] });
+    await store.writeRowSets(writeOf(TWICE));
     __resetWorkCountersForTest();
   });
 
@@ -341,13 +373,21 @@ describe('data__values, joined from the routes and the nodes', () => {
     const [root, first, second] = rowSetOf(blob, 'json', seedsFor('json')).dataNodes;
     const keyed = (node: DataNodeRow | undefined, key: string): DataNodeRow[] => (node === undefined ? [] : [{ ...node, key, idx: null, pointer: `/${key}` }]);
     const rows = { ...rowSetOf(blob, 'json', seedsFor('json')), dataNodes: [...(root === undefined ? [] : [root]), ...keyed(first, '\0a'), ...keyed(second, '\0b')] };
-    await store.writeRowSets({ rows, coveredAtRead: [] });
+    await store.writeRowSets(writeOf(rows));
     const database = hydrateRunDatabase({ rootId: 'root-1', relations: new Map([['data__values', { joined: { routes: [routeOf('nul.json', blob, 'json')], nodes: storedNodes([idOf(blob, 'json')]) } }]]) });
     try {
       expect(database.query('SELECT hex(pointer) AS pointer FROM "data__values"').map((row) => row['pointer'])).toStrictEqual(['', '2F0061', '2F0062']);
     } finally {
       await database.close();
     }
+  });
+
+  it.each(DIGESTS)('joins no node of a row set that differs from the routed one in %s alone', async (field) => {
+    const before = await valuesOf(ROUTES, IDS);
+    const twin = { ...idOf(A, 'json'), [field]: 'another' };
+    await store.writeRowSets({ sets: [{ id: twin, rows: rowSetOf(A, 'json', seedsFor('jsonc')) }], coveredAtRead: [] });
+    expect(await valuesOf(ROUTES, IDS)).toStrictEqual(before);
+    expect(before).toHaveLength(EXPECTED.length);
   });
 
   it('refuses, naming data__values and the evicted id, when a routed row set left the ledger before the join', () => {
@@ -364,6 +404,18 @@ describe('data__values, joined from the routes and the nodes', () => {
     expect(String(thrownBy(new Map<string, RelationSource>([['data__values', joined], ['data__nodes', storedSource(IDS)]])))).toMatch(/joined from its own routes and nodes/u);
   });
 });
+
+const EVERY_ROW = 'SELECT rowid AS place, path, variant, pointer, value FROM "data__values"';
+
+/** `data__values` joined in the store from `routes`, for `ids`. */
+async function valuesOf(routes: readonly DataRouteRow[], ids: readonly RowSetId[]): Promise<readonly Record<string, unknown>[]> {
+  const database = hydrateRunDatabase({ rootId: 'root-1', relations: new Map([['data__values', { joined: { routes, nodes: storedNodes(ids) } }]]) });
+  try {
+    return database.query(EVERY_ROW).map((row) => ({ ...row }));
+  } finally {
+    await database.close();
+  }
+}
 
 /** The nodes' stored source for `ids`. */
 function storedNodes(ids: readonly RowSetId[]): RowSetSource {

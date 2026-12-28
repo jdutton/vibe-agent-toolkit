@@ -13,6 +13,7 @@ import type * as BlobFacts from '../src/projection/blob-facts.js';
 import { measureContent } from '../src/projection/blob-facts.js';
 import { extractOne } from '../src/projection/data-stage.js';
 import { contentRoute } from '../src/projection/document-facts.js';
+import { rowSetIdOf } from '../src/projection/row-set-id.js';
 import type * as ReferenceLexer from '../src/reference-lexer.js';
 import { findLexicalReferences } from '../src/reference-lexer.js';
 
@@ -46,7 +47,7 @@ const keyedBytes = (bytes: Uint8Array): KeyedContent => keyedFromBytes(bytes, 'n
 /** The extraction of one `json` file holding `keyed`, through a reader that serves it. */
 function extract(keyed: KeyedContent): ReturnType<typeof extractOne> {
   const content = { read: () => Promise.resolve(keyed), readUnkeyed: () => Promise.reject(new Error('the stage reads by key')) };
-  return extractOne({ instance: 'data', contentKey: keyed.key, variant: 'json' }, '/repo/package.json', content, extractorOf());
+  return extractOne(rowSetIdOf(keyed.key, 'data', 'json'), '/repo/package.json', content, extractorOf());
 }
 
 const NOT_TEXT = { failure: { state: 'defective', code: 'BLOB_NOT_TEXT', detail: 'its bytes are not text', cause: 'malformed' } };

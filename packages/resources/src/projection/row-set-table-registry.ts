@@ -2,7 +2,7 @@
  * The row-set tables: the third registry beside `PROJECTION_TABLES` and `DERIVED_TABLES`.
  *
  * A row set is every row one instance extracts from one blob read as one variant, identified by
- * `RowSetId` (content key, instance, variant). It is stored, like a blob-scoped table's rows, and is
+ * `RowSetId`. It is stored, like a blob-scoped table's rows, and is
  * a pure function of the bytes and the variant, but it is its own tier: its own ledger
  * (`row_set_keys`), its own byte budget and its own eviction, so a large data corpus never evicts
  * markdown facts and the blob coverage predicate never reads it. That is why these are not

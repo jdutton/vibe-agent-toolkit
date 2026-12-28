@@ -12,10 +12,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS, ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
 import { extractDataRows, type ExtractedDataNode } from '../src/projection/data-extractor.js';
-import { type RowSetDemand, type DataStageSeams } from '../src/projection/data-stage.js';
+import type { DataStageSeams } from '../src/projection/data-stage.js';
 import { declaredReadsOver, type DeclaredPair, type DeclaredReads } from '../src/projection/declared-reads.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor, type DataRouting } from '../src/projection/router.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from '../src/projection/tsconfig-parse.js';

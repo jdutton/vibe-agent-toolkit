@@ -8,11 +8,12 @@ import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { keyContent } from '../src/content-key.js';
-import { NO_DATA_STAGE_SEAMS, runDataStageWithReads, type RowSetDemand, type DataStageSeams } from '../src/projection/data-stage.js';
+import { NO_DATA_STAGE_SEAMS, runDataStageWithReads, type DataStageSeams } from '../src/projection/data-stage.js';
 import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor } from '../src/projection/router.js';
 import type { RowSetId } from '../src/projection/row-set-id.js';
+import { ROW_SET_INSTANCES, type RowSetDemand } from '../src/projection/row-set-instances.js';
 import type { RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
@@ -24,7 +25,7 @@ import { stage, staged, stageInput, type Realized, type StageOptions } from './h
 
 /** The declared-reads handle of a stage run over `files`, failing when the stage did not stage. */
 async function stageReads(files: readonly Realized[], options: StageOptions = {}): Promise<(declared: readonly DeclaredPair[]) => DeclaredReads> {
-  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options));
+  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options), ROW_SET_INSTANCES);
   staged(result);
   if (declaredReads === undefined) throw new Error('a staged answer carries a handle');
   return declaredReads;

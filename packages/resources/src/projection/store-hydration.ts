@@ -89,11 +89,10 @@ import { VatError } from '@vibe-agent-toolkit/utils';
 import type { ContentKey } from '../content-key.js';
 
 import { type BlobCoverageRows, blobFactsReader } from './blob-resource-facts.js';
-import { isProjectionTable, isRowSetTable, storedRelationSpecs, type RowSetTableEntry } from './derived-table-registry.js';
+import { isProjectionTable, storedRelationSpecs } from './derived-table-registry.js';
 import { canonicalJson } from './digest.js';
 import type { Projection } from './projection.js';
-import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdText } from './row-set-id.js';
-import type { RowSetHeadTableName, RowSetInstance, RowSetRows } from './row-set-table-registry.js';
+import { rowSetIdText, type RowSetId, type RowSetIdText } from './row-set-id.js';
 import {
   EXTENT_STEP_TABLES,
   type BlobScopedRows,
@@ -270,68 +269,36 @@ export function uncoveredContentKeys(rows: BlobCoverageRows, contentKeys: readon
   return contentKeys.filter((key) => reader.answer(key).kind === 'uncovered');
 }
 
-/** A head table's registry entry: one row per stored row set of its instance. */
-type RowSetHeadEntry = RowSetTableEntry & { readonly key: RowSetHeadTableName };
-
-/** The head tables, one per instance, read off the registry. */
-const ROW_SET_HEAD_SPECS: readonly RowSetHeadEntry[] = storedRelationSpecs()
-  .filter(isRowSetTable)
-  .filter((spec): spec is RowSetHeadEntry => spec.head);
-
-/**
- * The head table of an instance: the one table every read of its row sets reads, since coverage
- * and presence are judged on it.
- *
- * @param instance - The instance
- * @returns Its head table
- */
-export function rowSetHeadTableOf(instance: RowSetInstance): RowSetHeadTableName {
-  const spec = ROW_SET_HEAD_SPECS.find((candidate) => candidate.instance === instance);
-  if (spec === undefined) throw new TypeError(`the row-set instance ${instance} declares no head table`);
-  return spec.key;
-}
-
-/** The rows {@link rowSetCoverage} judges: the head tables only, so it cannot read another table. */
-type RowSetCoverageRows = Pick<RowSetRows, RowSetHeadTableName>;
-
-/**
- * The row sets whose head rows some rows hold.
- *
- * @param rows - Head rows; a head table that is absent holds none
- * @returns Their ids, as text
- */
-export function heldRowSetIds(rows: Partial<RowSetCoverageRows>): ReadonlySet<RowSetIdText> {
-  const held = new Set<RowSetIdText>();
-  for (const spec of ROW_SET_HEAD_SPECS) {
-    for (const row of rows[spec.key] ?? []) held.add(rowSetIdText(rowSetIdOf(row.blob, spec.instance, row.variant)));
-  }
-  return held;
-}
-
 /** What one read of the head tables covers of the ids it asked about. */
-interface RowSetCoverage<Id extends RowSetId> {
+interface RowSetCoverage {
   /** The ids whose head row the read holds, in the asked order. */
-  readonly covered: readonly Id[];
+  readonly covered: readonly RowSetId[];
   /** Every other asked id, in the asked order: extracted again. */
-  readonly uncovered: readonly Id[];
+  readonly uncovered: readonly RowSetId[];
 }
 
 /**
- * The ONE row-set coverage predicate: a row set is covered exactly when its head row is among the
- * rows read. Row-set rows are immutable per id and leave the store only with their ledger row, and
- * the run's reader forgets an id a later read finds absent, so a covered id's other tables, read
- * later, are its own.
+ * The ONE row-set coverage predicate: a row set is covered exactly when the read answered it, under
+ * its whole identity, with its head row. Row-set rows are immutable per id and leave the store only
+ * with their ledger row, and the run's reader forgets an id a later read finds absent, so a covered
+ * id's other tables, read later, are its own.
  *
- * @param rows - The head rows the run's reader (`stored-reads.ts`) read for `ids`; a head table that
- *   is absent holds none (a stage reads its own instance's head only)
+ * @param read - What the run's reader (`stored-reads.ts`) answered for `ids`, their head tables asked
  * @param ids - The row sets asked about
+ * @param headOf - The head table of a row set's instance
  * @returns The covered and uncovered ids, each in `ids` order
  */
-export function rowSetCoverage<Id extends RowSetId>(rows: Partial<RowSetCoverageRows>, ids: readonly Id[]): RowSetCoverage<Id> {
-  const held = heldRowSetIds(rows);
-  const covered: Id[] = [];
-  const uncovered: Id[] = [];
-  for (const id of ids) (held.has(rowSetIdText(id)) ? covered : uncovered).push(id);
+export function rowSetCoverage(
+  read: ReadonlyMap<RowSetIdText, Readonly<Record<string, readonly object[]>>>,
+  ids: readonly RowSetId[],
+  headOf: (id: RowSetId) => string,
+): RowSetCoverage {
+  const covered: RowSetId[] = [];
+  const uncovered: RowSetId[] = [];
+  for (const id of ids) {
+    const heads = read.get(rowSetIdText(id))?.[headOf(id)] ?? [];
+    (heads.length > 0 ? covered : uncovered).push(id);
+  }
   return { covered, uncovered };
 }
 

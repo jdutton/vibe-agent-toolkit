@@ -32,8 +32,8 @@ import { isProjectionTable, isRowSetTable, storedRelationSpecs } from '../src/pr
 import { populate } from '../src/projection/merge.js';
 import type { Projection } from '../src/projection/projection.js';
 import { StoredRowsEvictedError } from '../src/projection/query-projection.js';
-import { compareRowSetIds, rowSetIdOf as idOfRowSet, rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projection/row-set-id.js';
-import type { RowSetRows, RowSetTableName } from '../src/projection/row-set-table-registry.js';
+import { compareRowSetIds, rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projection/row-set-id.js';
+import type { RowSetInstanceDescriptor } from '../src/projection/row-set-instances.js';
 import { storedRowBytes, type EncodedStoreValue } from '../src/projection/store-bookkeeping.js';
 import type {
   BlobFactsRead,
@@ -52,8 +52,9 @@ import type {
   RowSetRead,
   RowSetRequest,
   RowSetWrite,
+  WholeRowSet,
 } from '../src/projection/store.js';
-import { reduceSubjectText, storedReduceSpecs } from '../src/projection/store.js';
+import { assertWholeRowSet, reduceSubjectText, storedReduceSpecs } from '../src/projection/store.js';
 import type { ReferenceSyntacticForm } from '../src/schemas/projection-blobs.js';
 import type { RootlessRows } from '../src/schemas/stored-reduce.js';
 
@@ -196,8 +197,9 @@ function applyPairWrite(
     const carried = new Set(written.map((row) => JSON.stringify(row[column])));
     const [removed, kept] = partitioned(held[table] ?? [], (row) => carried.has(JSON.stringify(row[column])));
     merged[table] = [...kept, ...written];
-    added += tableBytes(table, written);
-    deleted += tableBytes(table, removed);
+    const columns = STORED_COLUMN_TYPES.get(table) ?? [];
+    added += tableBytes(columns, written);
+    deleted += tableBytes(columns, removed);
   }
   return { merged, added, deleted };
 }
@@ -247,22 +249,18 @@ function timestampText(value: unknown): string {
 }
 
 /** Each blob-scoped and row-set table's columns and kinds, read off the registry, by table key. */
-const STORED_COLUMN_TYPES: ReadonlyMap<string, ReturnType<typeof projectionColumnTypes>> = new Map([
-  ...PROJECTION_SPECS
-    .filter((spec) => spec.scope === BLOB_SCOPE)
-    .map((spec) => [spec.key, projectionColumnTypes(spec)] as const),
-  ...ROW_SET_SPECS.map((spec) => [spec.key, projectionColumnTypes(spec)] as const),
-]);
+const STORED_COLUMN_TYPES: ReadonlyMap<string, ReturnType<typeof projectionColumnTypes>> = new Map(PROJECTION_SPECS
+  .filter((spec) => spec.scope === BLOB_SCOPE)
+  .map((spec) => [spec.key, projectionColumnTypes(spec)] as const));
 
 /**
- * The `storedRowBytes` of some rows of one blob-scoped or row-set table.
+ * The `storedRowBytes` of some rows of one table.
  *
- * @param table - The table's key
+ * @param columns - The table's columns and their kinds
  * @param rows - Its rows
  * @returns Their bytes, summed
  */
-function tableBytes(table: string, rows: readonly Readonly<Record<string, unknown>>[]): number {
-  const columns = STORED_COLUMN_TYPES.get(table) ?? [];
+function tableBytes(columns: ReturnType<typeof projectionColumnTypes>, rows: readonly Readonly<Record<string, unknown>>[]): number {
   return rows.reduce((total, row) => total + storedRowBytes(columns.map(([column, { kind }]) => encodedForMeasure(kind, row[column]))), 0);
 }
 
@@ -273,7 +271,7 @@ function tableBytes(table: string, rows: readonly Readonly<Record<string, unknow
  * @returns Their bytes, summed
  */
 function bundleBytes(bundle: RowBundle): number {
-  return Object.entries(bundle).reduce((total, [table, rows]) => total + tableBytes(table, rows), 0);
+  return Object.entries(bundle).reduce((total, [table, rows]) => total + tableBytes(STORED_COLUMN_TYPES.get(table) ?? [], rows), 0);
 }
 
 /**
@@ -287,58 +285,11 @@ function emptyBlobBundle(): RowBundle {
   return bundle;
 }
 
-/** One row set the double holds: its id, and its rows by table key, every table of its instance. */
-interface HeldRowSet {
-  readonly id: RowSetId;
-  readonly rows: RowBundle;
-}
+/** An instance beyond the registry's whose row sets a double holds too: its name and its tables. */
+export type SuppliedInstance = Pick<RowSetInstanceDescriptor, 'instance' | 'tables'>;
 
-/**
- * A row-set write's row sets, by id. The held ids are the head table's; every other row files
- * under its `(blob, variant)`'s held id, every table of the instance present.
- *
- * @param rows - The write's rows
- * @returns Each held row set, by its text
- * @throws TypeError When a table of an instance holding row sets is missing, or a row names a row
- *   set the write carries no head row of: as the real store refuses them
- */
-function rowSetsById(rows: Partial<RowSetRows>): Map<RowSetIdText, HeldRowSet> {
-  const source = rows as unknown as Partial<RowBundle>;
-  const held = new Map<RowSetIdText, HeldRowSet>();
-  for (const spec of ROW_SET_SPECS.filter((candidate) => candidate.head)) {
-    for (const row of source[spec.key] ?? []) {
-      const id = rowSetIdOf(spec.instance, row);
-      held.set(rowSetIdText(id), { id, rows: {} });
-    }
-  }
-  if (held.size === 0) return held;
-  for (const spec of ROW_SET_SPECS) {
-    const tableRows = source[spec.key];
-    if (tableRows === undefined) throw new TypeError(`a row-set write holding row sets carries no '${spec.key}' table`);
-    for (const set of held.values()) set.rows[spec.key] ??= [];
-    for (const row of tableRows) {
-      const text = rowSetIdText(rowSetIdOf(spec.instance, row));
-      const set = held.get(text);
-      if (set === undefined) throw new TypeError(`a row-set write carries a '${spec.key}' row of a row set with no head row`);
-      set.rows[spec.key] = [...(set.rows[spec.key] ?? []), row];
-    }
-  }
-  return held;
-}
-
-/**
- * The row set a row belongs to.
- *
- * @param instance - The row's table's instance
- * @param row - A row-set row
- * @returns Its id
- */
-function rowSetIdOf(instance: RowSetId['instance'], row: Readonly<Record<string, unknown>>): RowSetId {
-  const blob = row['blob'];
-  const contentKey = typeof blob === 'string' ? parseContentKey(blob) : undefined;
-  if (contentKey === undefined) throw new TypeError(`a row-set row's blob is not a content key: ${JSON.stringify(blob)}`);
-  return idOfRowSet(contentKey, instance, row['variant']);
-}
+/** The registry's row-set instances, as a double holds any instance. */
+const BUILT_IN_INSTANCES: readonly SuppliedInstance[] = [...Map.groupBy(ROW_SET_SPECS, (spec) => spec.instance)].map(([instance, tables]) => ({ instance, tables }));
 
 /**
  * The members of one tier past its budget, as the real store's past-budget statement: the held
@@ -487,7 +438,7 @@ export class FakeFactStore implements FactStore {
   writeRowSetsCalls = 0;
 
   /** One entry per held row set, by its text. */
-  readonly #rowSets = new Map<RowSetIdText, HeldRowSet>();
+  readonly #rowSets = new Map<RowSetIdText, WholeRowSet>();
 
   /** The row-set ledger: each held row set and its recorded bytes, oldest stamp first, as {@link #ledger}. */
   readonly #rowSetLedger = new Map<RowSetIdText, number>();
@@ -500,6 +451,9 @@ export class FakeFactStore implements FactStore {
 
   /** The tiers' budgets, in `storedRowBytes`. */
   readonly #budgets: StoreBudgets;
+
+  /** Every instance whose row sets it holds. */
+  readonly #instances: readonly SuppliedInstance[];
 
   /** How many times {@link readReduces} was asked. */
   readReducesCalls = 0;
@@ -516,8 +470,10 @@ export class FakeFactStore implements FactStore {
   /**
    * @param budgets - Both tiers' budgets, as the real store's options; each refused unless a
    *   positive finite number, as there
+   * @param supplied - Instances beyond the registry's whose row sets it holds too
    */
-  constructor(budgets: StoreBudgets) {
+  constructor(budgets: StoreBudgets, private readonly supplied: readonly SuppliedInstance[] = []) {
+    this.#instances = [...BUILT_IN_INSTANCES, ...supplied];
     requireBudget('blob', budgets.blobTierBudgetBytes);
     requireBudget('row-set', budgets.rowSetTierBudgetBytes);
     if (budgets.reduceTierBudgetBytes !== undefined) requireBudget('reduce', budgets.reduceTierBudgetBytes);
@@ -545,7 +501,7 @@ export class FakeFactStore implements FactStore {
    * @returns The copy
    */
   copy(): FakeFactStore {
-    const copy = new FakeFactStore(this.#budgets);
+    const copy = new FakeFactStore(this.#budgets, this.supplied);
     for (const [key, held] of this.#extents) copy.#extents.set(key, held);
     for (const [key, bundle] of this.#blobs) copy.#blobs.set(key, bundle);
     for (const [key, bytes] of this.#ledger) copy.#ledger.set(key, bytes);
@@ -563,16 +519,15 @@ export class FakeFactStore implements FactStore {
 
   /** `storedRowBytes` over each held row set's rows, measured from the rows. */
   rowSetStoredBytes(): Readonly<Record<string, number>> {
-    return Object.fromEntries([...this.#rowSets].map(([text, set]) => [text, bundleBytes(set.rows)]));
+    return Object.fromEntries([...this.#rowSets].map(([text, set]) => [text, this.#rowSetBytes(set)]));
   }
 
   /**
-   * Record row sets by the port's rule: a held id not covered at read is replaced whole (and its
-   * decoded entry forgotten); a covered id gone from the ledger is left absent; every held id still
-   * in the ledger is re-stamped with its recorded bytes; then the row-set tier is evicted past its
-   * budget, never a held id.
+   * Record row sets by the port's rule: each filed one replaces what the double holds under its id
+   * (its decoded entry forgotten); each covered id still in the ledger is re-stamped with its recorded
+   * bytes; then the row-set tier is evicted past its budget, never an id the write names.
    *
-   * @param write - The held rows and the ids covered at read
+   * @param write - The row sets to file and the ids covered at read
    */
   writeRowSets(write: RowSetWrite): Promise<void> {
     this.writeRowSetsCalls++;
@@ -581,55 +536,65 @@ export class FakeFactStore implements FactStore {
 
   /** The synchronous body of {@link writeRowSets}. */
   #mergeRowSets(write: RowSetWrite): void {
-    const held = rowSetsById(write.rows);
-    const covered = new Set(write.coveredAtRead.map((id) => rowSetIdText(id)));
-    for (const [text, set] of held) {
-      if (covered.has(text)) continue;
+    for (const set of write.sets) assertWholeRowSet(set, this.#tablesOf(set.id.instance));
+    for (const set of write.sets) {
+      const text = rowSetIdText(set.id);
       this.#rowSets.set(text, set);
-      this.#rowSetLedger.set(text, bundleBytes(set.rows));
       this.#decoded.delete(rowSetEntry(text));
+      stamp(this.#rowSetLedger, text, this.#rowSetBytes(set));
     }
-    for (const text of held.keys()) {
+    const covered = write.coveredAtRead.map((id) => rowSetIdText(id));
+    for (const text of covered) {
       const bytes = this.#rowSetLedger.get(text);
       if (bytes !== undefined) stamp(this.#rowSetLedger, text, bytes);
     }
-    for (const text of pastBudget(this.#rowSetLedger, new Set(held.keys()), this.#budgets.rowSetTierBudgetBytes)) {
+    const held = new Set([...write.sets.map(({ id }) => rowSetIdText(id)), ...covered]);
+    for (const text of pastBudget(this.#rowSetLedger, held, this.#budgets.rowSetTierBudgetBytes)) {
       this.#rowSets.delete(text);
       this.#rowSetLedger.delete(text);
     }
   }
 
+  /** @returns The tables of one instance; none when the double holds no such instance */
+  #tablesOf(instance: string): SuppliedInstance['tables'] {
+    return this.#instances.find((candidate) => candidate.instance === instance)?.tables ?? [];
+  }
+
+  /** The `storedRowBytes` of a row set's rows. */
+  #rowSetBytes({ id, rows }: WholeRowSet): number {
+    return this.#tablesOf(id.instance).reduce((total, table) => total + tableBytes(projectionColumnTypes(table), (rows as RowBundle)[table.key] ?? []), 0);
+  }
+
   /**
-   * Read the requested tables of some row sets, and which of them the ledger holds: the ids in
+   * Read the requested tables of some row sets, of those the ledger holds: the ids in
    * {@link compareRowSetIds} order, each once; counts `rowSet.rows.decoded` and the rows an earlier
    * read decoded, as the real store does.
    *
    * @param ids - The row sets to read
    * @param request - Which tables to read
-   * @returns The rows, in exactly the requested tables, and the ids present
+   * @returns The rows of exactly the requested tables, by row set
+   * @throws TypeError When a requested table is no instance's, as the real store
    */
-  readRowSets<Table extends RowSetTableName>(
+  readRowSets<Table extends string>(
     ids: readonly RowSetId[],
     request: RowSetRequest<Table>,
   ): Promise<RowSetRead<Table>> {
     this.readRowSetsCalls++;
     const texts = new Map(ids.map((id) => [rowSetIdText(id), id] as const));
     const ordered = [...texts.values()].sort(compareRowSetIds).map((id) => rowSetIdText(id));
-    const present = new Set(ordered.filter((text) => this.#rowSetLedger.has(text)));
-    const merged: Record<string, unknown[]> = {};
-    for (const table of request.tables) merged[table] = [];
+    const unknown = request.tables.find((table) => !this.#instances.some(({ tables }) => tables.some(({ key }) => key === table)));
+    if (unknown !== undefined) return Promise.reject(new TypeError(`the store double holds no '${unknown}' row-set table`));
+    const read = new Map<RowSetIdText, Record<string, readonly object[]>>();
     const slots: (readonly [string, string])[] = [];
-    for (const text of present) {
-      const set = this.#rowSets.get(text);
-      for (const table of request.tables) {
-        const rows = set?.rows[table] ?? [];
-        merged[table]?.push(...rows);
-        slots.push(...rows.map(() => [rowSetEntry(text), table] as const));
-      }
+    for (const text of ordered.filter((candidate) => this.#rowSetLedger.has(candidate))) {
+      const held = this.#rowSets.get(text)?.rows ?? {};
+      const rows = Object.fromEntries(request.tables.map((table) => [table, held[table] ?? []] as const));
+      read.set(text, rows);
+      for (const [table, own] of Object.entries(rows)) slots.push(...own.map(() => [rowSetEntry(text), table] as const));
     }
     countWork('rowSet.rows.decoded', slots.length);
     countWork('store.rows.decoded.repeated', this.#recordDecoded(slots));
-    return Promise.resolve({ rows: merged as unknown as Pick<RowSetRows, Table>, present });
+    return Promise.resolve(read as unknown as RowSetRead<Table>);
   }
 
   /**

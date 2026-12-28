@@ -117,8 +117,9 @@ describe('createBookkeepingTableSql', () => {
   it('numbers the row-set ledger without ever reusing a number, and keeps its identity unique', () => {
     expect(createBookkeepingTableSql(STORE_BOOKKEEPING_TABLES.rowSetKeys)).toBe(
       'CREATE TABLE IF NOT EXISTS "row_set_keys" ("rowSetId" INTEGER PRIMARY KEY AUTOINCREMENT, "contentKey" TEXT NOT NULL,'
-      + ' "instance" TEXT NOT NULL, "variant" TEXT NOT NULL, "writtenAt" TEXT NOT NULL, "bytes" INTEGER NOT NULL,'
-      + ' UNIQUE ("contentKey", "instance", "variant"))',
+      + ' "instance" TEXT NOT NULL, "variant" TEXT NOT NULL, "parametersDigest" TEXT NOT NULL, "codeDigest" TEXT NOT NULL,'
+      + ' "tablesDigest" TEXT NOT NULL, "writtenAt" TEXT NOT NULL, "bytes" INTEGER NOT NULL,'
+      + ' UNIQUE ("contentKey", "instance", "variant", "parametersDigest", "codeDigest", "tablesDigest"))',
     );
   });
 
@@ -376,7 +377,7 @@ describe('a tier\'s past-budget statement', () => {
     const { reduceKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
     expect(tierPastBudgetSql(reduceKeys, ['reduceKey'], 'insertion')).toContain('"writtenAt" DESC, "position" DESC ROWS');
     const byIdentity = tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'identity');
-    expect(byIdentity).toContain('"writtenAt" DESC, "contentKey", "instance", "variant" ROWS');
+    expect(byIdentity).toContain('"writtenAt" DESC, "contentKey", "instance", "variant", "parametersDigest", "codeDigest", "tablesDigest" ROWS');
     expect(byIdentity).not.toMatch(/rowid|rowSetId/u);
   });
 

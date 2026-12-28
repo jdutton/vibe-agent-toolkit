@@ -82,6 +82,7 @@ import {
   storedBlobRows,
   storedRowSetRows,
   storedRowSetText,
+  LEDGER_IDENTITY,
 } from './fixtures.js';
 
 const KEY: ExtentKey = { rootId: 'root-1', treeHash: 'tree-aaa' };
@@ -1819,8 +1820,8 @@ const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBy
 function rowSetLedgerBytes(at: string = directory): Record<string, number> {
   const database = openStoreFile(at);
   try {
-    const rows = database.prepare('SELECT "contentKey", "instance", "variant", "bytes" FROM "row_set_keys"').all() as Record<string, string | number>[];
-    return Object.fromEntries(rows.map((row) => [storedRowSetText(row['contentKey'], row['instance'], row['variant']), Number(row['bytes'])]));
+    const rows = database.prepare(`SELECT ${LEDGER_IDENTITY}, "bytes" FROM "row_set_keys"`).all() as Record<string, string | number>[];
+    return Object.fromEntries(rows.map((row) => [storedRowSetText(row), Number(row['bytes'])]));
   } finally {
     database.close();
   }
@@ -1928,10 +1929,10 @@ describe('a scalar value is stored in the class its type and lexeme name', () =>
   it('stores TEXT, INTEGER for a boolean or an integer lexeme, REAL for any other number, NULL otherwise, and reads each back', async () => {
     const id = contractRowSetId('scalars');
     const base = contractRowSet(id);
-    const [template] = base.dataNodes;
+    const [template] = base.rows.dataNodes;
     if (template === undefined) throw new Error('the contract row set holds no node');
     const dataNodes = SCALAR_NODES.map(([type, value, lexeme], ordinal) => ({ ...template, ordinal, type, value, lexeme }));
-    await store.writeRowSets(uncoveredRowSetWrite({ ...base, dataNodes }));
+    await store.writeRowSets(uncoveredRowSetWrite({ id, rows: { ...base.rows, dataNodes } }));
 
     const database = openStoreFile();
     let stored: { storage: string; value: SqliteResultValue }[];
@@ -1955,7 +1956,7 @@ describe('a scalar value is stored in the class its type and lexeme name', () =>
     ]);
 
     const read = await store.readRowSets([id], { tables: ['dataNodes'] });
-    expect(read.rows.dataNodes.map((node) => node.value)).toEqual(SCALAR_NODES.map(([, value]) => value));
+    expect(read.get(rowSetIdText(id))?.dataNodes.map((node) => node.value)).toEqual(SCALAR_NODES.map(([, value]) => value));
   });
 });
 

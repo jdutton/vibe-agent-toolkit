@@ -6,8 +6,9 @@
  * It runs in the parse worker only: TypeScript's parser recurses on nesting, so it never runs on the
  * main thread over document bytes. `parser-loader.ts` is its one importer, and it reaches the
  * vendored TypeScript through `vendored-typescript.ts` alone (`parser-import-boundary.test.ts`).
- * The core, {@link extractTsRows}, takes the TypeScript module as a parameter, so a unit test runs it
- * in-process and can wrap the module it is handed.
+ * The core, {@link extractTsRowSets}, takes the TypeScript module as a parameter, so a unit test runs
+ * it in-process and can wrap the module it is handed. It makes one parse of a file and hands it to
+ * every consumer of the job: the rows below are the `ts` instance's.
  *
  * ## The parse
  *
@@ -72,6 +73,7 @@ import { loadVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptLack
 import type { RowSetExtraction } from './data-extractor.js';
 import { placedDefect, settleRows } from './data-row-rules.js';
 import { lineStarts } from './line-index.js';
+import { consumed, type ConsumerExtraction, once, type RowSetConsumers } from './row-set-consumers.js';
 import { TsExportCollector } from './ts-export-rows.js';
 import { childScope, type ImportScope, TsImportCollector, type TsImportInternals } from './ts-import-rows.js';
 
@@ -107,9 +109,6 @@ export type TsDefectCode = (typeof TS_DEFECT_CODES)[number];
 /** What one `ts` extraction answers: the rows, a `TS_PARSE_ERROR`, or the output cap breached. */
 export type TsExtraction = RowSetExtraction<ExtractedTsRows, TsDefectCode>;
 
-/** What a `ts` job settles to on the pool: a breach never resolves, the pool rejects it. */
-export type TsRowsAnswer = Exclude<TsExtraction, { readonly outcome: 'breach' }>;
-
 /** One file to extract. */
 export interface TsExtractInput {
   /** The decoded text, BOM stripped. */
@@ -117,8 +116,11 @@ export interface TsExtractInput {
   readonly variant: TsVariant;
 }
 
+/** The output caps an extraction is held to. */
+type Limits = Pick<ParseLimits, OutputLimitName>;
+
 /** The extraction bound to a loaded TypeScript: what the parse worker calls. */
-export type TsExtract = (input: TsExtractInput, limits: Pick<ParseLimits, OutputLimitName>) => TsExtraction;
+export type TsExtract = (input: TsExtractInput, limits: Limits, names: readonly string[]) => readonly ConsumerExtraction[];
 
 /** The fixed file name each variant parses under: never the real path, so rows never depend on it. */
 export const SYNTHETIC_NAMES: Readonly<Record<TsVariant, string>> = Object.freeze({
@@ -163,7 +165,7 @@ export async function loadTsExtract(): Promise<TsExtract> {
   const typescript = await loadVendoredTypeScript();
   internalsOf(typescript);
   assertJsDocAttached(typescript);
-  return (input, limits) => extractTsRows(typescript, input, limits);
+  return (input, limits, names) => extractTsRowSets(typescript, input, limits, names, TS_CONSUMERS);
 }
 
 /**
@@ -241,9 +243,47 @@ function languageVariantOf(typescript: VendoredTypeScript, variant: TsVariant): 
   return variant === 'tsx' || variant === 'js' ? typescript.LanguageVariant.JSX : typescript.LanguageVariant.Standard;
 }
 
+/** One file parsed without error, and the TypeScript that parsed it. */
+interface ParsedTs {
+  readonly outcome: 'parsed';
+  readonly typescript: VendoredTypeScript & TypeScriptParseInternals;
+  readonly sourceFile: ts.SourceFile;
+}
+
+/** One file as every consumer of it reads it: its text, and its parse, made at most once. */
+interface TsParse {
+  readonly input: TsExtractInput;
+  /** The output caps the job runs under. */
+  readonly limits: Limits;
+  readonly tree: () => ParsedTs | Exclude<TsExtraction, { readonly outcome: 'rows' }>;
+}
+
+/** @returns A file's parse, not made yet */
+function tsParseOf(typescript: VendoredTypeScript, input: TsExtractInput, limits: Limits): TsParse {
+  return { input, limits, tree: once(() => parseTs(typescript, input, limits)) };
+}
+
+/** The consumers of a `ts` parse, by name: the `ts` instance. */
+export const TS_CONSUMERS: RowSetConsumers<TsParse> = { ts: tsRowsOf };
+
 /**
- * Extract one file's row set: the job, in-process. The worker calls it through
- * {@link loadTsExtract}; a unit test calls it directly with the loaded (or a wrapped) TypeScript.
+ * Extract one file's row set for each of a job's consumers, over one parse: the job, in-process. The
+ * worker calls it through {@link loadTsExtract}.
+ *
+ * @param typescript - The loaded TypeScript
+ * @param input - The decoded text and its variant
+ * @param limits - The output caps in force, which hold each consumer's rows alone
+ * @param names - The job's consumers
+ * @param consumers - Every consumer of a `ts` parse
+ * @returns Each named consumer's answer, in `names` order
+ * @throws {ParserUnavailableError} If an internal the extraction reads is missing
+ */
+export function extractTsRowSets(typescript: VendoredTypeScript, input: TsExtractInput, limits: Limits, names: readonly string[], consumers: RowSetConsumers<TsParse>): readonly ConsumerExtraction[] {
+  return consumed(names, consumers, tsParseOf(typescript, input, limits));
+}
+
+/**
+ * Extract one file's `ts` row set alone, with the loaded (or a wrapped) TypeScript.
  *
  * @param typescript - The loaded TypeScript
  * @param input - The decoded text and its variant
@@ -251,8 +291,21 @@ function languageVariantOf(typescript: VendoredTypeScript, variant: TsVariant): 
  * @returns The rows, a `TS_PARSE_ERROR`, or the output cap breached
  * @throws {ParserUnavailableError} If an internal the extraction reads is missing
  */
-export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractInput, limits: Pick<ParseLimits, OutputLimitName>): TsExtraction {
-  const internals = internalsOf(typescript);
+export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractInput, limits: Limits): TsExtraction {
+  return tsRowsOf(tsParseOf(typescript, input, limits));
+}
+
+/**
+ * Parse one file: the nesting pre-scan, then the parse, then its diagnostics.
+ *
+ * @param loaded - The loaded TypeScript
+ * @param input - The decoded text and its variant
+ * @param limits - The output caps in force
+ * @returns The tree, a `TS_PARSE_ERROR`, or the `outputDepth` breach
+ * @throws {ParserUnavailableError} If an internal the extraction reads is missing
+ */
+function parseTs(loaded: VendoredTypeScript, input: TsExtractInput, limits: Limits): ReturnType<TsParse['tree']> {
+  const typescript = internalsOf(loaded);
   const depth = nestingDepth(typescript, input.text, input.variant);
   // The one cap rule, applied to the depth alone before anything recurses.
   const deep = factsOutputBreach({}, limits, { rows: 0, bytes: 0, depth });
@@ -269,11 +322,18 @@ export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractIn
   if (first !== undefined) {
     return placedDefect('TS_PARSE_ERROR', `TS${String(first.code)}`, first.start, lineStarts(input.text));
   }
+  return { outcome: 'parsed', typescript, sourceFile };
+}
 
+/** The `ts` instance's rows of one parsed file. */
+function tsRowsOf({ input, limits, tree }: TsParse): TsExtraction {
+  const parsed = tree();
+  if (parsed.outcome !== 'parsed') return parsed;
+  const { typescript, sourceFile } = parsed;
   const starts = lineStarts(input.text);
   const collector = new TsRowCollector(
     typescript,
-    new TsImportCollector(typescript, internals, sourceFile, starts),
+    new TsImportCollector(typescript, typescript, sourceFile, starts),
     new TsExportCollector(typescript, sourceFile, starts),
   );
   walkTree(typescript, sourceFile, input.variant === 'js' ? jsDocErrorsOf(sourceFile) : undefined, (node, scope, inJsDoc) => {
@@ -284,7 +344,7 @@ export function extractTsRows(typescript: VendoredTypeScript, input: TsExtractIn
   const { importNames, exports } = collector.exports.finish(imports);
   const rows: ExtractedTsRows = {
     files: [{
-      moduleSyntax: internals.isFileProbablyExternalModule(sourceFile) !== undefined,
+      moduleSyntax: typescript.isFileProbablyExternalModule(sourceFile) !== undefined,
       hasJsx: collector.hasJsx,
       globalAugmentation: collector.globalAugmentation,
     }],

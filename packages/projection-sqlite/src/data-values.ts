@@ -12,7 +12,7 @@
  * them all and no JavaScript derivation stands beside it.
  */
 
-import { DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES } from '@vibe-agent-toolkit/resources';
+import { BUILT_IN_DIGESTS, DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES } from '@vibe-agent-toolkit/resources';
 
 import { joinedColumn, numberedJoinSql } from './schema-sql.js';
 
@@ -61,7 +61,8 @@ function nodeColumn(nodes: DataNodesAt, column: string): string {
 
 /**
  * The join from a route `r` to its row set's nodes `n`, matched on the bytes and the variant. The
- * store's are reached through their ledger row.
+ * store's are reached through their ledger row, matched on the digests too: a route is the built-in
+ * instance's, and the store may hold another row set of its bytes and variant.
  *
  * @param nodes - Where the nodes are
  * @returns The `CROSS JOIN` terms
@@ -70,5 +71,6 @@ function nodesOfRouteSql(nodes: DataNodesAt): string {
   const table = ROW_SET_TABLES.dataNodes;
   const ofRoute = ['blob', 'variant'].map((column) => `${nodeColumn(nodes, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
   if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${ofRoute}`;
-  return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND ${ofRoute}`;
+  return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND ${ofRoute}`
+    + Object.entries<string>({ ...BUILT_IN_DIGESTS }).map(([digest, value]) => ` AND k.${quoteIdentifier(digest)} = '${value}'`).join('');
 }

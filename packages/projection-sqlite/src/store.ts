@@ -125,21 +125,19 @@ import {
   type RowSetIdText,
   type RowSetRead,
   type RowSetRequest,
-  type RowSetRows,
   type RowSetTableEntry,
-  type RowSetTableName,
   type ReduceCandidate,
   type ReduceSubjectId,
   type ReduceWrite,
   type RootlessRows,
   type RowSetWrite,
+  type WholeRowSet,
   type StoredReduceSpec,
   type StoreAttachTarget,
   STORE_BOOKKEEPING_TABLES,
   StoredRowsEvictedError,
+  assertWholeRowSet,
   compareRowSetIds,
-  parseContentKey,
-  rowSetIdOf,
   reduceSubjectText,
   rowSetIdText,
   storedReduceSpecs,
@@ -1231,7 +1229,7 @@ function rowSetKeyValues(id: RowSetId): readonly string[] {
  * @throws TypeError When a row-set id carries no such field
  */
 function rowSetKeyValue(id: RowSetId, column: string): string {
-  const fields: Readonly<Record<string, string>> = { contentKey: id.contentKey, instance: id.instance, variant: id.variant };
+  const fields: Readonly<Record<string, string>> = { ...id };
   const value = fields[column];
   if (value === undefined) throw new TypeError(`${ROW_SET_KEYS_TABLE} keys on '${column}', which a row-set id does not carry`);
   return value;
@@ -1390,120 +1388,37 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
   return replacing;
 }
 
-/** One row set a write holds: its id, and its rows by table key, every table of its instance. */
-interface HeldRowSet {
-  readonly id: RowSetId;
-  readonly rows: Record<string, Record<string, unknown>[]>;
-}
-
 /**
- * A row-set write's row sets, by id: the held ids are the head tables' (one head row per row set),
- * and every other row files under the held id its `(blob, variant)` and table's instance name.
- *
- * @param rows - The write's rows
- * @returns Each held row set, by its text, every table of its instance present
- * @throws TypeError When a table of an instance holding row sets is missing from the write, or a
- *   row belongs to a row set the write carries no head row of: either would be written partially
- */
-function heldRowSets(rows: Partial<RowSetRows>): ReadonlyMap<RowSetIdText, HeldRowSet> {
-  const source = rows as unknown as Partial<RowBundle>;
-  const held = new Map<RowSetIdText, HeldRowSet>();
-  for (const spec of rowSetSpecs().filter((candidate) => candidate.head)) {
-    for (const row of source[spec.key] ?? []) {
-      const id = rowSetIdOfRow(spec, row);
-      held.set(rowSetIdText(id), { id, rows: {} });
-    }
-  }
-  const instances = new Set([...held.values()].map((set) => set.id.instance));
-  for (const spec of rowSetSpecs().filter((candidate) => instances.has(candidate.instance))) {
-    fileTableRows(held, spec, source[spec.key]);
-  }
-  return held;
-}
-
-/**
- * File one table's rows of a row-set write under the held row sets they belong to.
- *
- * @param held - The held row sets, by text; each of the table's instance gets the table, empty or not
- * @param spec - The table
- * @param tableRows - The write's rows of it
- * @throws TypeError When the table is missing, or a row belongs to no held row set
- */
-function fileTableRows(
-  held: ReadonlyMap<RowSetIdText, HeldRowSet>,
-  spec: RowSetTableEntry,
-  tableRows: readonly Record<string, unknown>[] | undefined,
-): void {
-  if (tableRows === undefined) throw new TypeError(`A row-set write holding ${spec.instance} row sets carries no '${spec.key}' table`);
-  for (const set of held.values()) if (set.id.instance === spec.instance) set.rows[spec.key] = [];
-  for (const row of tableRows) {
-    const set = held.get(rowSetIdText(rowSetIdOfRow(spec, row)));
-    if (set === undefined) throw new TypeError(`A row-set write carries a '${spec.key}' row of a row set with no head row`);
-    set.rows[spec.key]?.push(row);
-  }
-}
-
-/**
- * The row set one row-set row belongs to: its `(blob, variant)` and its table's instance.
- *
- * @param spec - The row's table
- * @param row - The row
- * @returns Its row set's id
- * @throws TypeError When the row's `blob` is not a content key
- */
-function rowSetIdOfRow(spec: RowSetTableEntry, row: Readonly<Record<string, unknown>>): RowSetId {
-  const blob = row['blob'];
-  const contentKey = typeof blob === 'string' ? parseContentKey(blob) : undefined;
-  if (contentKey === undefined) throw new TypeError(`A '${spec.key}' row's blob is not a content key: ${String(blob)}`);
-  return rowSetIdOf(contentKey, spec.instance, row['variant']);
-}
-
-/**
- * Write row sets: the row writer behind `FactStore.writeRowSets`, the row-set tier's twin of
- * {@link writeBlobRows}. Inside one `BEGIN IMMEDIATE` transaction:
- *
- * 1. every held row set not covered at read is replaced: its ledger row recorded with the
- *    `storedRowBytes` of the write's rows, its old rows deleted from every table of its instance and
- *    the write's inserted under the number the ledger row carries;
- * 2. every covered one still in the ledger is re-stamped, its number and its recorded bytes kept; one
- *    gone since the read is left absent, since the write carries only its head row and inserting that
- *    would store it partially;
- * 3. the tier is evicted past its budget, never a held row set ({@link evictPastBudget}).
- *
- * A write holding no row set writes nothing and counts nothing.
+ * Write row sets: the row writer behind `FactStore.writeRowSets`, whose steps the port states, in one
+ * `BEGIN IMMEDIATE` transaction. A replaced row set's rows go in under the number its ledger row
+ * carries; a re-stamped one keeps its number. A write naming no row set writes and counts nothing.
  *
  * @param tables - The connection's statements
- * @param write - The held rows and the ids covered at read
+ * @param write - The row sets to file and the ids covered at read
  * @returns The row sets it replaced, whose decoded rows the caller forgets
+ * @throws TypeError When a row set is not whole ({@link assertWholeRowSet}), before anything is written
  */
-function writeRowSetRows(tables: StoreTables, write: RowSetWrite): readonly RowSetIdText[] {
-  const held = heldRowSets(write.rows);
-  if (held.size === 0) return [];
-  const covered = new Set(write.coveredAtRead.map((id) => rowSetIdText(id)));
-  const replaced: RowSetIdText[] = [];
+function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWrite): readonly RowSetIdText[] {
+  for (const set of sets) assertWholeRowSet(set, rowSetPlansOf(tables, set.id.instance).map(({ spec }) => spec));
+  if (sets.length + coveredAtRead.length === 0) return [];
+  const covered = coveredAtRead.map((id) => rowSetKeyValues(id));
   let written = 0;
   let evicted = 0;
   inTransaction(tables.database, () => {
     const writtenAt = new Date().toISOString();
-    for (const [text, set] of held) {
-      if (covered.has(text)) continue;
-      written += replaceRowSet(tables, set, writtenAt);
-      replaced.push(text);
-    }
-    // EVERY held row set still in the ledger, AFTER the rows and BEFORE the eviction, as
+    for (const set of sets) written += replaceRowSet(tables, set, writtenAt);
+    // EVERY covered row set still in the ledger, AFTER the rows and BEFORE the eviction, as
     // `writeBlobRows` re-stamps every held key: one left at its old place would be the next
     // write's victim while this one holds it.
-    for (const [text, set] of held) {
-      if (covered.has(text)) tables.restampRowSet.run(writtenAt, ...rowSetKeyValues(set.id));
-    }
-    evicted = evictPastBudget(tables.rowSetTier, [...held.values()].map((set) => rowSetKeyValues(set.id)), (victims) => {
+    for (const key of covered) tables.restampRowSet.run(writtenAt, ...key);
+    evicted = evictPastBudget(tables.rowSetTier, [...sets.map(({ id }) => rowSetKeyValues(id)), ...covered], (victims) => {
       forgetRowSets(tables, victims);
     });
   });
   countWrite(written);
   // Outside the transaction, as `writeBlobRows`'s: SQLite refuses `incremental_vacuum` inside one.
   if (evicted > 0) tables.database.exec(INCREMENTAL_VACUUM_SQL);
-  return replaced;
+  return sets.map(({ id }) => rowSetIdText(id));
 }
 
 /**
@@ -1512,15 +1427,16 @@ function writeRowSetRows(tables: StoreTables, write: RowSetWrite): readonly RowS
  * measured first, because the ledger row must exist, bytes and all, before a row can carry its number.
  *
  * @param tables - The connection's statements
- * @param set - The row set
+ * @param set - The row set, whole
  * @param writtenAt - The write's stamp
  * @returns How many rows it inserted
  * @throws Error When recording it answered no number
  */
-function replaceRowSet(tables: StoreTables, set: HeldRowSet, writtenAt: string): number {
+function replaceRowSet(tables: StoreTables, set: WholeRowSet, writtenAt: string): number {
+  const source = set.rows as RowBundle;
   const plans = rowSetPlansOf(tables, set.id.instance).map((plan) => ({
     plan,
-    encoded: (set.rows[plan.spec.key] ?? []).map((row) => encodeRow(plan.storedColumns, row)),
+    encoded: (source[plan.spec.key] ?? []).map((row) => encodeRow(plan.storedColumns, row)),
   }));
   const rows = plans.flatMap(({ encoded }) => encoded);
   let bytes = 0;
@@ -1573,71 +1489,68 @@ function forgetRowSets(tables: StoreTables, keys: readonly (readonly string[])[]
   }
 }
 
-/**
- * The plans of one instance's row-set tables, in registry order.
- *
- * @param tables - The connection's statements
- * @param instance - The instance
- * @returns Its tables' plans
- */
+/** @returns The plans of one instance's row-set tables, in registry order */
 function rowSetPlansOf(tables: StoreTables, instance: string): readonly RowSetPlan[] {
   return tables.rowSetPlans.filter((plan) => plan.spec.instance === instance);
 }
 
-/**
- * The decode-ledger entry of one row set.
- *
- * @param text - The row set's text
- * @returns Its entry name in {@link DecodeLedger.decoded}
- */
+/** @returns One row set's entry name in {@link DecodeLedger.decoded} */
 function rowSetLedgerEntry(text: RowSetIdText): string {
   return `rowSet\0${text}`;
 }
 
+/** What one {@link readRowSetRows} read: the answer, how many rows it decoded, and their decode-ledger slots. */
+interface RowSetRowsRead<Table extends string> {
+  readonly read: RowSetRead<Table>;
+  readonly decoded: number;
+  readonly slots: readonly (readonly [entry: string, slot: string])[];
+}
+
 /**
- * Read some row sets' requested tables and which of them the ledger holds: the row reader behind
- * `FactStore.readRowSets`. One read transaction: each id's presence is its ledger row, looked up
- * in the rows' snapshot, and only a present id's rows are read, by the number that row carries. The ids are read
- * once each, in {@link compareRowSetIds} order, each table's rows in primary-key order.
+ * Read some row sets' requested tables, of those the ledger holds: the row reader behind
+ * `FactStore.readRowSets`. Each id's presence is its ledger row, looked up in the rows' snapshot, and
+ * a present id's rows are read by the number that row carries, in primary-key order.
  *
  * @param tables - The connection's statements
  * @param ids - The row sets
  * @param request - Which tables to read
  * @param observed - Whether to record each decoded row's ledger slot
- * @returns The rows, the ids present, how many rows it decoded, and their decode-ledger slots
+ * @returns The rows, by row set
+ * @throws TypeError When a requested table is none the store holds: its rows would be answered empty
  */
-function readRowSetRows<Table extends RowSetTableName>(
+function readRowSetRows<Table extends string>(
   tables: StoreTables,
   ids: readonly RowSetId[],
   request: RowSetRequest<Table>,
   observed: boolean,
-): RowSetRead<Table> & { decoded: number; slots: readonly (readonly [entry: string, slot: string])[] } {
+): RowSetRowsRead<Table> {
   const unique = new Map(ids.map((id) => [rowSetIdText(id), id] as const));
-  const ordered = [...unique.values()].sort(compareRowSetIds);
-  const requested = new Set<string>(request.tables);
-  const plans = tables.rowSetPlans.filter((plan) => requested.has(plan.spec.key));
-  const result: Record<string, Record<string, unknown>[]> = Object.fromEntries(plans.map((plan) => [plan.spec.key, []]));
-  const present = new Set<RowSetIdText>();
+  const plans = request.tables.map((table) => {
+    const plan = tables.rowSetPlans.find(({ spec }) => spec.key === table);
+    if (plan === undefined) throw new TypeError(`The store holds no "${table}" row-set table`);
+    return plan;
+  });
+  const read = new Map<RowSetIdText, Record<string, readonly object[]>>();
   const slots: (readonly [entry: string, slot: string])[] = [];
   let decoded = 0;
   inReadTransaction(tables.database, () => {
-    for (const id of ordered) {
+    for (const id of [...unique.values()].sort(compareRowSetIds)) {
       const number = memberNumberOf(tables.rowSetNumber.get(...rowSetKeyValues(id)), ROW_SET_ID_COLUMN);
       if (number === undefined) continue;
       const text = rowSetIdText(id);
-      present.add(text);
       const bound: Record<string, string | number> = { [ROW_SET_ID_COLUMN]: number };
       for (const column of STORED_ROW_SET_PARAMETERS) bound[column] = rowSetKeyValue(id, column);
-      for (const plan of plans.filter((candidate) => candidate.spec.instance === id.instance)) {
-        const raw = plan.select.all(bound);
+      const rows: Record<string, readonly object[]> = {};
+      for (const plan of plans) {
+        const raw = plan.spec.instance === id.instance ? plan.select.all(bound) : [];
         decoded += raw.length;
-        // One at a time, never spread: a spread of a large read overflows the stack.
-        for (const row of decodeRows(plan, raw)) result[plan.spec.key]?.push(row);
+        rows[plan.spec.key] = decodeRows(plan, raw);
         if (observed) appendAll(slots, raw.map(() => [rowSetLedgerEntry(text), plan.spec.key] as const));
       }
+      read.set(text, rows);
     }
   });
-  return { rows: result as unknown as Pick<RowSetRows, Table>, present, decoded, slots };
+  return { read: read as unknown as RowSetRead<Table>, decoded, slots };
 }
 
 /**
@@ -2544,14 +2457,14 @@ export class SqliteFactStore implements FactStore {
   }
 
   /** @inheritdoc */
-  readRowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
+  readRowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
     return promised(() => {
       this.#assertOpen();
       const observed = workCountsObserved();
-      const { rows, present, decoded, slots } = readRowSetRows(this.#tables, ids, request, observed);
+      const { read, decoded, slots } = readRowSetRows(this.#tables, ids, request, observed);
       countWork('rowSet.rows.decoded', decoded);
       countWork('store.rows.decoded.repeated', observed ? recordDecoded(this.#ledger, slots) : 0);
-      return { rows, present };
+      return read;
     });
   }
 

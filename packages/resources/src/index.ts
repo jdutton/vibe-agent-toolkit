@@ -374,7 +374,7 @@ export {
 } from './projection/derived-table-registry.js';
 
 // The row-set tables: a stored tier of its own (ledger, budget, eviction), one row set per
-// (content key, instance, variant), the instance's head table holding one row per row set.
+// whole identity (`RowSetId`), the instance's head table holding one row per row set.
 export {
   ROW_SET_TABLES,
   type RowSetHeadTableName,
@@ -385,9 +385,12 @@ export {
   type RowSetTableSpec,
 } from './projection/row-set-table-registry.js';
 export {
+  BUILT_IN_DIGESTS,
   compareRowSetIds,
+  ROW_SET_ID_FIELDS,
   rowSetIdOf,
   rowSetIdText,
+  type RowSetDigests,
   type RowSetId,
   type RowSetIdOf,
   type RowSetIdText,
@@ -468,13 +471,16 @@ export {
   type ProjectionTableNamesOfScope,
   type RowSetRead,
   type RowSetRequest,
+  type RowSetTables,
   type RowSetWrite,
+  type WholeRowSet,
   type ReduceCandidate,
   type ReduceName,
   type ReduceSubjectId,
   type ReduceWrite,
   type StoredReduceName,
   type StoredReduceSpec,
+  assertWholeRowSet,
   isProjectionStoreDirectoryName,
   projectionShapeDigest,
   projectionStoreDirectoryName,
@@ -622,9 +628,9 @@ export {
   type DataStageSeams,
   type DataValuesSource,
   type RowSetDefect,
-  type RowSetDemand,
   type RowSetSource,
 } from './projection/data-stage.js';
+export type { RowSetDemand } from './projection/row-set-instances.js';
 // The workspace resolve step's answer (`DataStageResult.workspace`).
 export type { WorkspaceAnswer } from './projection/workspace-packages.js';
 // The tsconfig resolve step's answer (`DataStageResult.tsconfig`) and the compiler set a project's

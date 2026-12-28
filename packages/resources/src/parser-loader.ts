@@ -39,8 +39,10 @@ import type { ParseResult } from './link-parser.js';
 import { memoizedLoad } from './memoized-load.js';
 import type { DocumentParserKind } from './mime-type.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
-import type { extractDataRows } from './projection/data-extractor.js';
+import type { OutputLimitName, ParseLimits } from './parse-limits.js';
+import type { DataExtractInput } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
+import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 import type { TsExtract } from './projection/ts-extractor.js';
 import type { TsconfigParse } from './projection/tsconfig-parse.js';
 
@@ -70,8 +72,8 @@ const parserLoads = new Map<DocumentParserKind, Promise<LoadedParser>>();
 /** In-flight or settled harness reader loads, one per harness, on {@link parserLoads}' terms. */
 const harnessReaderLoads = new Map<HarnessId, Promise<HarnessReader>>();
 
-/** The `data` instance's extractor: one JSON, JSONC, JSON Lines or YAML file's text in, its row set out. */
-type DataExtractor = typeof extractDataRows;
+/** The data extractor: one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's text in, one answer out per named consumer, over one parse. */
+type DataExtractor = (input: DataExtractInput, limits: Pick<ParseLimits, OutputLimitName>, names: readonly string[]) => readonly ConsumerExtraction[];
 
 /** The in-flight or settled extractor load, on {@link parserLoads}' terms. */
 const dataExtractorLoads = new Map<'data', Promise<DataExtractor>>();
@@ -231,7 +233,8 @@ async function importHarnessReader(harness: HarnessId): Promise<HarnessReader> {
  */
 async function importDataExtractor(): Promise<DataExtractor> {
   try {
-    return (await import('./projection/data-extractor.js')).extractDataRows;
+    const { DATA_CONSUMERS, extractDataRowSets } = await import('./projection/data-extractor.js');
+    return (input, limits, names) => extractDataRowSets(input, limits, names, DATA_CONSUMERS);
   } catch (error) {
     throw new ParserUnavailableError('data', PARSER_MODULE_SPECIFIERS.data, error);
   }

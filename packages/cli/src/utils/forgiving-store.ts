@@ -170,7 +170,7 @@ export function forgivingStore(store: FactStore, loss: StoreLoss, file: StoreFil
     writeExtent: (key, rows) => held().writeExtent(key, rows).catch(elseMissed(nothing)),
     readExtent: (key, request) => held().readExtent(key, request).catch(elseMissed(nothing)),
     writeRowSets: (write) => held().writeRowSets(write).catch(elseMissed(nothing)),
-    readRowSets: (ids, request) => held().readRowSets(ids, request).catch(elseMissed(() => noneHeld(request))),
+    readRowSets: (ids, request) => held().readRowSets(ids, request).catch(elseMissed(() => new Map())),
     readReduces: (subjects, limit) => held().readReduces(subjects, limit).catch(elseMissed(() => new Map())),
     writeReduces: (writes, answers) => held().writeReduces(writes, answers).catch(elseMissed(() => false)),
     readReducedRows: (keys, relation) => held().readReducedRows(keys, relation).catch(elseMissed(() => {
@@ -196,7 +196,7 @@ const EMPTY_STORE: FactStore = {
   writeExtent: () => Promise.resolve(),
   readExtent: () => Promise.resolve(undefined),
   writeRowSets: () => Promise.resolve(),
-  readRowSets: (_ids, request) => Promise.resolve(noneHeld(request)),
+  readRowSets: () => Promise.resolve(new Map()),
   readReduces: () => Promise.resolve(new Map()),
   writeReduces: () => Promise.resolve(false),
   readReducedRows: (keys, relation) => Promise.reject(reducedRowsGone(keys, relation)),

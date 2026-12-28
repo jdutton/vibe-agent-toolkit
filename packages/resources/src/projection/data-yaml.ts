@@ -142,6 +142,7 @@ import type { DataNodeType } from '../schemas/projection-data.js';
 import { encodeJsonPointerSegment } from '../utils.js';
 
 import type {
+  DataExtractInput,
   DataExtraction,
   ExtractedDataCondition,
   ExtractedDataDocument,
@@ -185,15 +186,22 @@ type Slot = ValueNode | Alias | null;
 /** The output caps an extraction is held to. */
 type Limits = Pick<ParseLimits, OutputLimitName>;
 
+/** One YAML stream parsed: every document of it, none in error, and the text's line table. */
+export interface ComposedYaml {
+  readonly outcome: 'composed';
+  readonly documents: readonly Document.Parsed[];
+  readonly lines: readonly number[];
+}
+
 /**
- * Extract one YAML stream's row set.
+ * Parse one YAML stream.
  *
  * @param text - The decoded text, BOM stripped
- * @param bom - Whether its bytes had a BOM
  * @param limits - The output caps in force
- * @returns The rows, a defect, or the output cap breached
+ * @returns The stream's documents, the first defect, or the output cap its shape alone breaches
+ * @throws The composer's own stack exhaustion
  */
-export function extractYamlRows(text: string, bom: boolean, limits: Limits): DataExtraction {
+export function composeYaml(text: string, limits: Limits): ComposedYaml | Exclude<DataExtraction, { readonly outcome: 'rows' }> {
   const lines = lineStarts(text);
   const composed = composeStream(text.replaceAll(LONE_CR, '\n'), lines, limits);
   if ('outcome' in composed) return composed;
@@ -204,7 +212,24 @@ export function extractYamlRows(text: string, bom: boolean, limits: Limits): Dat
   if (exhausted !== undefined) throw exhausted;
   const error = firstError(errors);
   if (error !== undefined) return placedDefect('DATA_PARSE_ERROR', error.code, error.pos[0], lines);
+  return { outcome: 'composed', documents, lines };
+}
 
+/**
+ * Extract one YAML stream's row set.
+ *
+ * @param input - The decoded text and whether its bytes had a BOM
+ * @param composed - The stream, parsed
+ * @param limits - The output caps in force
+ * @returns The rows, a defect, or the output cap breached
+ */
+export function extractYamlRows(
+  { text, bom }: Pick<DataExtractInput, 'text' | 'bom'>,
+  composed: ReturnType<typeof composeYaml>,
+  limits: Limits,
+): DataExtraction {
+  if (composed.outcome !== 'composed') return composed;
+  const { documents, lines } = composed;
   const walk = new StreamWalk(text, lines, limits, documents.length);
   for (const [doc, document] of documents.entries()) {
     const stopped = walk.document(doc, document.contents as Slot, document.schema);
@@ -238,7 +263,7 @@ interface ComposedStream {
  * @param limits - The output caps in force
  * @returns The documents and errors, or the defect or breach that stops the stream
  */
-function composeStream(text: string, lines: readonly number[], limits: Limits): ComposedStream | DataExtraction {
+function composeStream(text: string, lines: readonly number[], limits: Limits): ComposedStream | Exclude<DataExtraction, { readonly outcome: 'rows' }> {
   const composer = new Composer(COMPOSE_OPTIONS);
   const documents: Document.Parsed[] = [];
   for (const token of new Parser().parse(text)) {

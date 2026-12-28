@@ -9,10 +9,10 @@ import {
   dataStageContentOf,
   NO_DATA_STAGE_SEAMS,
   runDataStage,
-  type RowSetDemand,
   type DataStageResult,
 } from '../../src/projection/data-stage.js';
 import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
+import type { RowSetDemand } from '../../src/projection/row-set-instances.js';
 import type { ResourceRealizationRow } from '../../src/schemas/projection-resources.js';
 
 /** The stage's inputs, as `runDataStage` takes them. */

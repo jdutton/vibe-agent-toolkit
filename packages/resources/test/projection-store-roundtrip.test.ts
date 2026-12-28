@@ -54,7 +54,6 @@ import { CONTENT_PARSING_SKIP, describeStoreMiss, populate, type PopulationOutco
 import type { Projection } from '../src/projection/projection.js';
 import type { ContentDemand } from '../src/projection/realizations.js';
 import type { RowSetId } from '../src/projection/row-set-id.js';
-import type { RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import type {
   BlobFactsRead,
   BlobFactsWrite,
@@ -180,7 +179,7 @@ class BrokenFactStore implements FactStore {
   }
 
   /** @returns Never */
-  async readRowSets(): Promise<RowSetRead<RowSetTableName>> {
+  async readRowSets(): Promise<never> {
     throw new Error(STORE_FAILURE);
   }
 
@@ -263,7 +262,7 @@ class HarnesslessFactStore implements FactStore {
    * @param request - Passed through
    * @returns The inner store's row sets
    */
-  readRowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
+  readRowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
     return this.inner.readRowSets(ids, request);
   }
 

@@ -283,7 +283,8 @@ describe('runDataStage: a filesystem fault takes its refusal from the one fault 
   ])('gives a population fault of class %s the state %s, its words and a remedy for a routed file', async (faultClass, state, words, remedy) => {
     const result = staged(await stage([{ path: 'a/package.json', state: 'unreadable', faultClass }]));
     expect(result.defects).toStrictEqual([{
-      instance: 'data', path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, remedy,
+      instance: 'data', finding: { code: 'DATA_FILE_NO_ROWS', answering: 'Every data__* relation', routesRelation: 'data__routes' },
+      path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, remedy,
     }]);
   });
 
@@ -356,13 +357,13 @@ describe('runDataStage: store on and store off', () => {
     expect(store.writeRowSetsCalls).toBe(1);
   });
 
-  it('writes the head rows of what it was served beside what it extracted, listed as covered', async () => {
+  it('files only what it extracted, and lists what it was served as covered', async () => {
     const { store, writes } = recordingStore();
     await stage(CLEAN.slice(0, 1), { store });
     await stage(CLEAN.slice(0, 2), { store });
     const write = writes[1];
     expect(write?.coveredAtRead.map((id) => id.variant)).toStrictEqual(['json']);
-    expect(write?.rows.dataFiles?.map((row) => row.variant).sort((a, b) => a.localeCompare(b))).toStrictEqual(['json', 'jsonc']);
+    expect(write?.sets.map(({ id }) => id.variant)).toStrictEqual(['jsonc']);
   });
 });
 
@@ -387,9 +388,7 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
 
     // One row set per write: the stage never held two before writing.
     expect(writes.map((write) => write.coveredAtRead.length)).toStrictEqual([0, 1, 2]);
-    expect(writes.map((write) => write.rows.dataNodes?.length)).toStrictEqual([2, 2, 2]);
-    // Each write holds the heads of every earlier one, so none is rewritten or evicted by a later one.
-    expect(writes.map((write) => write.rows.dataFiles?.length)).toStrictEqual([1, 2, 3]);
+    expect(writes.map((write) => write.sets.map(({ rows }) => rows['dataNodes']?.length))).toStrictEqual([[2], [2], [2]]);
     expect(batched.defects).toStrictEqual([]);
     expect(batched.derived).toStrictEqual(staged(await stage(SAME_SIZE)).derived);
   });
@@ -428,8 +427,8 @@ describe('runDataStage: a row set gone from the store refuses the attempt by tie
     const dropping = new (class extends FakeFactStore {
       override async writeRowSets(write: RowSetWrite): Promise<void> {
         await super.writeRowSets(write);
-        const [head] = write.rows.dataFiles ?? [];
-        if (head !== undefined) this.forgetRowSet({ contentKey: head.blob, instance: 'data', variant: head.variant });
+        const [first] = write.sets;
+        if (first !== undefined) this.forgetRowSet(first.id);
       }
     })(WIDE_STORE_BUDGETS);
     const thrown = await stage(CLEAN.slice(0, 1), { store: dropping }).catch((error: unknown) => error);

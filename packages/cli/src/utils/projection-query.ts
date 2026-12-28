@@ -90,7 +90,6 @@ import {
   type QueryReferenceSource,
   type RowSetDemand,
   type RowSetSource,
-  type RowSetTableName,
   type TsconfigAnswer,
   type TsResolveAnswer,
   type WorkspaceAnswer,
@@ -373,9 +372,6 @@ const TS_RESOLVE_RELATIONS: readonly string[] = relationsProducedBy('tsResolve')
 /** The relations defined over git content, by SQL name: refused together when git cannot list the tree. */
 const GIT_CONTENT_RELATIONS: readonly string[] = [...allDerivedSpecs().filter((spec) => spec.producer === 'git').map((spec) => spec.name), ...TSCONFIG_RELATIONS, ...TS_RESOLVE_RELATIONS];
 
-/** A row-set instance, as the stage names it. */
-type RowSetInstance = Parameters<typeof instanceDemanded>[1];
-
 /**
  * Every relation of one row-set instance, by SQL name: its tables, then the derived relations its
  * stage fills, each in registry order.
@@ -383,7 +379,7 @@ type RowSetInstance = Parameters<typeof instanceDemanded>[1];
  * @param instance - The instance
  * @returns The names
  */
-function relationsOfInstance(instance: RowSetInstance): readonly string[] {
+function relationsOfInstance(instance: string): readonly string[] {
   const tables = storedRelationSpecs().filter(isRowSetTable).filter((spec) => spec.instance === instance);
   return [...tables, ...allDerivedSpecs().filter((spec) => spec.producer === instance)].map((spec) => spec.name);
 }
@@ -862,7 +858,7 @@ function gitNoAnswerRefusal(error: unknown): LensRefusal {
  * @returns The refusals, by relation name
  * @throws The instance's error, when it is not git's no-answer
  */
-export function rowSetRefusals(refusals: ReadonlyMap<RowSetInstance, Error>): ReadonlyMap<string, LensRefusal> {
+export function rowSetRefusals(refusals: ReadonlyMap<string, Error>): ReadonlyMap<string, LensRefusal> {
   return new Map([...refusals].flatMap(([instance, error]) => {
     const refused = gitNoAnswerRefusal(error);
     return relationsOfInstance(instance).map((name) => [name, refused] as const);
@@ -892,7 +888,7 @@ function answeredRelationsOf(demand: RowSetDemand | undefined): string {
 /** What the row-set stage (the `data` and `ts` instances) hands hydration, the run database and the statement guard. */
 interface StagedData {
   /** Each named row-set table's source; empty when no statement names one. */
-  readonly sources: ReadonlyMap<RowSetTableName, RowSetSource>;
+  readonly sources: ReadonlyMap<string, RowSetSource>;
   /** What hydration joins `data__values` from, when a statement names it. */
   readonly dataValues?: DataValuesSource;
   /** The named derived `data__routes`, `ts__routes` and `ts_imports` relations' rows, and the workspace and tsconfig steps' when they answered. */

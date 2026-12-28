@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { PlannedVerdict, RowSetLoad, RowSetVerdict } from '../src/collection-data-validation.js';
 import type { ContentKey } from '../src/content-key.js';
-import { type RowSetId, rowSetIdOf } from '../src/projection/row-set-id.js';
+import { rowSetIdOf } from '../src/projection/row-set-id.js';
 import type { ReduceWrite } from '../src/projection/store.js';
 import { runStoredReads, type StoreReads } from '../src/projection/stored-reads.js';
 import { type CompiledSchema, compileSchema } from '../src/schema-loader.js';
@@ -28,7 +28,7 @@ beforeAll(() => {
 });
 
 const KEY: ContentKey = testContentKey('none', 'config/a.json');
-const JSON_ID: RowSetId = rowSetIdOf(KEY, 'data', 'json');
+const JSON_ID = rowSetIdOf(KEY, 'data', 'json');
 
 /** A loader answering `text`'s rows, counting its calls. */
 function loader(text: string, variant: 'json' | 'yaml' = 'json'): { calls: number; load: () => Promise<RowSetLoad> } {

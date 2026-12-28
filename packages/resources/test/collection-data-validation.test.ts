@@ -31,7 +31,7 @@ import {
 import type { DataClaim } from '../src/projection/data-claims.js';
 import { PAIR_FAILURE_WORDS } from '../src/projection/pair-failure-codes.js';
 import type { DataRouting } from '../src/projection/router.js';
-import { type RowSetId, rowSetIdOf } from '../src/projection/row-set-id.js';
+import { type RowSetIdOf, rowSetIdOf } from '../src/projection/row-set-id.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
 import { type CompiledSchema, compileSchema, type LoadedSchema, tryLoadSchema } from '../src/schema-loader.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
@@ -57,7 +57,7 @@ function claimed(relativePath: string, claims: readonly DataClaim[] = [CLAIM]): 
 /** A fake extraction answering each path from a table, recording every call. */
 function fakeExtract(answers: Readonly<Record<string, ClaimExtraction>>): {
   readonly calls: string[];
-  readonly extract: (file: ClaimedFile, rowSetId: RowSetId) => Promise<ClaimExtraction>;
+  readonly extract: (file: ClaimedFile, rowSetId: RowSetIdOf<'data'>) => Promise<ClaimExtraction>;
 } {
   const calls: string[] = [];
   return {
@@ -209,7 +209,7 @@ const VERDICT_CALL_PATHS = [...CHECKED_PATHS, ...UNVALIDATED.map(({ path }) => p
 /** The variant each routed path's extension reads as: this file's own table, independent of the router. */
 const ROUTED_VARIANT: Readonly<Record<string, DataVariant>> = { json: 'json', yaml: 'yaml', jsonl: 'jsonl' };
 /** A routed path's row set, under the variant its extension reads as. */
-const idOfPath = (path: string): RowSetId => {
+const idOfPath = (path: string): RowSetIdOf<'data'> => {
   const variant = ROUTED_VARIANT[path.slice(path.lastIndexOf('.') + 1)];
   if (variant === undefined) throw new Error(`no routed variant for ${path} in this file's table`);
   return rowSetOf(path, variant);

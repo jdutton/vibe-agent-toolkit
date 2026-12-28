@@ -9,21 +9,21 @@ import { WORK_COUNTER_NAMES, type FsFaultClass } from '@vibe-agent-toolkit/utils
 import { countersMoved } from '@vibe-agent-toolkit/utils/testing';
 
 import { keyContent, type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
-import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps, type OutputLimitName, type ParseLimits } from '../../src/parse-limits.js';
-import { extractDataRows } from '../../src/projection/data-extractor.js';
+import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps } from '../../src/parse-limits.js';
+import { DATA_CONSUMERS, extractDataRowSets } from '../../src/projection/data-extractor.js';
 import {
   NO_DATA_STAGE_SEAMS,
   runDataStage,
   runDataStageWithReads,
-  type RowSetDemand,
   type DataStageResult,
   type DataStageSeams,
 } from '../../src/projection/data-stage.js';
 import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
 import type { RowSetId } from '../../src/projection/row-set-id.js';
+import { ROW_SET_INSTANCES, type RowSetDemand } from '../../src/projection/row-set-instances.js';
 import type { FactStore, RowSetWrite } from '../../src/projection/store.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
-import { extractTsRows } from '../../src/projection/ts-extractor.js';
+import { extractTsRowSets, TS_CONSUMERS } from '../../src/projection/ts-extractor.js';
 import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput } from '../../src/projection/tsconfig-parse.js';
 import type { ContentState } from '../../src/schemas/projection-resources.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
@@ -112,33 +112,36 @@ function settled<T>(work: () => T): Promise<T> {
   }
 }
 
-/** The real extractors in-thread, throwing a limit as the pool does; `fail` replaces them for the paths it names an error for. */
-export function extractorOf(fail?: (variant: string, input: KeyedContent) => Error | undefined): DataStageInput['extractor'] {
-  return {
-    dataRows: (variant, input) => {
-      const failure = fail?.(variant, input as KeyedContent);
-      if (failure !== undefined) return Promise.reject(failure);
-      const caps = resolveDataOutputCaps(undefined);
-      return settledExtraction(extractDataRows({ text: input.content, variant, bom: input.decoding.encodingSource === 'bom' }, caps), caps);
-    },
-    tsRows: async (variant, input) => {
-      const failure = fail?.(variant, input as KeyedContent);
-      if (failure !== undefined) throw failure;
-      return settledExtraction(extractTsRows(await loadVendoredTypeScript(), { text: input.content, variant }, DEFAULT_PARSE_LIMITS), DEFAULT_PARSE_LIMITS);
-    },
-  };
+/** The consumers of each parser's rows an in-thread extractor runs; the production ones unless given. */
+export interface FixtureConsumers {
+  readonly data: Parameters<typeof extractDataRowSets>[3];
+  readonly ts: Parameters<typeof extractTsRowSets>[4];
 }
 
-/** An extraction as the pool settles it: a breach rejects as a limit error, anything else resolves. */
-function settledExtraction<Answer extends { readonly outcome: string }>(
-  extraction: Answer | { readonly outcome: 'breach'; readonly limit: OutputLimitName; readonly found: number },
-  caps: Pick<ParseLimits, OutputLimitName>,
-): Promise<Exclude<Answer, { readonly outcome: 'breach' }>> {
-  if (extraction.outcome === 'breach') {
-    const breach = extraction as { readonly limit: OutputLimitName; readonly found: number };
-    return Promise.reject(new ParseLimitError(breach.limit, caps[breach.limit], breach.found));
-  }
-  return Promise.resolve(extraction as Exclude<Answer, { readonly outcome: 'breach' }>);
+/**
+ * The real extractors in-thread, answering a breach as the pool does.
+ *
+ * @param fail - The error a job rejects with, for the jobs it names one for
+ * @param consumers - The consumers a job may name
+ * @returns The extractor
+ */
+export function extractorOf(
+  fail?: (variant: string, input: KeyedContent) => Error | undefined,
+  consumers: FixtureConsumers = { data: DATA_CONSUMERS, ts: TS_CONSUMERS },
+): DataStageInput['extractor'] {
+  return {
+    rowSets: async (job, input) => {
+      const failure = fail?.(job.variant, input as KeyedContent);
+      if (failure !== undefined) throw failure;
+      const caps = job.parser === 'data' ? resolveDataOutputCaps(undefined) : DEFAULT_PARSE_LIMITS;
+      const extractions = job.parser === 'data'
+        ? extractDataRowSets({ text: input.content, variant: job.variant, bom: input.decoding.encodingSource === 'bom' }, caps, job.consumers, consumers.data)
+        : extractTsRowSets(await loadVendoredTypeScript(), { text: input.content, variant: job.variant }, DEFAULT_PARSE_LIMITS, job.consumers, consumers.ts);
+      return extractions.map((extraction) => (extraction.outcome === 'breach'
+        ? { outcome: 'refused', error: new ParseLimitError(extraction.limit, caps[extraction.limit], extraction.found) }
+        : extraction));
+    },
+  };
 }
 
 /** What {@link stage} takes beside the files. */
@@ -189,7 +192,7 @@ export function stage(files: readonly Realized[], options: StageOptions = {}): P
 
 /** The stage's answer and the declared-reads handle a resolve step reads through, failing on examined-nothing. */
 export async function stagedWithReads(files: readonly Realized[], options: StageOptions = {}): Promise<{ result: Extract<DataStageResult, { outcome: 'staged' }>; declaredReads: NonNullable<Awaited<ReturnType<typeof runDataStageWithReads>>['declaredReads']> }> {
-  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options));
+  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options), ROW_SET_INSTANCES);
   if (declaredReads === undefined) throw new Error('a staged answer carries a handle');
   return { result: staged(result), declaredReads };
 }

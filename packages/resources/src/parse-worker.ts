@@ -92,7 +92,8 @@ import {
   TierPass,
 } from './parse-timing.js';
 import { loadDataExtractor, loadHarnessReader, loadParser, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
-import type { RowSetExtraction } from './projection/data-extractor.js';
+import type { ExtractedDataRows } from './projection/data-extractor.js';
+import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 
 if (parentPort === null) {
   throw new Error(
@@ -234,12 +235,12 @@ function ranMs(): number | null {
 type JobRequest = Exclude<ParseWorkerRequest, { type: 'shutdown' }>;
 
 /**
- * A job's answer, and how to measure it against the output caps in full for the parse-timing
- * seam's output record — `undefined` for an answer with nothing admitted to measure.
+ * A job's answer, and how to measure each result it admitted against the output caps in full for the
+ * parse-timing seam's output record: none for an answer with nothing admitted to measure.
  */
 interface Answered {
   readonly response: ParseWorkerAnswerBody;
-  readonly measure?: () => ExpandedSize;
+  readonly measures: readonly (() => ExpandedSize)[];
 }
 
 /**
@@ -258,9 +259,9 @@ async function respond(request: JobRequest): Promise<void> {
   const jobStartedAt = parseTimingStart();
   jobClock = { startedAt: performance.now(), loadedAt: null };
   let response: ParseWorkerAnswerBody;
-  let measure: Answered['measure'];
+  let measures: Answered['measures'] = [];
   try {
-    ({ response, measure } = await answerJob(request));
+    ({ response, measures } = await answerJob(request));
   } catch (error) {
     const byParser = error instanceof ThrownByParser;
     const thrown = byParser ? error.thrown : error;
@@ -282,7 +283,7 @@ async function respond(request: JobRequest): Promise<void> {
   recordTierPass(TierPass.WorkerJob, jobStartedAt);
   // After the job's brackets close, so measuring it in full is charged to no pass.
   const job = outputJobOf(request);
-  if (job !== undefined && parseTimingEnabled()) recordOutput(job, response, measure);
+  if (job !== undefined && parseTimingEnabled()) recordOutput(job, response, measures);
 }
 
 /**
@@ -298,22 +299,24 @@ function outputJobOf(request: JobRequest): OutputJobName | undefined {
 }
 
 /**
- * Record what a job's answer measured against the output caps: an output-cap refusal by the value
+ * Record what a job's answers measured against the output caps: an output-cap refusal by the value
  * it was found at, an admitted answer measured in full.
  *
  * @param job - The job's class
  * @param response - What was posted
- * @param measure - How to measure the admitted answer, when there is one
+ * @param measures - How to measure each admitted answer
  */
-function recordOutput(job: OutputJobName, response: ParseWorkerAnswerBody, measure: Answered['measure']): void {
-  if ('breach' in response) {
-    if (isOutputLimit(response.breach) && response.found !== undefined) {
-      const caps = job === 'data' ? (workerData as ParseWorkerData).dataCaps : workerLimits();
-      recordJobOutputRefusal(job, response.breach, response.found, caps[response.breach]);
-    }
-    return;
-  }
-  if (measure !== undefined) recordJobOutput(job, measure());
+function recordOutput(job: OutputJobName, response: ParseWorkerAnswerBody, measures: Answered['measures']): void {
+  if ('breach' in response) recordRefusal(job, response.breach, response.found);
+  if ('rowSets' in response) for (const each of response.rowSets) if (each.outcome === 'breach') recordRefusal(job, each.limit, each.found);
+  for (const measure of measures) recordJobOutput(job, measure());
+}
+
+/** Record one answer an output cap refused; any other limit has no output record. */
+function recordRefusal(job: OutputJobName, limit: string, found: number | undefined): void {
+  if (!isOutputLimit(limit) || found === undefined) return;
+  const caps = job === 'data' ? (workerData as ParseWorkerData).dataCaps : workerLimits();
+  recordJobOutputRefusal(job, limit, found, caps[limit]);
 }
 
 /**
@@ -356,67 +359,66 @@ function answerJob(request: JobRequest): Promise<Answered> {
 async function answerTsconfig(request: Extract<JobRequest, { type: 'tsconfig' }>): Promise<Answered> {
   const parse = await loadTsconfigParser();
   announceLoaded('typescript', request.id);
-  return { response: { id: request.id, tsconfig: fromTheBytes(() => parse(request.input)) } };
+  return { response: { id: request.id, tsconfig: fromTheBytes(() => parse(request.input)) }, measures: [] };
 }
 
 /**
- * Extract one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's row set. The extractor holds the rows to the
- * output caps itself, its depth before it parses (`data-extractor.ts`), so a
- * breach comes back as a value and is posted as every other job's is.
+ * Extract one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's row sets, one per consumer over one
+ * parse. The extractor holds each to the output caps itself, its depth before it parses
+ * (`data-extractor.ts`), so a breach comes back as a value.
  *
- * @param request - The file and its variant
+ * @param request - The file, its variant and its consumers
  * @returns The answer
  */
 async function answerData(request: Extract<JobRequest, { type: 'data' }>): Promise<Answered> {
   const extract = await loadDataExtractor();
   announceLoaded('data', request.id);
-  const extraction = fromTheBytes(() =>
-    extract({ text: request.content, variant: request.variant, bom: request.bom }, (workerData as ParseWorkerData).dataCaps),
+  const extractions = fromTheBytes(() =>
+    extract({ text: request.content, variant: request.variant, bom: request.bom }, (workerData as ParseWorkerData).dataCaps, request.consumers),
   );
   // The depth the extractor held the document to: its deepest container, counted as `outputDepth` counts it.
-  return rowSetAnswered(request.id, extraction, (dataRows) => ({ id: request.id, dataRows }), (rows) => rows.files[0].maxDepth);
+  return rowSetsAnswered(request, extractions, (rows, consumer) => (consumer === 'data' ? (rows as ExtractedDataRows).files[0].maxDepth : 0));
 }
 
 /**
- * Extract one TypeScript or JavaScript file's row set under the pool's document limits. The
- * extractor holds its nesting to `outputDepth` by its pre-scan before TypeScript recurses, and its
- * rows to the output caps after, so a breach comes back as a value as a data job's does; a stack
- * overflow inside the parse is caught by {@link respond} as the `stackMb` breach.
+ * Extract one TypeScript or JavaScript file's row sets under the pool's document limits, one per
+ * consumer over one parse. The extractor holds its nesting to `outputDepth` by its pre-scan before
+ * TypeScript recurses, and its rows to the output caps after, so a breach comes back as a value as a
+ * data job's does; a stack overflow inside the parse is caught by {@link respond} as the `stackMb` breach.
  *
- * @param request - The file and its variant
+ * @param request - The file, its variant and its consumers
  * @returns The answer
  */
 async function answerTs(request: Extract<JobRequest, { type: 'ts' }>): Promise<Answered> {
   const extract = await loadTsExtractor();
   announceLoaded('ts', request.id);
-  const extraction = fromTheBytes(() => extract({ text: request.content, variant: request.variant }, workerLimits()));
+  const extractions = fromTheBytes(() => extract({ text: request.content, variant: request.variant }, workerLimits(), request.consumers));
   // `outputDepth` is held against the pre-scan's nesting count, which the extraction does not
   // return, so an admitted answer records no depth (0): its depth headroom is not measured here.
-  return rowSetAnswered(request.id, extraction, (tsRows) => ({ id: request.id, tsRows }), () => 0);
+  return rowSetsAnswered(request, extractions, () => 0);
 }
 
 /**
- * A row-set extraction's answer: a breach posted as every job's is, a defect plainly, and rows with
- * how to measure them for the output record.
+ * A row-set job's answer: every consumer's extraction as it is, and how to measure each one's rows
+ * for the output record.
  *
- * @param id - The job
- * @param extraction - What the extractor answered
- * @param answer - The response arm that carries a non-breach answer
- * @param depthOf - The depth the extractor held the document to
+ * @param request - The job
+ * @param extractions - What the extractor answered, one per consumer
+ * @param depthOf - The depth a consumer's rows say the extractor held the document to; 0 when they say none
  * @returns The answer
  */
-function rowSetAnswered<Rows extends object, Code extends string>(
-  id: number,
-  extraction: RowSetExtraction<Rows, Code>,
-  answer: (settled: Exclude<RowSetExtraction<Rows, Code>, { readonly outcome: 'breach' }>) => ParseWorkerAnswerBody,
-  depthOf: (rows: Rows) => number,
+function rowSetsAnswered(
+  request: Extract<JobRequest, { type: 'data' | 'ts' }>,
+  extractions: readonly ConsumerExtraction[],
+  depthOf: (rows: object, consumer: string | undefined) => number,
 ): Answered {
-  if (extraction.outcome === 'breach') return { response: { id, breach: extraction.limit, found: extraction.found } };
-  const response = answer(extraction);
-  if (extraction.outcome !== 'rows') return { response };
-  // The bytes the byte cap counted.
-  const { rows, bytes } = extraction;
-  return { response, measure: () => ({ rows: countOutputRows(rows), bytes, depth: depthOf(rows) }) };
+  const measures = extractions.flatMap((extraction, index) => {
+    if (extraction.outcome !== 'rows') return [];
+    // The bytes the byte cap counted.
+    const { rows, bytes } = extraction;
+    return [() => ({ rows: countOutputRows(rows), bytes, depth: depthOf(rows, request.consumers[index]) })];
+  });
+  return { response: { id: request.id, rowSets: extractions }, measures };
 }
 
 /**
@@ -431,7 +433,7 @@ async function answerParse(request: Extract<JobRequest, { type: 'parse' }>): Pro
   // `byteLength` is the parent's RAW byte count, passed through untouched —
   // never a length derived from `content`, since decoding is lossy.
   const result = fromTheBytes(() => parser.parseContent(request.content, request.byteLength));
-  return { response: await answerFor(request, result), measure: () => outputSize(result) };
+  return { response: await answerFor(request, result), measures: [() => outputSize(result)] };
 }
 
 /**
@@ -447,8 +449,8 @@ async function answerHarness(request: Extract<JobRequest, { type: 'harness' }>):
   announceLoaded(request.harness, request.id);
   const facts = fromTheBytes(() => reader(request.content));
   const breach = factsOutputBreach(facts, workerLimits());
-  if (breach !== undefined) return { response: { id: request.id, breach: breach.limit, found: breach.found } };
-  return { response: { id: request.id, harnessFacts: facts }, measure: () => factsOutputSize(facts) };
+  if (breach !== undefined) return { response: { id: request.id, breach: breach.limit, found: breach.found }, measures: [] };
+  return { response: { id: request.id, harnessFacts: facts }, measures: [() => factsOutputSize(facts)] };
 }
 
 /**

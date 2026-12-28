@@ -26,7 +26,7 @@ const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'a
   ['writeExtent', (store) => store.writeExtent({} as never, {} as never), undefined],
   ['readExtent', (store) => store.readExtent({} as never, ALL_EXTENT_REQUEST), undefined],
   ['writeRowSets', (store) => store.writeRowSets({} as never), undefined],
-  ['readRowSets', (store) => store.readRowSets([], { tables: ['dataFiles'] }), { rows: { dataFiles: [] }, present: new Set() }],
+  ['readRowSets', (store) => store.readRowSets([], { tables: ['dataFiles'] }), new Map()],
   ['readReduces', (store) => store.readReduces([], 1), new Map()],
   ['writeReduces', (store) => store.writeReduces([], []), false],
 ];

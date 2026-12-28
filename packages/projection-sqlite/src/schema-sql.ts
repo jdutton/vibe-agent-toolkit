@@ -178,10 +178,9 @@ export const BLOB_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys,
 export const BLOB_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys, 'blobId');
 
 /**
- * The row-set tier's ledger: per row set (`contentKey`, `instance`, `variant`, the three fields of
- * a `RowSetId`), when a write last held it and its stored rows' logical bytes. What
- * {@link BLOB_KEYS_TABLE} is for the blob tier, against its own budget; a row set's presence is
- * read from it, in the rows' transaction.
+ * The row-set tier's ledger: per row set (every field of a `RowSetId`), when a write last held it and
+ * its stored rows' logical bytes. What {@link BLOB_KEYS_TABLE} is for the blob tier, against its own
+ * budget; a row set's presence is read from it, in the rows' transaction.
  */
 export const ROW_SET_KEYS_TABLE = STORE_BOOKKEEPING_TABLES.rowSetKeys.name;
 

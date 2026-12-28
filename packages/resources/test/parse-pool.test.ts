@@ -85,7 +85,8 @@ import {
   type ParseTimingDump,
 } from '../src/parse-timing.js';
 
-import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled, tsOnPool } from './helpers/ts-nesting.js';
+import { dataOnPool, tsOnPool } from './helpers/row-set-jobs.js';
+import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled } from './helpers/ts-nesting.js';
 import { missingCache } from './parse-dispatcher-fixture.js';
 import { limitStoppedAt, sharedPool, TIGHT_LIMITS } from './parse-limit-fixtures.js';
 import { stubParkingMachine, widestLiveWorkerThreads, workerThreadCount } from './test-helpers.js';
@@ -981,7 +982,7 @@ function blockUntil(done: () => boolean): void {
 
 describe('a thread that dies holding a row-set job', () => {
   it.each([
-    ['data', (pool: ParsePool): Promise<unknown> => pool.dataRows('json', '{"a": 1}', 8, false)],
+    ['data', (pool: ParsePool): Promise<unknown> => dataOnPool(pool, '{"a": 1}')],
     ['ts', (pool: ParsePool): Promise<unknown> => tsOnPool(pool, "import './a';\n")],
   ])('refuses a %s job as a worker death, never as the document\'s defect', async (_type, job) => {
     // Says its module loaded (so the death is the job's, not a broken install's), then exits — as a

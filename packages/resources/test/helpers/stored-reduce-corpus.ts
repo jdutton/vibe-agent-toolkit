@@ -29,10 +29,10 @@ import semver from 'semver';
 import { beforeAll, expect, vi } from 'vitest';
 
 import { resolveParseLimits } from '../../src/parse-limits.js';
-import type { RowSetDemand } from '../../src/projection/data-stage.js';
 import { runDataStage } from '../../src/projection/data-stage.js';
 import type { RootFacts } from '../../src/projection/root-answers.js';
 import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
+import type { RowSetDemand } from '../../src/projection/row-set-instances.js';
 import type { ReduceWrite } from '../../src/projection/store.js';
 import type * as StoredReduce from '../../src/projection/stored-reduce.js';
 import type { ResolveCall, TsconfigCall } from '../../src/projection/subject-handle.js';

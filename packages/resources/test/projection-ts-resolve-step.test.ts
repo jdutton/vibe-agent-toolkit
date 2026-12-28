@@ -10,9 +10,9 @@
 import { readWorkCounters, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import type { RowSetDemand } from '../src/projection/data-stage.js';
 import type { DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
 import { tsRoutingFor, type TsRouting } from '../src/projection/router.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 import { resolveTsImports, type TsResolveAnswer, type TsResolveRows } from '../src/projection/ts-resolve-step.js';
 import { workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import type { ProjectConfig } from '../src/schemas/project-config.js';

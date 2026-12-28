@@ -18,7 +18,8 @@ import { seededRandom } from '@vibe-agent-toolkit/utils/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
-import { rowSetDefectIssues, type RowSetDemand } from '../../src/projection/data-stage.js';
+import { rowSetDefectIssues } from '../../src/projection/data-stage.js';
+import type { RowSetDemand } from '../../src/projection/row-set-instances.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../../src/schemas/projection-tsconfig.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';

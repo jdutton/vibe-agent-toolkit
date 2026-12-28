@@ -76,7 +76,6 @@ import {
   type StoreFault,
   type RowSetId,
   type RowSetSource,
-  type RowSetTableName,
   type StoredRelationSpec,
 } from '@vibe-agent-toolkit/resources';
 import { fsFaultOf, isPathAbsentError, isReadOnlyFilesystemError, parseEnvBoolean, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -616,7 +615,7 @@ interface RunHydrationSources {
    * Each named row-set table's source, from the data stage: the rows in hand (store off) or a copy
    * from the store for exactly the run's `facts` row sets. Empty when the plan names none.
    */
-  readonly rowSets: ReadonlyMap<RowSetTableName, RowSetSource>;
+  readonly rowSets: ReadonlyMap<string, RowSetSource>;
   /** What `data__values` is joined from, from the data stage, when a statement names it. */
   readonly dataValues?: DataValuesSource;
 }

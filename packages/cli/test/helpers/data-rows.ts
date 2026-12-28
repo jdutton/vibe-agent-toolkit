@@ -17,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
 import { evictRowSetForTest } from '@vibe-agent-toolkit/projection-sqlite/testing';
-import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
+import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, rowSetIdOf, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
 import { DATA_OUTPUT_CAPS, pastDataBytes } from '@vibe-agent-toolkit/resources/testing';
 import { safePath, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { TEST_EVICT_ROW_SET_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -406,7 +406,7 @@ export function storedDataRowSets(cacheDir: string): RowSetId[] {
     return rows.map((row) => {
       const contentKey = parseContentKey(row.blob);
       if (contentKey === undefined) throw new Error(`not a content key: ${row.blob}`);
-      return { contentKey, instance: 'data', variant: row.variant } as RowSetId;
+      return rowSetIdOf(contentKey, 'data', row.variant);
     });
   } finally {
     database.close();

@@ -310,7 +310,7 @@ function blobLedgerAndRows(): LedgerAndRows {
 
 /** @returns The row-set tier's ledger and rows, each row set as its text */
 function rowSetLedgerAndRows(): LedgerAndRows {
-  return readLedgerAndRows('row_set_keys', 'rowSetId', (row) => storedRowSetText(row['contentKey'], row['instance'], row['variant']), (database) =>
+  return readLedgerAndRows('row_set_keys', 'rowSetId', (row) => storedRowSetText(row), (database) =>
     storedRelationSpecs().filter((spec) => isRowSetTable(spec)).map((spec) => [spec.name, storedRowSetRows(database, spec)] as const));
 }
 
@@ -524,7 +524,7 @@ const KILLED_ROW_SETS: KilledTier = {
   next: async (store, seed) => {
     const id = contractRowSetId(seed);
     await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id)));
-    return (await store.readRowSets([id], { tables: ['dataFiles'] })).present.has(rowSetIdText(id));
+    return (await store.readRowSets([id], { tables: ['dataFiles'] })).has(rowSetIdText(id));
   },
 };
 

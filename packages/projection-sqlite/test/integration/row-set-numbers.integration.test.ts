@@ -32,11 +32,12 @@ import {
   type FactStore,
   isStoredRowsEvicted,
   orderContentKeys,
+  ROW_SET_ID_FIELDS,
   type RowSetId,
   type RowSetIdOf,
   rowSetIdText,
-  type RowSetRows,
   type StoredRowsEviction,
+  type WholeRowSet,
 } from '@vibe-agent-toolkit/resources';
 import { contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredBlobWrite, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
@@ -53,7 +54,7 @@ import {
   evictRowSetForTest,
   openSqliteFactStore,
 } from '../../src/store.js';
-import { contentKey, sampleBlobRows, storedBlobRows, storedRowSetRows, storedRowSetText } from '../fixtures.js';
+import { contentKey, sampleBlobRows, storedBlobRows, storedRowSetRows, storedRowSetText, LEDGER_IDENTITY } from '../fixtures.js';
 
 /** Every row-set table: what a whole read names. */
 const TABLES = rowSetSpecs().map((spec) => spec.key);
@@ -166,8 +167,14 @@ function tableSources(store: FactStore, ids: readonly RowSetId[]): Map<string, R
   return new Map(rowSetSpecs().map((spec) => [spec.name, { stored: { tier: 'rowSet', store, ids: ids.filter((id) => id.instance === spec.instance) } }]));
 }
 
-function rowSetRowsOf(id: RowSetId): RowSetRows {
+function wholeRowSetOf(id: RowSetId): WholeRowSet {
   return id.instance === 'data' ? contractRowSet(id as RowSetIdOf<'data'>) : contractTsRowSet(id as RowSetIdOf<'ts'>);
+}
+
+/** A row set with each of its nodes twice: rows SQLite refuses once they are in. */
+function withNodesTwice({ id, rows }: WholeRowSet): WholeRowSet {
+  const nodes = rows['dataNodes'] ?? [];
+  return { id, rows: { ...rows, dataNodes: [...nodes, ...nodes] } };
 }
 
 const DATA_IDS: readonly RowSetId[] = Array.from({ length: 12 }, (_, index) => [contractRowSetId(`n-${String(index)}`), contractRowSetId(`n-${String(index)}`, 'jsonc')])
@@ -179,25 +186,30 @@ const ROW_SETS: NumberedTier<RowSetId> = {
   ledger: 'row_set_keys',
   tables: rowSetSpecs().map(({ name }) => name),
   number: ROW_SET_ID_COLUMN,
-  searchedBy: 'contentKey=? AND instance=? AND variant=?',
+  searchedBy: ROW_SET_ID_FIELDS.map((field) => `${field}=?`).join(' AND '),
   budget: 'rowSetTierBudgetBytes',
   members: [...DATA_IDS, ...TS_IDS].sort(compareRowSetIds),
   alike: DATA_IDS,
   rowless: ['data__conditions'],
   member: (seed) => contractRowSetId(seed),
   text: rowSetIdText,
-  tracked: (row) => storedRowSetText(row['contentKey'], row['instance'], row['variant']),
+  tracked: storedRowSetText,
   write: async (store, ids, repeated = false) => {
-    await store.writeRowSets(uncoveredRowSetWrite(together(ids.map((id) => rowSetRowsOf(id)), repeated ? 'dataNodes' : undefined)));
+    const sets = ids.map((id) => wholeRowSetOf(id));
+    const last = sets.at(-1);
+    await store.writeRowSets(uncoveredRowSetWrite(...(repeated && last !== undefined ? [...sets.slice(0, -1), withNodesTwice(last)] : sets)));
   },
   replace: async (store, id) => {
     await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id as RowSetIdOf<'data'>, 9)));
   },
   restamp: async (store, id) => {
-    await store.writeRowSets({ rows: { ...rowSetRowsOf(id), dataDocuments: [], dataNodes: [] }, coveredAtRead: [id] });
+    await store.writeRowSets({ sets: [], coveredAtRead: [id] });
   },
   evict: evictRowSetForTest,
-  read: (store, ids) => store.readRowSets(ids, { tables: TABLES }),
+  read: async (store, ids) => {
+    const read = await store.readRowSets(ids, { tables: TABLES });
+    return { rows: [...read], present: new Set(read.keys()) };
+  },
   sources: (store, ids) => [tableSources(store, ids), valuesSource(store, ids)],
   owners: (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec).map(({ text }) => text)),
   eviction: (gone) => ({ tier: 'rowSet', relation: 'data__files', ids: [gone] }),
@@ -438,15 +450,15 @@ describe('a row set\'s number', () => {
     const [copied, values] = [await scanned([tableSources(at.store, [a])]), await scanned([valuesSource(at.store, [a])])];
     // No two instances share a variant today, so the foreign row set is planted: ts by its ledger row, its rows in the data tables.
     onFile(at, (database) => {
-      const { id } = database.prepare('INSERT INTO "row_set_keys" ("contentKey", "instance", "variant", "writtenAt", "bytes") VALUES (?, \'ts\', ?, \'2026-01-01\', 1) RETURNING "rowSetId" AS id')
-        .get(a.contentKey, a.variant) as { id: number };
+      const { id } = database.prepare(`INSERT INTO "row_set_keys" (${LEDGER_IDENTITY}, "writtenAt", "bytes") VALUES (?, ?, ?, ?, ?, ?, '2026-01-01', 1) RETURNING "rowSetId" AS id`)
+        .get(...ROW_SET_ID_FIELDS.map((field) => (field === 'instance' ? 'ts' : a[field]))) as { id: number };
       for (const spec of rowSetSpecs().filter((each) => each.instance === 'data')) {
         const own = spec.columns.filter((column) => column !== 'blob' && column !== 'variant').map((column) => `"${column}"`).join(', ');
         database.prepare(`INSERT INTO "${spec.name}" ("rowSetId", ${own}) SELECT ?, ${own} FROM "${spec.name}"`).run(id);
       }
       expect(database.prepare('SELECT COUNT(*) AS n FROM "data__nodes"').get()).toEqual({ n: 2 });
     });
-    expect((await at.store.readRowSets([a], { tables: ['dataNodes'] })).rows.dataNodes).toHaveLength(1);
+    expect((await at.store.readRowSets([a], { tables: ['dataNodes'] })).get(rowSetIdText(a))?.dataNodes).toHaveLength(1);
     expect(await scanned([valuesSource(at.store, [a])])).toStrictEqual(values);
     expect(await scanned([tableSources(at.store, [a])])).toStrictEqual(copied);
   });

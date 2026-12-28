@@ -33,8 +33,8 @@ quality code, or an edge-resolution state is adding rows, never migrating the sc
 lives in the vocabularies, which stay open; the table shapes are few and are meant to stay stable.
 
 🎯 **Target, per [fact-extractors.md](./fact-extractors.md): what the store holds.** Two kinds of
-fact. **Per-file facts** are row sets, one per (content key, extractor instance, variant), each
-identified by those three columns in the `row_set_keys` ledger and shared by every path, tree and
+fact. **Per-file facts** are row sets, one per file content and what read it, each
+identified by its [row-set identity](./fact-extractors.md#row-set-identity) in the `row_set_keys` ledger and shared by every path, tree and
 repository holding those bytes (the `data` and `ts` instances' row sets are built: see
 [the row-set tier](#the-row-set-tier-shipped-for-the-data-and-ts-instances) in section 7). **Extent facts**
 say where content lives in one tree, including which instances read each path. **Per-run relations**
@@ -572,8 +572,8 @@ and one finding dissolves most of the demand for the door.
   re-parses the entire corpus from cold.
 
   🎯 **Target, per [fact-extractors.md](./fact-extractors.md):** nothing path-, origin- or
-  commit-derived enters the content key or a row set's key (`row_set_keys`: content key, instance,
-  variant).
+  commit-derived enters the content key or a row set's key (its
+  [row-set identity](./fact-extractors.md#row-set-identity)).
 
 **Validation stays HEAD-only by design**, and that is not a gap waiting to be filled. Checking a
 historical document against today's config is an anachronism — it reports findings that were not
@@ -613,7 +613,7 @@ which a bare commit key cannot express.
   git-lane change-detection delta is **not decided** — extent derivation stays full until the
   incremental extent's design passes a blind review — and the non-git manifest stays proposed.
 - 🎯 **Target, per [fact-extractors.md](./fact-extractors.md): the fact store** — per-file row sets
-  keyed by `(contentKey, instance, variant)` in the `row_set_keys` ledger, extent facts, per-run hydration and the extractor contract, governed by that
+  keyed by their [identity](./fact-extractors.md#row-set-identity) in the `row_set_keys` ledger, extent facts, per-run hydration and the extractor contract, governed by that
   document's invariants and its [hazard register](./fact-extractors-hazard-register.md).
 - ✅ **Shipped** (stage 4): `resource_tags` has a producer. `AgenticConventionContributor`
   (`stratum: 'base'`, `readsBlobs: false`) classifies every realization by path and emits the
@@ -732,8 +732,9 @@ parse worker, routed by extension over git content only (`resources.extractors.t
 and the config of both are in
 [`packages/cli/docs/resources.md`](../../packages/cli/docs/resources.md).
 
-- **Identity.** A row set is one `(contentKey, instance, variant)`, three key columns and no hash
-  (`RowSetId`, `row-set-id.ts`). Its tables are a registry of their own, `ROW_SET_TABLES`
+- **Identity.** A row set's [identity](./fact-extractors.md#row-set-identity) is six key columns and
+  no hash over them (`RowSetId`, `row-set-id.ts`): the content key, the instance, the variant, and
+  three digests that are empty for `data` and `ts`. Its tables are a registry of their own, `ROW_SET_TABLES`
   (`row-set-table-registry.ts`), each belonging to one instance and carrying `blob` and `variant` at
   the head of its primary key. The store keeps neither in a row: a stored row leads with the number of
   its `row_set_keys` row, in a `WITHOUT ROWID` table, and a read or a copy answers the two columns
@@ -743,25 +744,26 @@ and the config of both are in
   registries (`local/registry-iteration`). Rejected: row sets as partitioned blob tables, which
   would share the blob tier's ledger and budget, so one large data corpus would evict markdown
   facts and the blob coverage predicate would have to read them.
-- **Ledger and budget.** `row_set_keys` (`rowSetId`, `contentKey`, `instance`, `variant`, `writtenAt`, `bytes`),
-  its bytes measured by `storedRowBytes`, the measure `blob_keys` uses, over every value of the stored
-  rows, their number included (8 bytes a row). The content key and variant, held once in the ledger row
-  itself, are not counted. The budget is
+- **Ledger and budget.** `row_set_keys` (`rowSetId`, `contentKey`, `instance`, `variant`,
+  `parametersDigest`, `codeDigest`, `tablesDigest`, `writtenAt`, `bytes`), its bytes measured by `storedRowBytes`, the measure `blob_keys` uses, over every value of the stored
+  rows, their number included (8 bytes a row). The identity, held once in the ledger row
+  itself, is not counted. The budget is
   `openSqliteFactStore`'s required `rowSetTierBudgetBytes` (the CLI passes
   `DEFAULT_ROW_SET_TIER_BUDGET_BYTES`), independent of the blob tier's: filling either tier evicts
   nothing from the other. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
   tables, budget and identity columns); a row set leaves every table of its instance together with
   its ledger row, in one transaction.
-- **Writer.** `FactStore.writeRowSets({ rows, coveredAtRead })`, both required. `rows` carries the
-  complete row sets the run extracted and the head row of every row set it found covered; the held
-  set is the head table's ids. In one `BEGIN IMMEDIATE`: (1) every held row set not covered at read is recorded in the ledger,
-  which answers its number, then its old rows are deleted and the write's inserted under it; (2) every
-  covered one still in the ledger is re-stamped in place; (3) evict past the budget, never a held row set.
+- **Writer.** `FactStore.writeRowSets({ sets, coveredAtRead })`, both required. `sets` carries the
+  complete row sets the run extracted, each beside its id; `coveredAtRead` the ids of the others it
+  holds, with no rows. Together they are the held row sets. In one `BEGIN IMMEDIATE`: (1) every row set
+  of `sets` is recorded in the ledger, which answers its number, then its old rows are deleted and the
+  write's inserted under it; (2) every covered one still in the ledger is re-stamped in place, its rows
+  and recorded bytes kept; (3) evict past the budget, never a held row set. A row set that lacks a
+  table, has other than one head row, or holds a row of another blob or variant is refused.
   Only successes are stored (I6). The row-set writer contract (`@vibe-agent-toolkit/resources/testing`)
   runs against the SQLite store and the test double.
   **Amendment to the design:** the design had the writer replace a covered row set evicted between
-  the read and the write. It cannot: the write holds only that row set's head row, and a head row
-  written alone would be a partial row set. Such a row set is left absent; the copy's ledger check
+  the read and the write. It cannot: the write holds only that row set's id. Such a row set is left absent; the copy's ledger check
   finds it missing and the query lane's one retry extracts and writes it.
 - **Reader and coverage.** The run's one reader (`stored-reads.ts`) holds each table of a row set
   from one read, the head table always included, and reads only what it does not hold, with ledger
@@ -779,11 +781,13 @@ and the config of both are in
   `rowSet.*` work counters stay zero).
 - **One stage over instances.** `data-stage.ts` drives every instance through one route,
   coverage, extract, write and read-back path; an instance is a descriptor
-  (`row-set-instances.ts`: its routing decision, extractor dispatch, tables and head table, routes
-  relation, and its no-rows finding and remedy), never a copy of the path. A routed pair with no
+  (`row-set-instances.ts`: its identity's digests, routing decision, parser, tables, routes
+  relation, and its no-rows finding and remedy), never a copy of the path. The stage takes its
+  descriptors as an argument and is typed for none of them; VAT's own list is `data` and `ts`. The
+  instances that route a file to one parser under one variant share one parse job. A routed pair with no
   rows is one run-failing finding per instance (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`), and every
   relation of the instance answers from its other pairs. One batched writer serves every demanded
-  instance: each byte-bounded batch carries the head rows of every row set the run holds, of every
+  instance: each byte-bounded batch names every row set the run holds, of every
   instance, so one instance's write never evicts the other's held row sets.
 - **The data stage.** After population, over the bound extent's realizations: route each path
   (`dataRouteFor`, `tsRouteDecision`), read the covered row sets' head rows, extract the rest from the bytes the run
@@ -793,8 +797,9 @@ and the config of both are in
   `ts_imports`, the resolve steps) read only through the reader, so a cold run decodes what it just
   wrote at most once.
 - **Write, then copy.** With a store open, every named row-set table is copied inside SQLite
-  (`StoredRows` with `tier: 'rowSet'`), found through the ledger by `(contentKey, variant)` as a pair, never by two
-  independent sets, which would admit the same bytes' row set under another variant; the ledger is
+  (`StoredRows` with `tier: 'rowSet'`), found through the ledger by whole identity, never by
+  independent sets of its fields, which would admit the same bytes' row set under another variant or
+  another digest; the ledger is
   checked in the copy's transaction. With no store, the tables hydrate from the run's own rows. A
   relation never mixes the two in one attempt. Copy eligibility is derived from the spec
   (`isCopyEligible`): a stored, unpartitioned relation whose every primary-key column is the content

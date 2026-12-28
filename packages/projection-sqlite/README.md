@@ -107,7 +107,7 @@ the third, and the stored reduce answers (`storedReduceSpecs()`) the fourth:
 |---|---|---|---|
 | `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key, held once in the `blob_keys` ledger: a stored row leads with that ledger row's number in place of the content key, and the number never leaves the store file. The two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger, a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
 | `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)`, through groups of rows that trees share (below) | while the tree is among the most recently used of its root |
-| row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant)`, held once in the `row_set_keys` ledger: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
+| row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant, parametersDigest, codeDigest, tablesDigest)` (the digests are empty for `data` and `ts`), held once in the `row_set_keys` ledger: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
 | reduce | `stored_ts_import_targets`, `stored_ts_program_files`, `stored_ts_import_conditions`, and `reduce_documents` for the calls and document of every stored answer | an answer's `reduceKey`, then a row's place in the answer | bounded by the `reduce_keys` ledger: retained while its answer is among the newest whose recorded bytes (rows, calls and document) fit `reduceTierBudgetBytes` |
 
 A tree does not own its extent-scoped rows. Each table's rows are dealt into 256
@@ -186,9 +186,9 @@ ratio that is not a bound (it is on the constant). The budget is **global**, bec
 every repository on the machine shares it.
 
 **Row sets are evicted the same way, against a budget of their own.** The
-`row_set_keys` ledger records, for each row set (`contentKey`, `instance`,
-`variant`), when a write last held it and the `storedRowBytes` of its stored
-rows, their number included and the content key and variant not. A
+`row_set_keys` ledger records, for each row set (its content key,
+instance, variant and three digests), when a write last held it and the `storedRowBytes` of its stored
+rows, their number included and its identity not. A
 `writeRowSets` keeps the newest row sets whose bytes fit `rowSetTierBudgetBytes`
 and evicts the rest in the same transaction, never one the write holds; an
 evicted row set leaves every table of its instance together with its ledger row.

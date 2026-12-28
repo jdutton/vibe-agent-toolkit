@@ -255,6 +255,6 @@ describe('ts__files', () => {
 describe('loadTsExtract', () => {
   it('binds the vendored TypeScript', async () => {
     const run = await loadTsExtract();
-    expect(fileRowOf(run({ text: 'export {};', variant: 'ts' }, DEFAULT_PARSE_LIMITS))).toEqual({ moduleSyntax: true, hasJsx: false, globalAugmentation: false });
+    expect(run({ text: 'export {};', variant: 'ts' }, DEFAULT_PARSE_LIMITS, ['ts'])).toMatchObject([{ outcome: 'rows', rows: { files: [{ moduleSyntax: true, hasJsx: false, globalAugmentation: false }] } }]);
   });
 });

@@ -12,11 +12,11 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   PROJECTION_TABLES,
+  ROW_SET_ID_FIELDS,
   isProjectionTable,
   parseContentKey,
   rowSetIdText,
   storedRelationSpecs,
-  rowSetIdOf,
   type RowSetId,
   type RowSetIdText,
   type RowSetTableEntry,
@@ -45,20 +45,29 @@ export function contentKey(seed: string): ContentKey {
   return testContentKey('markdown', seed);
 }
 
+/** Every field of a row set's identity, as the select list of a statement over the ledger. */
+export const LEDGER_IDENTITY = ROW_SET_ID_FIELDS.map((field) => `"${field}"`).join(', ');
+
 /**
- * A row set's text from the columns a stored row names it by, its content key parsed rather than
- * asserted: how a suite reading the file keys a ledger row or a row-set row.
+ * A row set's text from its ledger row, its content key parsed and every other field checked rather
+ * than asserted: how a suite reading the file keys a ledger row or a row-set row.
  *
- * @param blob - The stored content key (`blob`, or the ledger's `contentKey`)
- * @param instance - The row set's instance
- * @param variant - The stored variant
+ * @param ledger - The ledger row, every field of the identity in it
  * @returns `rowSetIdText` of the row set
- * @throws TypeError When `blob` is not a content key
+ * @throws TypeError When its content key is not one, or it holds a field that is not text
  */
-export function storedRowSetText(blob: unknown, instance: unknown, variant: unknown): RowSetIdText {
-  const parsed = typeof blob === 'string' ? parseContentKey(blob) : undefined;
-  if (parsed === undefined) throw new TypeError(`a stored row set names no content key: ${JSON.stringify(blob)}`);
-  return rowSetIdText(rowSetIdOf(parsed, instance as RowSetId['instance'], variant));
+export function storedRowSetText(ledger: Readonly<Record<string, unknown>>): RowSetIdText {
+  const field = (name: keyof RowSetId): string => {
+    const value = ledger[name];
+    if (typeof value !== 'string') throw new TypeError(`a stored row set names no ${name}: ${JSON.stringify(value)}`);
+    return value;
+  };
+  const contentKey = parseContentKey(field('contentKey'));
+  if (contentKey === undefined) throw new TypeError(`a stored row set names no content key: ${JSON.stringify(ledger['contentKey'])}`);
+  return rowSetIdText({
+    contentKey, instance: field('instance'), variant: field('variant'),
+    parametersDigest: field('parametersDigest'), codeDigest: field('codeDigest'), tablesDigest: field('tablesDigest'),
+  });
 }
 
 /**
@@ -70,8 +79,13 @@ export function storedRowSetText(blob: unknown, instance: unknown, variant: unkn
  * @throws TypeError When a row's number names no ledger row of the table's instance: an orphan
  */
 export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): StoredMemberRow<RowSetIdText>[] {
-  return storedRowsOf(database, spec.name, { ledger: 'row_set_keys', number: 'rowSetId', owner: `k."variant" AS "ledgerVariant"`, also: ` AND k."instance" = '${spec.instance}'` })
-    .map(({ ledgerKey, ledgerVariant, ...row }) => ({ text: storedRowSetText(ledgerKey, spec.instance, ledgerVariant), row }));
+  const owned = ROW_SET_ID_FIELDS.map((field) => [field, `ledger.${field}`] as const);
+  return storedRowsOf(database, spec.name, {
+    ledger: 'row_set_keys', number: 'rowSetId', owner: owned.map(([field, as]) => `k."${field}" AS "${as}"`).join(', '), also: ` AND k."instance" = '${spec.instance}'`,
+  }).map(({ ledgerKey: _key, ...stored }) => ({
+    text: storedRowSetText(Object.fromEntries(owned.map(([field, as]) => [field, stored[as]]))),
+    row: Object.fromEntries(Object.entries(stored).filter(([column]) => !column.startsWith('ledger.'))),
+  }));
 }
 
 /**

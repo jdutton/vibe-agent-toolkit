@@ -154,9 +154,8 @@ import {
   recordTierPass,
   TierPass,
 } from './parse-timing.js';
-import type { DataRowsAnswer } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
-import type { TsRowsAnswer } from './projection/ts-extractor.js';
+import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
 import type { DataVariant } from './schemas/projection-data.js';
 import type { TsVariant } from './schemas/projection-ts.js';
@@ -315,40 +314,61 @@ interface ParseWorkerHarnessRequest {
   byteLength: number;
 }
 
-/**
- * The `data` instance's extraction of one JSON, JSONC, JSON Lines, YAML or `.npmrc` file: its row set, minus
- * the `blob` and `variant` columns the data stage adds. Like a harness read, it
- * always travels over the wire and writes no parse-cache entry: the projection
- * store files the rows, per content key and variant.
- */
-interface ParseWorkerDataRequest {
-  type: 'data';
+/** What every row-set job carries: one file's text, and who reads its one parse. */
+interface ParseWorkerRowSetBase {
   /** Correlates the response. Unique within one pool. */
   id: number;
-  variant: DataVariant;
+  /** The instances whose rows the one parse gives, by name; one answer comes back for each, in this order. */
+  consumers: readonly string[];
   /** The decoded text, BOM stripped. */
   content: string;
   /** Bytes of what was read; held to the input cap before dispatch. */
   byteLength: number;
+}
+
+/**
+ * The extraction of one JSON, JSONC, JSON Lines, YAML or `.npmrc` file: each consumer's row set, minus
+ * the `blob` and `variant` columns the row-set stage adds. Like a harness read, it
+ * always travels over the wire and writes no parse-cache entry: the projection
+ * store files the rows, per row set.
+ */
+interface ParseWorkerDataRequest extends ParseWorkerRowSetBase {
+  type: 'data';
+  variant: DataVariant;
   /** Whether those bytes carried a BOM. */
   bom: boolean;
 }
 
 /**
- * The `ts` instance's extraction of one TypeScript or JavaScript file (`projection/ts-extractor.ts`):
- * its row set, minus the `blob` and `variant` columns the row-set stage adds. Like a data job, it
- * always travels over the wire and writes no parse-cache entry.
+ * The extraction of one TypeScript or JavaScript file (`projection/ts-extractor.ts`), on a data
+ * job's terms.
  */
-interface ParseWorkerTsRequest {
+interface ParseWorkerTsRequest extends ParseWorkerRowSetBase {
   type: 'ts';
-  /** Correlates the response. Unique within one pool. */
-  id: number;
   variant: TsVariant;
-  /** The decoded text, BOM stripped. */
-  content: string;
-  /** Bytes of what was read; held to the input cap before dispatch. */
-  byteLength: number;
 }
+
+/**
+ * One row-set job: which parser reads a file, as which variant, and the instances its one parse is
+ * handed to. The parser is not the instance: an instance names the parser its rows come from.
+ */
+export type RowSetJob = {
+  readonly [Parser in 'data' | 'ts']: {
+    readonly parser: Parser;
+    readonly variant: { readonly data: DataVariant; readonly ts: TsVariant }[Parser];
+    /** The instances that read the parse, each once. */
+    readonly consumers: readonly string[];
+  };
+}['data' | 'ts'];
+
+/**
+ * What one consumer of a row-set job is answered: its rows, the document's defect, or the refusal
+ * its own rows met. An output cap holds each consumer's rows alone, so one consumer past it leaves
+ * the others their rows; what stops the parse itself (time, heap, stack, a dead thread) rejects the job.
+ */
+export type RowSetJobAnswer =
+  | Exclude<ConsumerExtraction, { readonly outcome: 'breach' }>
+  | { readonly outcome: 'refused'; readonly error: ParseLimitError };
 
 /**
  * One analysis root's tsconfig parse (`projection/tsconfig-parse.ts`): the demanded configs, the
@@ -510,8 +530,7 @@ export type ParseWorkerAnswerBody =
   | { id: number; facts: ParseWireFacts }
   | { id: number; stored: string }
   | { id: number; harnessFacts: HarnessContentFacts }
-  | { id: number; dataRows: DataRowsAnswer }
-  | { id: number; tsRows: TsRowsAnswer }
+  | { id: number; rowSets: readonly ConsumerExtraction[] }
   | { id: number; tsconfig: TsconfigJobAnswer }
   | { id: number; failure: ParseWorkerFailure }
   | { id: number; breach: ParseLimitName; found?: number };
@@ -728,35 +747,22 @@ export interface ParsePool {
    */
   harnessFacts(harness: HarnessId, content: string, byteLength: number): Promise<HarnessContentFacts>;
   /**
-   * Extract one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's row set off-thread, under the same limits
-   * as a parse (`projection/data-extractor.ts`).
+   * Parse one file once off-thread and extract the row set of each instance that reads it, under
+   * the same limits as a parse (`projection/data-extractor.ts`, `projection/ts-extractor.ts`). A
+   * `ts` job runs under the pool's document output caps, never a data job's larger ones, its nesting
+   * held to `outputDepth` by the extractor's pre-scan before TypeScript recurses.
    *
-   * @param variant - Strict JSON, JSON with comments and trailing commas, JSON Lines, a YAML 1.2 stream, or an `.npmrc`
+   * @param job - The parser, the variant and the consumers
    * @param content - The decoded file, BOM stripped
    * @param byteLength - Bytes of what was read, held to the input cap
    * @param bom - Whether those bytes carried a BOM
-   * @returns The rows, or a `DATA_PARSE_ERROR` or `DATA_LONE_SURROGATE` the bytes alone decide
-   * @throws On the same conditions {@link ParsePool.parse} throws on: a
-   *   {@link ParseLimitError} (an output cap, `outputDepth` included, or a run
-   *   limit), a `ParseWorkerDiedError`, a parser-unavailable error for a broken install
+   * @returns One answer per consumer, in the job's order: its rows, the defect the bytes alone
+   *   decide, or the output cap its rows breach
+   * @throws When no consumer has an answer, on the same conditions {@link ParsePool.parse} throws
+   *   on: a {@link ParseLimitError} for a run limit, a `ParseWorkerDiedError`, a parser-unavailable
+   *   error for a broken install
    */
-  dataRows(variant: DataVariant, content: string, byteLength: number, bom: boolean): Promise<DataRowsAnswer>;
-  /**
-   * Extract one TypeScript or JavaScript file's row set off-thread with the vendored TypeScript
-   * (`projection/ts-extractor.ts`), under the pool's document limits: the document output caps,
-   * never the data instance's larger ones, and its nesting held to `outputDepth` by the extractor's
-   * pre-scan before TypeScript recurses.
-   *
-   * @param variant - `ts`, `dts`, `tsx` or `js`
-   * @param content - The decoded file, BOM stripped
-   * @param byteLength - Bytes of what was read, held to the input cap
-   * @returns The rows, or the document's `TS_PARSE_ERROR`
-   * @throws On the same conditions {@link ParsePool.parse} throws on: a
-   *   {@link ParseLimitError} (an output cap, `outputDepth` included, or a run
-   *   limit, `stackMb` among them), a `ParseWorkerDiedError`, a parser-unavailable error for a
-   *   broken install
-   */
-  tsRows(variant: TsVariant, content: string, byteLength: number): Promise<TsRowsAnswer>;
+  rowSets(job: RowSetJob, content: string, byteLength: number, bom: boolean): Promise<readonly RowSetJobAnswer[]>;
   /**
    * Parse one analysis root's demanded tsconfigs off-thread with the vendored TypeScript, under the
    * pool's time, heap and stack limits (`projection/tsconfig-parse.ts`). Each text is held to the
@@ -1012,8 +1018,7 @@ function reviveFailure(failure: ParseWorkerFailure): Error {
 type JobAnswer =
   | { readonly type: 'parse'; readonly result: ParseResult | null }
   | { readonly type: 'harness'; readonly facts: HarnessContentFacts }
-  | { readonly type: 'data'; readonly rows: DataRowsAnswer }
-  | { readonly type: 'ts'; readonly rows: TsRowsAnswer }
+  | { readonly type: 'rowSets'; readonly answers: readonly RowSetJobAnswer[] }
   | { readonly type: 'tsconfig'; readonly answer: TsconfigJobAnswer };
 
 /** One queued or in-flight job. */
@@ -1251,17 +1256,13 @@ class WorkerParsePool implements ParsePool {
   }
 
   /** @inheritdoc */
-  async dataRows(variant: DataVariant, content: string, byteLength: number, bom: boolean): Promise<DataRowsAnswer> {
-    const answer = await this.#enqueue({ type: 'data', variant, content, byteLength, bom });
-    if (answer.type !== 'data') throw protocolMismatch(answer.type, 'data');
-    return answer.rows;
-  }
-
-  /** @inheritdoc */
-  async tsRows(variant: TsVariant, content: string, byteLength: number): Promise<TsRowsAnswer> {
-    const answer = await this.#enqueue({ type: 'ts', variant, content, byteLength });
-    if (answer.type !== 'ts') throw protocolMismatch(answer.type, 'ts');
-    return answer.rows;
+  async rowSets(job: RowSetJob, content: string, byteLength: number, bom: boolean): Promise<readonly RowSetJobAnswer[]> {
+    const { consumers } = job;
+    const answer = await this.#enqueue(job.parser === 'data'
+      ? { type: 'data', variant: job.variant, consumers, content, byteLength, bom }
+      : { type: 'ts', variant: job.variant, consumers, content, byteLength });
+    if (answer.type !== 'rowSets') throw protocolMismatch(answer.type, 'rowSets');
+    return answer.answers;
   }
 
   /** @inheritdoc */
@@ -2267,14 +2268,9 @@ function settleJob(
     job.resolve({ type: 'harness', facts: response.harnessFacts });
     return;
   }
-  if ('dataRows' in response) {
-    // Rows the extractor held to the output caps, or the document's defect: plain data.
-    job.resolve({ type: 'data', rows: response.dataRows });
-    return;
-  }
-  if ('tsRows' in response) {
-    // The same shape as a data job's answer, held to the document caps the job ran under.
-    job.resolve({ type: 'ts', rows: response.tsRows });
+  if ('rowSets' in response) {
+    // Each consumer's rows, held to the output caps by its extractor, or its defect: plain data.
+    job.resolve({ type: 'rowSets', answers: response.rowSets.map((extraction) => rowSetAnswerOf(extraction, limits)) });
     return;
   }
   if ('tsconfig' in response) {
@@ -2304,6 +2300,20 @@ function settleJob(
     recordTierPass(TierPass.WireAttach, attachStartedAt);
   }
   job.resolve({ type: 'parse', result });
+}
+
+/**
+ * One consumer's extraction as the pool answers it, a breach as the refusal it is.
+ *
+ * @param extraction - What the worker's extractor answered for the consumer
+ * @param limits - The limits the job ran under, so a breach names its bound
+ * @returns The answer
+ */
+function rowSetAnswerOf(extraction: ConsumerExtraction, limits: ParseLimits): RowSetJobAnswer {
+  if (extraction.outcome !== 'breach') return extraction;
+  // A function of the bytes, as every job's output cap is ({@link settleJob}).
+  countWork('parse.refused.keyDetermined', 1);
+  return { outcome: 'refused', error: new ParseLimitError(extraction.limit, limits[extraction.limit], extraction.found) };
 }
 
 /** `Omit` over each member of a union, so the discriminant survives. */

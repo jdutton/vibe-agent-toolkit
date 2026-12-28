@@ -49,7 +49,7 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
     });
   });
 
-  it('declares the row-set ledger, numbered by SQLite and unique by the three fields of a row-set id', () => {
+  it('declares the row-set ledger, numbered by SQLite and unique by every field of a row-set id', () => {
     expect(STORE_BOOKKEEPING_TABLES.rowSetKeys).toStrictEqual({
       name: 'row_set_keys',
       columns: [
@@ -57,12 +57,15 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
         { name: 'contentKey', type: 'TEXT' },
         { name: 'instance', type: 'TEXT' },
         { name: 'variant', type: 'TEXT' },
+        { name: 'parametersDigest', type: 'TEXT' },
+        { name: 'codeDigest', type: 'TEXT' },
+        { name: 'tablesDigest', type: 'TEXT' },
         { name: 'writtenAt', type: 'TEXT' },
         { name: 'bytes', type: 'INTEGER' },
       ],
       primaryKey: ['rowSetId'],
       autoIncrement: true,
-      unique: ['contentKey', 'instance', 'variant'],
+      unique: ['contentKey', 'instance', 'variant', 'parametersDigest', 'codeDigest', 'tablesDigest'],
     });
   });
 
