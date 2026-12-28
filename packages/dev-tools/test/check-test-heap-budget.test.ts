@@ -1,7 +1,8 @@
 /**
  * Unit tests for check-test-heap-budget.ts parse/decision logic.
  */
-import { describe, expect, it } from 'vitest';
+import { ExitCode } from '@vibe-agent-toolkit/schema';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_BUDGET_MB,
@@ -9,9 +10,12 @@ import {
   findHeapBudgetViolations,
   findIncompleteMeasurement,
   guardLabel,
+  type measureSuite,
   parseArgs,
   parseHeapUsage,
   parseTestFileSummary,
+  runHeapGuard,
+  suiteEnv,
 } from '../src/check-test-heap-budget.js';
 
 const SAMPLE_STDOUT = `
@@ -238,7 +242,7 @@ describe('parseArgs', () => {
     expect(parseArgs([])).toEqual({ budgetMB: DEFAULT_BUDGET_MB, targets: [...DEFAULT_TARGETS], part: undefined });
   });
 
-  it('takes the part a CI job runs, and names its shard in every verdict', () => {
+  it('reads the part a CI job names, which the label spells with its shard', () => {
     const { part, targets } = parseArgs(['heap-2']);
     expect(part).toMatchObject({ name: 'heap-2', shard: '2/2' });
     expect(targets).toEqual(DEFAULT_TARGETS);
@@ -248,6 +252,10 @@ describe('parseArgs', () => {
 
   it.each(['heap-3', 'system-1', '--shard=1/2', '--bugdet=5'])('refuses %s, which it would otherwise measure without', (arg) => {
     expect(() => parseArgs([arg])).toThrow(`unknown argument "${arg}"`);
+  });
+
+  it('refuses a second part, which would otherwise replace the first', () => {
+    expect(() => parseArgs(['heap-1', 'heap-2'])).toThrow('one part at a time: got "heap-1" and "heap-2"');
   });
 
   it('overrides the budget via --budget=', () => {
@@ -283,5 +291,61 @@ describe('parseArgs', () => {
     expect(() => parseArgs([`--cwd=${FOO_DIR}`, '--suite=bogus'])).toThrow(
       `--cwd=${FOO_DIR} must be immediately followed by --suite=<integration|system>`,
     );
+  });
+});
+
+describe('suiteEnv', () => {
+  it('gives vitest this run\'s shard, over any the shell carries', () => {
+    expect(suiteEnv({ KEPT: 'yes', VAT_TEST_SHARD: '1/2' }, '2/2')).toEqual({ KEPT: 'yes', VAT_TEST_SHARD: '2/2' });
+  });
+
+  it('clears the shell\'s shard when this run has none, so it measures every file', () => {
+    expect(suiteEnv({ VAT_TEST_SHARD: '1/2' }, undefined)).toEqual({ VAT_TEST_SHARD: '' });
+  });
+});
+
+describe('runHeapGuard', () => {
+  const measure = vi.fn<typeof measureSuite>();
+  const printed = vi.spyOn(console, 'log');
+
+  beforeEach(() => {
+    measure.mockReturnValue({ output: V4_VERBOSE_STDOUT, status: 0 });
+    printed.mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    measure.mockReset();
+    printed.mockReset();
+  });
+
+  it.each([
+    [['heap-1'], '1/2', '(heap-1, shard 1/2): 6 spec file(s)'],
+    [['heap-2'], '2/2', '(heap-2, shard 2/2): 6 spec file(s)'],
+    [[], undefined, '(every file): 6 spec file(s)'],
+  ])('given %j measures shard %s of every target and suite, and says so', (argv, shard, verdict) => {
+    expect(runHeapGuard(argv, measure)).toBe(ExitCode.OK);
+    expect(measure.mock.calls).toEqual(DEFAULT_TARGETS.flatMap(({ dir, suites }) => suites.map((suite) => [dir, suite, shard])));
+    expect(printed.mock.calls.join('\n')).toContain(verdict);
+  });
+
+  it('names its shard when a file is over budget, and when a suite was not measured whole', () => {
+    expect(runHeapGuard(['heap-2', '--budget=1'], measure)).toBe(ExitCode.FINDINGS);
+    measure.mockReturnValue({ output: KILLED_WORKER_STDOUT, status: 1 });
+    expect(runHeapGuard(['heap-2'], measure)).toBe(ExitCode.ERROR);
+    const verdicts = printed.mock.calls.join('\n');
+    expect(verdicts).toContain('(heap-2, shard 2/2): 6 spec file(s) over the 1 MB');
+    expect(verdicts).toContain('(heap-2, shard 2/2): packages/resource-compiler (integration): measured 1 of 2');
+  });
+
+  it('answers arguments it cannot follow, and a run it could not capture, with ERROR: 1 means over budget', () => {
+    expect(runHeapGuard(['heap-3'], measure)).toBe(ExitCode.ERROR);
+    expect(measure).not.toHaveBeenCalled();
+    measure.mockImplementation(() => {
+      throw new Error('could not capture');
+    });
+    expect(runHeapGuard([], measure)).toBe(ExitCode.ERROR);
+    const said = printed.mock.calls.join('\n');
+    expect(said).toContain('unknown argument "heap-3"');
+    expect(said).toContain('could not capture');
   });
 });

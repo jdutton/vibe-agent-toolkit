@@ -177,8 +177,8 @@ const PART_WORKFLOWS: ReadonlyArray<{ readonly path: string; readonly run: PartR
 ];
 
 /**
- * Rule: the CI parts run every phase of the gate once, each workflow runs every part, a summary job is
- * green only when they all are, and every package's integration and system tier has a file for each shard.
+ * Rule: the CI parts run every phase of the gate once, each workflow runs every part, a summary job
+ * waits on them all and tests their result, and every package's integration and system tier has a file for each shard.
  */
 export function checkGateParts(
   repoRoot: string,

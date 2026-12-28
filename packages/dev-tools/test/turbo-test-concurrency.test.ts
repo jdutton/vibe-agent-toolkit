@@ -57,6 +57,13 @@ async function loadPackageTestConfig(configPath: string): Promise<{ test: Packag
   return loaded.default;
 }
 
+/** Every package with a config for `tier`, and that config's path. */
+function tierConfigs(tier: 'integration' | 'system'): Array<[dir: string, configPath: string]> {
+  return readdirSync(safePath.join(PROJECT_ROOT, 'packages'))
+    .map((dir): [string, string] => [dir, safePath.join(PROJECT_ROOT, 'packages', dir, `vitest.${tier}.config.ts`)])
+    .filter(([, configPath]) => existsSync(configPath));
+}
+
 const INTEGRATION_TASK = /^@vibe-agent-toolkit\/(.+)#test:integration$/;
 
 /**
@@ -118,12 +125,8 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
     const nativeMemory = nativeMemoryChain(turbo);
     expect([...nativeMemory].toSorted((a, b) => a.localeCompare(b))).toEqual(['rag', 'rag-lancedb', 'resource-compiler']);
     const raised: string[] = [];
-    for (const dir of readdirSync(safePath.join(PROJECT_ROOT, 'packages'))) {
-      const configPath = safePath.join(PROJECT_ROOT, 'packages', dir, 'vitest.integration.config.ts');
-      if (!existsSync(configPath)) continue;
+    for (const [dir, configPath] of tierConfigs('integration')) {
       const { test } = await loadPackageTestConfig(configPath);
-      // As in the system tier below: a shard that collects no file must fail its CI job.
-      expect(test.passWithNoTests, `${dir} integration tier`).not.toBe(true);
       if (nativeMemory.has(dir)) expect(test.maxWorkers, `${dir} holds native memory`).toBe(maxTestWorkers);
       if (test.maxWorkers <= maxTestWorkers) continue;
       raised.push(dir);
@@ -162,8 +165,6 @@ describe('turbo test-suite concurrency (cross-package native-memory guard)', () 
       expect(test.fileParallelism, `${dir} system tier`).not.toBe(false);
       // The RSS detector reads one file's peak only while every file gets a fresh fork.
       expect(test.isolate, `${dir} system tier`).not.toBe(false);
-      // A shard that collects no file must fail its CI job, and vitest fails it only without this.
-      expect(test.passWithNoTests, `${dir} system tier`).not.toBe(true);
       expect(test.setupFiles.some((file) => file.endsWith('vitest.fork-rss-budget.setup.js')), `${dir} system tier without the RSS budget`).toBe(true);
       expect(test.provide.forkRssBudgetMb, `${dir} system tier`).toBe(forkRssBudgetMb);
       scanned.push(dir);
@@ -186,6 +187,28 @@ describe('test tier sharding (one CI job per shard)', () => {
   // Every package entry of the tier is held to this one by `checkBuiltOutputEdges`.
   it.each(['test:integration', 'test:system'])('hashes the shard for %s, so one shard never replays another\'s pass', (task) => {
     expect(readTurboJson().tasks[task]?.env).toContain(TEST_SHARD_ENV);
+  });
+
+  // `vibe-validate run` keys its cache on the tree and the command's text, neither of which holds the
+  // shard, so around turbo it would replay a half's pass as the whole tier's.
+  it.each(['test:integration', 'test:system'])('runs %s under turbo\'s cache alone', (name) => {
+    const { scripts } = JSON.parse(readFileSync(safePath.join(PROJECT_ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> };
+    expect(scripts[name]?.startsWith(`turbo run ${name} `), scripts[name]).toBe(true);
+  });
+
+  it.each(['integration', 'system'] as const)('is followed by every package\'s %s config, none of which passes on no files', async (tier) => {
+    const configs = tierConfigs(tier);
+    expect(configs.map(([dir]) => dir)).toContain('cli');
+    for (const shard of ['2/2', '']) {
+      vi.stubEnv(TEST_SHARD_ENV, shard);
+      vi.resetModules();
+      for (const [dir, configPath] of configs) {
+        const { test } = await loadPackageTestConfig(configPath);
+        expect(test.shard ?? '', `${dir} ${tier} tier`).toBe(shard);
+        // A shard that collects no file must fail its CI job, and vitest fails it only without this.
+        expect(test.passWithNoTests, `${dir} ${tier} tier`).not.toBe(true);
+      }
+    }
   });
 
   // `bun run validate` is the whole gate: a shard left in the caller's shell would run half the tier and pass.

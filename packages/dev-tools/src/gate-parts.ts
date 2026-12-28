@@ -26,7 +26,8 @@ export const GATE_CONFIG_PATH = 'vibe-validate.config.yaml';
  * The shard an integration- or system-tier vitest runs, as `<index>/<count>`; unset, it runs every
  * file. `createIntegrationTestConfig` and `createSystemTestConfig` (vitest.shared.ts) read it, and
  * `turbo.json` HASHES it on every task of both tiers, so one shard's cached pass is never replayed
- * for another.
+ * for another. turbo's is the only cache around them: `vibe-validate run` keys on the tree and the
+ * command's text, so the root scripts of both tiers do not go through it.
  *
  * Not `turbo run test:system -- --shard=1/2`: turbo hands those arguments to every task in the run,
  * the `build` tasks the tests depend on included.
@@ -45,8 +46,9 @@ export interface GatePartGroup {
 }
 
 /**
- * The split. Both test tiers are sharded by FILE, not by package: `cli` alone is about 80 % of the
- * time of each. vitest splits each package's files by count, in the order of a hash of their paths.
+ * The split. Both test tiers are sharded by FILE, not by package: `cli` alone is about 60 %
+ * of the integration tier's time and 80 % of the system tier's. vitest splits each package's files by
+ * count, in the order of a hash of their paths.
  * Summed from one coverage job's per-file durations, the halves are 364 s and 309 s of the
  * integration tier, and 947 s and 920 s of the system tier.
  */
@@ -246,8 +248,9 @@ export function findWorkflowPartProblems(text: string, { command, parts }: PartR
 }
 
 /**
- * Every way the job named `name`, the one a person reads before merging, could be green while another
- * job of its workflow was red, cancelled, skipped or missing. Empty means it cannot.
+ * Every way the job named `name`, the one a person reads before merging, is not wired to report on
+ * every other job of its workflow: it always runs, waits on each and tests each result for success.
+ * That its script then exits non-zero is not read here; `validate-part.integration.test.ts` runs it.
  */
 export function findSummaryJobProblems(text: string, name: string): string[] {
   const { jobs } = parseYaml(text) as { jobs: WorkflowJobs };

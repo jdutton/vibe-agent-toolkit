@@ -16,11 +16,14 @@ concurrency:
 
 # Each runner measures half of the guard's test files, side by side: the parts of `HEAP_GUARD_RUN`
 # in packages/dev-tools/src/gate-parts.ts. "Vitest heap-budget guard" is the verdict of both
-# (enforced by: `validate-structure`, for the matrix and for that job).
+# (enforced by: `validate-structure`, for the matrix and for what that job waits on and tests;
+# `validate-part.integration.test.ts`, which runs its script, for the exit code).
 jobs:
   measure:
     name: Measure test heap
     runs-on: ubuntu-latest
+    # As in validate.yml.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

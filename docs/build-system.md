@@ -186,15 +186,18 @@ imports, and that `lint:root`'s places match what it lints. Each check runs both
 `vibe-validate.config.yaml` is the one list of steps, and `bun run validate` runs all of it. CI runs
 the same phases in parts, one runner each, on every platform and Node of `validate.yml` and
 `node-floor.yml`: `checks`, `integration-1`, `integration-2`, `system-1` and `system-2`.
-`bun run validate:part <part>` runs one. `packages/dev-tools/src/gate-parts.ts` says which phases a part runs; `validate-structure`
-fails when a phase is in no part or in two, or when a workflow's matrix leaves a part out. A part
-starts from a fresh checkout and the setup action's `bun run build`; what else a suite needs built
-is a turbo edge, as it is locally.
+`bun run validate:part <part>` runs one. `packages/dev-tools/src/gate-parts.ts` says which phases a
+part runs; `validate-structure` fails when a phase is in no part or in two, or when a workflow's
+matrix leaves a part out. A part starts from a fresh checkout and the setup action's `bun run build`;
+what else a suite needs built is a turbo edge, as it is locally.
 
 The two integration parts, and the two system parts, each run half of every package's files of that
 tier: `VAT_TEST_SHARD=1/2` reaches vitest's `shard` through `createIntegrationTestConfig` and
 `createSystemTestConfig`, and `turbo.json` hashes it on every task of both tiers, so one half's
-cached pass never answers for the other. vitest puts each file in exactly one half. The root configs
+cached pass never answers for the other or for the whole. turbo's must be the only cache around them:
+`vibe-validate run` keys on the tree and the command's text, not on the variable, so
+`bun run test:integration` and `bun run test:system` call turbo directly (enforced by:
+`turbo-test-concurrency.test.ts`). vitest puts each file in exactly one half. The root configs
 (the serial and coverage runs) ignore the variable, and `bun run validate` clears it: both run every
 file. Do not pass `--shard` through turbo (`turbo run test:system -- --shard=1/2`): turbo appends it
 to the `build` tasks too.
@@ -203,10 +206,13 @@ The heap guard (`test-heap-guard.yml`, `bun run guard:test-heap`) is not a step 
 split the same way into `heap-1` and `heap-2`; without a part it measures every file. Read its
 verdict from the job named "Vitest heap-budget guard", and the gate's from "All Validation Passed":
 each always runs and is green only when every part before it was. `validate-structure` holds both
-jobs, and the guard's matrix, to that.
+jobs to running always, waiting on every other job and testing its result, and the guard's matrix to
+its parts; `validate-part.integration.test.ts` runs both scripts and holds them to a non-zero exit on
+any result but success.
 
 GitHub runs at most 20 jobs at once for this account, and one pull request comes close to that:
 another shard of a tier adds three jobs, one per platform and the floor, so some would wait for a runner.
+A second active pull request, or a push to main, already makes jobs queue.
 
 ## Troubleshooting
 

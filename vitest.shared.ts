@@ -340,10 +340,12 @@ export function createUnitTestConfig(overrides: UnitTestConfigOverrides = {}) {
  * and whose suite is the tier's long pole: today, only `cli`.
  *
  * {@link maxTestWorkers} is 2 because a fork in `rag`, `rag-lancedb` or
- * `resource-compiler` holds 1-3 GB of native memory. `cli` is ~80% of the tier's
- * test time (the serial `coverage.yml` run: 568 s of 707 s, its 576 fault-matrix
- * files most of it), so at 2 workers the whole `test:integration` step waits on
- * `cli` alone, on 2 of a 4-vCPU CI runner's cores, once the other packages finish.
+ * `resource-compiler` holds 1-3 GB of native memory. `cli` is about 60 % of the
+ * tier's test time (three serial `coverage.yml` runs: 383-402 s of 654-673 s, nearly
+ * half of it the fault matrix) and almost four times the next longest package,
+ * `resources` (103 s in one of them), so at 2 workers the whole `test:integration`
+ * step waits on `cli` alone, on 2 of a 4-vCPU CI runner's cores, once the other
+ * packages finish. A CI shard halves every package, so it holds in each half.
  *
  * Raising the cap is only safe while every fork stays small, and that is
  * checked, not asserted: a config that raises it gets
