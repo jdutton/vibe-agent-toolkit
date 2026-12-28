@@ -685,7 +685,8 @@ which a bare commit key cannot express.
 - ✅ **Shipped: the store is on by default.** The extent- and blob-scoped tables now cross
   invocations without an opt-in (`VAT_PROJECTION_STORE=off`, or `VAT_CACHE=0` for every cache, is
   the way back), and the blob tier is bounded by a byte budget over its `blob_keys` ledger rather than growing without
-  limit. [`packages/projection-sqlite/README.md`](../../packages/projection-sqlite/README.md) owns
+  limit. A stored blob row names its content key by that ledger row's number, as a row set's rows do
+  ([the row-set tier](#the-row-set-tier-shipped-for-the-data-and-ts-instances)). [`packages/projection-sqlite/README.md`](../../packages/projection-sqlite/README.md) owns
   the layout, the retention and the measurements.
 
 > ✅ **The Zones revisions below have LANDED** — this note is kept as the record of what changed and

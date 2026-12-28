@@ -26,7 +26,7 @@ describe('a statement over paths alone, on a file an earlier run refused', () =>
     await ask(refusing, PATHS);
     // No bytes make a parser throw, so the stored failure is made of the other refusal's row.
     onStore(store, (database) => {
-      const { changes } = database.prepare('UPDATE "blob_conditions" SET "code" = ?, "message" = ? WHERE "blob" = (SELECT "contentKey" FROM "resource_realizations" WHERE "path" = \'failed.md\' LIMIT 1)')
+      const { changes } = database.prepare('UPDATE "blob_conditions" SET "code" = ?, "message" = ? WHERE "blobId" = (SELECT "blobId" FROM "blob_keys" JOIN "resource_realizations" USING ("contentKey") WHERE "path" = \'failed.md\' LIMIT 1)')
         .run(BLOB_PARSE_FAILED, 'parse failed: a parser threw');
       expect(Number(changes)).toBe(1);
     });

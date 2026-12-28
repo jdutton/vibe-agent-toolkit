@@ -38,6 +38,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
+import { isProjectionTable, quoteIdentifier, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -63,6 +64,56 @@ export function storeFilesUnder(root: string): string[] {
   };
   visit(root);
   return found;
+}
+
+/** The blob-scoped tables: every table a blob's facts live in. */
+export const BLOB_TABLES = storedRelationSpecs().filter(isProjectionTable).filter((spec) => spec.scope === 'blob');
+
+/** The number a content key's stored rows carry, as a subquery binding the key. */
+export const BLOB_NUMBER = '(SELECT "blobId" FROM "blob_keys" WHERE "contentKey" = ?)';
+
+/** Rows each blob-scoped table holds for one content key. */
+export function blobRowCounts(database: DatabaseSync, key: string): Record<string, number> {
+  return Object.fromEntries(BLOB_TABLES.map(({ name }) =>
+    [name, (database.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdentifier(name)} WHERE "blobId" = ${BLOB_NUMBER}`).get(key) as { n: number }).n]));
+}
+
+/**
+ * Delete one content key's rows from some blob-scoped tables, and leave its ledger row: a damaged store.
+ *
+ * @param database - The store, open to write
+ * @param key - The content key
+ * @param tables - The tables
+ * @returns How many rows went
+ */
+export function deleteBlobRows(database: DatabaseSync, key: string, tables: readonly { readonly name: string }[]): number {
+  return tables.reduce((sum, { name }) =>
+    sum + Number(database.prepare(`DELETE FROM ${quoteIdentifier(name)} WHERE "blobId" = ${BLOB_NUMBER}`).run(key).changes), 0);
+}
+
+/**
+ * Evict one content key as the store's own eviction does: its rows in every blob-scoped table, then
+ * its ledger row, in one transaction. On a caller's own connection, so it can run between a read and
+ * its copy.
+ *
+ * What is left is counted by the number read before the ledger row went: through the ledger, an
+ * evicted key's rows are none whether or not they were deleted.
+ *
+ * @param database - The store, open to write
+ * @param key - The content key
+ * @returns How many rows went
+ * @throws Error When the ledger does not hold the key, or a table still holds a row of its number
+ */
+export function evictStoredBlob(database: DatabaseSync, key: string): number {
+  const number = database.prepare('SELECT "blobId" FROM "blob_keys" WHERE "contentKey" = ?').get(key)?.['blobId'];
+  if (number === undefined) throw new Error(`The store holds no content key ${key} to evict`);
+  database.exec('BEGIN IMMEDIATE');
+  const rows = deleteBlobRows(database, key, BLOB_TABLES);
+  database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
+  database.exec('COMMIT');
+  const left = BLOB_TABLES.filter(({ name }) => database.prepare(`SELECT 1 FROM ${quoteIdentifier(name)} WHERE "blobId" = ? LIMIT 1`).get(number) !== undefined);
+  if (left.length > 0) throw new Error(`Evicting ${key} left rows in ${left.map(({ name }) => name).join(', ')}`);
+  return rows;
 }
 
 /**

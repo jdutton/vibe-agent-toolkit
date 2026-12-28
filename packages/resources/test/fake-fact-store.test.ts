@@ -19,6 +19,9 @@ import {
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 
+/** The double orders by place in its ledger, never by time. */
+const noStampsToAge = (): Promise<void> => Promise.resolve();
+
 const openFake: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => {
   const store = new FakeFactStore({ ...WIDE_STORE_BUDGETS, blobTierBudgetBytes });
   return Promise.resolve({
@@ -27,6 +30,7 @@ const openFake: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => {
       store.forgetBlobFacts(contentKey);
       return Promise.resolve();
     },
+    ageStamps: noStampsToAge,
     ledgerBytes: () => Promise.resolve(store.ledgerBytes()),
     storedBytes: () => Promise.resolve(store.storedBytes()),
   });
@@ -40,8 +44,7 @@ const openFakeForRowSets: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes
       store.forgetRowSet(id);
       return Promise.resolve();
     },
-    // The double orders by place in its ledger, never by time.
-    ageStamps: () => Promise.resolve(),
+    ageStamps: noStampsToAge,
     ledgerBytes: () => Promise.resolve(store.rowSetLedgerBytes()),
     storedBytes: () => Promise.resolve(store.rowSetStoredBytes()),
   });

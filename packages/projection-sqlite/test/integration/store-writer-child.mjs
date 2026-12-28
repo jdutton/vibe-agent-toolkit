@@ -31,10 +31,11 @@
  *                      `covering` does, then write a covered one's head row and
  *                      every other row set whole, `extracted` included
  *
- * Usage: node store-writer-child.mjs <directory> <writerId> rowsets-killed <nodes> <statement>
- *   mode `rowsets-killed` - write four row sets of `nodes` nodes each twice, the process killed
+ * Usage: node store-writer-child.mjs <directory> <writerId> rowsets-killed|blobs-killed <rows> <statement>
+ *   mode `rowsets-killed` - write four row sets of `rows` nodes each twice, the process killed
  *                      (SIGKILL) inside the second write's transaction, halfway through the runs of
  *                      the SQL starting with `statement`
+ *   mode `blobs-killed` - the same of four content keys of `rows` references each
  *
  * Usage: node store-writer-child.mjs <directory> <writerId> extents-killed <rows> <statement>
  *   mode `extents-killed` - write four trees of `rows` rows a table, each half of the one before,
@@ -176,8 +177,8 @@ async function coveringWrite() {
   }
 }
 
-/** Several row sets' rows as one bundle, table by table. */
-function mergedRowSets(bundles) {
+/** Several members' rows as one bundle, table by table. */
+function mergedTables(bundles) {
   const merged = {};
   for (const bundle of bundles) {
     for (const [table, rows] of Object.entries(bundle)) {
@@ -205,7 +206,7 @@ async function coveringRowSetWrite() {
     writeFileSync(safePath.join(barrier, `${writerId}.ready`), '');
     await awaitPeers(barrier, Number(peers));
     await store.writeRowSets({
-      rows: mergedRowSets([
+      rows: mergedTables([
         ...covered.map((id) => ({ ...contractRowSet(id), dataDocuments: [], dataNodes: [] })),
         ...[...absent, ...extracted].map((id) => contractRowSet(id)),
       ]),
@@ -256,18 +257,36 @@ function killerOf(statement) {
   };
 }
 
-/** Write four row sets twice, the process dying inside the second write. */
-async function rowSetsKilled() {
+/** One blob's bundle with `count` references: one repeated by ordinal. */
+function wideBlob(contentKey, count) {
+  const reference = {
+    blob: contentKey, rawRef: './a.md', text: null, line: 1, column: null, startOffset: 0, endOffset: 1, astIndex: 0, syntacticForm: 'markdown-link',
+    hasExtension: true, leadingAt: false, slashCount: 1, variableExpansion: null, inCodeSpan: false, inFence: false,
+  };
+  return { ...blobBundle(contentKey), blobReferences: Array.from({ length: count }, (_, ordinal) => ({ ...reference, ordinal })) };
+}
+
+/**
+ * Write four members twice, the process dying inside the second write.
+ *
+ * @param write - Writes the members of four seeds, each of `iterations` rows, as one write
+ */
+async function membersKilled(write) {
   const killer = killerOf(process.argv[6]);
   const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
-  const write = async (name) => {
-    const ids = [0, 1, 2, 3].map((slot) => contractRowSetId(`${writerId}-${name}-${slot}`));
-    await store.writeRowSets({ rows: mergedRowSets(ids.map((id) => wideRowSet(id, iterations))), coveredAtRead: [] });
-  };
-  await write('whole');
+  const seeds = (name) => [0, 1, 2, 3].map((slot) => `${writerId}-${name}-${slot}`);
+  await write(store, seeds('whole'));
   killer.killAtHalf();
-  await write('torn');
+  await write(store, seeds('torn'));
 }
+
+const writeWideRowSets = (store, seeds) => store.writeRowSets({
+  rows: mergedTables(seeds.map((seed) => wideRowSet(contractRowSetId(seed), iterations))), coveredAtRead: [],
+});
+
+const writeWideBlobs = (store, seeds) => store.writeBlobFacts({
+  rows: mergedTables(seeds.map((seed) => wideBlob(testContentKey('markdown', seed), iterations))), coveredAtRead: [], narrowAtRead: [], settledAtRead: [],
+});
 
 /** The one root every extent writer files its trees under. */
 const SHARED_ROOT = 'root-shared';
@@ -353,6 +372,7 @@ if (mode === 'covering') await coveringWrite();
 else if (mode === 'covering-rowsets') await coveringRowSetWrite();
 else if (mode === 'reduces') await reduceWrites();
 else if (mode === 'reduces-killed') await reducesKilled();
-else if (mode === 'rowsets-killed') await rowSetsKilled();
+else if (mode === 'rowsets-killed') await membersKilled(writeWideRowSets);
+else if (mode === 'blobs-killed') await membersKilled(writeWideBlobs);
 else if (mode === 'extents-killed') await extentsKilled();
 else await repeatedWrites();

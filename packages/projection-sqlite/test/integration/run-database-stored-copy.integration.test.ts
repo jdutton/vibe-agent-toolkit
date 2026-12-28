@@ -18,7 +18,6 @@ import {
   allDerivedSpecs,
   contentKeyParts,
   isStoredRowsEvicted,
-  PROJECTION_TABLES,
   storedRelationSpecs,
   type BlobScopedRows,
   type FactStore,
@@ -36,8 +35,7 @@ import {
   type RelationSource,
   type RunDatabase,
 } from '../../src/run-database.js';
-import { blobKeyColumn } from '../../src/schema-sql.js';
-import { SqliteFactStore } from '../../src/store.js';
+import { evictBlobForTest, SqliteFactStore } from '../../src/store.js';
 import { FIRST_BLOB, SECOND_BLOB, contentKey, sampleBlobRows } from '../fixtures.js';
 
 const THIRD_BLOB = contentKey('c');
@@ -48,9 +46,10 @@ const FORMS = ['markdown-link', 'bare-token', 'at-prefixed', 'html-link', 'env-a
 /**
  * One blob's rows with a reference of every form, its references listed in REVERSE ordinal order,
  * so a copy that ordered them any way but the key's (a reversed `ORDER BY`) disagrees with the rows
- * lane. Not a proof that the `ORDER BY` is needed: the copy's `WHERE` reads the store through its
- * primary key index, which already yields key order, so a copy without it answers the same here. It
- * stays because the order is the contract and a plan is SQLite's to change.
+ * lane. Not a proof that the `ORDER BY` is needed: the copy finds each key through the ledger's
+ * `contentKey` index and that key's rows through the table's own key, which already yields the order,
+ * so a copy without it answers the same here. It stays because the order is the contract and a plan is
+ * SQLite's to change.
  *
  * @param key - The content key
  * @returns The blob-scoped rows
@@ -156,15 +155,8 @@ describe('hydrating a stored relation by copying it inside SQLite', () => {
   });
 
   it('refuses, coded, when an admitted key left the store between the read and the copy', async () => {
-    // Eviction removes a key's ledger row with its rows: done here on a second connection, as another
-    // process's write would between this run's read and its copy.
-    const evictor = new DatabaseSync(safePath.join(directory, 'projection.db'));
-    try {
-      evictor.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(SECOND_BLOB);
-      evictor.prepare(`DELETE FROM "blob_references" WHERE "${blobKeyColumn(PROJECTION_TABLES.blobReferences)}" = ?`).run(SECOND_BLOB);
-    } finally {
-      evictor.close();
-    }
+    // As another process's write would, between this run's read and its copy.
+    evictBlobForTest(store, SECOND_BLOB);
     let thrown: unknown;
     try {
       hydrateRunDatabase({ rootId: 'root-1', relations: new Map([['blob_references', { stored: { tier: 'blob', store, contentKeys: [FIRST_BLOB, SECOND_BLOB] } }]]) });

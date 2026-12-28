@@ -8,7 +8,7 @@
  */
 
 import { rmSync } from 'node:fs';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
 import {
   PROJECTION_TABLES,
@@ -29,6 +29,7 @@ import {
   type ResourceRegistry,
 } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { vi } from 'vitest';
 
 import {
@@ -68,12 +69,60 @@ export function storedRowSetText(blob: unknown, instance: unknown, variant: unkn
  * @returns Each row's row set, as text, and the row as the file holds it, number included
  * @throws TypeError When a row's number names no ledger row of the table's instance: an orphan
  */
-export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): { text: RowSetIdText; row: Record<string, SqliteResultValue> }[] {
-  const rows = database.prepare(
-    `SELECT k."contentKey" AS "ledgerKey", k."variant" AS "ledgerVariant", r.* FROM "${spec.name}" AS r`
-    + ' LEFT JOIN "row_set_keys" AS k ON k."rowSetId" = r."rowSetId" AND k."instance" = ?',
-  ).all(spec.instance) as Record<string, SqliteResultValue>[];
-  return rows.map(({ ledgerKey, ledgerVariant, ...row }) => ({ text: storedRowSetText(ledgerKey, spec.instance, ledgerVariant), row }));
+export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): StoredMemberRow<RowSetIdText>[] {
+  return storedRowsOf(database, spec.name, { ledger: 'row_set_keys', number: 'rowSetId', owner: `k."variant" AS "ledgerVariant"`, also: ` AND k."instance" = '${spec.instance}'` })
+    .map(({ ledgerKey, ledgerVariant, ...row }) => ({ text: storedRowSetText(ledgerKey, spec.instance, ledgerVariant), row }));
+}
+
+/**
+ * The stored rows of one blob-scoped table, each filed under the content key its number names in the ledger.
+ *
+ * @param database - A connection to a store file
+ * @param table - The table's SQL name
+ * @returns Each row's content key, and the row as the file holds it, number included
+ * @throws TypeError When a row's number names no ledger row: an orphan
+ */
+export function storedBlobRows(database: DatabaseSync, table: string): StoredMemberRow<ContentKey>[] {
+  return storedRowsOf(database, table, { ledger: 'blob_keys', number: 'blobId', owner: 'NULL AS "ledgerVariant"', also: '' })
+    .map(({ ledgerKey, ledgerVariant: _none, ...row }) => {
+      const text = typeof ledgerKey === 'string' ? parseContentKey(ledgerKey) : undefined;
+      if (text === undefined) throw new TypeError(`a stored row of ${table} names no content key: ${JSON.stringify(ledgerKey)}`);
+      return { text, row };
+    });
+}
+
+/** One stored row as the file holds it, number included, with the ledger member its number names. */
+interface StoredMemberRow<Text extends string> {
+  readonly text: Text;
+  readonly row: Record<string, SqliteResultValue>;
+}
+
+/** A table's rows beside the ledger row each one's number names, whose columns are null for an orphan. */
+function storedRowsOf(
+  database: DatabaseSync,
+  table: string,
+  tier: { readonly ledger: string; readonly number: string; readonly owner: string; readonly also: string },
+): Record<string, SqliteResultValue>[] {
+  return database.prepare(
+    `SELECT k."contentKey" AS "ledgerKey", ${tier.owner}, r.* FROM "${table}" AS r`
+    + ` LEFT JOIN "${tier.ledger}" AS k ON k."${tier.number}" = r."${tier.number}"${tier.also}`,
+  ).all() as Record<string, SqliteResultValue>[];
+}
+
+/**
+ * Make every stamp a store's ledger holds an hour older, their order kept: how a case about recency
+ * puts writes of one millisecond apart.
+ *
+ * @param at - The store directory
+ * @param ledger - The ledger
+ */
+export function ageStampsOf(at: string, ledger: 'blob_keys' | 'row_set_keys'): void {
+  const database = new DatabaseSync(safePath.join(at, 'projection.db'));
+  try {
+    database.exec(`UPDATE "${ledger}" SET "writtenAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "writtenAt", '-1 hour')`);
+  } finally {
+    database.close();
+  }
 }
 
 /** The first fixture blob's key, named once so tests do not restate it. */

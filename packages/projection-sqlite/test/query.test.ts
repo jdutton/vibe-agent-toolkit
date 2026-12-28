@@ -41,9 +41,10 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { hydrateRunDatabase, type RunDatabase } from '../src/run-database.js';
+import { blobKeyColumn } from '../src/schema-sql.js';
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '../src/store.js';
 
-import { FIRST_BLOB, hydrateEveryTable, sampleProjection, SECOND_BLOB } from './fixtures.js';
+import { FIRST_BLOB, hydrateEveryTable, sampleProjection, SECOND_BLOB, storedBlobRows } from './fixtures.js';
 
 /** Asked after every refusal, to prove the refusal was real and not just a message. */
 const COUNT_BLOBS = 'SELECT COUNT(*) AS n FROM "blobs"';
@@ -52,21 +53,21 @@ const COUNT_BLOBS = 'SELECT COUNT(*) AS n FROM "blobs"';
 const TABLES = storedRelationSpecs().filter((spec) => isProjectionTable(spec));
 
 /**
- * One table's declared columns, every row, in a stable order — the extent key
+ * One table's rows by their declared columns, in a stable order, the extent key
  * columns left out, since a run database files its one extent under a key
- * nothing else reads.
+ * nothing else reads, and a stored blob row's number, which names it nowhere else.
  *
- * @param run - Runs one statement on whichever database is being read
+ * @param rows - Every row of the table, from whichever database is being read
  * @param spec - The table
  * @returns Its rows, each serialized, sorted
  */
 function rowsOf(
-  run: (sql: string) => readonly Record<string, unknown>[],
+  rows: readonly Readonly<Record<string, unknown>>[],
   spec: (typeof TABLES)[number],
 ): string[] {
-  const columns = projectionColumnTypes(spec).map(([column]) => quoteIdentifier(column)).join(', ');
-  return run(`SELECT ${columns} FROM ${quoteIdentifier(spec.name)}`)
-    .map((row) => JSON.stringify(row))
+  const columns = projectionColumnTypes(spec).map(([column]) => column);
+  return rows
+    .map((row) => JSON.stringify(columns.map((column) => [column, row[column]])))
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -568,12 +569,14 @@ describe('the file-backed fact store answers no SQL, and holds what the run data
 
     const onDisk = new DatabaseSync(safePath.join(directory, 'projection.db'), { readOnly: true });
     try {
-      const fromDisk = (sql: string): readonly Record<string, unknown>[] =>
-        onDisk.prepare(sql).all() as readonly Record<string, unknown>[];
+      // A stored blob row names its content key by number, so it is read with its ledger row's.
+      const fromDisk = (spec: (typeof TABLES)[number]): readonly Readonly<Record<string, unknown>>[] => (spec.scope === 'blob'
+        ? storedBlobRows(onDisk, spec.name).map(({ text, row }) => ({ ...row, [blobKeyColumn(spec)]: text }))
+        : onDisk.prepare(`SELECT * FROM ${quoteIdentifier(spec.name)}`).all());
       for (const spec of TABLES) {
-        expect(rowsOf((sql) => store.query(sql), spec), spec.name).toEqual(rowsOf(fromDisk, spec));
+        expect(rowsOf(store.query(`SELECT * FROM ${quoteIdentifier(spec.name)}`), spec), spec.name).toEqual(rowsOf(fromDisk(spec), spec));
       }
-      expect(rowsOf(fromDisk, PROJECTION_TABLES.blobs), 'the control is empty — the comparison is vacuous')
+      expect(fromDisk(PROJECTION_TABLES.blobs), 'the control is empty, the comparison is vacuous')
         .toHaveLength(2);
     } finally {
       onDisk.close();

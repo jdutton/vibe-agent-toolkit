@@ -16,18 +16,18 @@ import {
   blobKeyColumn,
   createBookkeepingTableSql,
   createRowSetTableSql,
-  createStoredRowSetTableSql,
+  createNumberedTableSql,
   createGroupRowTableSql,
   createTableSql,
-  deleteBlobFactsSql,
-  deleteStoredRowSetSql,
+  deleteNumberedRowsSql,
   insertRowSetSql,
-  insertStoredRowSetSql,
+  insertNumberedRowSql,
   insertSql,
   queryableSpecs,
   rowSetSpecs,
   selectBlobFactsSql,
   selectBlobFactsWhereSql,
+  selectBlobPartitionSql,
   selectExtentSql,
   selectStoredRowSetSql,
   storedColumns,
@@ -123,21 +123,21 @@ describe('createBookkeepingTableSql', () => {
   });
 
   it('refuses to number a table keyed on anything but one INTEGER column', () => {
-    expect(() => createBookkeepingTableSql({ ...STORE_BOOKKEEPING_TABLES.blobKeys, autoIncrement: true })).toThrow(TypeError);
+    expect(() => createBookkeepingTableSql({ ...STORE_BOOKKEEPING_TABLES.reduceKeys, autoIncrement: true })).toThrow(TypeError);
     expect(() => createBookkeepingTableSql({ ...STORE_BOOKKEEPING_TABLES.rowSetKeys, primaryKey: ['rowSetId', 'bytes'] })).toThrow(TypeError);
   });
 
   it('builds blob_keys from the declaration the shape digest hashes', () => {
     expect(createBookkeepingTableSql(STORE_BOOKKEEPING_TABLES.blobKeys)).toBe(
-      'CREATE TABLE IF NOT EXISTS "blob_keys" ("contentKey" TEXT NOT NULL, "writtenAt" TEXT NOT NULL,'
-      + ' "bytes" INTEGER NOT NULL, PRIMARY KEY ("contentKey"))',
+      'CREATE TABLE IF NOT EXISTS "blob_keys" ("blobId" INTEGER PRIMARY KEY AUTOINCREMENT, "contentKey" TEXT NOT NULL,'
+      + ' "writtenAt" TEXT NOT NULL, "bytes" INTEGER NOT NULL, UNIQUE ("contentKey"))',
     );
   });
 
   it('follows an edit of the declaration, so no second copy of the DDL can drift from it', () => {
     const { blobKeys } = STORE_BOOKKEEPING_TABLES;
     const edited = { ...blobKeys, columns: [...blobKeys.columns, { name: 'lastRead', type: 'TEXT' as const }] };
-    expect(createBookkeepingTableSql(edited)).toContain('"lastRead" TEXT NOT NULL, PRIMARY KEY ("contentKey")');
+    expect(createBookkeepingTableSql(edited)).toContain('"lastRead" TEXT NOT NULL, UNIQUE ("contentKey")');
   });
 
   it('builds extents with the extent key leading its columns and its primary key', () => {
@@ -199,20 +199,45 @@ describe('blobKeyColumn', () => {
   });
 });
 
-describe('blob-fact statements', () => {
-  it('emits one placeholder per content key', () => {
-    expect(selectBlobFactsSql(PROJECTION_TABLES.blobs, 3))
-      .toContain('WHERE "contentKey" IN (?, ?, ?)');
+describe('a blob table and the one column its ledger row holds', () => {
+  const { blobReferences } = PROJECTION_TABLES;
+
+  it('refuses a table declaring both names for the content key, whose stored rows would lose one of them', () => {
+    const both = { ...blobReferences, columns: [...blobReferences.columns, 'contentKey'] };
+    expect(() => createNumberedTableSql(both)).toThrow(/"blob_references".*"contentKey".*"blob"|"blob_references".*"blob".*"contentKey"/u);
   });
 
-  it('deletes through the same key column it selects through', () => {
-    expect(deleteBlobFactsSql(PROJECTION_TABLES.blobSections, 2))
-      .toBe('DELETE FROM "blob_sections" WHERE "blob" IN (?, ?)');
+  it('refuses a table declaring neither, whose rows nothing would name', () => {
+    const neither = { ...blobReferences, columns: blobReferences.columns.filter((column) => column !== 'blob') };
+    expect(() => createNumberedTableSql(neither)).toThrow(TypeError);
+  });
+});
+
+describe('blob-fact statements', () => {
+  it('reach the stored rows through the ledger, one placeholder per content key, in the relation\'s own order', () => {
+    expect(selectBlobFactsSql(PROJECTION_TABLES.skillTextFacts, 3)).toBe(
+      'SELECT k."contentKey" AS "blob", n."lineCount" AS "lineCount", n."h1" AS "h1", n."frontmatterFence" AS "frontmatterFence",'
+      + ' n."matchCount" AS "matchCount", n."held" AS "held"'
+      + ' FROM "main"."blob_keys" AS k CROSS JOIN "main"."skill_text_facts" AS n ON n."blobId" = k."blobId"'
+      + ' WHERE k."contentKey" IN (?, ?, ?) ORDER BY k."contentKey"',
+    );
+    expect(selectBlobFactsSql(PROJECTION_TABLES.harnessBlobImports, 1)).toMatch(/ ORDER BY k\."contentKey", n\."harness", n\."ordinal"$/u);
+  });
+
+  it('delete by number, one placeholder per member', () => {
+    expect(deleteNumberedRowsSql(PROJECTION_TABLES.blobSections, 2))
+      .toBe('DELETE FROM "blob_sections" WHERE "blobId" IN (?, ?)');
+  });
+
+  it('read a pair\'s rows as the file holds them, number included, so they measure what was written', () => {
+    expect(selectBlobPartitionSql(PROJECTION_TABLES.harnessBlobFacts)).toBe(
+      'SELECT "blobId", "harness", "injectedBytes", "injectedTokens", "paths" FROM "harness_blob_facts" WHERE "blobId" = ? AND "harness" = ?',
+    );
   });
 
   it('refuses an empty key set rather than emitting IN () — a syntax error', () => {
     expect(() => selectBlobFactsSql(PROJECTION_TABLES.blobs, 0)).toThrow(RangeError);
-    expect(() => deleteBlobFactsSql(PROJECTION_TABLES.blobs, 0)).toThrow(RangeError);
+    expect(() => deleteNumberedRowsSql(PROJECTION_TABLES.blobs, 0)).toThrow(RangeError);
   });
 
   it('refuses a fractional count, which would emit a wrong placeholder run', () => {
@@ -221,11 +246,38 @@ describe('blob-fact statements', () => {
 
   it('filters on one column after the keys, one placeholder per value', () => {
     expect(selectBlobFactsWhereSql(PROJECTION_TABLES.blobReferences, 2, 'syntacticForm', 3))
-      .toMatch(/WHERE "blob" IN \(\?, \?\) AND "syntacticForm" IN \(\?, \?, \?\)$/);
+      .toMatch(/WHERE k\."contentKey" IN \(\?, \?\) AND n\."syntacticForm" IN \(\?, \?, \?\) ORDER BY /);
   });
 
   it('refuses an empty value set, which would emit IN ()', () => {
     expect(() => selectBlobFactsWhereSql(PROJECTION_TABLES.blobReferences, 1, 'syntacticForm', 0)).toThrow(RangeError);
+  });
+});
+
+describe('the stored shape of a blob-scoped table', () => {
+  it('leads with the blob\'s number, which stands for its content key', () => {
+    expect(createNumberedTableSql(PROJECTION_TABLES.harnessBlobFacts)).toBe(
+      'CREATE TABLE IF NOT EXISTS "harness_blob_facts" ("blobId" INTEGER NOT NULL, "harness" TEXT NOT NULL, "injectedBytes" INTEGER NOT NULL,'
+      + ' "injectedTokens" INTEGER NOT NULL, "paths" TEXT, PRIMARY KEY ("blobId", "harness")) WITHOUT ROWID',
+    );
+    expect(insertNumberedRowSql(PROJECTION_TABLES.harnessBlobFacts)).toBe(
+      'INSERT INTO "harness_blob_facts" ("blobId", "harness", "injectedBytes", "injectedTokens", "paths") VALUES (?, ?, ?, ?, ?)',
+    );
+    const blobs = createNumberedTableSql(PROJECTION_TABLES.blobs);
+    expect(blobs).not.toContain('"contentKey"');
+    expect(blobs).toMatch(/PRIMARY KEY \("blobId"\)\) WITHOUT ROWID$/u);
+  });
+
+  it('keeps a rowid exactly where a stored key column may be null, read from the row schema', () => {
+    // WITHOUT ROWID makes every key column NOT NULL, so such a table would refuse its own rows.
+    const { blobReferences, blobConditions } = PROJECTION_TABLES;
+    expect(createNumberedTableSql(blobConditions)).toMatch(/PRIMARY KEY \("blobId", "code", "ordinal", "line", "message"\)\)$/u);
+    expect(createNumberedTableSql({ ...blobConditions, primaryKey: ['blob', 'code', 'ordinal'] })).toMatch(/ WITHOUT ROWID$/u);
+    expect(createNumberedTableSql({ ...blobReferences, primaryKey: ['blob', 'column'] })).not.toContain('WITHOUT ROWID');
+  });
+
+  it('refuses a table of a tier that numbers nothing', () => {
+    expect(() => createNumberedTableSql(PROJECTION_TABLES.roots)).toThrow(TypeError);
   });
 });
 
@@ -275,11 +327,11 @@ describe('the row-set tables', () => {
   });
 
   it('are stored under the row set\'s number, which stands for its content key and variant', () => {
-    expect(createStoredRowSetTableSql(ROW_SET_TABLES.dataDocuments)).toBe(
+    expect(createNumberedTableSql(ROW_SET_TABLES.dataDocuments)).toBe(
       'CREATE TABLE IF NOT EXISTS "data__documents" ("rowSetId" INTEGER NOT NULL, "doc" INTEGER NOT NULL, "rootType" TEXT NOT NULL,'
       + ' "nodeCount" INTEGER NOT NULL, "maxDepth" INTEGER NOT NULL, PRIMARY KEY ("rowSetId", "doc")) WITHOUT ROWID',
     );
-    expect(createStoredRowSetTableSql(ROW_SET_TABLES.dataFiles)).toMatch(/PRIMARY KEY \("rowSetId"\)\) WITHOUT ROWID$/u);
+    expect(createNumberedTableSql(ROW_SET_TABLES.dataFiles)).toMatch(/PRIMARY KEY \("rowSetId"\)\) WITHOUT ROWID$/u);
   });
 
   it('read, insert and delete one stored row set by its number, answering whole rows in primary-key order', () => {
@@ -289,8 +341,8 @@ describe('the row-set tables', () => {
       + ' WHERE "rowSetId" = $rowSetId ORDER BY "doc"',
     );
     expect(selectStoredRowSetSql(ROW_SET_TABLES.dataFiles)).toMatch(/ WHERE "rowSetId" = \$rowSetId$/u);
-    expect(deleteStoredRowSetSql(spec)).toBe('DELETE FROM "data__documents" WHERE "rowSetId" = ?');
-    expect(insertStoredRowSetSql(spec)).toBe(
+    expect(deleteNumberedRowsSql(spec, 1)).toBe('DELETE FROM "data__documents" WHERE "rowSetId" IN (?)');
+    expect(insertNumberedRowSql(spec)).toBe(
       'INSERT INTO "data__documents" ("rowSetId", "doc", "rootType", "nodeCount", "maxDepth") VALUES (?, ?, ?, ?, ?)',
     );
     expect(occurrences(insertRowSetSql(spec), '?')).toBe(spec.columns.length);
@@ -298,7 +350,7 @@ describe('the row-set tables', () => {
 
   it('refuse a relation declaring a column by the number\'s name', () => {
     const spec = { ...ROW_SET_TABLES.dataDocuments, columns: [...ROW_SET_TABLES.dataDocuments.columns, 'rowSetId'] };
-    expect(() => createStoredRowSetTableSql(spec as unknown as RowSetTableEntry)).toThrow(/"data__documents" declares a column named "rowSetId"/u);
+    expect(() => createNumberedTableSql(spec as unknown as RowSetTableEntry)).toThrow(/"data__documents" declares a column named "rowSetId"/u);
   });
 
   it('are queryable relations with their own DDL and no extent key', () => {
@@ -329,11 +381,12 @@ describe('a tier\'s past-budget statement', () => {
   });
 
   it('refuses to break a tie by insertion where the rowid is the ledger\'s declared number', () => {
-    const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    const { blobKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
     expect(() => tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'insertion')).toThrow(/"row_set_keys" numbers its rows/u);
+    expect(() => tierPastBudgetSql(blobKeys, blobKeys.unique, 'insertion')).toThrow(/"blob_keys" numbers its rows/u);
   });
 
   it('refuses an identity column its ledger does not declare', () => {
-    expect(() => tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, ['contentKey', 'variant'], 'insertion')).toThrow(TypeError);
+    expect(() => tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, ['contentKey', 'variant'], 'identity')).toThrow(/declares no "variant" column/u);
   });
 });

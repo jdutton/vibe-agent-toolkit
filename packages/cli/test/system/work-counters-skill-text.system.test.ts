@@ -49,7 +49,7 @@
 import { cpSync, readdirSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { DEFAULT_PARSE_LIMITS } from '@vibe-agent-toolkit/resources';
+import { DEFAULT_PARSE_LIMITS, PROJECTION_TABLES } from '@vibe-agent-toolkit/resources';
 import { toForwardSlash, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { parseLookupsIn } from '@vibe-agent-toolkit/utils/testing';
@@ -58,7 +58,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LINES_PAST_THE_HELD_BOUND } from '../../../resources/test/helpers/past-default-caps.js';
 import { probedReads } from '../helpers/fs-read-probe.js';
 import { expectAnswersAsStoreOff } from '../helpers/load-refusals.js';
-import { storeFilesUnder } from '../helpers/projection-store-probe.js';
+import { deleteBlobRows, storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { runWithWorkCounters } from '../helpers/work-counter-run.js';
 import { isGitInternal } from '../helpers/work-counters-validate.js';
 import { writeCommittedCorpus } from '../test-helpers.js';
@@ -491,9 +491,12 @@ describe('warm skills lanes read only the files the store is declared not to ser
       expect(checked.notHeld).toBe(Object.values(SEEDS).filter((seed) => seed.category === 'notHeld').length);
       expect(violations).toEqual([]);
       // The assertion can fail: one row gone, and it names that blob.
-      const victim = (database.prepare('SELECT blob FROM skill_text_facts ORDER BY blob LIMIT 1').get() as { blob: string }).blob;
-      database.prepare('DELETE FROM skill_text_facts WHERE blob = ?').run(victim);
+      const victim = (database.prepare('SELECT contentKey AS blob FROM skill_text_facts JOIN blob_keys USING (blobId) ORDER BY contentKey LIMIT 1').get() as { blob: string }).blob;
+      expect(deleteBlobRows(database, victim, [PROJECTION_TABLES.skillTextFacts])).toBe(1);
       expect(uncoveredBlobs(database).violations).toEqual([`${victim}: 0 skill_text_facts rows`]);
+      // Nor does a `blobs` row leave the count with its ledger row.
+      database.prepare('DELETE FROM blob_keys WHERE contentKey = ?').run(victim);
+      expect(uncoveredBlobs(database).violations).toEqual(['a key the ledger lacks: a blobs row']);
     } finally {
       database.close();
     }
@@ -505,23 +508,27 @@ describe('warm skills lanes read only the files the store is declared not to ser
  * reader: a markdown blob (`blobs` row, key minted for the markdown parser) needs
  * exactly one `skill_text_facts` row, and as many `skill_text_matches` rows as that row's
  * `matchCount` when the row is `held`, none when it is not (a record past the bound);
- * any other blob needs none; and no skill-text row names a blob the
- * `blobs` table does not hold (a parse-refused key has none).
+ * any other blob needs none; no skill-text row names a blob the `blobs`
+ * table does not hold (a parse-refused key has none); and every `blobs` row has a ledger row.
  *
  * @param database - The store, open
  * @returns The violations, and how many blobs of each kind were checked
  */
 function uncoveredBlobs(database: DatabaseSync): { violations: string[]; checked: { markdown: number; notHeld: number; other: number } } {
   const rows = database.prepare(`
-    SELECT b.contentKey AS blob,
-           b.contentKey LIKE 'markdown.%' AS markdown,
-           (SELECT COUNT(*) FROM skill_text_facts f WHERE f.blob = b.contentKey) AS facts,
-           (SELECT COUNT(*) FROM skill_text_matches m WHERE m.blob = b.contentKey) AS matches,
-           (SELECT MAX(f.matchCount) FROM skill_text_facts f WHERE f.blob = b.contentKey) AS matchCount,
-           (SELECT MAX(f.held) FROM skill_text_facts f WHERE f.blob = b.contentKey) AS held
-    FROM blobs b ORDER BY b.contentKey`).all() as Array<{ blob: string; markdown: number; facts: number; matches: number; matchCount: number | null; held: number | null }>;
+    SELECT k.contentKey AS blob,
+           k.contentKey LIKE 'markdown.%' AS markdown,
+           (SELECT COUNT(*) FROM skill_text_facts f WHERE f.blobId = b.blobId) AS facts,
+           (SELECT COUNT(*) FROM skill_text_matches m WHERE m.blobId = b.blobId) AS matches,
+           (SELECT MAX(f.matchCount) FROM skill_text_facts f WHERE f.blobId = b.blobId) AS matchCount,
+           (SELECT MAX(f.held) FROM skill_text_facts f WHERE f.blobId = b.blobId) AS held
+    FROM blobs b LEFT JOIN blob_keys k USING (blobId) ORDER BY k.contentKey`).all() as Array<{ blob: string | null; markdown: number | null; facts: number; matches: number; matchCount: number | null; held: number | null }>;
   const violations: string[] = [];
   for (const row of rows) {
+    if (row.blob === null) {
+      violations.push('a key the ledger lacks: a blobs row');
+      continue;
+    }
     if (row.markdown === 1 && row.facts !== 1) violations.push(`${row.blob}: ${String(row.facts)} skill_text_facts rows`);
     const heldMatches = row.held === 1 ? row.matchCount : 0;
     if (row.markdown === 1 && row.facts === 1 && row.matches !== heldMatches) {
@@ -530,9 +537,9 @@ function uncoveredBlobs(database: DatabaseSync): { violations: string[]; checked
     if (row.markdown === 0 && row.facts + row.matches > 0) violations.push(`${row.blob}: skill-text rows on a blob that is not markdown`);
   }
   const orphans = database.prepare(`
-    SELECT blob FROM skill_text_facts WHERE blob NOT IN (SELECT contentKey FROM blobs)
-    UNION SELECT blob FROM skill_text_matches WHERE blob NOT IN (SELECT contentKey FROM blobs)`).all() as Array<{ blob: string }>;
-  for (const orphan of orphans) violations.push(`${orphan.blob}: skill-text rows with no blobs row`);
+    SELECT contentKey AS blob FROM (SELECT blobId FROM skill_text_facts UNION SELECT blobId FROM skill_text_matches)
+    LEFT JOIN blob_keys USING (blobId) WHERE blobId NOT IN (SELECT blobId FROM blobs)`).all() as Array<{ blob: string | null }>;
+  for (const orphan of orphans) violations.push(`${orphan.blob ?? 'a key the ledger lacks'}: skill-text rows with no blobs row`);
   const markdown = rows.filter((row) => row.markdown === 1).length;
   const notHeld = rows.filter((row) => row.markdown === 1 && row.held === 0).length;
   return { violations, checked: { markdown, notHeld, other: rows.length - markdown } };

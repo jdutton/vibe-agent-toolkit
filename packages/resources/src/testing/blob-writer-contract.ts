@@ -23,7 +23,7 @@ import type { HarnessId } from '../projection/harness/profile.js';
 import { ALL_BLOB_REQUEST, type BlobFactsWrite, type BlobScopedRows, type FactStore } from '../projection/store.js';
 
 import { testContentKey } from './test-content-key.js';
-import { MIXED_SEEDS, mintThree, PRESENCE_CASE, PRESENCE_SEEDS } from './writer-contract-shared.js';
+import { assertEmptied, assertRowsMatchLedger, EMPTIED_CASE, evictOneOfTwo, MIXED_SEEDS, mintThree, PRESENCE_CASE, type StampAging } from './writer-contract-shared.js';
 
 /**
  * A key the contract writes under one parser kind: which kind is immaterial to a writer, which
@@ -36,8 +36,8 @@ function contractKey(seed: string): ContentKey {
   return testContentKey('markdown', seed);
 }
 
-/** One store under the contract, and the one operation the port does not offer. */
-export interface BlobWriterContractSubject {
+/** One store under the contract, and what the port does not offer. */
+export interface BlobWriterContractSubject extends StampAging {
   readonly store: FactStore;
   /**
    * Evict one content key as the store's own eviction does: its rows in every
@@ -359,13 +359,19 @@ export const BLOB_WRITER_CONTRACT: readonly BlobWriterContractCase[] = [
       // plus its extra, so the budget (B + C + D = 3 base + 400) cuts the same
       // keys whatever `base` measures in this store. Newest first after each
       // write: C's write takes A (3 base + 700); E's takes C and B (3 base + 600).
+      // Each write is made older than the next: recency is the stamp's, and which of
+      // two keys sharing a stamp goes is the store's own choice.
       const extras = [400, 100, 200, 100, 300];
       const base = await measuredSize(open, 0);
       const budget = 3 * base + 100 + 200 + 100;
       const keys = ['a', 'b', 'c', 'd', 'e'].map((seed) => contractKey(`budget-${seed}`));
-      const survivors = await withStore(open, budget, async ({ store, ledgerBytes }) => {
-        await forEachInOrder([...keys.entries()], ([index, key]) =>
-          store.writeBlobFacts(uncoveredBlobWrite(sizedBlobRows(key, extras[index] ?? 0))));
+      const survivors = await withStore(open, budget, async (subject) => {
+        const { store, ledgerBytes, ageStamps } = subject;
+        await forEachInOrder([...keys.entries()], async ([index, key]) => {
+          await ageStamps();
+          await store.writeBlobFacts(uncoveredBlobWrite(sizedBlobRows(key, extras[index] ?? 0)));
+        });
+        await assertRowsMatchLedger(subject, 'writes that each evicted');
         return trackedKeys(await ledgerBytes());
       });
       deepStrictEqual(survivors, keys.slice(3).sort(orderContentKeys), 'the budget kept another set than the newest that fit');
@@ -448,18 +454,32 @@ export const BLOB_WRITER_CONTRACT: readonly BlobWriterContractCase[] = [
     }),
   },
   {
+    ...EMPTIED_CASE,
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const { store } = subject;
+      const key = contractKey('emptied');
+      // What a declined blob holds: one condition, no blobs row and no harness pair.
+      const emptied: BlobScopedRows = {
+        ...contractBlobRows(key),
+        blobs: [],
+        harnessBlobFacts: [],
+        blobConditions: [{ blob: key, code: 'BLOB_NOT_TEXT', ordinal: 0, severity: 'warning', message: 'declined', line: null }],
+      };
+      await assertEmptied(subject, [contractBlobRows(key), emptied], (rows) => store.writeBlobFacts(uncoveredBlobWrite(rows)), () => heldRows(store, [key]));
+    }),
+  },
+  {
     ...PRESENCE_CASE,
-    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, evict }) => {
-      const [kept, evicted, unwritten] = mintThree((seed) => contractKey(seed), PRESENCE_SEEDS);
-      await store.writeBlobFacts(uncoveredBlobWrite(mergedBlobRows([contractBlobRows(kept), contractBlobRows(evicted)])));
-      await evict(evicted);
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const [kept, evicted, unwritten] = await evictOneOfTwo(subject, contractKey, (...keys) =>
+        subject.store.writeBlobFacts(uncoveredBlobWrite(mergedBlobRows(keys.map((key) => contractBlobRows(key))))));
 
-      const read = await store.readBlobFacts([kept, evicted, unwritten], ALL_BLOB_REQUEST);
+      const read = await subject.store.readBlobFacts([kept, evicted, unwritten], ALL_BLOB_REQUEST);
       deepStrictEqual([...read.present].sort(orderContentKeys), [kept], 'presence named another set than the one key the ledger holds');
       deepStrictEqual(read.rows.blobs.map((row) => row.contentKey), [kept], 'an evicted key kept its rows');
 
       // contractBlobRows holds no reference: a request for references alone returns no row of the key.
-      const narrow = await store.readBlobFacts([kept], { tables: ['blobReferences'], referenceForms: 'all' });
+      const narrow = await subject.store.readBlobFacts([kept], { tables: ['blobReferences'], referenceForms: 'all' });
       deepStrictEqual(narrow.rows.blobReferences, [], 'the contract key grew a reference row');
       deepStrictEqual([...narrow.present], [kept], 'a key with no row in the requested tables was called absent');
     }),

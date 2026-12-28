@@ -114,6 +114,7 @@ import {
   type BlobRequest,
   type BlobScopedRows,
   type BlobScopedTableName,
+  type BookkeepingTable,
   type ContentKey,
   type ExtentKey,
   type ExtentRequest,
@@ -154,6 +155,7 @@ import { openDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
 import { dropUnlistedGroups, encodeExtentRows, prepareExtentGroupTables, readTree, treeIsWhole, writeTree, type ExtentGroupTables, type ExtentTablePlan, type StoredTree } from './extent-groups.js';
 import {
+  BLOB_ID_COLUMN,
   BLOB_KEYS_TABLE,
   BLOB_KEY_COLUMN,
   EXTENTS_TABLE,
@@ -173,17 +175,15 @@ import {
   createBookkeepingIndexSql,
   createBookkeepingTableSql,
   createGroupRowTableSql,
-  createStoredRowSetTableSql,
-  createStoredBlobTableSql,
+  createNumberedTableSql,
   createStoredReduceTableSql,
-  deleteBlobFactsSql,
   deleteBlobPartitionSql,
-  deleteStoredRowSetSql,
+  deleteNumberedRowsSql,
   deleteStoredReduceSql,
   insertInto,
-  insertStoredRowSetSql,
+  insertNumberedRowSql,
   insertStoredReduceSql,
-  insertSql,
+  numberedRowTypes,
   rowSetSpecs,
   selectBlobFactsSql,
   selectBlobFactsWhereSql,
@@ -191,7 +191,6 @@ import {
   selectBlobPartitionSql,
   selectStoredRowSetSql,
   STORED_ROW_SET_PARAMETERS,
-  storedRowSetTypes,
   selectStoredReduceSql,
   tierPastBudgetSql,
 } from './schema-sql.js';
@@ -218,7 +217,7 @@ const BUSY_TIMEOUT_MS = 5_000;
  * corpus can present tens of thousands of keys at once. 500 is small enough to
  * compile instantly and large enough that the per-statement overhead disappears.
  */
-const KEY_BATCH_SIZE = 500;
+export const KEY_BATCH_SIZE = 500;
 
 /**
  * Return the pages an eviction freed to the file: what each tier's writer runs after a write that
@@ -264,16 +263,20 @@ const DEFAULT_RETAINED_ROOTS = 8;
 
 /**
  * The blob tier's budget in logical bytes (`storedRowBytes`), as the CLI opens the
- * store: about 265 MB of database pages for the blob tier.
+ * store: about 130 MB of database pages for the blob tier.
  *
- * Arithmetic, from one fresh store populated by `vat resources validate` and
- * `vat audit` over this repository, read after `wal_checkpoint(TRUNCATE)`: the
- * ledger held 3,972 keys and 12,179,272 bytes (3,066 a key); `dbstat` put the
- * blob tier's pages (its eight tables, their indexes, and `blob_keys`) at
- * 16,748,544 bytes, 1.375 file bytes per ledger byte. 265 MB / 1.375 is 192.7 MB,
- * rounded down to 190 MB: about 261 MB of pages, roughly 62,000 keys of this
- * repository's size. The extent tier is bounded on its own
- * ({@link DEFAULT_RETAINED_ROOTS}) and is not in this figure.
+ * The bytes are those of the stored rows, each key's number included (8 a row);
+ * the content key sits once in the ledger row and is not counted.
+ *
+ * Measured on a store one cold `vat resources check` of this repository filled:
+ * the ledger held 4,639 keys and 9,765,355 bytes (2,105 a key); `dbstat` put the
+ * blob tier's pages (its eight tables and `blob_keys`, its index included) at
+ * 6,582,272 bytes, 0.67 file bytes per ledger byte, below one for the reason
+ * {@link DEFAULT_ROW_SET_TIER_BUDGET_BYTES} gives. At that ratio a full tier is
+ * about 130 MB of pages and roughly 90,000 keys of this repository's size. A
+ * measured ratio and not a bound: a ledger row and its index entry are not
+ * counted, so a tier of many tiny files can exceed it. The extent tier is bounded
+ * on its own ({@link DEFAULT_RETAINED_ROOTS}) and is not in this figure.
  *
  * The budget is **global**, because a blob fact has no root: every repository on
  * the machine shares it, so a machine scanning several corpora holds the newest
@@ -429,8 +432,10 @@ export function defaultStoreDirectory(): string {
  */
 interface TablePlan {
   readonly spec: StoredTableSpec;
-  /** Each declared column paired with what it holds, in registry order. */
+  /** Each declared column paired with what it holds, in registry order: a row as it is read. */
   readonly columns: RowColumns;
+  /** Those of them a stored row holds, in the order `insert` binds them after the number. */
+  readonly storedColumns: RowColumns;
   readonly insert: StatementSync;
 }
 
@@ -921,10 +926,10 @@ function createSchema(database: DatabaseSync): void {
     for (const statement of createBookkeepingIndexSql(table)) database.exec(statement);
   }
   for (const spec of allSpecs()) {
-    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createStoredBlobTableSql(spec));
+    database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createNumberedTableSql(spec));
   }
   for (const spec of rowSetSpecs()) {
-    database.exec(createStoredRowSetTableSql(spec));
+    database.exec(createNumberedTableSql(spec));
   }
   for (const spec of storedReduceSpecs()) {
     database.exec(createStoredReduceTableSql(spec));
@@ -1004,15 +1009,17 @@ interface StoreTables {
   /** Which roots are past the machine-wide root window — see {@link DEFAULT_RETAINED_ROOTS}. */
   readonly rootsPastRetention: StatementSync;
   /**
-   * The blob tier's ledger statements — see {@link BLOB_KEYS_TABLE}. A replaced
-   * key is recorded with the bytes this write inserted for it; a key the write
-   * did not replace is re-stamped with its recorded bytes plus a delta (the bytes
-   * of the pairs it re-inserted, less those of the stored pair rows it deleted).
+   * The blob tier's ledger statements: see {@link BLOB_KEYS_TABLE}. `recordBlobKey`
+   * answers the key's number, which the rows it is recorded ahead of carry; the bytes
+   * are not known until they are in, so it is recorded with none. `restampBlobKey`
+   * then stamps every held key, by number, and adds a delta to its bytes: what the
+   * write inserted for it less what it deleted of its pairs. Both update a row in
+   * place, never by `REPLACE`, which would give the key another number and orphan its
+   * rows. `blobNumber` is the writer's "evicted since the read?" lookup.
    */
   readonly recordBlobKey: StatementSync;
   readonly restampBlobKey: StatementSync;
-  /** Whether one key has a ledger row: the writer's "evicted since the read?" lookup. */
-  readonly blobKeyPresent: StatementSync;
+  readonly blobNumber: StatementSync;
   readonly blobTier: StoreTier;
   readonly forgetBlobKey: StatementSync;
   /** The row-set tables' statements, in registry order. */
@@ -1062,7 +1069,8 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     plans: allSpecs().filter((spec) => spec.scope === 'blob').map((spec) => ({
       spec,
       columns: projectionColumnTypes(spec),
-      insert: database.prepare(insertSql(spec)),
+      storedColumns: numberedRowTypes(spec),
+      insert: database.prepare(insertNumberedRowSql(spec)),
     })),
     extentGroups: prepareExtentGroupTables(database),
     recordExtent: database.prepare(
@@ -1097,21 +1105,16 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     forgetExtent: database.prepare(
       `DELETE FROM "${EXTENTS_TABLE}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`,
     ),
-    // The blob tier's, mirroring the extent tier's above — including the `rowid`
-    // tie-break among the keys the write does not hold. The ones it holds are
-    // protected by key, not by the order (see tierPastBudgetSql).
-    recordBlobKey: database.prepare(`${RECORD_BLOB_KEY_SQL} VALUES (?, ?, ?)`),
-    // The sub-select reads the row the `REPLACE` is about to delete: SQLite
-    // evaluates the values before it resolves the conflict.
+    recordBlobKey: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.blobKeys, BLOB_ID_COLUMN)),
     restampBlobKey: database.prepare(
-      `${RECORD_BLOB_KEY_SQL} VALUES (?, ?, COALESCE((SELECT ${quoteIdentifier(TIER_BYTES_COLUMN)}`
-      + ` FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?), 0) + ?)`,
+      `UPDATE ${quoteIdentifier(BLOB_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ?,`
+      + ` ${quoteIdentifier(TIER_BYTES_COLUMN)} = ${quoteIdentifier(TIER_BYTES_COLUMN)} + ? WHERE ${quoteIdentifier(BLOB_ID_COLUMN)} = ?`,
     ),
-    blobKeyPresent: database.prepare(
-      `SELECT 1 FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?`,
+    blobNumber: database.prepare(
+      `SELECT ${quoteIdentifier(BLOB_ID_COLUMN)} FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?`,
     ),
     blobTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, [BLOB_KEY_COLUMN], 'insertion')),
+      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, [BLOB_KEY_COLUMN], 'identity')),
       identity: [BLOB_KEY_COLUMN],
       budgetBytes: retention.blobTierBudgetBytes,
     },
@@ -1121,12 +1124,12 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     rowSetPlans: rowSetSpecs().map((spec) => ({
       spec,
       columns: projectionColumnTypes(spec),
-      storedColumns: storedRowSetTypes(spec),
-      insert: database.prepare(insertStoredRowSetSql(spec)),
+      storedColumns: numberedRowTypes(spec),
+      insert: database.prepare(insertNumberedRowSql(spec)),
       select: database.prepare(selectStoredRowSetSql(spec)),
-      remove: database.prepare(deleteStoredRowSetSql(spec)),
+      remove: database.prepare(deleteNumberedRowsSql(spec, 1)),
     })),
-    recordRowSet: database.prepare(RECORD_ROW_SET_SQL),
+    recordRowSet: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN)),
     restampRowSet: database.prepare(
       `UPDATE ${quoteIdentifier(ROW_SET_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ? WHERE ${ROW_SET_KEY_PREDICATE}`,
     ),
@@ -1147,7 +1150,8 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
       remove: database.prepare(deleteStoredReduceSql(spec)),
     })),
     recordReduceKey: database.prepare(`${RECORD_REDUCE_KEY_SQL} VALUES (?, ?, ?, ?, ?, ?)`),
-    // The select reads the row the `REPLACE` is about to delete, as `restampBlobKey`'s sub-select does.
+    // The select reads the row the `REPLACE` is about to delete: SQLite evaluates the values before it
+    // resolves the conflict.
     restampReduceKey: database.prepare(
       `${RECORD_REDUCE_KEY_SQL} SELECT ${REDUCE_KEY_LIST}, ${REDUCE_LOOKUP_LIST}, ?, ${quoteIdentifier(TIER_BYTES_COLUMN)}`
       + ` FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`,
@@ -1191,15 +1195,20 @@ const REDUCE_KEY_PREDICATE = `${REDUCE_KEY_LIST} = ?`;
 const RECORD_REDUCE_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(REDUCE_KEYS_TABLE)}`
   + ` (${[REDUCE_LEDGER_KEY_COLUMN, ...REDUCE_LOOKUP_COLUMNS, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => quoteIdentifier(column)).join(', ')})`;
 
-/** The ledger insert both blob-key statements share; the caller appends the `VALUES`. */
-const RECORD_BLOB_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(BLOB_KEYS_TABLE)}`
-  + ` (${[BLOB_KEY_COLUMN, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => quoteIdentifier(column)).join(', ')})`;
-
-/** Record one row set, bound as its key columns, `writtenAt` and `bytes`: a new row, or the one it has updated in place. */
-const RECORD_ROW_SET_SQL = `${insertInto(ROW_SET_KEYS_TABLE, [...ROW_SET_KEY_COLUMNS, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN])}`
-  + ` ON CONFLICT (${ROW_SET_KEY_COLUMNS.map((column) => quoteIdentifier(column)).join(', ')}) DO UPDATE SET `
-  + [WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')
-  + ` RETURNING ${quoteIdentifier(ROW_SET_ID_COLUMN)}`;
+/**
+ * Record one member of a tier whose ledger numbers its members, bound as the ledger's identity
+ * columns, `writtenAt` and `bytes`: a new row, or the one it has updated in place, its number kept.
+ *
+ * @param ledger - The tier's ledger
+ * @param number - The ledger's number column, which the statement answers
+ * @returns The statement
+ */
+function recordNumberedSql(ledger: BookkeepingTable, number: string): string {
+  return `${insertInto(ledger.name, [...ledger.unique, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN])}`
+    + ` ON CONFLICT (${ledger.unique.map((column) => quoteIdentifier(column)).join(', ')}) DO UPDATE SET `
+    + [WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')
+    + ` RETURNING ${quoteIdentifier(number)}`;
+}
 
 /** One row set's ledger row by its identity, bound as {@link rowSetKeyValues}. */
 const ROW_SET_KEY_PREDICATE = ROW_SET_KEY_COLUMNS.map((column) => `${quoteIdentifier(column)} = ?`).join(' AND ');
@@ -1254,15 +1263,16 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  *    present": rows leave only with their ledger row, and are immutable per
  *    key, so a key still in the ledger is unchanged since the read;
  * 2. the held keys not covered at read, and the covered ones gone from the
- *    ledger, are replaced: every row of the key is deleted, in every table,
- *    partitioned ones included, then the write's rows are inserted. Every
+ *    ledger, are replaced: the key's ledger row is recorded, which gives its
+ *    number, every row it had is deleted, in every table, partitioned ones
+ *    included, then the write's rows are inserted under that number. Every
  *    carried harness pair not settled at read of a key NOT replaced is replaced
  *    pair by pair. A covered key still in the ledger keeps its other rows. A key
  *    read narrowly (`narrowAtRead`) that left the ledger is left out of the write
  *    altogether: its rows here are not all of them;
- * 3. every held key is re-stamped, after the inserts, with its bytes: a replaced
- *    key with what this write inserted for it, any other with its recorded bytes
- *    plus what this write inserted for it less what it deleted of it;
+ * 3. every held key's bytes are settled, after the inserts, when they are known:
+ *    a replaced key, recorded with none, gains what this write inserted for it,
+ *    any other what this write inserted for it less what it deleted of it;
  * 4. the newest keys whose bytes fit the budget are kept, the held ones always
  *    (by key: their bytes count first, and none of them is ever selected).
  *
@@ -1292,23 +1302,21 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
   let written = 0;
   let changed: readonly string[] = [];
   inTransaction(tables.database, () => {
-    const { held, replaced } = heldBlobWrite(tables, named, write);
-    const replacing = rowsToReplace(bundle, { held, replaced }, write.settledAtRead);
+    const writtenAt = new Date().toISOString();
+    const keys = holdBlobKeys(tables, named, write, writtenAt);
+    const replacing = rowsToReplace(bundle, keys, write.settledAtRead);
     changed = uniqueContentKeys(replacing);
-    const deleted = clearSpaceForBlobs(tables, replacing, replaced);
-    const inserted = insertBlobBundle(tables, replacing);
+    const deleted = clearSpaceForBlobs(tables, replacing, keys);
+    const inserted = insertBlobBundle(tables, replacing, keys);
     written = inserted.rows;
     // EVERY held key, AFTER the rows and BEFORE the eviction, for the reason
     // `writeExtentRows` records its manifest row before evicting: a key not
     // re-stamped keeps its old place in the ordering, so a budget smaller than
     // the store would evict a covered key this write holds.
-    const writtenAt = new Date().toISOString();
-    for (const key of held) {
-      const added = inserted.bytes.get(key) ?? 0;
-      if (replaced.has(key)) tables.recordBlobKey.run(key, writtenAt, added);
-      else tables.restampBlobKey.run(key, writtenAt, key, added - (deleted.get(key) ?? 0));
+    for (const [key, number] of keys.held) {
+      tables.restampBlobKey.run(writtenAt, (inserted.bytes.get(key) ?? 0) - (deleted.get(key) ?? 0), number);
     }
-    evicted = evictBlobKeysPastBudget(tables, held);
+    evicted = evictBlobKeysPastBudget(tables, [...keys.held.keys()]);
   });
   countWrite(written);
   // Outside the transaction, because SQLite refuses `incremental_vacuum`
@@ -1319,8 +1327,8 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
 
 /** What one blob write does with the keys its rows name; a named key it does not hold is not written. */
 interface HeldBlobWrite {
-  /** The keys the write files or re-stamps. */
-  readonly held: readonly string[];
+  /** The keys the write files or re-stamps, each to its number: good in the write's transaction and no longer. */
+  readonly held: ReadonlyMap<string, number>;
   /** The held keys whose rows it deletes and inserts. */
   readonly replaced: ReadonlySet<string>;
 }
@@ -1329,21 +1337,32 @@ interface HeldBlobWrite {
  * The keys a blob write holds, and which of them it replaces: those its read did
  * not cover, and the covered ones evicted since — a ledger lookup per covered
  * key, under the write lock, so an eviction cannot land between the lookup and
- * the insert. An evicted key that was read narrowly is not held.
+ * the insert. An evicted key that was read narrowly is not held. A replaced key
+ * is recorded here, with no bytes yet: its rows carry the number its ledger row
+ * answers, so that row must exist before they do.
  *
  * @param tables - The connection's statements
  * @param named - The keys the write names rows for
  * @param write - What the caller's read covered, and what of it was read narrowly
+ * @param writtenAt - The write's stamp
  * @returns The keys to re-stamp, and those to delete and insert
+ * @throws Error When recording a key answered no number
  */
-function heldBlobWrite(tables: StoreTables, named: readonly string[], write: BlobFactsWrite): HeldBlobWrite {
+function holdBlobKeys(tables: StoreTables, named: readonly string[], write: BlobFactsWrite, writtenAt: string): HeldBlobWrite {
   const covered = new Set<string>(write.coveredAtRead);
   const narrow = new Set<string>(write.narrowAtRead);
-  const replaced = new Set(named.filter((key) => !covered.has(key) || tables.blobKeyPresent.get(key) === undefined));
-  return {
-    held: named.filter((key) => !(narrow.has(key) && replaced.has(key))),
-    replaced: new Set([...replaced].filter((key) => !narrow.has(key))),
-  };
+  const held = new Map<string, number>();
+  const replaced = new Set<string>();
+  for (const key of named) {
+    const kept = covered.has(key) ? memberNumberOf(tables.blobNumber.get(key), BLOB_ID_COLUMN) : undefined;
+    if (kept !== undefined) {
+      held.set(key, kept);
+    } else if (!narrow.has(key)) {
+      held.set(key, recordedNumberOf(tables.recordBlobKey.get(key, writtenAt, 0), BLOB_ID_COLUMN));
+      replaced.add(key);
+    }
+  }
+  return { held, replaced };
 }
 
 /**
@@ -1352,12 +1371,11 @@ function heldBlobWrite(tables: StoreTables, named: readonly string[], write: Blo
  * settled at read.
  *
  * @param bundle - The write's rows
- * @param keys - {@link heldBlobWrite}
+ * @param keys - {@link holdBlobKeys}
  * @param settledAtRead - The pairs the caller's read settled
  * @returns The rows to insert, every blob-scoped table present
  */
 function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: BlobFactsWrite['settledAtRead']): RowBundle {
-  const held = new Set(keys.held);
   const settled = new Set(settledAtRead.map((pair) => pairId(pair.contentKey, pair.harness)));
   const replacing: RowBundle = {};
   for (const spec of allSpecs().filter((candidate) => candidate.scope === 'blob')) {
@@ -1366,7 +1384,7 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
     replacing[spec.key] = (bundle[spec.key] ?? []).filter((row) => {
       const key = String(row[column]);
       if (keys.replaced.has(key)) return true;
-      return partition !== undefined && held.has(key) && !settled.has(pairId(key, String(row[partition])));
+      return partition !== undefined && keys.held.has(key) && !settled.has(pairId(key, String(row[partition])));
     });
   }
   return replacing;
@@ -1508,8 +1526,7 @@ function replaceRowSet(tables: StoreTables, set: HeldRowSet, writtenAt: string):
   let bytes = 0;
   // The 0 stands for the row set's number, which is not known yet: every number measures alike.
   for (const values of rows) bytes += storedRowBytes([0, ...values]);
-  const number = rowSetNumberOf(tables.recordRowSet.get(...rowSetKeyValues(set.id), writtenAt, bytes));
-  if (number === undefined) throw new Error(`${ROW_SET_KEYS_TABLE} recorded a row set and answered no number`);
+  const number = recordedNumberOf(tables.recordRowSet.get(...rowSetKeyValues(set.id), writtenAt, bytes), ROW_SET_ID_COLUMN);
   for (const { plan, encoded } of plans) {
     plan.remove.run(number);
     for (const values of encoded) plan.insert.run(number, ...values);
@@ -1518,14 +1535,26 @@ function replaceRowSet(tables: StoreTables, set: HeldRowSet, writtenAt: string):
 }
 
 /**
- * The number a row-set ledger statement answered. Good only in the transaction that read it, and for
- * naming rows in this file: never return it, throw it, log it or order by it.
+ * The number a tier's ledger statement answered for a member. Good only in the transaction that read
+ * it, and for naming rows in this file: never return it, throw it, log it or order by it.
  *
  * @param row - The statement's row
- * @returns The number, or `undefined` when the ledger holds no such row set
+ * @param column - The ledger's number column
+ * @returns The number, or `undefined` when the ledger holds no such member
  */
-function rowSetNumberOf(row: Record<string, SqliteResultValue> | undefined): number | undefined {
-  return row === undefined ? undefined : Number(row[ROW_SET_ID_COLUMN]);
+function memberNumberOf(row: Record<string, SqliteResultValue> | undefined, column: string): number | undefined {
+  return row === undefined ? undefined : Number(row[column]);
+}
+
+/**
+ * {@link memberNumberOf} for a statement that recorded the member, which always answers one.
+ *
+ * @throws Error When it answered none
+ */
+function recordedNumberOf(row: Record<string, SqliteResultValue> | undefined, column: string): number {
+  const number = memberNumberOf(row, column);
+  if (number === undefined) throw new Error(`A ledger recorded a member and answered no "${column}"`);
+  return number;
 }
 
 /**
@@ -1537,7 +1566,7 @@ function rowSetNumberOf(row: Record<string, SqliteResultValue> | undefined): num
  */
 function forgetRowSets(tables: StoreTables, keys: readonly (readonly string[])[]): void {
   for (const key of keys) {
-    const number = rowSetNumberOf(tables.rowSetNumber.get(...key));
+    const number = memberNumberOf(tables.rowSetNumber.get(...key), ROW_SET_ID_COLUMN);
     if (number === undefined) continue;
     for (const plan of rowSetPlansOf(tables, String(key[ROW_SET_KEY_COLUMNS.indexOf('instance')]))) plan.remove.run(number);
     tables.forgetRowSet.run(...key);
@@ -1593,7 +1622,7 @@ function readRowSetRows<Table extends RowSetTableName>(
   let decoded = 0;
   inReadTransaction(tables.database, () => {
     for (const id of ordered) {
-      const number = rowSetNumberOf(tables.rowSetNumber.get(...rowSetKeyValues(id)));
+      const number = memberNumberOf(tables.rowSetNumber.get(...rowSetKeyValues(id)), ROW_SET_ID_COLUMN);
       if (number === undefined) continue;
       const text = rowSetIdText(id);
       present.add(text);
@@ -1925,44 +1954,62 @@ function inReadTransaction<T>(database: DatabaseSync, work: () => T): T {
  *
  * @param tables - The connection's statements
  * @param replacing - {@link rowsToReplace}: the rows the write inserts
- * @param replaced - {@link heldBlobWrite}'s replaced keys
+ * @param keys - {@link holdBlobKeys}
  * @returns Per key not replaced, the bytes of the stored rows it deleted
  */
 function clearSpaceForBlobs(
   tables: StoreTables,
   replacing: RowBundle,
-  replaced: ReadonlySet<string>,
+  keys: HeldBlobWrite,
 ): ReadonlyMap<string, number> {
-  forgetBlobKeys(tables, [...replaced]);
-  const pairs = partitionPairs(replacing).filter(([blob]) => !replaced.has(blob));
+  clearBlobRows(tables, [...keys.replaced].map((key) => heldNumber(keys, key)));
+  const pairs = partitionPairs(replacing).filter(([blob]) => !keys.replaced.has(blob));
   const deleted = new Map<string, number>();
   for (const { spec } of tables.plans) {
     if (spec.partitionColumn === undefined) continue;
     const { select, remove } = partitionStatements(tables, spec);
     for (const [blob, partition] of pairs) {
-      const stored = select.all(blob, partition) as Record<string, SqliteResultValue>[];
+      const number = heldNumber(keys, blob);
+      const stored = select.all(number, partition) as Record<string, SqliteResultValue>[];
       deleted.set(blob, (deleted.get(blob) ?? 0) + sumOf(stored.map((row) => storedRowBytes(Object.values(row)))));
-      remove.run(blob, partition);
+      remove.run(number, partition);
     }
   }
   return deleted;
 }
 
 /**
- * Insert every row of a blob bundle, measuring each as it is bound.
+ * The number of a key a blob write holds.
+ *
+ * @param keys - {@link holdBlobKeys}
+ * @param key - The key
+ * @returns Its number
+ * @throws Error When the write does not hold the key
+ */
+function heldNumber(keys: HeldBlobWrite, key: string): number {
+  const number = keys.held.get(key);
+  if (number === undefined) throw new Error(`A blob write filed a row of a key it does not hold: ${key}`);
+  return number;
+}
+
+/**
+ * Insert every row of a blob bundle under its key's number, measuring each as it is bound.
  *
  * @param tables - The connection's statements
  * @param bundle - Table key to rows, blob-scoped tables only
+ * @param keys - {@link holdBlobKeys}
  * @returns How many rows it inserted, and per content key their `storedRowBytes`
  */
-function insertBlobBundle(tables: StoreTables, bundle: RowBundle): { rows: number; bytes: ReadonlyMap<string, number> } {
+function insertBlobBundle(tables: StoreTables, bundle: RowBundle, keys: HeldBlobWrite): { rows: number; bytes: ReadonlyMap<string, number> } {
   let rows = 0;
   const bytes = new Map<string, number>();
   for (const plan of tables.plans) {
     const keyColumn = blobKeyColumn(plan.spec);
     for (const row of bundle[plan.spec.key] ?? []) {
       const key = String(row[keyColumn]);
-      bytes.set(key, (bytes.get(key) ?? 0) + storedRowBytes(insertRow(plan, row)));
+      const values = [heldNumber(keys, key), ...encodeRow(plan.storedColumns, row)];
+      plan.insert.run(...values);
+      bytes.set(key, (bytes.get(key) ?? 0) + storedRowBytes(values));
       rows += 1;
     }
   }
@@ -1980,7 +2027,7 @@ function sumOf(values: readonly number[]): number {
 }
 
 /**
- * Delete every blob-scoped row for a set of content keys, in every blob-scoped table.
+ * Delete every blob-scoped row carrying one of a set of numbers, in every blob-scoped table.
  *
  * The range a write clears before filling it, and the range an eviction
  * reclaims: they are the same operation over different keys, which is why
@@ -1988,14 +2035,26 @@ function sumOf(values: readonly number[]): number {
  * `blobs` alone — see {@link uniqueContentKeys}.
  *
  * @param tables - The connection's statements
- * @param contentKeys - The keys to clear
+ * @param numbers - The numbers of the keys to clear
  */
-function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): void {
-  for (const batch of batched(contentKeys)) {
+function clearBlobRows(tables: StoreTables, numbers: readonly number[]): void {
+  for (const batch of batched(numbers)) {
     for (const { spec } of tables.plans) {
       blobStatement(tables, 'delete', spec, batch.length).run(...batch);
     }
   }
+}
+
+/**
+ * Delete some content keys' rows and their ledger rows: what an eviction reclaims and
+ * {@link evictBlobForTest} removes.
+ *
+ * @param tables - The connection's statements
+ * @param contentKeys - The keys
+ */
+function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): void {
+  clearBlobRows(tables, contentKeys.flatMap((key) => memberNumberOf(tables.blobNumber.get(key), BLOB_ID_COLUMN) ?? []));
+  for (const key of contentKeys) tables.forgetBlobKey.run(key);
 }
 
 /**
@@ -2020,9 +2079,7 @@ function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): vo
  */
 function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): number {
   return evictPastBudget(tables.blobTier, held.map((key) => [key]), (victims) => {
-    const keys = victims.map(([key]) => String(key));
-    forgetBlobKeys(tables, keys);
-    for (const key of keys) tables.forgetBlobKey.run(key);
+    forgetBlobKeys(tables, victims.map(([key]) => String(key)));
   });
 }
 
@@ -2109,19 +2166,6 @@ function forgetTrees(tables: StoreTables, rootId: string, victims: readonly Reco
 }
 
 /**
- * Insert one row into its table.
- *
- * @param plan - The table's plan
- * @param row - The row
- * @returns The row's values as bound
- */
-function insertRow(plan: TablePlan, row: Readonly<Record<string, unknown>>): readonly SqliteValue[] {
-  const values = encodeRow(plan.columns, row);
-  plan.insert.run(...values);
-  return values;
-}
-
-/**
  * A blob-fact statement, prepared once per `(table, placeholder count)`.
  *
  * These cannot be prepared up front because their arity is the batch size, but
@@ -2132,14 +2176,14 @@ function insertRow(plan: TablePlan, row: Readonly<Record<string, unknown>>): rea
  * @param tables - The connection's statements
  * @param verb - Which statement
  * @param spec - A blob-scoped table's registry entry
- * @param keyCount - How many content keys the statement binds
+ * @param keyCount - How many keys it binds: content keys to select by, their numbers to delete by
  * @returns The prepared statement
  */
 function blobStatement(tables: StoreTables, verb: 'select' | 'delete', spec: StoredTableSpec, keyCount: number): StatementSync {
   return cachedStatement(
     tables,
     `${verb}:${spec.name}:${keyCount}`,
-    () => (verb === 'select' ? selectBlobFactsSql(spec, keyCount) : deleteBlobFactsSql(spec, keyCount)),
+    () => (verb === 'select' ? selectBlobFactsSql(spec, keyCount) : deleteNumberedRowsSql(spec, keyCount)),
   );
 }
 
@@ -2350,13 +2394,31 @@ function decodedOf(key: ExtentKey, stored: StoredTree, observed: boolean): { dec
   return { decoded, slots };
 }
 
-/** A {@link SqliteFactStore}'s statements, for {@link evictRowSetForTest}; set by the class's static block. */
+/** A {@link SqliteFactStore}'s statements, for the test seams below; set by the class's static block. */
 let tablesOfStore: (store: SqliteFactStore) => StoreTables;
+
+/**
+ * Evict one content key from a SQLite fact store, as the blob budget would: its rows in every
+ * blob-scoped table and its ledger row, in one transaction. A test seam, deliberately not a
+ * {@link FactStore} member: no run evicts by hand, and a port member would oblige every backend.
+ *
+ * @param store - A store {@link openSqliteFactStore} opened
+ * @param contentKey - The key
+ * @throws TypeError When `store` is not a SQLite fact store
+ * @throws Error When the store has been closed
+ */
+export function evictBlobForTest(store: FactStore, contentKey: ContentKey): void {
+  if (!(store instanceof SqliteFactStore)) throw new TypeError('evictBlobForTest evicts from a SQLite fact store only');
+  const tables = tablesOfStore(store);
+  inTransaction(tables.database, () => {
+    forgetBlobKeys(tables, [contentKey]);
+  });
+}
 
 /**
  * Evict one row set from a SQLite fact store, as the row-set budget would: its rows in every table
  * of its instance and its ledger row, in one transaction. A test seam, deliberately not a
- * {@link FactStore} member: no run evicts by hand, and a port member would oblige every backend.
+ * {@link FactStore} member, for {@link evictBlobForTest}'s reason.
  *
  * @param store - A store {@link openSqliteFactStore} opened
  * @param id - The row set
@@ -2791,7 +2853,7 @@ function pairId(blob: string, partition: string): string {
  * @param keys - The keys
  * @yields Batches of at most {@link KEY_BATCH_SIZE}; nothing at all when empty
  */
-function* batched<Key extends string>(keys: readonly Key[]): Generator<readonly Key[]> {
+function* batched<Key extends string | number>(keys: readonly Key[]): Generator<readonly Key[]> {
   for (let start = 0; start < keys.length; start += KEY_BATCH_SIZE) {
     yield keys.slice(start, start + KEY_BATCH_SIZE);
   }

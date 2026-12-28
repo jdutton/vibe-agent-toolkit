@@ -11,7 +11,7 @@
  *    `<tmpdir>/.vat-cache`) — every release namespace under it, each holding the
  *    parse cache and the projection store
  *    (`<namespace>/projection-<shapeDigest>/projection.db`), which is by far the
- *    largest tenant (71 MB for one 12,602-file tree). It is the directory CI
+ *    largest tenant. It is the directory CI
  *    persists, so it is the one guarded: see {@link recognisedCacheRoot}.
  * 2. **The link cache** (`vatLinkCacheDirectory()`: `<tmpdir>/.vat-link-cache`) —
  *    the external-URL results and the per-OS-user authenticated-link results.

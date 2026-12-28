@@ -19,12 +19,13 @@
  * of tens of thousands, so a tree that owned its rows would store them all
  * again. `extent-groups.ts` owns that layout.
  *
- * ## A row-set table has two shapes
+ * ## A blob-scoped table and a row-set table have two shapes
  *
- * In the **run database** it is its relation as declared, every row naming its content key and
- * variant ({@link createRowSetTableSql}). In the **fact store** a row leads with the number its row
- * set's ledger row carries, and leaves those two columns to that ledger row
- * ({@link createStoredRowSetTableSql}). The number never leaves the store file.
+ * In the **run database** each is its relation as declared, every row naming its content key and, in
+ * a row-set table, its variant ({@link createTableSql}, {@link createRowSetTableSql}). In the
+ * **fact store** a row leads with the number its tier's ledger gave the content key or the row set,
+ * and leaves those columns to that ledger row ({@link createNumberedTableSql}). The number never
+ * leaves the store file.
  *
  * Blob-scoped tables get neither a tree key nor a group, because a blob fact is a pure function
  * of bytes and is shared by every tree that contains those bytes. Giving them a
@@ -45,7 +46,9 @@
  * A blob write deletes the space it is about to fill and inserts into it (see
  * `store.ts`), which is correct whatever SQLite thinks two NULLs mean, and an
  * extent write compares keys itself, NULL equal to NULL
- * (`extent-groups.ts`). The `PRIMARY KEY` is declared for
+ * (`extent-groups.ts`). A `WITHOUT ROWID` table, by contrast, takes no NULL in
+ * its key at all, so a table with a nullable key column is not one
+ * ({@link createLaidOutTableSql}). The `PRIMARY KEY` is declared for
  * the index it builds and the contract it documents, not for the uniqueness it
  * cannot fully enforce here.
  */
@@ -154,9 +157,8 @@ export const TIER_BYTES_COLUMN = declaredColumn(
  * reclaimed and in what order. Blob rows carry no tree and no root, so an extent
  * eviction has no key to attribute them by; one row per content key gives them
  * one. `store.ts` keeps the newest keys whose bytes fit the blob tier's budget,
- * ordered by `writtenAt` then `rowid`, same tie-break reason as the extent
- * manifest; the keys the writing call holds are excluded by key, never by that
- * order.
+ * ordered by `writtenAt` then by the key itself, never by its number; the keys
+ * the writing call holds are excluded by key, never by that order.
  *
  * ⚠️ WRITE recency, not use recency: a write re-stamps every key it holds,
  * covered or not, but a run served whole from the store writes nothing, so its
@@ -167,6 +169,13 @@ export const BLOB_KEYS_TABLE = STORE_BOOKKEEPING_TABLES.blobKeys.name;
 
 /** Column of {@link BLOB_KEYS_TABLE} holding the content key itself. */
 export const BLOB_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys, 'contentKey');
+
+/**
+ * The column numbering a content key, in {@link BLOB_KEYS_TABLE} and ahead of each of its stored rows.
+ * A number is good only inside the transaction that read it: an eviction drops it, and the same key
+ * comes back under another.
+ */
+export const BLOB_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys, 'blobId');
 
 /**
  * The row-set tier's ledger: per row set (`contentKey`, `instance`, `variant`, the three fields of
@@ -182,8 +191,7 @@ export const ROW_SET_KEY_COLUMNS = STORE_BOOKKEEPING_TABLES.rowSetKeys.unique
 
 /**
  * The column numbering a row set, in {@link ROW_SET_KEYS_TABLE} and ahead of each of its stored rows.
- * A number is good only inside the transaction that read it: an eviction drops it, and the same row
- * set comes back under another.
+ * Good only inside the transaction that read it, as {@link BLOB_ID_COLUMN} is.
  */
 export const ROW_SET_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, 'rowSetId');
 
@@ -340,7 +348,7 @@ export function storedPrimaryKey(spec: StoredTableSpec): readonly string[] {
 
 /**
  * The `CREATE TABLE` for one projection table in the run database. The store's
- * are {@link createStoredBlobTableSql} and {@link createGroupRowTableSql}.
+ * are {@link createNumberedTableSql} and {@link createGroupRowTableSql}.
  *
  * `NOT NULL` is emitted for every column the row schema does not make nullable,
  * which turns an encoding bug into an immediate constraint failure rather than
@@ -361,11 +369,6 @@ export function createTableSql(spec: StoredTableSpec): string {
     }
   }
   return createTable(spec.name, leading, spec, storedPrimaryKey(spec));
-}
-
-/** The `CREATE TABLE` for one blob-scoped table as the fact store holds it, by its tier's layout. */
-export function createStoredBlobTableSql(spec: StoredTableSpec): string {
-  return createLaidOutTableSql(spec, STORED_ROW_LAYOUTS.blob);
 }
 
 /**
@@ -423,7 +426,7 @@ export function createDerivedTableSql(spec: DerivedTableSpec): string {
 
 /**
  * The `CREATE TABLE` for one row-set table in the run database: its declared columns and primary key,
- * no extent key. The store's is {@link createStoredRowSetTableSql}.
+ * no extent key. The store's is {@link createNumberedTableSql}.
  * A row set is a pure function of its bytes and variant, shared by every tree holding the bytes,
  * as a blob fact is; its identity is its own leading key columns (`blob, variant`).
  */
@@ -464,33 +467,75 @@ export function insertRowSetSql(spec: RowSetTableEntry): string {
   return insertInto(spec.name, spec.columns);
 }
 
-/** The row-set tier's stored layout. */
-const ROW_SET_LAYOUT = STORED_ROW_LAYOUTS.rowSet;
+/** A table whose stored rows carry the number their tier's ledger gave their member: a content key, or a row set. */
+type NumberedTable = StoredTableSpec | RowSetTableEntry;
 
-/** The columns of one row-set table its stored rows hold, in order: all but those its ledger row does. */
-function storedRowSetColumns(columns: readonly string[]): readonly string[] {
-  return columns.filter((column) => !Object.hasOwn(ROW_SET_LAYOUT.inLedger, column));
+/** How one tier numbers its members. */
+interface NumberedTier {
+  readonly ledger: BookkeepingTable;
+  /** The number's column, in the ledger and ahead of each stored row. */
+  readonly number: string;
+  readonly layout: StoredRowLayout;
+}
+
+/** The blob tier's numbering. */
+const BLOB_TIER: NumberedTier = { ledger: STORE_BOOKKEEPING_TABLES.blobKeys, number: BLOB_ID_COLUMN, layout: STORED_ROW_LAYOUTS.blob };
+
+/** The row-set tier's numbering. */
+const ROW_SET_TIER: NumberedTier = { ledger: STORE_BOOKKEEPING_TABLES.rowSetKeys, number: ROW_SET_ID_COLUMN, layout: STORED_ROW_LAYOUTS.rowSet };
+
+/**
+ * The numbering of a table's tier.
+ *
+ * @throws TypeError When its tier numbers nothing
+ */
+function numberedTierOf(spec: NumberedTable): NumberedTier {
+  if ('instance' in spec) return ROW_SET_TIER;
+  if (spec.scope !== 'blob') throw new TypeError(`Table "${spec.name}" is ${spec.scope}-scoped, and no ledger numbers its rows`);
+  return BLOB_TIER;
+}
+
+/** Those of a numbered table's columns its stored rows hold, in order: all but the ones its ledger row does. */
+function heldInRows({ layout }: NumberedTier, columns: readonly string[]): readonly string[] {
+  return columns.filter((column) => !Object.hasOwn(layout.inLedger, column));
+}
+
+/** A stored row's columns as the file holds them: the member's number, then the relation's own. */
+function numberedRowColumns(spec: NumberedTable): readonly string[] {
+  const tier = numberedTierOf(spec);
+  return [tier.number, ...heldInRows(tier, spec.columns)];
 }
 
 /**
- * The `CREATE TABLE` for one row-set table as the fact store holds it: the row set's number in place
- * of its content key and variant, keyed by that number and the rest of the relation's key, so a row
- * set's rows lie together.
+ * The `CREATE TABLE` for one numbered table as the fact store holds it: the member's number in place
+ * of the columns its ledger row holds, keyed by that number and the rest of the relation's key, so a
+ * member's rows lie together.
  *
- * @throws TypeError When a declared column takes the number's name
+ * @throws TypeError When a declared column takes the number's name, the table's tier numbers nothing,
+ *   or a blob table does not name its content key by exactly one column ({@link blobKeyColumn})
  */
-export function createStoredRowSetTableSql(spec: RowSetTableEntry): string {
-  return createLaidOutTableSql(spec, ROW_SET_LAYOUT);
+export function createNumberedTableSql(spec: NumberedTable): string {
+  if (!('instance' in spec)) blobKeyColumn(spec);
+  return createLaidOutTableSql(spec, numberedTierOf(spec).layout);
 }
 
-/** The `INSERT` of one stored row-set row: the row set's number, then {@link storedRowSetTypes}' columns. */
-export function insertStoredRowSetSql(spec: RowSetTableEntry): string {
-  return insertInto(spec.name, [ROW_SET_ID_COLUMN, ...storedRowSetColumns(spec.columns)]);
+/** The `INSERT` of one stored row: the member's number, then {@link numberedRowTypes}' columns. */
+export function insertNumberedRowSql(spec: NumberedTable): string {
+  return insertInto(spec.name, numberedRowColumns(spec));
 }
 
-/** The columns {@link insertStoredRowSetSql} binds after the number, with what each holds. */
-export function storedRowSetTypes(spec: RowSetTableEntry): ReturnType<typeof projectionColumnTypes> {
-  return projectionColumnTypes({ ...spec, columns: storedRowSetColumns(spec.columns) });
+/** The columns {@link insertNumberedRowSql} binds after the number, with what each holds. */
+export function numberedRowTypes(spec: NumberedTable): ReturnType<typeof projectionColumnTypes> {
+  return projectionColumnTypes({ ...spec, columns: heldInRows(numberedTierOf(spec), spec.columns) });
+}
+
+/**
+ * The `DELETE` of some members' rows of one table, by number: what a replace clears and an eviction reclaims.
+ *
+ * @throws RangeError When `memberCount` is not a positive integer
+ */
+export function deleteNumberedRowsSql(spec: NumberedTable, memberCount: number): string {
+  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${memberInPredicate(quoteIdentifier(numberedTierOf(spec).number), memberCount)}`;
 }
 
 /**
@@ -499,44 +544,42 @@ export function storedRowSetTypes(spec: RowSetTableEntry): ReturnType<typeof pro
  * caller's own value for it, answered back, so a reader gets whole rows and never the number.
  */
 export function selectStoredRowSetSql(spec: RowSetTableEntry): string {
-  const given = Object.entries(ROW_SET_LAYOUT.inLedger).map(([column, ledgerColumn]) => `$${ledgerColumn} AS ${quoteIdentifier(column)}`);
-  const own = storedRowSetColumns(spec.columns).map((column) => quoteIdentifier(column));
-  const order = storedRowSetColumns(spec.primaryKey);
+  const given = Object.entries(ROW_SET_TIER.layout.inLedger).map(([column, ledgerColumn]) => `$${ledgerColumn} AS ${quoteIdentifier(column)}`);
+  const own = heldInRows(ROW_SET_TIER, spec.columns).map((column) => quoteIdentifier(column));
+  const order = heldInRows(ROW_SET_TIER, spec.primaryKey);
   return `SELECT ${[...given, ...own].join(', ')} FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(ROW_SET_ID_COLUMN)} = $${ROW_SET_ID_COLUMN}`
     + (order.length === 0 ? '' : ` ORDER BY ${quotedList(order)}`);
 }
 
-/** The `DELETE` of one row set's rows of one table, by number: what a replace clears and an eviction reclaims. */
-export function deleteStoredRowSetSql(spec: RowSetTableEntry): string {
-  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${quoteIdentifier(ROW_SET_ID_COLUMN)} = ?`;
-}
-
 /** The ledger columns {@link selectStoredRowSetSql} binds beside the number, each by its own name. */
-export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SET_LAYOUT.inLedger)
-  .map((column) => declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, column));
+export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SET_TIER.layout.inLedger)
+  .map((column) => declaredColumn(ROW_SET_TIER.ledger, column));
 
 /**
- * The ledger's rows `k` joined to one row-set table's stored rows `n` by number: the one way a
- * statement reaches stored rows and the columns the ledger holds for them. `k` is narrowed to the
- * table's instance here, so no caller can leave that out. Both are searched, never scanned (the plans case of
- * `row-set-numbers.integration.test.ts`). SQLite plans a plain join alike today; `CROSS JOIN`, which
- * it never reorders, keeps the ledger first without resting on that.
+ * The ledger's rows `k` joined to one numbered table's stored rows `n` by number: the one way a
+ * statement reaches stored rows and the columns the ledger holds for them. For a row-set table `k` is
+ * narrowed to the table's instance here, so no caller can leave that out. Both are searched, never
+ * scanned (the plans case of `row-set-numbers.integration.test.ts`). SQLite plans a plain join alike
+ * today; `CROSS JOIN`, which it never reorders, keeps the ledger first without resting on that.
  *
- * @param spec - The row-set table
- * @param schema - The schema the store is attached under
+ * @param spec - The table
+ * @param schema - The schema the store is open or attached under
  * @returns The `FROM` terms, ending in the join's `ON` condition
  */
-export function storedRowSetJoinSql(spec: RowSetTableEntry, schema: string): string {
+export function numberedJoinSql(spec: NumberedTable, schema: string): string {
+  const tier = numberedTierOf(spec);
   const store = quoteIdentifier(schema);
-  const number = quoteIdentifier(ROW_SET_ID_COLUMN);
-  return `${store}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k CROSS JOIN ${store}.${quoteIdentifier(spec.name)} AS n`
-    + ` ON n.${number} = k.${number} AND k."instance" = '${spec.instance}'`;
+  const number = quoteIdentifier(tier.number);
+  return `${store}.${quoteIdentifier(tier.ledger.name)} AS k CROSS JOIN ${store}.${quoteIdentifier(spec.name)} AS n`
+    + ` ON n.${number} = k.${number}`
+    + ('instance' in spec ? ` AND k."instance" = '${spec.instance}'` : '');
 }
 
-/** Where {@link storedRowSetJoinSql} holds a column of the relation: the ledger row for one the stored row leaves out, else the row. */
-export function joinedRowSetColumn(column: string): string {
-  const inLedger = Object.hasOwn(ROW_SET_LAYOUT.inLedger, column) ? ROW_SET_LAYOUT.inLedger[column] : undefined;
-  return inLedger === undefined ? `n.${quoteIdentifier(column)}` : `k.${quoteIdentifier(inLedger)}`;
+/** Where {@link numberedJoinSql} holds a column of the relation: the ledger row for one the stored row leaves out, else the row. */
+export function joinedColumn(spec: NumberedTable, column: string): string {
+  const { inLedger } = numberedTierOf(spec).layout;
+  const held = Object.hasOwn(inLedger, column) ? inLedger[column] : undefined;
+  return held === undefined ? `n.${quoteIdentifier(column)}` : `k.${quoteIdentifier(held)}`;
 }
 
 /** The `INSERT` for one relation a lens produces. */
@@ -579,7 +622,9 @@ export function createGroupRowTableSql(spec: StoredTableSpec): string {
 }
 
 /**
- * The `CREATE TABLE` for one stored table: its relation, laid out as its tier declares.
+ * The `CREATE TABLE` for one stored table: its relation, laid out as its tier declares. A table one
+ * of whose stored key columns may be null keeps its rowid (`StoredRowLayout.withoutRowid`), read off
+ * its row schema.
  *
  * @throws TypeError When a declared column takes a leading column's name
  */
@@ -589,8 +634,10 @@ function createLaidOutTableSql(spec: LaidOutTable, layout: StoredRowLayout): str
   const stored = (column: string): boolean => !Object.hasOwn(layout.inLedger, column);
   const definitions = layout.leading.map((column) => `${quoteIdentifier(column.name)} ${column.type} NOT NULL`);
   const key = layout.key === 'leading' ? leading : [...leading, ...spec.primaryKey.filter((column) => stored(column))];
-  const table = createTable(spec.name, definitions, { ...spec, columns: spec.columns.filter((column) => stored(column)) }, key);
-  return layout.withoutRowid ? `${table} WITHOUT ROWID` : table;
+  const source = { ...spec, columns: spec.columns.filter((column) => stored(column)) };
+  const table = createTable(spec.name, definitions, source, key);
+  const nullInKey = projectionColumnTypes(source).some(([column, { nullable }]) => nullable && key.includes(column));
+  return layout.withoutRowid && !nullInKey ? `${table} WITHOUT ROWID` : table;
 }
 
 /** What a stored table's DDL needs of the relation it holds. */
@@ -653,44 +700,41 @@ function treeRowsSql(spec: StoredTableSpec): string {
 }
 
 /**
- * The `SELECT` that reads one blob-scoped table back for a set of content keys.
+ * The `SELECT` that reads one blob-scoped table back for a set of content keys: whole rows, never the
+ * number, by content key and then by the rest of the table's primary key.
+ *
+ * The order is stated because the stored rows lie in the order their keys were numbered, which is
+ * the order the store was filled in.
  *
  * @throws RangeError When `keyCount` is not a positive integer — an `IN ()` with
  *   no members is a SQLite syntax error, so an empty batch must be skipped by
  *   the caller rather than compiled into a statement that cannot parse
  */
 export function selectBlobFactsSql(spec: StoredTableSpec, keyCount: number): string {
-  const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
-  return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${blobKeyPredicate(spec, keyCount)}`;
+  return blobFactsSql(spec, keyCount, '');
 }
 
 /**
- * The `SELECT` that reads one blob-scoped table back for a set of content keys,
- * keeping only the rows whose `column` holds one of `valueCount` bound values
- * (bound after the keys).
+ * {@link selectBlobFactsSql}, keeping only the rows whose `column` holds one of
+ * `valueCount` bound values (bound after the keys).
  *
  * @throws RangeError When `keyCount` or `valueCount` is not a positive integer
  */
 export function selectBlobFactsWhereSql(spec: StoredTableSpec, keyCount: number, column: string, valueCount: number): string {
-  if (!Number.isInteger(valueCount) || valueCount < 1) {
-    throw new RangeError(`A filtered blob-fact statement needs at least one value, got ${valueCount}`);
-  }
-  const placeholders = Array.from({ length: valueCount }, () => '?').join(', ');
-  return `${selectBlobFactsSql(spec, keyCount)} AND ${quoteIdentifier(column)} IN (${placeholders})`;
+  return blobFactsSql(spec, keyCount, ` AND ${memberInPredicate(joinedColumn(spec, column), valueCount)}`);
 }
 
-/**
- * The `DELETE` that removes one blob-scoped table's rows for a set of content keys.
- *
- * @throws RangeError When `keyCount` is not a positive integer
- */
-export function deleteBlobFactsSql(spec: StoredTableSpec, keyCount: number): string {
-  return `DELETE FROM ${quoteIdentifier(spec.name)} WHERE ${blobKeyPredicate(spec, keyCount)}`;
+/** {@link selectBlobFactsSql}'s statement, its rows narrowed by `also` as well. */
+function blobFactsSql(spec: StoredTableSpec, keyCount: number, also: string): string {
+  const names = spec.columns.map((column) => `${joinedColumn(spec, column)} AS ${quoteIdentifier(column)}`).join(', ');
+  const keys = memberInPredicate(`k.${quoteIdentifier(BLOB_KEY_COLUMN)}`, keyCount);
+  return `SELECT ${names} FROM ${numberedJoinSql(spec, 'main')} WHERE ${keys}${also}`
+    + ` ORDER BY ${spec.primaryKey.map((column) => joinedColumn(spec, column)).join(', ')}`;
 }
 
 /**
  * The `DELETE` that removes one partitioned blob-scoped table's rows for ONE
- * `(blob, partition)` pair — what a write clears in a table whose rows are
+ * `(blob's number, partition)` pair, what a write clears in a table whose rows are
  * derived per pair, so a run that did not derive a pair leaves it alone.
  *
  * @throws TypeError When the table declares no partition column
@@ -701,19 +745,19 @@ export function deleteBlobPartitionSql(spec: StoredTableSpec): string {
 
 /**
  * The `SELECT` of one partitioned blob-scoped table's stored rows for ONE
- * `(blob, partition)` pair, every declared column: what a write measures
- * before {@link deleteBlobPartitionSql} clears the pair, so the key's recorded
- * bytes lose exactly what the delete takes. A prefix of the table's primary key.
+ * `(blob's number, partition)` pair, every column the file holds, the number
+ * included: what a write measures before {@link deleteBlobPartitionSql} clears
+ * the pair, so the key's recorded bytes lose exactly what the delete takes. A
+ * prefix of the table's primary key.
  *
  * @throws TypeError When the table declares no partition column
  */
 export function selectBlobPartitionSql(spec: StoredTableSpec): string {
-  const names = spec.columns.map((column) => quoteIdentifier(column)).join(', ');
-  return `SELECT ${names} FROM ${quoteIdentifier(spec.name)} WHERE ${blobPartitionPredicate(spec)}`;
+  return `SELECT ${quotedList(numberedRowColumns(spec))} FROM ${quoteIdentifier(spec.name)} WHERE ${blobPartitionPredicate(spec)}`;
 }
 
 /**
- * `<key column> = ? AND <partition column> = ?` for a partitioned blob table.
+ * `<number> = ? AND <partition column> = ?` for a partitioned blob table.
  *
  * @throws TypeError When the table declares no partition column
  */
@@ -721,24 +765,25 @@ function blobPartitionPredicate(spec: StoredTableSpec): string {
   if (spec.partitionColumn === undefined) {
     throw new TypeError(`Table "${spec.name}" declares no partition column to scope a statement by`);
   }
-  return `${quoteIdentifier(blobKeyColumn(spec))} = ? AND ${quoteIdentifier(spec.partitionColumn)} = ?`;
+  return `${quoteIdentifier(BLOB_ID_COLUMN)} = ? AND ${quoteIdentifier(spec.partitionColumn)} = ?`;
 }
 
 /**
  * The column a blob-scoped table joins to `blobs.contentKey` through.
  *
- * It is the table's *first* key column in every case — `contentKey` on `blobs`
- * itself and `blob` on the three that hang off it — so it is read from the
- * registry rather than named here, and a renamed column moves this with it.
+ * It is the one column its stored rows leave to the ledger (`STORED_ROW_LAYOUTS.blob.inLedger`):
+ * `contentKey` on `blobs` itself and `blob` on every table that hangs off it. A table declaring both
+ * would have the second dropped from its stored rows and answered with the first's value.
  *
- * @throws TypeError When the table declares no primary key at all
+ * @throws TypeError When the table's tier numbers nothing, or it declares none of those columns or several
  */
 export function blobKeyColumn(spec: StoredTableSpec): string {
-  const [first] = spec.primaryKey;
-  if (first === undefined) {
-    throw new TypeError(`Table "${spec.name}" declares no primary key to join blob facts through`);
+  const { inLedger } = numberedTierOf(spec).layout;
+  const [only, ...others] = spec.columns.filter((column) => Object.hasOwn(inLedger, column));
+  if (only === undefined || others.length > 0) {
+    throw new TypeError(`Table "${spec.name}" must name its content key by one column, and declares ${JSON.stringify(only === undefined ? [] : [only, ...others])}`);
   }
-  return first;
+  return only;
 }
 
 /**
@@ -768,25 +813,17 @@ export function extentKeyPredicate(): string {
 }
 
 /**
- * `<key column> IN (?, …)` for a blob-scoped table.
+ * `<column> IN (?, ...)`.
  *
- * @throws RangeError When `keyCount` is not a positive integer
+ * @param column - The column, as the statement spells it
+ * @param count - How many values are bound
+ * @throws RangeError When `count` is not a positive integer
  */
-function blobKeyPredicate(spec: StoredTableSpec, keyCount: number): string {
-  return contentKeyInPredicate(blobKeyColumn(spec), keyCount);
-}
-
-/**
- * `<column> IN (?, …)` over content keys.
- *
- * @throws RangeError When `keyCount` is not a positive integer
- */
-function contentKeyInPredicate(column: string, keyCount: number): string {
-  if (!Number.isInteger(keyCount) || keyCount < 1) {
-    throw new RangeError(`A blob-fact statement needs at least one content key, got ${keyCount}`);
+function memberInPredicate(column: string, count: number): string {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new RangeError(`A statement over ${column} needs at least one value, got ${count}`);
   }
-  const placeholders = Array.from({ length: keyCount }, () => '?').join(', ');
-  return `${quoteIdentifier(column)} IN (${placeholders})`;
+  return `${column} IN (${Array.from({ length: count }, () => '?').join(', ')})`;
 }
 
 /**
@@ -797,7 +834,7 @@ function contentKeyInPredicate(column: string, keyCount: number): string {
  */
 export function selectBlobKeysPresentSql(keyCount: number): string {
   const column = quoteIdentifier(BLOB_KEY_COLUMN);
-  return `SELECT ${column} FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${contentKeyInPredicate(BLOB_KEY_COLUMN, keyCount)}`;
+  return `SELECT ${column} FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${memberInPredicate(column, keyCount)}`;
 }
 
 /**

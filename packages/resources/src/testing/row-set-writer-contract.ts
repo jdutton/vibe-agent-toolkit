@@ -27,10 +27,10 @@ import type { DataVariant } from '../schemas/projection-data.js';
 import type { TsVariant } from '../schemas/projection-ts.js';
 
 import { testContentKey } from './test-content-key.js';
-import { MIXED_SEEDS, mintThree, PRESENCE_CASE, PRESENCE_SEEDS } from './writer-contract-shared.js';
+import { assertEmptied, assertRowsMatchLedger, EMPTIED_CASE, evictOneOfTwo, MIXED_SEEDS, mintThree, PRESENCE_CASE, type StampAging } from './writer-contract-shared.js';
 
 /** One store under the contract, and what the port does not offer. */
-export interface RowSetWriterContractSubject {
+export interface RowSetWriterContractSubject extends StampAging {
   readonly store: FactStore;
   /**
    * Evict one row set as the store's own eviction does: its rows in every table of its instance
@@ -39,12 +39,6 @@ export interface RowSetWriterContractSubject {
    * @param id - The row set to evict
    */
   evict(id: RowSetId): Promise<void>;
-  /**
-   * Make every stamp the ledger holds older than any a later write gives, their order among
-   * themselves kept, so a case about recency never waits on a clock. A store that orders by
-   * something other than time has nothing to do.
-   */
-  ageStamps(): Promise<void>;
   /**
    * The row-set ledger as the store holds it: each tracked row set (by `rowSetIdText`) and the
    * bytes it records.
@@ -211,18 +205,6 @@ async function withStore<T>(
   } finally {
     await subject.store.close();
   }
-}
-
-/**
- * Assert that the stored rows are exactly the ledger's: each tracked row set's rows measure what the
- * ledger records, and no row belongs to a row set the ledger does not track. Read off the rows
- * themselves, because a read through the port starts from the ledger and cannot see a row left behind.
- *
- * @param subject - The store under test
- * @param after - What the case just did
- */
-async function assertRowsMatchLedger({ ledgerBytes, storedBytes }: RowSetWriterContractSubject, after: string): Promise<void> {
-  deepStrictEqual(await storedBytes(), await ledgerBytes(), `the stored rows are not the ledger's after ${after}`);
 }
 
 /** A budget no case crosses unless it means to. */
@@ -448,33 +430,26 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
     }),
   },
   {
-    name: 'a replaced row set keeps no row in a table its new version leaves empty',
-    mutant: 'clear only the tables the write has rows for',
+    ...EMPTIED_CASE,
     run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
       const { store } = subject;
       const id = contractTsRowSetId('emptied');
       const emptied = { ...contractTsRowSet(id), tsImports: [], tsImportNames: [], tsExports: [] };
-      await store.writeRowSets(uncoveredRowSetWrite(contractTsRowSet(id)));
-      await store.writeRowSets(uncoveredRowSetWrite(emptied));
-      deepStrictEqual(await heldRows(store, [id]), emptied, 'a replaced row set kept rows its new version does not have');
-      await assertRowsMatchLedger(subject, 'a replace that emptied tables');
+      await assertEmptied(subject, [contractTsRowSet(id), emptied], (rows) => store.writeRowSets(uncoveredRowSetWrite(rows)), () => heldRows(store, [id]));
     }),
   },
   {
     ...PRESENCE_CASE,
     run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
-      const { store, evict } = subject;
-      const [kept, evicted, unwritten] = mintThree((seed) => contractRowSetId(seed), PRESENCE_SEEDS);
-      await store.writeRowSets(uncoveredRowSetWrite(merged([contractRowSet(kept), contractRowSet(evicted)])));
-      await evict(evicted);
-      await assertRowsMatchLedger(subject, 'an eviction beside a kept row set');
+      const [kept, evicted, unwritten] = await evictOneOfTwo(subject, (seed) => contractRowSetId(seed), (...ids) =>
+        subject.store.writeRowSets(uncoveredRowSetWrite(merged(ids.map((id) => contractRowSet(id))))));
 
-      const read = await store.readRowSets([kept, evicted, unwritten], { tables: ['dataFiles'] });
+      const read = await subject.store.readRowSets([kept, evicted, unwritten], { tables: ['dataFiles'] });
       deepStrictEqual([...read.present], [rowSetIdText(kept)], 'presence named another set than the one row set the ledger holds');
       deepStrictEqual(read.rows.dataFiles.map((row) => row.blob), [kept.contentKey], 'an evicted row set kept its rows');
 
       // contractRowSet holds no condition: a request for conditions alone returns no row of it.
-      const narrow = await store.readRowSets([kept], { tables: ['dataConditions'] });
+      const narrow = await subject.store.readRowSets([kept], { tables: ['dataConditions'] });
       deepStrictEqual(narrow.rows.dataConditions, [], 'the contract row set grew a condition row');
       deepStrictEqual([...narrow.present], [rowSetIdText(kept)], 'a row set with no row in the requested tables was called absent');
     }),

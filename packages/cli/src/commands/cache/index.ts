@@ -64,14 +64,15 @@ Description:
   a page's content or a URL. It is never under VAT_CACHE_DIR: it describes
   the network and what one user may see, not the files a CI cache restores.
 
-  How large: one 12,602-file repository measured 71 MB of projection store,
-  and the file holds several trees per repository plus a shared blob tier, so
-  a machine that has scanned a few projects reaches the hundreds of MB.
+  How large: most of the cache root is the projection store. Its file holds several trees
+  per repository plus a shared blob tier, so it grows with each project a
+  machine scans; measure yours with du after a warm run.
 
   Only the projection store evicts anything on its own: it keeps the three
   most recently used trees per root (a write or a served read is a use), the
   most recently written content
-  keys whose facts fit about 265 MB, and, on a separate budget on top of that,
+  keys whose facts fit 190 MB of stored row bytes (about 130 MB on disk),
+  and, on a separate budget on top of that,
   the most recently written data__* and ts__* row sets that fit 190 MB of
   stored row bytes (about 150 MB on disk), and, on a third budget of its
   own, the most recently written stored tsconfig and import-resolution answers
@@ -109,8 +110,8 @@ Description:
   link cache (<tmpdir>/.vat-link-cache) in their entirety — every release
   namespace's parse cache and projection store, the external-URL validation
   results and each OS user's authenticated-link results. The projection store is
-  usually most of the bytes this reclaims: 71 MB for a single 12,602-file
-  repository, and the hundreds of MB once a machine has scanned several.
+  usually most of the bytes this reclaims, and grows with each repository a
+  machine scans.
   Every one of them is disposable by design: the next run repopulates what it
   needs, so the only cost of clearing is one cold pass.
 

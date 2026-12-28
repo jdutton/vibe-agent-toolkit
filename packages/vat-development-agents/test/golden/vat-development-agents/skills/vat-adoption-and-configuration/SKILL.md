@@ -183,7 +183,7 @@ bytes changed; a stored whole tree is reused only when the repository's tree is 
 rerun of the same commit. VAT writes `CACHEDIR.TAG`, `<namespace>/parse/` and
 `<namespace>/projection-<shape>/projection.db` under the root; the external-link caches live in
 `<tmpdir>/.vat-link-cache` and never travel with it, since they are network verdicts and one user's
-credentialed content. Size: one 12,600-file repository measured 71 MB of projection store alone;
+credentialed content. Size: the projection store is most of the root;
 measure yours with `du` after a warm run. Internals: [where the caches live](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/architecture/resource-scanning-and-caching.md#37a--where-the-caches-live-and-persisting-them-between-ci-runs).
 
 - **Point `VAT_CACHE_DIR` at a directory used only by VAT, outside the checkout**
@@ -198,7 +198,7 @@ measure yours with `du` after a warm run. Internals: [where the caches live](htt
   other store shape, so the cache does not grow with each release. Within one release the store
   keeps the three most recently used (written or served) trees per root, the eight most recently
   used roots and the most recent
-  content keys whose facts fit about 265 MB, and, on a separate budget on top of that, the most
+  content keys whose facts fit 190 MB of stored row bytes (about 130 MB on disk), and, on a separate budget on top of that, the most
   recent `data__*` and `ts__*` row sets that fit 190 MB of stored row bytes (about 150 MB on disk),
   and, on a third budget, the most recent stored tsconfig and import-resolution answers that fit
   256 MB of logical row bytes (size on disk not measured);

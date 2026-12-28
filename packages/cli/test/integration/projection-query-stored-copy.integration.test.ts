@@ -17,6 +17,7 @@ import { __resetWorkCountersForTest, overOutputRowsMarkdown } from '@vibe-agent-
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { rowsByContent } from '../helpers/cache-differential.js';
+import { evictStoredBlob } from '../helpers/projection-store-probe.js';
 import { ask, EVERY_REFERENCE, onStore, queryLaneDirs, TREE_A } from '../helpers/query-lane-asks.js';
 
 /** Set by a test: run once, before the first hydration that copies from the store. */
@@ -102,10 +103,7 @@ describe('blob_references on a store hit', () => {
       if (source.tier !== 'blob') throw new Error(`the query lane copies blob_references from the blob tier, not the ${source.tier} tier`);
       const [key] = source.contentKeys;
       if (key === undefined) throw new Error('the hit admitted no key');
-      onStore(cache, (database) => {
-        database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
-        database.prepare('DELETE FROM "blob_references" WHERE "blob" = ?').run(key);
-      });
+      onStore(cache, (database) => evictStoredBlob(database, key));
       evicted.push(key);
     };
 

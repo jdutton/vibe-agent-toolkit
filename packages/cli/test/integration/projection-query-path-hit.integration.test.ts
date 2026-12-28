@@ -13,6 +13,7 @@ import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DUMPED_RELATIONS, dumpSqlOf, rowsByContent } from '../helpers/cache-differential.js';
+import { evictStoredBlob } from '../helpers/projection-store-probe.js';
 import { ask, askAll, onStore, PATHS, queryLaneDirs, TREE_A } from '../helpers/query-lane-asks.js';
 
 afterEach(() => {
@@ -55,10 +56,7 @@ async function warm(tree: string, statement: string): Promise<{ decoded: number;
 const LOSSES: Readonly<Record<string, (database: DatabaseSync) => void>> = {
   'every row of a file, as an eviction takes them': (database) => {
     const { key } = database.prepare('SELECT "contentKey" AS key FROM "blob_keys" ORDER BY "contentKey" LIMIT 1').get() as { key: string };
-    database.prepare('DELETE FROM "blob_keys" WHERE "contentKey" = ?').run(key);
-    for (const spec of storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'blob')) {
-      database.prepare(`DELETE FROM "${spec.name}" WHERE "${String(spec.primaryKey[0])}" = ?`).run(key);
-    }
+    evictStoredBlob(database, key);
   },
   'the blobs rows': (database) => database.exec('DELETE FROM "blobs"'),
   'the harness facts of a memory file': (database) => database.exec('DELETE FROM "harness_blob_facts"'),
