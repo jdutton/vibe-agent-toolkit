@@ -142,6 +142,7 @@ async function issuesOf(checks: Readonly<Record<string, { description: string; s
       only: undefined,
       ask,
       columnsOf,
+      maps: {},
       validation: undefined,
       membersEnumerated: projection.blobs.length,
       warn: () => undefined,

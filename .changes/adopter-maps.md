@@ -1,0 +1,20 @@
+### Added
+
+- **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
+  makes of each file's text. `resources.unmapped` keeps files from every map. See `packages/cli/docs/resources.md`.
+- **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test.
+
+### Fixed
+
+- **A project inside a credentials folder had its secrets stored as `data` rows:** the rule missed `config.json` when the
+  project itself lay in `.docker`, or `gh/hosts.yml` in `.config`. If yours does: rotate those tokens, delete its CI
+  caches and run `vat cache clear`. Now a file is judged by its real path and by the path you give the
+  command as its argument. The name of a link reached by `cd` or `--cwd` is not seen: give the path as the argument where the command takes one, or
+  exclude the file.
+- **A project opened directly and through a link shares one cache:** the second no longer refuses its files with
+  `BLOB_CONTENT_CHANGED`. `roots.path` is the real path: an absolute path in a file that goes by the link leads outside.
+- **A project opened through a link to a folder below its repository's top ignored `.gitignore`:** validation and
+  `vat audit` passed links to ignored files, and a plugin with such a `source` could ship them. Rebuild and check yours.
+- **`data` refuses more credential files:** `*.env`, `.envrc`, `.dockercfg`, kubeconfig, Terraform state, `.htpasswd`,
+  `application_default_credentials.json`, keys, certificates and `id_*` keys. Drop checks over them. If a glob routed
+  one: rotate its secrets, delete its CI caches and run `vat cache clear`.

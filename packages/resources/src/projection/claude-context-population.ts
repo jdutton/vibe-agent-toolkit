@@ -119,7 +119,6 @@
  * exactly what it did before.
  */
 
-import { safePath } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 
 import type { JsonValue } from '../schemas/projection-shared.js';
@@ -136,6 +135,7 @@ import {
   FilesystemExtentContributor,
 } from './contributors/filesystem-extent.js';
 import { crawlSourceFor, type CrawlSource } from './crawl-source.js';
+import { type RealPath, tellingTyped } from './identity.js';
 import {
   CONTENT_PARSING_SKIP,
   populate,
@@ -300,9 +300,13 @@ async function discoverImportRoots(
  *   store refuses to answer one with the other
  * @returns The populated projection and its one provenance (see {@link claudeContextProvenance})
  */
-export async function buildClaudeContextPopulation(options: TreePopulationOptions): Promise<ClaudeContextPopulation> {
-  const root = safePath.resolve(options.root);
+export function buildClaudeContextPopulation(options: TreePopulationOptions): Promise<ClaudeContextPopulation> {
+  const root = options.run.content.rootOf(options.root);
+  return tellingTyped(root, () => claudeContextPopulationUnder(root.real, options));
+}
 
+/** {@link buildClaudeContextPopulation}, under the root's real path. */
+async function claudeContextPopulationUnder(root: RealPath, options: TreePopulationOptions): Promise<ClaudeContextPopulation> {
   // The run's ONE crawl source, and the thunk the extent contributor reads it
   // through. Nothing asks it a question on a warm run: the store answers the
   // root list below, and `populate` then answers the population itself, so

@@ -14,7 +14,7 @@ import type { RunModuleJob } from '../../src/modules/jobs.js';
 import { loadMap, type LoadedMap, type MapLoad, reads } from '../../src/modules/load-map.js';
 import { type MapOutcome, mapRaw } from '../../src/modules/map-raw.js';
 import type { ParsePool } from '../../src/parse-pool.js';
-import { answering, ENTRY, filesOf } from '../helpers/map-modules.js';
+import { answering, ENTRY, factsOf as facts, filesOf } from '../helpers/map-modules.js';
 import { limitedPools, sharedPool } from '../parse-limit-fixtures.js';
 
 const TEXT = 'the text';
@@ -35,7 +35,6 @@ async function mapped(pool: ParsePool, sources: readonly string[], texts = [TEXT
   for (const text of texts) outcomes.push(...await mapRaw(pool.runModuleJob, maps, { text, byteLength: text.length }, { keepPrinted: false }));
   return outcomes;
 }
-const facts = (value: string): object => ({ state: 'facts', rows: { answers: [{ value }] }, printed: [] });
 const refused = (message: string): object => ({ state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message, at: null, thrown: null, printed: [] });
 
 describe('a map on a parse thread', () => {

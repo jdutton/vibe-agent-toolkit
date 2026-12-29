@@ -7,7 +7,7 @@
  * ⚠️ Uncached. A cache added later must key on the resolved commit (`baseCommit`), never the typed ref.
  */
 
-import type { ChangedFileRow, LensRefusalCode } from '@vibe-agent-toolkit/resources';
+import { asTyped, type ChangedFileRow, type LensRefusalCode, type RunRoot } from '@vibe-agent-toolkit/resources';
 import { gitChangedFiles, type GitChangedFilesRefusalKind } from '@vibe-agent-toolkit/utils/git';
 
 import type { LensEvaluation, LensRefusal } from './projection-lenses.js';
@@ -25,11 +25,12 @@ export const REFUSAL_BY_KIND: Readonly<Record<GitChangedFilesRefusalKind, LensRe
 };
 
 /** Evaluate the lens: its rows, or why there are none. */
-export function evaluateChangedFilesLens(root: string, base: string | undefined): LensEvaluation | LensRefusal {
+export function evaluateChangedFilesLens(root: RunRoot, base: string | undefined): LensEvaluation | LensRefusal {
   if (base === undefined) return { refused: NO_BASE_REFUSAL, refusal: 'USAGE_INVALID' };
-  const result = gitChangedFiles({ root, base });
+  // git answers for the real path, and the reason is read by whoever typed the other.
+  const result = gitChangedFiles({ root: root.real, base });
   if (!result.ok) {
-    return { refused: `changed_files cannot be evaluated: ${result.reason}`, refusal: REFUSAL_BY_KIND[result.kind] };
+    return { refused: `changed_files cannot be evaluated: ${asTyped(root, result.reason)}`, refusal: REFUSAL_BY_KIND[result.kind] };
   }
   const changedFiles: ChangedFileRow[] = result.files.map(({ path, status, oldPath, similarity }) => ({
     path, status, oldPath, similarity,

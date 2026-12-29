@@ -25,6 +25,7 @@
 import type { DataRouteRow, DataVariant } from '../schemas/projection-data.js';
 import type { TsVariant } from '../schemas/projection-ts.js';
 
+import type { RootedExtents } from './extent-roots.js';
 import { dataRouteDecision, tsRouteDecision } from './router.js';
 import { rowSetIdText, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetRoutings } from './row-set-instances.js';
@@ -140,6 +141,8 @@ export interface RoutedPair {
 interface DeclaredReadsBasis {
   /** Each instance's static routing. */
   readonly routing: RowSetRoutings;
+  /** Every root of the run. */
+  readonly roots: RootedExtents['roots'];
   /** Every statically routed pair of the `data` instance. */
   readonly routes: readonly RoutedPair[];
   /** Every statically routed pair of the `ts` instance; undefined when the run did not stage it. */
@@ -234,6 +237,8 @@ function routesByPlace(routes: readonly RoutedPair[]): ReadonlyMap<string, Route
   return new Map(routes.map((routed) => [placeText(routed.row.root, routed.row.path), routed] as const));
 }
 
+const NOT_IN_RUN = { kind: 'not-in-run' } as const satisfies DataRequestUnroutedReason;
+
 /** A declared pair with its row set, or its absence. */
 type ResolvedPair = { readonly pair: DeclaredPair; readonly id: RowSetId } | { readonly absent: Extract<DeclaredAnswer<never>, { state: 'absent' }> };
 
@@ -245,11 +250,11 @@ type ResolvedPair = { readonly pair: DeclaredPair; readonly id: RowSetId } | { r
  * @param basis - The run's routing, and a route's remedy when it has no rows
  * @returns The resolved pair
  */
-function resolvePair(pair: DeclaredPair, routeAt: RoutesByInstance, basis: Pick<DeclaredReadsBasis, 'routing' | 'noRows'>): ResolvedPair {
-  const routed = routedAs(pair, basis.routing);
+function resolvePair(pair: DeclaredPair, routeAt: RoutesByInstance, basis: Pick<DeclaredReadsBasis, 'routing' | 'roots' | 'noRows'>): ResolvedPair {
+  const routed = routedAs(pair, basis);
   if ('reason' in routed) return unrouted(pair, routed.reason);
   const held = routeAt.get(pair.instance)?.get(placeText(pair.root, pair.path));
-  if (held?.row.variant !== routed.readAs) return unrouted(pair, { kind: 'not-in-run' });
+  if (held?.row.variant !== routed.readAs) return unrouted(pair, NOT_IN_RUN);
   const { row: route, id } = held;
   if (route.state === 'facts') {
     if (id === undefined) throw new Error(`The routed pair '${pair.path}' is facts with no row set.`);
@@ -264,16 +269,18 @@ function resolvePair(pair: DeclaredPair, routeAt: RoutesByInstance, basis: Pick<
  * parses to the same nodes under either; no other crossing exists, and the `ts` instance has none.
  *
  * @param pair - The pair
- * @param routing - Each instance's routing
+ * @param basis - Each instance's routing, and the run's roots
  * @returns The variant to read, or the reason it is not routed
  */
-function routedAs(pair: DeclaredPair, routing: RowSetRoutings): { readonly readAs: DataVariant | TsVariant } | { readonly reason: DataRequestUnroutedReason } {
+function routedAs(pair: DeclaredPair, { routing, roots }: Pick<DeclaredReadsBasis, 'routing' | 'roots'>): { readonly readAs: DataVariant | TsVariant } | { readonly reason: DataRequestUnroutedReason } {
   if (pair.instance === 'ts') {
     const decision = tsRouteDecision(pair.path, routing.ts);
     if (!('variant' in decision)) return { reason: decision.unrouted === 'extension' ? { kind: 'unrouted' } : { kind: decision.unrouted } };
     return decision.variant === pair.variant ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
   }
-  const decision = dataRouteDecision(pair.path, routing.data);
+  const root = roots.find(({ id }) => id === pair.root);
+  if (root === undefined) return { reason: NOT_IN_RUN };
+  const decision = dataRouteDecision({ root, path: pair.path }, routing.data);
   if (!('variant' in decision)) return { reason: { kind: decision.unrouted } };
   return answeredFrom(pair.variant, decision.variant) ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
 }

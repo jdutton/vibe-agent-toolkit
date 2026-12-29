@@ -1297,6 +1297,42 @@ const VALIDATED_SEED: Seed = claimingSeed({
   verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2, 'dataSchema.verdicts.computed': 2 },
 });
 
+/**
+ * One statement over two tables of one map that is given two files, asked again of a primed tree:
+ * the module loaded once and each file mapped once, whatever the store holds.
+ */
+const MAPPED_SEED: Seed = {
+  prepare: async (scope) => {
+    const query = queriedTree(scope, {
+      'a.txt': 'a',
+      'b.txt': 'b',
+      'same-as-b.txt': 'b',
+      'sizes.ts': "import { defineMap } from 'vibe-agent-toolkit/authoring';\nexport default defineMap({ input: { kinds: ['raw'] }, tables: { sizes: { size: { type: 'integer' } } }, map: ({ text }) => ({ sizes: [{ size: text.length }] }) });\n",
+      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    raw_sizes: { module: ./sizes.ts, include: ["*.txt"] }\n',
+    }, 'SELECT size FROM raw_sizes__sizes JOIN raw_sizes__routes USING (path)');
+    await query();
+    return query;
+  },
+  delta: {
+    'map.modulesLoaded': 1,
+    'map.filesMapped': 2,
+    // The two files, probed once each and read through one `cat-file --batch`.
+    'content.gitRead': 2,
+    'content.gitSized': 2,
+    'fs.stat': 2,
+    // A served population's three, the listing a module's files are held to, and the reader above.
+    'git.calls': 5,
+    'git.snapshots': 1,
+    'extent.served': 1,
+    'store.reads.extent': 1,
+    'store.reads.blob': 1,
+    'store.rows.decoded.persistent': 28,
+    'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+    // The population's, and the check that no link stands on the way to the module.
+    'fs.lstat': 2 * GIT_MARKER_LSTATS,
+  },
+};
+
 /** The seeds filed under several counters: each act runs once, and every counter's case asserts the whole delta. */
 const HYDRATION_SEED = hydrationSeed();
 
@@ -1596,6 +1632,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     },
     delta: { 'git.calls': 1, 'git.listings': 1 },
   },
+  'map.modulesLoaded': MAPPED_SEED,
+  'map.filesMapped': MAPPED_SEED,
   'skillText.storeMiss': skillTextScanSeed(true),
   'skillText.noStore': skillTextScanSeed(false),
   'skillText.storeUnopened': skillTextStoreUnopenedSeed(),

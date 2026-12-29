@@ -50,8 +50,8 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   consumer is cached under its own [row-set identity](#row-set-identity), which holds its parser
   map's, and fails alone; a parser map that fails on a file fails its consumers for that file. The `raw` kind needs no
   parser: a consumer of `raw` receives the file's decoded text, so a pattern scan over every text file is
-  one map. Built: running a `raw` map on one file's text (`modules/map-raw.ts`), which nothing in a run
-  calls yet. The rest is planned.
+  one map. Built: a run maps files as `raw` (`map-stage.ts`), through one job per content for all the maps
+  that read it (`modules/map-raw.ts`). The rest is planned.
 - **Input.** A map receives the file in memory, never its path: its kind's tree (the parser map's
   tree for an adopter kind, the text for `raw`), its parameters, VAT's line helper and
   start-position helper as capabilities, and, for a TypeScript kind, a
@@ -64,7 +64,10 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   The copy joins a map's rows to a routed path only on its whole
   [row-set identity](#row-set-identity), as the built-in instances' rows join only on routed
   (blob, variant) pairs, so identical bytes at a path outside the map's paths get no rows there, as
-  a cold run gives none. Planned.
+  a cold run gives none. Built (`map-routing.ts`): config's `include` and `exclude`, `resources.unmapped`
+  for every map at once, and the kinds the module lists. A file config chose and the module takes no
+  kind of is counted, by extension. A map no file reaches refuses every statement that reaches it, unless
+  its own `allowEmpty` is set. The stored join is planned.
 - **The tree.** One tree is shared by every map of its kind and is read-only: the tree handed to a
   map has its methods stubbed to throw, and no map may mutate it observably. A cache TypeScript
   fills from the tree alone (`lineMap`, the modifier-flags and JSDoc caches) is not an observable
@@ -92,24 +95,12 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   whose SQL reduce consumes it) is an option built only when a code reduce needs one (Planned; the
   blob tier's per-file facts are the built precedent). Either way the output is derived facts, never
   a copy of the file (I12).
-- **Parameters.** A map's parameters are part of its key. A parameter is stated in config, or
-  declared **from a relation**: a SQL statement evaluated before the map runs, its result digested
-  into the key. Its source is never an adopter map table, and needs no parse of a file of any kind
-  the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived
-  from them) count as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`). So no file
-  is parsed twice: the sources are config, git, and, for a map that consumes no data kind, the
-  data-instance relations, whose parse runs first. A parameter from the built-in `ts__*` rows is Later (roadmap): it needs every TypeScript
-  file's built-in rows before a map of a TypeScript kind runs, so within the one per-file job each
-  file would be parsed twice, or every tree held across the pass at a memory cost not yet bounded.
-  Text-scan guards read their vocabulary from a module or data file in the repository, and a
-  vocabulary copied into config drifts from its source; this is the two-level case of the stage
-  graph (roadmap, Later), brought forward for that reason. A parameter never comes from an adopter
-  map table, so the graph stays two levels. A vocabulary held in source is imported: a map may
-  import a relative constants module, which enters its code and import-closure digest, so an edit
-  to the vocabulary misses that map's rows. That is the default for a vocabulary in source; a
-  config-stated parameter, with a SQL check asserting it equals the source's rows, applies only
-  where the map cannot import the source. Cost: a vocabulary edit re-maps every file of that map's
-  kinds, and no other map's rows move. Planned.
+- **Parameters.** A map's parameters are part of its key, and each is stated in config: none comes
+  from a relation. So a map needs nothing but its file, its code and config, and no file is parsed
+  twice to learn a parameter. A vocabulary held in source, code or JSON, is imported: a map may import
+  a relative module or JSON file, which enters its code digest, so an edit to the vocabulary misses that
+  map's rows. A rule over facts of other files is a join, in the reduce. Cost: a vocabulary edit
+  re-maps every file of that map's kinds, and no other map's rows move. Built, but for the stored key.
 - **Key.** A map's output for one file is keyed by its [row-set identity](#row-set-identity). Built-in
   maps are VAT's code, so the cache namespace (the VAT version) is their code identity. An adopter
   map's key names the runtime: I2's list and SQLite, one digest for maps and code reduces alike
@@ -133,7 +124,8 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   the purity guards below. A map is a reusable parser: named once, consumed by every reduce that
   names its tables. VAT's built-in TypeScript facts stop at syntax and module resolution:
   declaration rows with their literal initializer, and reference and call rows for imported symbols,
-  are adopter maps until a second project needs the same fact. Planned: the adopter map contract.
+  are adopter maps until a second project needs the same fact. Built: the adopter map contract, for
+  the `raw` kind and with its rows held for the run; storing them is planned.
 - **Loading an adopter map.** Only a named map is loaded (I9). A map is a TypeScript or JavaScript
   module of the repository. VAT compiles it with its vendored TypeScript on a parse thread, one file
   at a time and with no type check, so it needs no build step, no installed package and no Node flag.
@@ -148,7 +140,7 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   map's `tables`, frozen, for another map to share. Loading answers which kinds a map reads, and a caller must ask
   (`reads` in `modules/load-map.ts`) before it hands the map a file of one. A map's function is synchronous: a
   returned promise is a failure, and so is a promise it left running that fails. Built
-  (`modules/load-map.ts`), called by nothing in a run yet; config that names a map is planned.
+  (`modules/load-map.ts`, `map-loading.ts`): a run loads the maps of `resources.maps` that its statements reach.
 - **Purity guards protect the cache, not the machine.** A hidden input (a file read, an environment
   variable, the network, the clock) makes a stored row wrong for the next tree that shares the key.
   The guards exist only to keep caching correct; they are not a security sandbox, and adopter code
@@ -291,7 +283,7 @@ fills `mapsBelowDigest`, empty until then.
     [limits](#limits-of-the-synthetic-root).
   - **What persists.** Per subject: its rows, with no `root` column (like a map's rows, the copy
     joins the run's root id in; today every derived row carries it, a digest of the absolute real
-    root, `rootIdFor` in `identity.ts`), and the refusals its recorded calls determine (a
+    root, `runRootOf` in `identity.ts`), and the refusals its recorded calls determine (a
     reached file whose pair is defective, a config parse error). A per-run refusal (time, heap, a
     TypeScript load failure) is never stored (I6). A served refusal refuses the relation as a
     computed one does. A subject that is not root-independent persists nothing
@@ -403,13 +395,12 @@ leaves the root.
 Demand flows backward from the reduces a run declares. A SQL reduce demands the relations it names,
 read off its tokens (`relationsNamedBy`, `statement-relations.ts`); a code reduce names the maps and
 relations it consumes. A map runs, and a stored reduce is validated or computed, only when some
-declared reduce names its table or its name; a map parameter declared from a relation demands that
-relation, and a consumer map demands its parser map. One that nobody names never loads, never runs
+declared reduce names its table or its name; a consumer map demands its parser map. One that nobody names never loads, never runs
 and writes nothing. Built for the built-in instances and resolve steps (`rowSetDemandOf`,
 `data-stage.ts`): an instance no statement demands is neither routed nor extracted, a run that names
 only `data__*` relations loads no TypeScript, and a run that names no row-set relation reads, decodes,
-extracts and writes no row set (the `rowSet.*` work counters stay zero). Built for stored reduces, held by the `reduce.*` work counters; planned: the same rule for
-adopter maps and code reduces.
+extracts and writes no row set (the `rowSet.*` work counters stay zero). Built for stored reduces, held by the `reduce.*` work counters, and for
+adopter maps, held by the `map.*` ones (`mapsReachedBy`); planned: the same rule for code reduces.
 
 ### The store and the run database
 
@@ -645,11 +636,11 @@ built from that listing, the link table and the output map.
 *Amended 2026-11-28 (built for the tsconfig and resolve subjects):* a stored reduce is pure over its recorded calls: its stored output may be served
 for any tree on which every recorded call answers the same, under
 [soundness](#soundness-a-served-answer-equals-a-cold-recompute) (I0). An adopter map is a pure function of (its kind's
-tree, or the text for `raw`; its parameters, stated or resolved from a relation; its code; and, for a consumer
+tree, or the text for `raw`; its parameters, stated in config; its code; and, for a consumer
 map, its parser map's code, parameters and variant), and never sees the file's path; its purity guards are in
 [map and reduce](#map-per-file-facts-from-one-parse).
 
-**Per-file purity (owner ruling 2026-11-25).** A file's parse depends only on its contents and the VAT config, which fixes its parser route (and, for an adopter map, the map's code and its parameters, including one resolved from a relation, whose digest its key carries; amended 2026-11-28). Nothing else a run observes may reach a per-file row. The multi-file layer is a pure function of the manifest, the per-file rows and a closed list of per-run observations: stat results, realpath and link resolution, ignore-oracle verdicts, untracked listings, config and schemas. *Enforcer:* in the `vat validate` parent process on a one-file warm miss, no member is read a second time and no path under the project's parent directory is read beyond the members, the config, its schemas and the ignore files, counted per path at the `node:fs` boundary (`work-counters-validate-edit.system.test.ts`, proved red by a seeded read of each link target in `resolveLinkEntry`). *Not enforced:* reads of files outside that directory, environment and clock observations, the skill and audit link resolvers, and reads in child processes.
+**Per-file purity (owner ruling 2026-11-25).** A file's parse depends only on its contents and the VAT config, which fixes its parser route (and, for an adopter map, the map's code and its parameters, whose digests its key carries; amended 2026-11-28). Nothing else a run observes may reach a per-file row. The multi-file layer is a pure function of the manifest, the per-file rows and a closed list of per-run observations: stat results, realpath and link resolution, ignore-oracle verdicts, untracked listings, config and schemas. *Enforcer:* in the `vat validate` parent process on a one-file warm miss, no member is read a second time and no path under the project's parent directory is read beyond the members, the config, its schemas and the ignore files, counted per path at the `node:fs` boundary (`work-counters-validate-edit.system.test.ts`, proved red by a seeded read of each link target in `resolveLinkEntry`). *Not enforced:* reads of files outside that directory, environment and clock observations, the skill and audit link resolvers, and reads in child processes.
 
 **I6. Only key-determined outcomes persist.** A row set is stored whole or not at all, an outcome only
 if the key preimage plus the recorded limit determine it, so time, heap, stack-depth
@@ -677,8 +668,8 @@ document's bytes, and for the write scan of a cold store-on run (it loads the pa
 for the root's own location) (`module-load-budget.integration.test.ts`, `ts-thread-hook.integration.test.ts`).
 *Amended 2026-11-28:* a stored reduce served whole from the store loads no TypeScript, validation
 included; only a subject whose recorded calls changed does (built, `module-load-budget.integration.test.ts`).
-Planned: adopter maps and code reduces load the same way, only because config names
-them, and only when a declared reduce demands them.
+Adopter maps load the same way (built, `maps-in-a-run.integration.test.ts`): only because config names
+them, and only when a statement of the run demands them. Planned: code reduces.
 
 **I10. The warm path is bounded by the change, plus the rows the statements read.** A warm unchanged run
 extracts only pairs with no stored outcome servable under its limit (each counted and named) and writes only the lease
@@ -861,7 +852,7 @@ By owner ruling, the fact store is stated as a map and a reduce
 ([The shape: map and reduce](#the-shape-map-and-reduce)). The clauses it changes, each amended in
 place: the vocabulary (a row set's identity for an adopter map), P4 (the adopter map contract is the
 real second extractor, built after the stored reduces), I5 (a stored reduce is pure over its recorded
-calls; an adopter map is pure over its tree or text, its parameters, stated or from a relation, and
+calls; an adopter map is pure over its tree or text, its parameters and
 its code, never its path), I6 (a stored reduce persists rows and key-determined refusals only), I9
 (adopter maps and code reduces load only when named and demanded; a stored hit, validation included,
 loads no TypeScript), I10 (derived relations come under it as stored reduces), I11 (the extractor
@@ -872,8 +863,9 @@ adopter map's rows also depend on its code and parameters, which its key carries
 hold at any root and on any machine sharing the store, within the register's accepted bounds, with
 [Soundness](#soundness-a-served-answer-equals-a-cold-recompute) as its enforcer for stored answers.
 New: I12 (adopter map output is derived facts, bounded). The new hazards are rows in the
-[register](./fact-extractors-hazard-register.md). Everything marked planned stays planned until the
-change that builds it proves its enforcer red, per the rule below.
+[register](./fact-extractors-hazard-register.md). *Amended 2026-12-29:* the amendment let a map's parameter
+come from a relation; the API as approved states every parameter in config, and a map imports a vocabulary
+held in source. Everything marked planned stays planned until the change that builds it proves its enforcer red, per the rule below.
 
 ## How this ADR changes
 

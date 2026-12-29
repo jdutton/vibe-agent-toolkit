@@ -622,6 +622,7 @@ export {
 // (`dataRoutingFor`, `tsRoutingFor`) is read from the same config the run's.
 export {
   dataStageContentOf,
+  gitContentPathsOf,
   instanceDemanded,
   NO_DATA_STAGE_SEAMS,
   rowSetDefectIssues,
@@ -634,6 +635,14 @@ export {
   type RowSetSource,
 } from './projection/data-stage.js';
 export type { RowSetDemand } from './projection/row-set-instances.js';
+// The maps an adopter wrote (`resources.maps`): which of them a statement reaches, loading those, and
+// running them over the files each one gets. Their relations' specs are made in the run.
+export { mapCtesOf, mapsReachedBy } from './projection/statement-relations.js';
+export { absentMapModule, loadMaps, type MapRefusal } from './projection/map-loading.js';
+export { mapsRoutingFor, mapUnusedFindings } from './projection/map-routing.js';
+export type { MapRelation } from './projection/map-relations.js';
+export { runMapOnText, type RunResult, type SqlRow, type SqlRows } from './projection/run-map-on-text.js';
+export { MAP_ROWS_HELD_BYTES, runMapStage, type MapStageResult, type StagedMap } from './projection/map-stage.js';
 // The workspace resolve step's answer (`DataStageResult.workspace`).
 export type { WorkspaceAnswer } from './projection/workspace-packages.js';
 // The tsconfig resolve step's answer (`DataStageResult.tsconfig`) and the compiler set a project's
@@ -647,6 +656,8 @@ export { declaredTsconfigsOf } from './projection/tsconfig-declared.js';
 // The run's git content (`git_content`), from the snapshot the git crawl is built on, and whether the
 // statements demand it.
 export { gitContentDemanded, gitContentListing } from './projection/git-content.js';
+// The run's root, settled: what judges a credentials file, and what a run finds, keys and reads its files under.
+export { asTyped, type RunRoot, runRootOf, toldTyped } from './projection/identity.js';
 export { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRoutingFor, tsRoutingFor, type DataRouting, type TsRouting } from './projection/router.js';
 
 // Parse cache: the disk-backed store `ResourceRegistry` files parse facts in,

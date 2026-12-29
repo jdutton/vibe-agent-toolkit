@@ -67,7 +67,7 @@ async function answer(root: string): Promise<ArmAnswer> {
       watched: undefined,
     },
     (ask, provenance, extent, _projection, columnsOf, rowSetFindings) => {
-      const { issues } = runProjectChecks({ builtins: [], checks, only: undefined, ask, columnsOf, validation: undefined, ...extent, warn: noop });
+      const { issues } = runProjectChecks({ builtins: [], checks, only: undefined, ask, columnsOf, maps: {}, validation: undefined, ...extent, warn: noop });
       const rows = (sql: string): Record<string, unknown>[] => ask(sql).map((row) => ({ ...row }));
       return {
         findings: [...rowSetFindings, ...issues] as readonly Finding[],

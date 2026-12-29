@@ -88,13 +88,13 @@ type Brought<I> = I extends { readonly trees: infer R }
   },
   {
     name: 'a second kind of module',
-    changes: [['authoring', '/** Defines a map.', `type RowSpecs = Readonly<Record<string, Readonly<Record<string, ${TYPES}.ReadColumn>>>>;
+    changes: [['authoring', '/** Defines a map', `type RowSpecs = Readonly<Record<string, Readonly<Record<string, ${TYPES}.ReadColumn>>>>;
 interface ReduceModule<R extends RowSpecs, S extends TableSpecs, P extends ParameterSpecs> extends Module<S, P> {
   readonly input: { readonly rows: R };
   reduce(input: { readonly rows: Rows<R> } & ${TYPES}.Given<P>): Rows<NoInfer<S>>;
 }
 export declare function defineReduce<const R extends RowSpecs, const S extends TableSpecs, const P extends ParameterSpecs>(module: ReduceModule<R, S, P>): Defined;
-/** Defines a map.`]],
+/** Defines a map`]],
     use: `import { defineReduce } from 'vibe-agent-toolkit/authoring';
       export default defineReduce({ input: { rows: { marks: { name: { type: 'text' } } } }, tables: { t: { n: { type: 'integer' } } },
         reduce: ({ rows }) => ({ t: rows.marks.map(({ name }) => ({ n: name.length })) }) });`,

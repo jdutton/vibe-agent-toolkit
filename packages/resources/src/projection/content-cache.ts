@@ -75,6 +75,7 @@ import {
 import { isParseLimitError, type ParseLimits, resolveParseLimits } from '../parse-limits.js';
 
 import { admitsGitContent } from './crawl-source.js';
+import { type RunRoot, runRootOf } from './identity.js';
 import { OPENS_WORTH_A_THREAD } from './opens-worth-a-thread.js';
 
 /**
@@ -107,9 +108,9 @@ export function isSizeRefusal(error: unknown): boolean {
  * key).
  */
 export interface RunMembersSource {
-  /** The root the members were built for. */
+  /** The root the members were built for, as its caller spells it. */
   readonly root: string;
-  /** The members, asked for at most once. */
+  /** The members, asked for at most once, each path under the root's real path ({@link RunContentCache.rootOf}). */
   readonly resolve: () => GitMembers | null;
 }
 
@@ -195,6 +196,7 @@ export class RunContentCache {
   #misses = 0;
   #bytesHeld = 0;
   readonly #membersOf: RunMembersOf;
+  readonly #roots = new Map<string, RunRoot>();
   /** The members, or why resolving them threw: asked once per run, a failure held and rethrown, never retried. */
   #members: { readonly members: GitMembers | null } | { readonly failed: unknown } | undefined;
   /**
@@ -224,6 +226,36 @@ export class RunContentCache {
   }
 
   /**
+   * A root of this run, settled once per spelling: a second lane that names it costs no `realpath`.
+   *
+   * @param root - The root, in any spelling
+   */
+  rootOf(root: string): RunRoot {
+    const resolved = safePath.resolve(root);
+    const held = this.#roots.get(resolved);
+    if (held !== undefined) return held;
+    const settled = runRootOf(resolved);
+    this.#roots.set(resolved, settled);
+    // Its real path is its own real path.
+    this.#roots.set(settled.real, { ...settled, typed: settled.real });
+    return settled;
+  }
+
+  /** `path` under its members' root's real path when it was asked by the typed one, so one file is one entry however it was reached. */
+  #settled(path: string): string {
+    const resolved = toForwardSlash(safePath.resolve(path));
+    if (this.#membersOf === null) return resolved;
+    const { real, typed } = this.rootOf(this.#membersOf.root);
+    if (real === typed) return resolved;
+    const relative = safePath.relative(typed, resolved);
+    return relativeEscapesRoot(relative) ? resolved : safePath.join(real, relative);
+  }
+
+  #cacheKey(absolutePath: string, parserKind: ParserKind): string {
+    return cacheKey(this.#settled(absolutePath), parserKind);
+  }
+
+  /**
    * How this run ACTUALLY keys the files under `root` that git holds: by their object IDs (`'git'`)
    * or by a hash of their disk bytes (`'disk'`). Two runs that differ here file one path under
    * different content keys, so a stored extent answers only runs of its own kind.
@@ -240,7 +272,8 @@ export class RunContentCache {
   memberKeysUnder(root: string): 'git' | 'disk' {
     const source = this.#membersOf;
     if (source === null) return 'disk';
-    const overlaps = !relativeEscapesRoot(safePath.relative(source.root, root)) || !relativeEscapesRoot(safePath.relative(root, source.root));
+    const [members, asked] = [this.rootOf(source.root).real, this.rootOf(root).real];
+    const overlaps = !relativeEscapesRoot(safePath.relative(members, asked)) || !relativeEscapesRoot(safePath.relative(asked, members));
     if (!overlaps) return 'disk';
     return this.#resolvedMembers() === null ? 'disk' : 'git';
   }
@@ -328,7 +361,7 @@ export class RunContentCache {
   async key(absolutePath: string, parserKind: ParserKind): Promise<ContentKey> {
     const found = this.#memberAt(absolutePath);
     if (found === undefined) return (await this.read(absolutePath, parserKind)).key;
-    await this.#admitMember(found, absolutePath, cacheKey(absolutePath, parserKind), parserKind);
+    await this.#admitMember(found, absolutePath, this.#cacheKey(absolutePath, parserKind), parserKind);
     return memberKey(found.member, parserKind);
   }
 
@@ -341,7 +374,7 @@ export class RunContentCache {
    * @returns The refusal, or `null` when the file can be read
    */
   openRefusal(absolutePath: string): OpenRefusal | null {
-    const resolved = safePath.resolve(absolutePath);
+    const resolved = this.#settled(absolutePath);
     const held = this.#openRefusals.get(resolved);
     if (held !== undefined) return held;
     const refusal = openRefusal(absolutePath, this.#opensAhead?.opened(resolved) ?? false);
@@ -393,7 +426,7 @@ export class RunContentCache {
    *   `ParseLimitError` (`inputBytes`) for a parsed kind past the run's input cap
    */
   async read(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent> {
-    const key = cacheKey(absolutePath, parserKind);
+    const key = this.#cacheKey(absolutePath, parserKind);
     const held = this.#entries.get(key);
     if (held !== undefined) {
       this.#hits += 1;
@@ -436,7 +469,7 @@ export class RunContentCache {
    */
   async readWithBytes(absolutePath: string, parserKind: ParserKind): Promise<{ readonly keyed: KeyedContent; readonly bytes: Uint8Array | null }> {
     const keyed = await this.read(absolutePath, parserKind);
-    return { keyed, bytes: this.#undecodedBytes.get(cacheKey(absolutePath, parserKind)) ?? null };
+    return { keyed, bytes: this.#undecodedBytes.get(this.#cacheKey(absolutePath, parserKind)) ?? null };
   }
 
   /**
@@ -467,14 +500,16 @@ export class RunContentCache {
   }
 
   /**
-   * The member at `absolutePath`'s snapshot spelling, asking for the run's members on the first use
+   * The member at `absolutePath`'s real spelling, asking for the run's members on the first use
    * of a path inside their root. A path outside it asks nothing: it is no member.
    */
   #memberAt(absolutePath: string): FoundMember | undefined {
     const source = this.#membersOf;
-    if (source === null || relativeEscapesRoot(safePath.relative(source.root, absolutePath))) return undefined;
+    if (source === null) return undefined;
+    const settled = this.#settled(absolutePath);
+    if (relativeEscapesRoot(safePath.relative(this.rootOf(source.root).real, settled))) return undefined;
     const members = this.#resolvedMembers();
-    const member = members?.memberAt(toForwardSlash(safePath.resolve(absolutePath)));
+    const member = members?.memberAt(settled);
     return members === null || member === undefined ? undefined : { member, members };
   }
 

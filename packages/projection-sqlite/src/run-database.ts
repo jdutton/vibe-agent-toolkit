@@ -324,8 +324,22 @@ export interface RunDatabase {
    */
   writeDerived(rows: DerivedRows): Promise<void>;
 
+  /**
+   * Write relations whose shape this run made, as the tables of an adopter's map are: created, then
+   * filled, under {@link RunDatabase.writeDerived}'s rules. All of them, or none if one fails.
+   *
+   * @param relations - Each relation's shape and all of its rows
+   */
+  writeRelations(relations: readonly RunRelation[]): Promise<void>;
+
   /** Release the connection. Idempotent; every other call refuses afterwards. */
   close(): Promise<void>;
+}
+
+/** A relation of one run, its shape made in the run or registered, and its rows. */
+export interface RunRelation {
+  readonly spec: DerivedTableSpec;
+  readonly rows: readonly Readonly<Record<string, unknown>>[];
 }
 
 /**
@@ -591,10 +605,10 @@ function joinDataValues(database: DatabaseSync, source: DataValuesSource, relati
     database.exec(values.createSql);
     for (const { relation, rows } of scratch) written += insertRelation(database, relation, [], rows);
   });
-  const joinFrom = (at: DataNodesAt, ...bound: readonly string[]): StatementResultingChanges => database.prepare(insertDataValuesSql(at)).run(...bound);
+  const joinFrom = (at: DataNodesAt, bound: Record<string, string>): StatementResultingChanges => database.prepare(insertDataValuesSql(at)).run(bound);
   const joined = hydratedNodes === undefined && 'stored' in nodes
-    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name), (held) => joinFrom({ in: 'store', schema: STORE_SCHEMA }, held))
-    : Number(joinFrom({ in: 'run' }).changes);
+    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name), (held) => joinFrom({ in: 'store', schema: STORE_SCHEMA }, { held }))
+    : Number(joinFrom({ in: 'run' }, {}).changes);
   for (const { relation } of scratch) database.exec(`DROP TABLE main.${quoteIdentifier(relation.spec.name)}`);
   return { written, joined };
 }
@@ -897,13 +911,24 @@ class SqliteRunDatabase implements RunDatabase {
    * where that mechanism lands, not hydration.
    */
   writeDerived(rows: DerivedRows): Promise<void> {
+    const bundle = rows as Record<string, readonly Record<string, unknown>[] | undefined>;
+    // Omitted is not the same as empty: an omitted relation is one this evaluation has nothing to say
+    // about, and clearing or creating it would be this method inventing a claim. An empty ARRAY does
+    // mean "no rows", and creates-then-clears, so the two are told apart here.
+    return this.writeRelations(allDerivedSpecs().flatMap((spec) => {
+      const supplied = bundle[spec.key];
+      return supplied === undefined ? [] : [{ spec, rows: supplied }];
+    }));
+  }
+
+  /** @inheritdoc */
+  writeRelations(relations: readonly RunRelation[]): Promise<void> {
     return promised(() => {
       this.#assertOpen();
-      const bundle = rows as Record<string, readonly Record<string, unknown>[] | undefined>;
       const knownBefore = new Set(this.#derivedPlans.keys());
       let failed = false;
       try {
-        this.#writeDerivedRows(bundle);
+        this.#writeRows(relations);
       } catch (error) {
         failed = true;
         // The rollback removed every table this write created; forget their plans
@@ -920,26 +945,15 @@ class SqliteRunDatabase implements RunDatabase {
     });
   }
 
-  /**
-   * `writeDerived`'s transaction: create, clear and fill each supplied relation.
-   *
-   * @param bundle - The rows, by registry key
-   */
-  #writeDerivedRows(bundle: Readonly<Record<string, readonly Record<string, unknown>[] | undefined>>): void {
+  /** One write's transaction: create, clear and fill each relation. */
+  #writeRows(relations: readonly RunRelation[]): void {
     inTransaction(this.#database, () => {
-      for (const spec of allDerivedSpecs()) {
-        const supplied = bundle[spec.key];
-        // Omitted is not the same as empty: an omitted relation is one this
-        // evaluation has nothing to say about, and clearing — or creating — it
-        // would be this method inventing a claim. An empty ARRAY does mean "no
-        // rows", and creates-then-clears — which is why the two are
-        // distinguished here rather than collapsed with `?? []`.
-        if (supplied === undefined) continue;
+      for (const { spec, rows } of relations) {
         const plan = this.#derivedPlanFor(spec);
         plan.clear.run();
         // In canonical order, as hydration inserts: a statement without
-        // `ORDER BY` then answers alike whatever order the lens produced.
-        for (const row of [...supplied].sort(plan.compare)) {
+        // `ORDER BY` then answers alike whatever order the rows came in.
+        for (const row of [...rows].sort(plan.compare)) {
           plan.insert.run(...encodeRow(plan.columns, row));
         }
       }

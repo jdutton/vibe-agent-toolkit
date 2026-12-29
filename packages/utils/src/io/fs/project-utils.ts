@@ -11,7 +11,7 @@ import { dirname, parse } from 'node:path';
 
 import { isPathAbsentError } from '../../errors/errno-table.js';
 import { safePath } from '../../path-core.js';
-import { gitFindRoot, resetGitRoots } from '../git/git-root.js';
+import { gitProjectFolder, resetGitRoots } from '../git/git-root.js';
 
 import { nearestHolding, type NearestHolder } from './nearest-holding.js';
 import { entryPresentIn } from './path-present.js';
@@ -83,7 +83,7 @@ const nearestConfig: NearestHolder = new Map();
 
 /**
  * Reset the module-level walk-up memos: the config one here, and the git root
- * one behind `gitFindRoot`, which {@link findProjectRoot} asks too.
+ * ones behind `gitFindRoot`, which {@link findProjectRoot} asks too.
  *
  * Call at the start of each independent CLI invocation so in-process callers
  * (and integration tests sharing a vitest worker) don't observe stale results.
@@ -112,7 +112,7 @@ export function assumeProjectRoot(directory: string): void {
  *
  * Discovery ladder (checks startDir itself first, then each ancestor):
  *   1. Directory containing vibe-agent-toolkit.config.yaml → that directory
- *   2. What `gitFindRoot` answers                          → that directory
+ *   2. What `gitProjectFolder` answers                     → that directory
  *   3. null
  *
  * The config walk runs to completion first; only if no config is found anywhere
@@ -124,5 +124,5 @@ export function assumeProjectRoot(directory: string): void {
  * @returns Project root directory, or null if neither config nor git root found
  */
 export function findProjectRoot(startDir: string): string | null {
-  return nearestHolding(CONFIG_FILENAME, 'projectRootSearch', startDir, nearestConfig) ?? gitFindRoot(startDir);
+  return nearestHolding(CONFIG_FILENAME, 'projectRootSearch', startDir, nearestConfig) ?? gitProjectFolder(startDir);
 }

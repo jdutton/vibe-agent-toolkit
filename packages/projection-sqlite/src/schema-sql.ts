@@ -575,28 +575,17 @@ export function selectInstanceNumberSql(schema: string): string {
   return selectNumberSql(schema, STORE_BOOKKEEPING_TABLES.rowSetInstances, INSTANCE_ID_COLUMN, named);
 }
 
-/** Where each part of a row set's ledger key is bound. Not by name: this statement runs once a file, and binding by name took longer than the search. */
-const ROW_SET_LOOKUP_PLACEHOLDERS: ReadonlyMap<string, string> = new Map([[INSTANCE_ID_COLUMN, '?1'], ['contentKey', '?2'], ['variant', '?3']]);
+/** The order {@link selectRowSetNumberSql} binds the ledger's key in. Not by name: this statement runs once a file, and binding by name took longer than the search. */
+export const ROW_SET_LOOKUP_COLUMNS: readonly string[] = [INSTANCE_ID_COLUMN, 'contentKey', 'variant'];
 
 /**
- * The placeholder {@link selectRowSetNumberSql} binds a column at.
- *
- * @throws TypeError When it binds no such column
- */
-export function rowSetLookupPlaceholder(column: string): string {
-  const placeholder = ROW_SET_LOOKUP_PLACEHOLDERS.get(column);
-  if (placeholder === undefined) throw new TypeError(`The row-set lookup binds no "${column}"`);
-  return placeholder;
-}
-
-/**
- * The lookup of a row set's number, bound as its instance's number, its content key and its variant,
- * whatever order the ledger declares them in.
+ * The lookup of a row set's number, bound by position as {@link ROW_SET_LOOKUP_COLUMNS}, whatever
+ * order the ledger declares them in.
  *
  * @param schema - The schema the store is open or attached under
  */
 export function selectRowSetNumberSql(schema: string): string {
-  return selectNumberSql(schema, STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN, rowSetLookupPlaceholder);
+  return selectNumberSql(schema, { ...STORE_BOOKKEEPING_TABLES.rowSetKeys, unique: ROW_SET_LOOKUP_COLUMNS }, ROW_SET_ID_COLUMN, () => '?');
 }
 
 /** The placeholder binding a column's value by the column's name. */
@@ -627,9 +616,9 @@ export function recordNumberedSql(table: BookkeepingTable, number: string, updat
     + ` RETURNING ${quoteIdentifier(number)}`;
 }
 
-/** Forgets one instance, bound by its number, once no ledger row names it: found by searching the ledger. */
-export const FORGET_UNNAMED_INSTANCE_SQL = `DELETE FROM ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)} WHERE ${quoteIdentifier(INSTANCE_ID_COLUMN)} = ?1`
-  + ` AND NOT EXISTS (SELECT 1 FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${quoteIdentifier(INSTANCE_ID_COLUMN)} = ?1)`;
+/** Forgets one instance, its number bound by {@link INSTANCE_ID_COLUMN}, once no ledger row names it: found by searching the ledger. */
+export const FORGET_UNNAMED_INSTANCE_SQL = `DELETE FROM ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)} WHERE ${quoteIdentifier(INSTANCE_ID_COLUMN)} = ${named(INSTANCE_ID_COLUMN)}`
+  + ` AND NOT EXISTS (SELECT 1 FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${quoteIdentifier(INSTANCE_ID_COLUMN)} = ${named(INSTANCE_ID_COLUMN)})`;
 
 /**
  * The ledger's rows `k` joined to one numbered table's stored rows `n` by number: the one way a

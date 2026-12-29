@@ -54,6 +54,7 @@ import { declinedLinkApplies, type PopulationUnreadablePolicy } from './projecti
 import { dataClaimsFor, dataClaimSpecFor, type DataClaims, isClaimablePath, NO_DATA_CLAIMS_SPEC } from './projection/data-claims.js';
 import { extractOne } from './projection/data-stage.js';
 import { contentRoute } from './projection/document-facts.js';
+import { runRootOf } from './projection/identity.js';
 import { isBytesDecided } from './projection/pair-failure-codes.js';
 import { parseFailedEntry, parseFailedMessage } from './projection/parse-failure.js';
 import {
@@ -2249,10 +2250,11 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     const declared = claims.declared.filter(inScope);
     if (declared.length === 0) return Promise.resolve([]);
     const baseDir = this.#claimRoot();
+    const root = runRootOf(baseDir);
     const claimedPath = (absolutePath: string): ClaimedPath | undefined => {
       const relativePath = this.#claimRelative(absolutePath);
       const pathClaims = claims.claimsOf(relativePath).filter((claim) => inScope(claim.collection));
-      return pathClaims.length > 0 ? { absolutePath, relativePath, claims: pathClaims } : undefined;
+      return pathClaims.length > 0 ? { absolutePath, root, relativePath, claims: pathClaims } : undefined;
     };
     const files: ClaimedFile[] = [];
     for (const resource of this.resourcesByPath.values()) {

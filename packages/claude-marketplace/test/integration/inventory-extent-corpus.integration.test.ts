@@ -847,7 +847,8 @@ async function refusedRoot(errno: InjectedErrno): Promise<{ root: string; skill:
   const registry = ResourceRegistry.fromResources(root, [await new ResourceRegistry({ baseDir: outer }).addResource(skill)]);
   const run = (): ReturnType<typeof extractClaudeSkillInventory> => underFaults(
     root,
-    { faults: [{ op: 'realpath', path: (path) => path === root, errno }] },
+    // A rule fires once, and the search for the root's repository asks before the walk does.
+    { faults: Array.from({ length: 2 }, () => ({ op: 'realpath', path: (path) => path === root, errno })) },
     () => extractClaudeSkillInventory(skill, { dispatcher: undefined, sharedRegistry: registry, gitTrackerSource: NO_GIT_TRACKER }),
   );
   return { root, skill, run };

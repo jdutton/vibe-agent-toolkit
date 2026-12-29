@@ -28,6 +28,7 @@ import { type DataSchemaError, validateDataDocuments } from './data-schema-valid
 import type { DataClaim } from './projection/data-claims.js';
 import { type DataDocumentValue, type ReassemblyNode, reassembleDocuments } from './projection/data-reassembly.js';
 import { pairFailureWords, type RoutedFaultClass } from './projection/data-stage.js';
+import type { RunRoot } from './projection/identity.js';
 import type { Position } from './projection/line-index.js';
 import type { BytesDecidedCause, NoRowsCause, PairFailureCode } from './projection/pair-failure-codes.js';
 import { type DataRouting, dataRouteDecision } from './projection/router.js';
@@ -39,6 +40,8 @@ import type { DataConditionRow, DataDocumentRow, DataVariant } from './schemas/p
 /** A path one or more declaring collections claim, with its claims in collection order. */
 export interface ClaimedPath {
   readonly absolutePath: string;
+  /** The project's root, which claims and routing read paths under. */
+  readonly root: RunRoot;
   readonly relativePath: string;
   readonly claims: readonly DataClaim[];
 }
@@ -286,7 +289,7 @@ class RunRefusal extends VatError {
  *   a path the router leaves unrouted
  */
 function routeOf(file: ClaimedFile, routing: DataRouting): { readonly variant: ExtractedVariant } | { readonly reason: UnvalidatedReason } {
-  const decision = dataRouteDecision(file.relativePath, routing);
+  const decision = dataRouteDecision({ root: file.root, path: file.relativePath }, routing);
   if ('variant' in decision) {
     if (decision.variant === 'ini' || decision.variant === 'yarnrc') return { reason: { kind: 'allowlist' } };
     return { variant: decision.variant };

@@ -11,6 +11,7 @@ import {
   runDataStage,
   type DataStageResult,
 } from '../../src/projection/data-stage.js';
+import { runRootOf } from '../../src/projection/identity.js';
 import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
 import type { RowSetDemand } from '../../src/projection/row-set-instances.js';
 import type { ResourceRealizationRow } from '../../src/schemas/projection-resources.js';
@@ -37,7 +38,7 @@ export function dataStageOverCache(input: {
   return runDataStage({
     demand: input.demand,
     projection: {
-      roots: [{ id: 'root-1', path: input.root }],
+      roots: [{ ...runRootOf(input.root), id: 'root-1' }],
       resolutionContexts: [{ contextId: 'extent-1', species: 'extent', kind: 'tree', rootId: 'root-1', extentContextId: null, role: 'primary' }],
       resourceRealizations: input.realizations,
     } as unknown as DataStageProjection,

@@ -1036,6 +1036,25 @@ export const CODE_REGISTRY = {
     'data_include_glob_inert',
   ),
 
+  // The same slip for a map an adopter wrote. A code of its own, so silencing one
+  // for `data` says nothing about maps.
+  MAP_GLOB_INERT: entry(
+    'finding',
+    'warning',
+    'A glob of a map in resources.maps, or of resources.unmapped, matches no git-content file outside **/node_modules/**. For a map it is reported when another of its include globs matches; a map no file reaches at all breaks the checks that reach it instead. Reported only for maps the run reaches, and for resources.unmapped when it reaches any.',
+    'Fix or remove the glob. If the map may get no file, set allowEmpty: true on it, or set resources.validation.severity.MAP_GLOB_INERT to ignore.',
+    'map_glob_inert',
+  ),
+
+  // Found from config alone, so a map whose module is broken still warns.
+  MAP_UNUSED: entry(
+    'finding',
+    'warning',
+    'No declared check names a table of this map, so vat resources check and vat validate never run it.',
+    'Name one of its tables in a check, or remove the map. If only vat resources query uses it, set resources.validation.severity.MAP_UNUSED to ignore, which silences it for every map.',
+    'map_unused',
+  ),
+
   // A collection with `dataSchema` whose `include` globs claim no data file in
   // the run's population: the schema validates nothing.
   DATA_SCHEMA_INERT: entry(
@@ -1317,4 +1336,8 @@ export type NonOverridableCode =
   | 'DATA_FILE_NO_ROWS'
   // The same, for a file the `ts` instance routed (`TS_PARSE_ERROR`, `BLOB_NOT_TEXT`, ... are
   // `ts__routes.code` values); the escape is `resources.extractors.ts.exclude`.
-  | 'TS_FILE_NO_ROWS';
+  | 'TS_FILE_NO_ROWS'
+  // The same, for the maps in `resources.maps`: one per file and code, naming every map it stopped
+  // (`MAP_FAILED`, `MAP_CREDENTIAL_FILE`, ... are `<map>__routes.code` values); the escapes are a
+  // map's own `exclude` and `resources.unmapped`.
+  | 'MAP_FILE_NO_ROWS';

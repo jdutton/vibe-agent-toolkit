@@ -54,6 +54,9 @@ export {
 export { DATA_OUTPUT_CAPS } from './parse-limits.js';
 export { pastDataBytes } from './testing/data-cap-fixtures.js';
 
+// A map table's columns, for a suite that writes one into a run database without running a map.
+export { mapTableSpec } from './projection/map-relations.js';
+
 // The one way a fixture writes a content key it did not compute from bytes.
 export { testContentKey } from './testing/test-content-key.js';
 

@@ -133,6 +133,13 @@ describe('a module that is refused', () => {
     expect(await refused(`console.log('here'); ${declaring("parameters: { most: { type: 'integer' } }")}`)).toMatchObject({ printed: ['here'] });
   });
 
+  it.each([
+    ['throws', String.raw`throw new Error('\u001b[2J\u0007 gone');`, { thrown: String.raw`Error: \u001b[2J\u0007 gone` }],
+    ['declares', declaring(String.raw`'\u001b[2J\u0007': 1`), { message: expect.stringContaining(String.raw`\u001b[2J\u0007`) as unknown }],
+  ])('showing a terminal nothing it would act on, in what it %s', async (_what, source, shown) => {
+    expect(await refused(source)).toMatchObject(shown);
+  });
+
   it('for the first of its files in order, whichever compiles first', async () => {
     const here = jobsHere();
     const runJob: RunModuleJob = async (job, byteLength) => {

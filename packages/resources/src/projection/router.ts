@@ -32,6 +32,7 @@ import { dataClaimsFor, type DataClaims } from './data-claims.js';
 import { credentialFileOf } from './data-credential-files.js';
 import { DATA_VARIANT_BY_EXTENSION, DEFAULT_DATA_ROUTE_GLOBS, dataExtensionOf } from './data-default-routes.js';
 import { canonicalJson } from './digest.js';
+import { type PlacedPath, type RootedExtents, rootsByExtent } from './extent-roots.js';
 import { relativize } from './root-relative-path.js';
 import type { RowSetInstanceId } from './row-set-id.js';
 import { tsVariantOf } from './ts-variant.js';
@@ -220,18 +221,18 @@ export function parseRoutingFor<Base extends string | undefined>(config: Project
 }
 
 /** One compiled glob list: whether a root-relative path matches any of its patterns. */
-type PathMatcher = (relativePath: string) => boolean;
+export type PathMatcher = (relativePath: string) => boolean;
 
 /** Every instance's globs are matched this way: dot directories and dot files are ordinary path segments. */
 const ROUTE_GLOB_OPTIONS = { dot: true } as const;
 
 /** Compile a glob list once; an absent or empty list matches nothing. */
-function compileGlobs(patterns: readonly string[] | undefined): PathMatcher {
+export function compileGlobs(patterns: readonly string[] | undefined): PathMatcher {
   return patterns === undefined || patterns.length === 0 ? () => false : picomatch([...patterns], ROUTE_GLOB_OPTIONS);
 }
 
 /** Never routed by any instance, whatever the config says: a dependency's files are not the project's. */
-const IN_NODE_MODULES: PathMatcher = compileGlobs(['**/node_modules/**']);
+export const IN_NODE_MODULES: PathMatcher = compileGlobs(['**/node_modules/**']);
 
 /** The default routes, in the order they are asked; the first match names the variant. */
 const DEFAULT_DATA_ROUTES: ReadonlyArray<{ readonly matches: PathMatcher; readonly variant: DataVariant }> = DEFAULT_DATA_ROUTE_GLOBS
@@ -297,11 +298,11 @@ export function dataRoutingFor(config: ProjectConfig | undefined, claims: DataCl
  * extension the same way.
  * `**\/node_modules/**` is never routed. A credentials file the globs route is then decided by the
  * built-in rule no glob overrides (`data-credential-files.ts`, which owns each kind's stance): a
- * `.yarnrc.yml` is variant `yarnrc`, read through its key allowlist, and every other kind is not routed. Pure: a function of the path
- * and the routing alone.
+ * `.yarnrc.yml` is variant `yarnrc`, read through its key allowlist, and every other kind is not routed. The globs see the path under its root,
+ * and the credentials rule its absolute paths, real and typed. Pure: a function of those and the routing alone.
  */
-export function dataRouteFor(relativePath: string, routing: DataRouting): DataVariant | undefined {
-  const decision = dataRouteDecision(relativePath, routing);
+export function dataRouteFor(file: PlacedPath, routing: DataRouting): DataVariant | undefined {
+  const decision = dataRouteDecision(file, routing);
   return 'variant' in decision ? decision.variant : undefined;
 }
 
@@ -318,10 +319,11 @@ type DataRouteDecision =
   | { readonly unrouted: 'excluded' | 'unrouted' | 'credentials' };
 
 /** The one routing decision behind {@link dataRouteFor}, with why a path is not routed. Pure. */
-export function dataRouteDecision(relativePath: string, routing: DataRouting): DataRouteDecision {
+export function dataRouteDecision(file: PlacedPath, routing: DataRouting): DataRouteDecision {
+  const { path: relativePath } = file;
   if (IN_NODE_MODULES(relativePath)) return { unrouted: 'unrouted' };
   if (routing.exclude(relativePath)) return { unrouted: 'excluded' };
-  const credential = credentialFileOf(relativePath);
+  const credential = credentialFileOf(file);
   if (credential?.stance === 'ini') return { variant: 'ini' };
   const globVariant = globVariantFor(relativePath, routing);
   const routed = globVariant === undefined ? claimedRouteFor(relativePath, routing) : { variant: globVariant };
@@ -436,6 +438,11 @@ export function tsRouteDecision(relativePath: string, routing: TsRouting): TsRou
   return variant === undefined ? { unrouted: 'extension' } : { variant };
 }
 
+/** A run's files, with what says which root each is under. */
+export interface RealizedExtents extends RootedExtents {
+  readonly resourceRealizations: readonly Pick<ResourceRealizationRow, 'extentId' | 'path' | 'contentState'>[];
+}
+
 /** What {@link dataCredentialFileFindings} emits. */
 const DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE = 'DATA_CREDENTIAL_FILE_NOT_ROUTED' satisfies IssueCode;
 
@@ -447,33 +454,33 @@ const DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE = 'DATA_CREDENTIAL_FILE_NOT_ROUTED' s
  * Pure.
  */
 export function dataCredentialFileFindings(
-  realizations: readonly Pick<ResourceRealizationRow, 'path' | 'contentState'>[],
+  projection: RealizedExtents,
   routing: DataRouting,
 ): readonly ValidationIssue[] {
-  const refused = [...new Set(realizations
-    .filter(({ path, contentState }) => contentState !== 'none' && isRefusedCredentialFile(path, routing))
-    .map(({ path }) => path))];
-  return refused.flatMap((path) => {
-    const credential = credentialFileOf(path);
-    if (credential === undefined) return [];
-    return [createRegistryIssue(
+  const rootOf = rootsByExtent(projection);
+  const refused = new Map(projection.resourceRealizations.flatMap(({ extentId, path, contentState }) => {
+    const what = contentState === 'none' ? undefined : refusedCredentialOf({ root: rootOf(extentId), path }, routing);
+    return what === undefined ? [] : [[path, what] as const];
+  }));
+  return [...refused].map(([path, what]) =>
+    createRegistryIssue(
       DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE,
-      `"${path}" is a credentials file (${credential.what}), so the data instance never stores it, whatever`
+      `"${path}" is a credentials file (${what}), so the data instance never stores it, whatever`
         + ' resources.extractors.data glob or collection dataSchema claim matches it: its rows would be kept in the projection store under the cache root,'
         + ' which CI caches. The rule is built in, and a data__* statement about this file answers zero rows. Read the'
         + ' setting from a file that holds no secret, or route it away with resources.extractors.data.exclude, or waive'
         + ' this one path under resources.validation.allow.DATA_CREDENTIAL_FILE_NOT_ROUTED to silence this warning.',
       { field: 'resources.extractors.data', location: path },
-    )];
-  });
+    ));
 }
 
 /**
- * Whether a glob or a claim would route a path that the built-in credentials rule then refuses. The
- * credentials list is asked first: only a path it names is put to the routing (and its claims).
+ * What a file holds that a glob or a claim would route and the built-in credentials rule refuses, else undefined. The
+ * credentials list is asked first: only a file it names is put to the routing (and its claims).
  */
-function isRefusedCredentialFile(path: string, routing: DataRouting): boolean {
-  if (credentialFileOf(path) === undefined) return false;
-  const decision = dataRouteDecision(path, routing);
-  return 'unrouted' in decision && decision.unrouted === 'credentials';
+function refusedCredentialOf(file: PlacedPath, routing: DataRouting): string | undefined {
+  const credential = credentialFileOf(file);
+  if (credential === undefined) return undefined;
+  const decision = dataRouteDecision(file, routing);
+  return 'unrouted' in decision && decision.unrouted === 'credentials' ? credential.what : undefined;
 }

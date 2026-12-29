@@ -72,6 +72,7 @@ function findingsDocument(): Record<string, unknown> {
   const { issues, costs } = runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    maps: {},
     builtins: [],
     checks: { c: { description: 'd', sql: 'V' } },
     only: undefined,
@@ -79,7 +80,7 @@ function findingsDocument(): Record<string, unknown> {
     validation: undefined,
     membersEnumerated: 1,
   });
-  const populated = { population: 'derived', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], membersEnumerated: 1 } as const;
+  const populated = { population: 'derived', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, membersEnumerated: 1 } as const;
   // Through JSON text, as the run publishes it: an `undefined` field is absent, not present-and-undefined.
   const published = JSON.stringify(buildCheckOutputData({ root: '/corpus', durationMs: 3, issues, costs, populated }));
   return JSON.parse(published) as Record<string, unknown>;

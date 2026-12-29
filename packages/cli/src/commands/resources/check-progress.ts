@@ -49,6 +49,7 @@ import { z } from 'zod';
 
 import { turnEventLoop } from '../../utils/event-loop.js';
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
+import { mapsField, MapTallySchema } from '../../utils/projection-maps.js';
 import type { PopulationExtent, ProjectionProvenance, RecomputeWatch } from '../../utils/projection-query.js';
 
 import { SUPERVISED_RUN_NOUN, type SupervisedChild, type SupervisedVerb } from './check-supervisor.js';
@@ -103,6 +104,8 @@ const PopulationEntrySchema = z.strictObject({
   // The TypeScript that answered a `tsconfig_*` relation, carried for the reason every field here
   // is: an interrupted run's document is rebuilt from these lines alone.
   typescriptVersion: z.string().optional(),
+  /** What each map read; absent when the run's statements reach none. */
+  maps: z.record(z.string(), MapTallySchema).optional(),
 });
 
 /**
@@ -169,6 +172,7 @@ const CheckEntrySchema = z.strictObject({
   builtin: z.literal(true).optional(),
   // 🪤 Must be declared: the strict schema DROPS an unknown line, and the check vanishes.
   examined: z.int().nonnegative().optional(),
+  examinedByMaps: z.literal(true).optional(),
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
   // 🔑 A broken check's RESOURCE_CHECK_BROKEN as published, so a killed run rebuilds it word for word.
@@ -193,6 +197,7 @@ const ConvertingEntrySchema = z.strictObject({
   durationMs: z.number(),
   rows: z.number(),
   examined: z.int().nonnegative().optional(),
+  examinedByMaps: z.literal(true).optional(),
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
 });
@@ -276,6 +281,7 @@ export function populationEntry(provenance: ProjectionProvenance, extent: Popula
     lensesEvaluated: [...provenance.lensesEvaluated],
     membersEnumerated: extent.membersEnumerated,
     ...(provenance.typescriptVersion === undefined ? {} : { typescriptVersion: provenance.typescriptVersion }),
+    ...mapsField(provenance.maps),
   };
 }
 

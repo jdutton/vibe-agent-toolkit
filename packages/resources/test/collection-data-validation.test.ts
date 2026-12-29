@@ -41,6 +41,7 @@ import { testContentKey } from '../src/testing.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
 import { rowsOf } from './helpers/data-rows.js';
+import { rootAt } from './helpers/run-root.js';
 
 const BASE_DIR = safePath.join(normalizedTmpdir(), 'vat-claimed-data');
 /** The one schema every verdict here is asked against: compiled once, before the first test, never at collect time. */
@@ -51,7 +52,7 @@ beforeAll(() => {
 const CLAIM: DataClaim = { collection: 'cfg', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
 
 function claimed(relativePath: string, claims: readonly DataClaim[] = [CLAIM]): ClaimedFile {
-  return { absolutePath: safePath.join(BASE_DIR, relativePath), relativePath, contentKey: testContentKey('none', relativePath), claims };
+  return { absolutePath: safePath.join(BASE_DIR, relativePath), root: rootAt(BASE_DIR), relativePath, contentKey: testContentKey('none', relativePath), claims };
 }
 
 /** A fake extraction answering each path from a table, recording every call. */
@@ -326,7 +327,7 @@ describe('renderClaimVerdict: fields, documents and paths', () => {
   });
 
   it('renders a claimed symbolic link as unvalidated, since VAT does not follow it', () => {
-    const link: ClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), relativePath: 'config/link.json', claims: [CLAIM] };
+    const link: ClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), root: rootAt(BASE_DIR), relativePath: 'config/link.json', claims: [CLAIM] };
     const [issue, ...rest] = renderClaimVerdict(link, CLAIM, { kind: 'unvalidated', reason: { kind: 'symlink' } }, BASE_DIR);
     expect(rest).toEqual([]);
     expect(issue).toMatchObject({ code: 'DATA_SCHEMA_UNVALIDATED', location: 'config/link.json' });
@@ -469,7 +470,7 @@ describe('validateClaimedData', () => {
     ['a file the run could not admit', { kind: 'unreadable', code: 'RESOURCE_UNREADABLE' }, 'the run could not admit it (RESOURCE_UNREADABLE)'],
   ] as const)('reports %s after the files, never asking for a verdict, and counts its collection as claiming', async (_, reason, words) => {
     const other: DataClaim = { collection: 'other', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
-    const path: UnadmittedClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), relativePath: 'config/link.json', claims: [CLAIM], reason };
+    const path: UnadmittedClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), root: rootAt(BASE_DIR), relativePath: 'config/link.json', claims: [CLAIM], reason };
     const issues = await validateClaimedData({
       files: [claimed('config/arr.json', [other])],
       unadmitted: [path],

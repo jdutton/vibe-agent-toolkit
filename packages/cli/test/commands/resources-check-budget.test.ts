@@ -73,6 +73,7 @@ const POPULATION: ProgressEntry = {
   populationMs: 1180,
   lensMs: 340,
   lensesEvaluated: ['claude-context'],
+  maps: {},
   membersEnumerated: 8123,
 };
 const FIRST_COST: ProgressEntry = { kind: 'check', name: 'no-markdown', durationMs: 4.25, rows: 3 };
@@ -844,6 +845,7 @@ describe('readCompletedDocument — a child whose exit DISAGREES with its own do
       populationMs: 1180,
       lensMs: 0,
       lensesEvaluated: [],
+      maps: {},
       membersEnumerated: 8123,
     },
     issues: [],
@@ -1394,6 +1396,7 @@ describe('a run stopped while a check\'s rows were being converted', () => {
     expect(() => runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: [],
       checks: { 'big-select': { description: 'big', sql: 'SELECT path FROM a' } },
       only: undefined,
@@ -1473,6 +1476,7 @@ describe('a run stopped while a check\'s examined statement was running', () => 
     expect(() => runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: [],
       checks: { counted: { description: 'counted', sql: 'SELECT path FROM a', examined: 'SELECT path FROM b' } },
       only: undefined,
@@ -1513,6 +1517,7 @@ describe('a killed run rebuilds a check that completed broken exactly as a compl
   const run = (onProgress?: (entry: ProgressEntry) => void): ReturnType<typeof runProjectChecks> => runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    maps: {},
     builtins: [], checks: BROKEN_CHECKS, only: undefined, ask, validation: undefined, membersEnumerated: 2, now: () => 0, onProgress,
   });
 

@@ -67,12 +67,12 @@ describe('the ts instance in the query lane', () => {
 
 describe('rowSetRefusals', () => {
   it('refuses every ts table and derived ts relation under the instance\'s refusal, and nothing of data', () => {
-    const refusals = rowSetRefusals(new Map([['ts', new VatError(GIT_NO_ANSWER_CODE, 'no answer')]]));
+    const refusals = rowSetRefusals('/repo', new Map([['ts', new VatError(GIT_NO_ANSWER_CODE, 'no answer')]]));
     expect([...refusals.keys()]).toStrictEqual([...TS_RELATIONS]);
     expect(TS_RELATIONS).toStrictEqual(['ts__files', 'ts__imports', 'ts__import_names', 'ts__exports', 'ts__routes', 'ts_imports']);
   });
 
   it('refuses nothing when no instance is refused', () => {
-    expect(rowSetRefusals(new Map()).size).toBe(0);
+    expect(rowSetRefusals('/repo', new Map()).size).toBe(0);
   });
 });

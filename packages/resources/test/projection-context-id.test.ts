@@ -24,10 +24,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import type { ContributorStratum, ExtentContribution, ExtentContributor } from '../src/projection/contributor.js';
 import { extentContextId } from '../src/projection/contributors/context-id.js';
-import { rootIdFor } from '../src/projection/identity.js';
+import { runRootOf } from '../src/projection/identity.js';
 import { type ProjectionBase, ProjectionBuilder } from '../src/projection/projection.js';
 
-/** Sentinel root ids, spelled the way `rootIdFor` spells them: `root-` + 32 hex. */
+/** Sentinel root ids, spelled the way `runRootOf` spells them: `root-` + 32 hex. */
 const ROOT_A = 'root-0123456789abcdef0123456789abcdef';
 const ROOT_B = 'root-fedcba9876543210fedcba9876543210';
 
@@ -154,7 +154,7 @@ describe('federated roots depending on the same package', () => {
   it('mints two distinct root ids, so the fixture can tell the two answers apart', () => {
     // Negative control: if both temp roots hashed the same, every assertion
     // below would be about one root and could not fail.
-    expect(rootIdFor(rootA)).not.toBe(rootIdFor(rootB));
+    expect(runRootOf(rootA).id).not.toBe(runRootOf(rootB).id);
   });
 
   it('gives each root its own extent for the shared package name', () => {
@@ -162,8 +162,8 @@ describe('federated roots depending on the same package', () => {
     const idsB = contextIdsOf(contributionB);
 
     // Non-vacuous: both roots really did declare an extent for this package.
-    expect(idsA).toContain(extentContextId(PACKAGE_KIND, rootIdFor(rootA), SHARED_PACKAGE));
-    expect(idsB).toContain(extentContextId(PACKAGE_KIND, rootIdFor(rootB), SHARED_PACKAGE));
+    expect(idsA).toContain(extentContextId(PACKAGE_KIND, runRootOf(rootA).id, SHARED_PACKAGE));
+    expect(idsB).toContain(extentContextId(PACKAGE_KIND, runRootOf(rootB).id, SHARED_PACKAGE));
     // Red against `extent:package:<name>`: the two lists would be identical.
     expect(idsA.filter((id) => idsB.includes(id))).toEqual([]);
   });

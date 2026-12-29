@@ -103,6 +103,16 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   /** Whether JSON spells a value that is no object as it is. */
   const isJson = (value: unknown): boolean => typeof value === 'string' || typeof value === 'boolean' || value === null || Number.isFinite(value);
   const isCallable = (value: unknown): value is Callable => typeof value === 'function';
+  /** What `of` gives for each place of `list`, read by its number: a module's list may have an iterator of its own. */
+  const eachOf = <Value>(list: ArrayLike<unknown>, of: (value: unknown) => Value): Value[] => {
+    const made: Value[] = [];
+    let index = 0;
+    while (index < list.length) {
+      made.push(of(list[index]));
+      index += 1;
+    }
+    return made;
+  };
   const promises = (global['Promise'] as PromiseConstructor).prototype;
 
   // --- A full stack, which no module may hide.
@@ -117,8 +127,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
         const { name, message } = each;
         if (name === 'RangeError' && message === overflow) return true;
         if (name === 'SuppressedError') found.add(each['error']).add(each['suppressed']);
-      } catch (again) {
-        found.add(again);
+      } catch (error_) {
+        found.add(error_);
       }
     }
     return false;
@@ -127,13 +137,14 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
 
   // `catch`, `finally` and the functions of `Promise` all go through `then`; `await` is behind the module's own `catch`.
   const { then: plainThen } = promises;
-  const { then: guardedThen } = {
-    then(this: unknown, onFulfilled: unknown, onRejected: unknown): unknown {
+  const { name: thenName } = plainThen;
+  const { [thenName]: guardedThen } = {
+    [thenName](this: unknown, onFulfilled: unknown, onRejected: unknown): unknown {
       const guarded = isCallable(onRejected) ? (reason: unknown) => { passOn(reason); return onRejected(reason); } : onRejected;
       return apply(plainThen, this, [onFulfilled, guarded]);
     },
   };
-  Reflect.defineProperty(promises, 'then', { value: guardedThen });
+  Reflect.defineProperty(promises, thenName, { value: guardedThen });
 
   // --- What a module threw.
 
@@ -164,8 +175,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   const reading = <Value>(read: () => Value, instead: Value): Value => {
     try {
       return read();
-    } catch (thrown) {
-      passOn(thrown);
+    } catch (error_) {
+      passOn(error_);
       return instead;
     }
   };
@@ -180,9 +191,9 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     try {
       passOn(thrown);
       return threwOf(thrown);
-    } catch (again) {
-      if (isOverflow(again)) return { outcome: 'over-stack' };
-      throw again;
+    } catch (error_) {
+      if (isOverflow(error_)) return { outcome: 'over-stack' };
+      throw error_;
     }
   };
   const threwOf = (thrown: unknown): InsideStop => {
@@ -194,8 +205,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   const answer = (work: () => InsideDeclared | InsideMapped): string => {
     try {
       return JSON.stringify(work());
-    } catch (thrown) {
-      return JSON.stringify(stopOf(thrown));
+    } catch (error_) {
+      return JSON.stringify(stopOf(error_));
     }
   };
 
@@ -243,9 +254,7 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   }, '[unreadable]');
   const print = (...said: unknown[]): void => {
     if (room <= 0) return;
-    const words: string[] = [];
-    for (let index = 0; index < said.length; index += 1) words.push(shownWord(said[index]).slice(0, room + 1));
-    const line = words.join(' ');
+    const line = eachOf(said, (value) => shownWord(value).slice(0, room + 1)).join(' ');
     lines.push(line.slice(0, room).toWellFormed());
     // Each line counts one more, so that empty ones have an end too.
     room -= line.length + 1;
@@ -344,11 +353,7 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   const dataOf = (value: unknown, depth: number): unknown => {
     if (!isObject(value)) return ['function', 'symbol', 'bigint'].includes(typeof value) ? null : value;
     if (depth === 0) return null;
-    if (Array.isArray(value)) {
-      const list: unknown[] = [];
-      for (let index = 0; index < value.length; index += 1) list.push(dataOf(value[index], depth - 1));
-      return freeze(list);
-    }
+    if (Array.isArray(value)) return freeze(eachOf(value, (each) => dataOf(each, depth - 1)));
     const copy = {};
     for (const key of keys(value)) defineProperty(copy, key, { value: dataOf(value[key], depth - 1), enumerable: true });
     return freeze(copy);
@@ -423,8 +428,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     let value: unknown;
     try {
       value = frozenJson(file?.kind === 'json' ? file.text : '');
-    } catch (thrown) {
-      passOn(thrown);
+    } catch (error_) {
+      passOn(error_);
       stop('It is not valid JSON', path);
     }
     const opened = expose(create(null) as object, [['default', always(value)]]);
@@ -555,6 +560,6 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       lift(Object.prototype, Reflect.ownKeys(Object.prototype));
       for (const kind of errors) lift(kind.prototype, ['name', 'message', 'toString', 'constructor']);
     },
-    hidden: [passOn, defineMap, authoring, bounded, ...Object.values(Object.getOwnPropertyDescriptor(new Error(''), 'stack') ?? {}) as unknown[]],
+    hidden: [passOn, defineMap, authoring, bounded, ...Object.values(Object.getOwnPropertyDescriptor(new Error('Read for its stack'), 'stack') ?? {}) as unknown[]],
   };
 }

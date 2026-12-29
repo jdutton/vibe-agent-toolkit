@@ -18,6 +18,7 @@ import { safePath, toForwardSlash } from '../../path-core.js';
 import { followedKindSync } from '../fs/link-following.js';
 import { isWithinUnder } from '../fs/tree-change/link-chain.js';
 
+import { gitFolderOf, gitPathIn } from './git-root.js';
 import { peekGitTreeSnapshot } from './git-snapshot.js';
 import { gitLsFiles, isGitIgnored } from './git-utils.js';
 
@@ -68,8 +69,8 @@ export interface GitTrackerInitOptions {
  * ```
  */
 export class GitTracker {
+  /** The folder git is asked about, by its real path, which every path below is spelled by. */
   private readonly projectRoot: string;
-  private readonly normalizedProjectRoot: string;
   private readonly cache: Map<string, boolean> = new Map();
   /** Absolute paths of all files known to be NOT ignored (tracked + untracked non-ignored). */
   private readonly activeSet: Set<string> = new Set();
@@ -108,8 +109,7 @@ export class GitTracker {
   private gitAnswered = false;
 
   constructor(projectRoot: string) {
-    this.projectRoot = projectRoot;
-    this.normalizedProjectRoot = safePath.resolve(projectRoot);
+    this.projectRoot = gitFolderOf(projectRoot);
   }
 
   /**
@@ -240,7 +240,7 @@ export class GitTracker {
       // it, so anything above is not this tracker's business and must not enter
       // the active set. Everything below is kept verbatim, symlinks and
       // submodule gitlinks included, because `--cached` lists those too.
-      const relativePath = toForwardSlash(safePath.relative(this.normalizedProjectRoot, entry.absolutePath));
+      const relativePath = toForwardSlash(safePath.relative(this.projectRoot, entry.absolutePath));
       // A leading `..` SEGMENT, not a `../` prefix: compared as a path segment,
       // a file legitimately named `..hidden` is kept rather than silently
       // dropped as if it were an escape.
@@ -273,7 +273,7 @@ export class GitTracker {
 
   /**
    * The names {@link initialize} listed: every tracked and untracked-not-ignored
-   * path under the root, absolute and forward-slashed. Names only — git listed
+   * path under the root, absolute, forward-slashed and by its real path. Names only — git listed
    * them without reading or hashing a file, and nothing here stats one. A tracked
    * file deleted from the working tree is still named; a submodule or nested
    * repository is one name, and the files inside it are not in the set (so the
@@ -311,7 +311,7 @@ export class GitTracker {
     }
 
     // projectRoot itself is always an implicit ancestor of everything under it.
-    this.activeAncestors.add(this.normalizedProjectRoot);
+    this.activeAncestors.add(this.projectRoot);
   }
 
   /**
@@ -322,7 +322,7 @@ export class GitTracker {
    * @param start - Forward-slashed absolute directory to begin at
    */
   private recordAncestorsFrom(start: string): void {
-    const root = this.normalizedProjectRoot;
+    const root = this.projectRoot;
     let current = start;
 
     while (current !== root && current.length > root.length) {
@@ -365,7 +365,7 @@ export class GitTracker {
     if (!this.activeSetPopulated) {
       return true;
     }
-    const normalized = safePath.resolve(absolutePath);
+    const normalized = this.asGitSpells(absolutePath);
     // Beneath a refused directory nothing was listed, so "no active descendant"
     // would be a claim the listing never earned.
     return this.activeSet.has(normalized) || this.activeAncestors.has(normalized) || this.beneathUnlistable(normalized);
@@ -451,7 +451,7 @@ export class GitTracker {
       return this.isIgnored(absolutePath);
     }
 
-    const normalized = safePath.resolve(absolutePath);
+    const normalized = this.asGitSpells(absolutePath);
 
     // Paths outside projectRoot can't be answered from the active set alone.
     if (!this.isWithinProjectRoot(normalized)) {
@@ -494,10 +494,15 @@ export class GitTracker {
     }
   }
 
+  /** A path however the caller spells it, as the listing spells it: a project opened through a link is the same project. */
+  private asGitSpells(path: string): string {
+    return gitPathIn(path, this.projectRoot);
+  }
+
   private isWithinProjectRoot(normalizedAbsolutePath: string): boolean {
     // Compared as spelled on every platform, as the active set is looked up: a Windows path in another
     // case is absent from the set, so git must be asked about it.
-    return isWithinUnder(normalizedAbsolutePath, this.normalizedProjectRoot, 'posix');
+    return isWithinUnder(normalizedAbsolutePath, this.projectRoot, 'posix');
   }
 
   /**
@@ -513,9 +518,8 @@ export class GitTracker {
     // paths (drive-prefixed by `path.resolve`) hit the cache instead of
     // falling through to `git check-ignore`. On POSIX this is a no-op for
     // canonical absolute paths but is still required for robustness against
-    // paths containing `..` or trailing slashes. The original filePath is
-    // still passed to `isGitIgnored` — git handles its own normalization.
-    const cacheKey = safePath.resolve(filePath);
+    // paths containing `..` or trailing slashes.
+    const cacheKey = this.asGitSpells(filePath);
 
     const cached = this.cache.get(cacheKey);
     if (cached !== undefined) {
@@ -523,7 +527,7 @@ export class GitTracker {
     }
 
     // Not in cache - call git check-ignore and cache result
-    const ignored = isGitIgnored(filePath, this.projectRoot);
+    const ignored = isGitIgnored(cacheKey, this.projectRoot);
     this.cache.set(cacheKey, ignored);
 
     return ignored;
@@ -551,7 +555,7 @@ export class GitTracker {
    *   THIS tracker's project root — or `null` when git has no record of it
    */
   indexPathFor(absolutePath: string): string | null {
-    return this.indexPaths.get(safePath.resolve(absolutePath).toLowerCase()) ?? null;
+    return this.indexPaths.get(this.asGitSpells(absolutePath).toLowerCase()) ?? null;
   }
 
   /**

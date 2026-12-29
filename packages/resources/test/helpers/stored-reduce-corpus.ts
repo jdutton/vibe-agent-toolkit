@@ -48,6 +48,7 @@ import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../../src/ven
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 
 import { extractorOf, stageInput, staged } from './data-stage-fixture.js';
+import { rootAt } from './run-root.js';
 import { seamState, sequence } from './stored-reduce-seam.js';
 
 // The three seams, installed by whoever imports this module first (vitest hoists these above the imports
@@ -772,7 +773,7 @@ function relocated(input: Parameters<typeof runDataStage>[0], rootPath: string):
   const home = (absolute: string): string => (absolute.startsWith(`${rootPath}/`) ? `${FIXTURE_ROOT_PATH}${absolute.slice(rootPath.length)}` : absolute);
   return {
     ...input,
-    projection: { ...input.projection, roots: input.projection.roots.map((root) => ({ ...root, path: rootPath })) },
+    projection: { ...input.projection, roots: input.projection.roots.map(({ id }) => rootAt(rootPath, { id })) },
     content: {
       read: (entry) => input.content.read({ ...entry, absolutePath: home(entry.absolutePath) }),
       readUnkeyed: (absolutePath, parserKind) => input.content.readUnkeyed(home(absolutePath), parserKind),

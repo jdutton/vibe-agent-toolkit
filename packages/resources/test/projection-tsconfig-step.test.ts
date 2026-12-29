@@ -29,6 +29,7 @@ import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { extractDataRows } from './helpers/data-rows.js';
 import { evictingFirstDeclaredRead, extractorOf, inProcessTsconfigParse, stage, staged, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
 import { recordingReads } from './helpers/recording-reads.js';
+import { rootAt } from './helpers/run-root.js';
 
 const ROOT_ID = 'root-1';
 const ROOT_PATH = '/repo';
@@ -487,7 +488,7 @@ describe('the declared set', () => {
     await expect(handle.read([{ root: ROOT_ID, path: WAIVER, instance: 'data', variant: 'jsonc' }], { tables: ['dataNodes'] })).rejects.toThrow(/test-typecheck-coverage-waiver\.json.*not declared/u);
     await expect(handle.read([{ root: ROOT_ID, path: APP, instance: 'data', variant: 'json' }], { tables: ['dataNodes'] })).rejects.toThrow(/packages\/app\/tsconfig\.json.*not declared/u);
     // The same handle over the run's routes reads the declared pairs.
-    const direct = declaredReadsOver(declared, { routing: { data: ROUTED_WAIVER, ts: tsRoutingFor(undefined) }, routes: (result.derived.dataRoutes ?? []).map((row) => ({ row, id: undefined })), tsRoutes: undefined, read: () => Promise.resolve({ dataNodes: [] }) as never, noRows: () => ({ remedy: '', retryable: false }) });
+    const direct = declaredReadsOver(declared, { routing: { data: ROUTED_WAIVER, ts: tsRoutingFor(undefined) }, roots: [rootAt('/repo', { id: ROOT_ID })], routes: (result.derived.dataRoutes ?? []).map((row) => ({ row, id: undefined })), tsRoutes: undefined, read: () => Promise.resolve({ dataNodes: [] }) as never, noRows: () => ({ remedy: '', retryable: false }) });
     await expect(direct.read([{ root: ROOT_ID, path: WAIVER, instance: 'data', variant: 'jsonc' }], { tables: ['dataNodes'] })).rejects.toThrow(/not declared/u);
   });
 

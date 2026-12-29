@@ -215,21 +215,19 @@ export function countBoundParameters(sql: string): { readonly slots: number; rea
       index += 1;
       continue;
     }
-    const form = placeholder.name ?? (placeholder.slot === undefined ? undefined : `?${placeholder.slot}`);
-    if (form === undefined) {
+    if (placeholder.name === undefined) {
       slots += 1;
     } else {
-      unreachable ??= form;
+      unreachable ??= placeholder.name;
     }
     index = placeholder.end;
   }
   return { slots, unreachable };
 }
 
-/** What one placeholder token is: where it ends, and its `?NNN` slot or its `:name`. */
+/** What one placeholder token is: where it ends, and its text when it is `?NNN` or a `:name`. */
 interface PlaceholderToken {
   readonly end: number;
-  readonly slot?: number;
   readonly name?: string;
 }
 
@@ -247,7 +245,7 @@ function placeholderAt(sql: string, index: number): PlaceholderToken | undefined
   const char = sql[index] ?? '';
   if (char === '?') {
     const end = indexPastRun(sql, index + 1, DIGIT);
-    return end > index + 1 ? { end, slot: Number(sql.slice(index + 1, end)) } : { end };
+    return end > index + 1 ? { end, name: sql.slice(index, end) } : { end };
   }
   if (NAMED_PARAMETER_SIGILS.has(char) && PARAMETER_NAME_CHAR.test(sql[index + 1] ?? '')) {
     const end = indexPastRun(sql, index + 1, PARAMETER_NAME_CHAR);
@@ -662,7 +660,7 @@ export function assertProgramAdmitted(gate: GateConnection, sql: string): void {
 export function assertOpcodesAdmitted(gate: GateConnection, sql: string): void {
   const program = explain(gate.database, sql);
   assertNoQuotedRelation(gate, sql);
-  const named = new Set(relationsNamedBy(sql, queryableRelationNames()).map((name) => name.toLowerCase()));
+  const named = new Set(relationsNamedBy(sql, new Set([...queryableRelationNames(), ...gate.relationOfRootPage.values()])).map((name) => name.toLowerCase()));
   for (const op of program) {
     assertOpAdmitted(gate, sql, op, named);
   }

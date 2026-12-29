@@ -1,5 +1,7 @@
 /** Maps one file by the maps that read it as `raw`. */
 
+import { visibleText } from '@vibe-agent-toolkit/utils';
+
 import { isParseLimitError, isParseWorkerDiedError, OUTPUT_LIMIT_NAMES, type ParseLimitName, type PerRunParseRefusal } from '../parse-limits.js';
 
 import type { MapAnswer, RunModuleJob } from './jobs.js';
@@ -12,7 +14,14 @@ import type { MapRows } from './rows.js';
 export type MapOutcome = {
   /** What the map printed, for a caller that asked for it; else empty. */
   readonly printed: readonly string[];
-} & ({ readonly state: 'facts'; readonly rows: MapRows } | MapFailure);
+} & (MapFacts | MapFailure);
+
+interface MapFacts {
+  readonly state: 'facts';
+  readonly rows: MapRows;
+  /** Their size as JSON. */
+  readonly bytes: number;
+}
 
 interface MapFailure {
   /** `defective`: the file's text decides it, so it fails on every run. `refused`: this run's time, heap, stack or thread. */
@@ -33,18 +42,22 @@ interface FileToMap {
   readonly byteLength: number;
 }
 
+/** The words may be the module's, so they are made safe to print here, before any caller has them. */
+const mapFailed = (message: string, at: ModulePlace | null = null, thrown: string | null = null): MapFailure => ({
+  state: 'defective', code: 'MAP_FAILED', message: visibleText(message), at, thrown: thrown === null ? null : visibleText(thrown),
+});
+
 /** The limits that a file's text decides: past one, it fails on every run. */
 const DECIDED_BY_TEXT: ReadonlySet<ParseLimitName> = new Set(['inputBytes', ...OUTPUT_LIMIT_NAMES]);
 
-const mapFailed = (message: string, at: ModulePlace | null = null, thrown: string | null = null): MapFailure => ({ state: 'defective', code: 'MAP_FAILED', message, at, thrown });
 const pastLimit = (past: PastLimit): MapFailure => ({
   state: DECIDED_BY_TEXT.has(past.limit) ? 'defective' : 'refused', code: 'PARSE_LIMIT_EXCEEDED', at: null, thrown: null,
   message: `The ${past.limit === 'inputBytes' ? 'file' : 'map'} ${pastLimitWords(past)}`,
 });
 
-function outcomeOf(answer: MapAnswer): { readonly state: 'facts'; readonly rows: MapRows } | MapFailure {
+function outcomeOf(answer: MapAnswer): MapFacts | MapFailure {
   switch (answer.outcome) {
-    case 'rows': return { state: 'facts', rows: answer.rows };
+    case 'rows': return { state: 'facts', rows: answer.rows, bytes: answer.bytes };
     case 'misfit': return mapFailed(answer.problem);
     case 'stopped': return mapFailed(answer.at === null ? answer.problem : `${spelledPlace(answer.at)}: ${answer.problem}`, answer.at, answer.words);
     case 'over-limit': return pastLimit(answer);

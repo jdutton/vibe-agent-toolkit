@@ -27,7 +27,7 @@ const names = (count: number, size: number): unknown => ({ marks: [], others: Ar
 describe('the rows a map returns', () => {
   it('are kept as they are, an empty table included, in the declared order', () => {
     const answer = checked({ others: [], marks: [{ name: 'abcd', kind: 'new', open: false, share: 2, line: -3 }] });
-    expect(answer).toStrictEqual({ outcome: 'rows', rows: { marks: [{ line: -3, share: 2, open: false, kind: 'new', name: 'abcd' }], others: [] } });
+    expect(answer).toStrictEqual({ outcome: 'rows', rows: { marks: [{ line: -3, share: 2, open: false, kind: 'new', name: 'abcd' }], others: [] }, bytes: 85 });
     expect(Object.keys((answer as Extract<RowsAnswer, { outcome: 'rows' }>).rows)).toStrictEqual(['marks', 'others']);
   });
 

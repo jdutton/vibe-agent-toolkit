@@ -18,8 +18,8 @@ import { TS_INSTANCE } from '../schemas/projection-ts.js';
 import type { ExtractedDataRows } from './data-extractor.js';
 import { DERIVED_TABLES, isRowSetTable, storedRelationSpecs, type RowSetTableEntry } from './derived-table-registry.js';
 import type { RowOrderSource } from './export.js';
-import type { QueryProjection } from './query-projection.js';
-import { dataCredentialFileFindings, dataRouteFor, routingEmptiness, tsRouteDecision, type DataRouting, type TsRouting } from './router.js';
+import type { PlacedPath } from './extent-roots.js';
+import { dataCredentialFileFindings, dataRouteFor, routingEmptiness, tsRouteDecision, type DataRouting, type RealizedExtents, type TsRouting } from './router.js';
 import { BUILT_IN_DIGESTS, ROW_SET_INSTANCE_FIELDS, rowSetIdOf, type RowSetInstanceField, type RowSetDigests, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetRowTypes, RowSetTableName } from './row-set-table-registry.js';
 import type { ExtractedTsRows } from './ts-extractor.js';
@@ -113,18 +113,18 @@ export interface RowSetInstanceDescriptor extends RowSetDigests {
    * The variant a path is read as, by the instance's routing, or undefined when it is not routed:
    * one of its parser's own variants.
    *
-   * @param path - The path relative to its root, forward slashes
+   * @param file - The path, with its root
    * @param routings - Every built-in instance's routing
    */
-  variantOf(path: string, routings: RowSetRoutings): string | undefined;
+  variantOf(file: PlacedPath, routings: RowSetRoutings): string | undefined;
   /**
    * Why routing this many paths is a config error, or undefined when it is not.
    *
    * @param routed - How many paths of the run's extent it routed
    * @param routings - Every built-in instance's routing
-   * @param realizations - The run's extent
+   * @param projection - The run's extent
    */
-  emptiness(routed: number, routings: RowSetRoutings, realizations: QueryProjection['resourceRealizations']): string | undefined;
+  emptiness(routed: number, routings: RowSetRoutings, projection: RealizedExtents): string | undefined;
   /**
    * One extraction's rows by the instance's table keys, every table present.
    *
@@ -148,9 +148,9 @@ const DATA_DESCRIPTOR: RowSetInstanceDescriptor = {
   noRows: { code: 'DATA_FILE_NO_ROWS', answering: 'Every data__* relation', routeAway: 'route it away with resources.extractors.data.exclude' },
   gitContentOnly: false,
   derivedDemanded: (demand) => demand.dataRoutes || demand.dataValues || demand.workspace || demand.tsconfig || demand.tsResolve,
-  variantOf: (path, routings) => dataRouteFor(path, routings.data),
-  emptiness: (routed, { data }, realizations) =>
-    routingEmptiness(DATA_INSTANCE, routed, data, routed === 0 ? dataCredentialFileFindings(realizations, data).length : 0),
+  variantOf: (file, routings) => dataRouteFor(file, routings.data),
+  emptiness: (routed, { data }, projection) =>
+    routingEmptiness(DATA_INSTANCE, routed, data, routed === 0 ? dataCredentialFileFindings(projection, data).length : 0),
   tablesOf: (rows) => {
     const { files, documents, nodes, conditions } = rows as ExtractedDataRows;
     return {
@@ -169,7 +169,7 @@ const TS_DESCRIPTOR: RowSetInstanceDescriptor = {
   noRows: { code: 'TS_FILE_NO_ROWS', answering: 'Every ts__* relation and ts_imports', routeAway: 'route it away with resources.extractors.ts.exclude' },
   gitContentOnly: true,
   derivedDemanded: (demand) => demand.tsRoutes || demand.tsImports || demand.tsResolve,
-  variantOf: (path, routings) => {
+  variantOf: ({ path }, routings) => {
     const decision = tsRouteDecision(path, routings.ts);
     return 'variant' in decision ? decision.variant : undefined;
   },

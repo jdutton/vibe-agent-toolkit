@@ -166,8 +166,12 @@ for the loud-cwd fallback policy and the projectRoot discovery ladder.
 - `findings` — every finding, flat: `{code, severity, message, location, line?,
   link?, fix?, reference?}`, `location` relative to `data.root`
 - `summary` — `{errors, warnings, info}` over `findings`
-- `data.root` — the project root, the one base every `location` and `path` is
-  relative to
+- `data.root` — the project root as you named it, the one base every `location` and `path` is
+  relative to. Opened through a link, the project is still read under its real path (`roots.path`): the
+  answers and the cache are the ones it has when opened directly, and so is what git ignores. Two
+  exceptions: `vat audit` refuses a link as its argument (`USAGE_INVALID`), so give it the folder's own path
+  or a path below the link; and VAT looks for its config in the folders above the path you gave, so a config
+  above the folder a link leads to is found only by that folder's own path
 - `data.collections` — per configured collection: `resourceCount`, `hasSchema`,
   `validationMode?`, `filesWithErrors`, and `summary` over its files' findings
 - `data.population` — where the file list came from: `store` (the projection
@@ -1026,16 +1030,20 @@ accepted and unused.
 - `data.lensPopulation` (`none` | `store` | `derived`) — the same tell for the
   lenses the statement named: `none` when it named no lensed relation, otherwise
   whether every lens population was a store hit
+- `data.maps`: for each [map](#maps-rows-of-your-own) the statement reaches, how many `files` it read and
+  how many it `dropped` for their kind, by extension. Absent when it reaches none.
 - `data.typescriptVersion`: the version of VAT's TypeScript that answered the
   `tsconfig_*` relations or the resolved import graph; present only when it ran
 
 **Exit Codes:** derived from the published document.
 - `0` - The statement ran over a populated tree — zero rows is an answer, `ok`
-- `1` - The population was empty (`RESOURCE_CHECK_BROKEN`)
+- `1` - The population was empty (`RESOURCE_CHECK_BROKEN`), or a routed `data` or `ts` file, or a file of a map the
+  statement reaches, has no rows (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`, `MAP_FILE_NO_ROWS`; the answer is still published)
 - `2` - The statement was refused (`USAGE_INVALID`: not a query, a second
   statement, an unbound `?`, a name the projection lacks), a derived relation it reads could not
-  be evaluated (under that relation's own refusal code, above), `[path]` names no directory, or
-  the crawl failed
+  be evaluated (under that relation's own refusal code, above), a map it reaches cannot be used or is
+  given no file, or any map's module file is not there (`CONFIG_INVALID`), `[path]` names no directory,
+  or the crawl failed
 
 **Example:**
 ```bash
@@ -1154,7 +1162,7 @@ resources:
   exactly one cell did. Its entry carries `broken: true` with `rows` and no `examined`.
 
 - Its count is published on the check's `data.checks` entry as `examined`. The key is present
-  exactly when the check declares `examined` and that statement completed — absent on a check that
+  exactly when the check declares `examined` and that statement completed, or reaches a map and declares none — absent on a check that
   declares none (and on every built-in), absent rather than `0` when it did not finish.
 - `examined: 0` fails the run as `RESOURCE_CHECK_EXAMINED_NOTHING` (error, exit 1, not overridable),
   naming the check in its `check`; the check's own violations are still reported beside it. The
@@ -1173,6 +1181,9 @@ resources:
   violations statement (the unfinished one cannot be charged) and its message says the run stopped.
 - A check that did not run at all is absent from `data.checks` (or `broken` without `rows`), so
   "examined 0" and "not run" never look alike.
+- **A check that reaches a [map](#maps-rows-of-your-own) and declares no `examined`** gets VAT's own count:
+  the files each of its maps read, with rows or not, summed over the maps. Its entry then carries
+  `examinedByMaps: true`. A declared `examined` wins.
 - ⚠️ `examined` is optional, so a check that declares none can pass over an empty population and
   nothing refuses it. Declare it on every check; a consumer that needs the guarantee can require an
   `examined` key on each `data.checks` entry that is neither `builtin` nor `broken`.
@@ -1267,11 +1278,15 @@ silences a mistyped `include` glob. Only `true` is accepted.
 
 **Credentials files of the named kinds are never stored as data rows**, whatever glob matches them,
 because the rows live in the projection store under the cache root, which CI caches. The rule is
-built in and runs after the order above. The list is closed and matches by file name,
-case-insensitively, at any depth; it is not a guarantee. A secret in a file under any other name
-(a `secrets.yml`, a `kubeconfig.yaml`), or a hard link to a listed file (a name check cannot see
+built in and runs after the order above. The list is closed and matches by the names of
+the file and of the folders it lies in, case-insensitively, at any depth; it is not a guarantee. A secret in a file under any other name
+(a `secrets.yml`), or a hard link to a listed file (a name check cannot see
 one), is routed like any ordinary file, so keep secrets out of files a glob routes. These kinds are
-not routed at all: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
+not routed at all, wherever they lie, so in a project that is itself in a folder named `.docker` its
+`config.json` is not. The folders are those of the project's real path and of the path given to the
+command as its argument. VAT does not see the name of a link reached by `cd` or `--cwd`, or of a link in the middle of a chain: give the path
+as the argument where the command takes one, or list the file under `exclude` (for maps, `resources.unmapped`). The rule is for `data` rows and maps; markdown and
+TypeScript facts are not covered: the frontmatter of a `.env.md`, or the import specifiers of a `.env.ts`, are stored. The kinds: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `*.env`, `.envrc`, `.docker/config.json`, `.dockercfg`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `kubeconfig`, `kubeconfig.yaml`, `kubeconfig.yml`, `*.kubeconfig`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`, `application_default_credentials.json`, `.htpasswd`, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.der`, `*.gpg`, `*.jks`, `*.keystore`, `*.ppk`, `*.crt`, `*.cer`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
 `.yarnrc.yml` or `.yarnrc.yaml` is variant `yarnrc`: it is read as YAML and only these top-level
 keys are kept: `checksumBehavior`, `compressionLevel`, `defaultSemverRangePrefix`, `enableGlobalCache`, `enableImmutableInstalls`, `enableScripts`, `enableStrictSsl`, `enableTelemetry`, `nmHoistingLimits`, `nmMode`, `nodeLinker`, `npmPublishAccess`, `npmPublishRegistry`, `npmRegistries`, `npmRegistryServer`, `npmScopes`, `packageExtensions`, `plugins`, `pnpMode`, `supportedArchitectures`, `yarnPath`. Any other key answers zero rows, so a check about one (`enableHardenedMode`,
 `npmMinimalAgeGate`, `catalog`, `cacheFolder`) passes on nothing. Under a kept key every key starting
@@ -1290,6 +1305,56 @@ routed no file, the `CONFIG_INVALID` refusal says so.
 `*.tfvars.json`) in an earlier version, its secrets were stored in the projection store and may be in
 a CI cache. Rotate them, delete the CI `actions/cache` entries earlier releases saved (a `vat cache prune` cannot reach
 them), and run `vat cache clear` locally.
+
+#### Maps: rows of your own
+
+A map is a module of your repository that turns one file into rows, written with `defineMap` from
+`vibe-agent-toolkit/authoring`. Name it in config, and `vat resources check` and `query` can read its tables:
+
+```yaml
+resources:
+  maps:
+    long_lines_raw:                      # lower snake case, two words or more, no `__`, not `vat_...`
+      module: ./tools/long-lines.ts      # relative to this file
+      include: ['src/**']
+      exclude: ['src/generated/**']
+      parameters: { limit: 120 }
+  unmapped: ['vendor/**']                # files no map gets
+  checks:
+    no-long-lines:
+      description: Lines fit the limit
+      sql: SELECT path, line AS finding_line, length FROM long_lines_raw__long_lines
+```
+
+- **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the file was read
+  as) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. `<map>__routes` has
+  a row for each file the map was given: `root`, `path`, `blob`, `variant`, `state`, `code`.
+- **Files.** Git content only, outside `**/node_modules/**`; a symbolic link is not followed. A file in a
+  submodule, or one git tracks that is not on disk, reaches no map, and no finding says so. The one
+  kind so far is `raw`, any file as text. `resources.extractors.*.exclude` does not reach maps, and
+  `unmapped` does not reach `data__*` or `ts__*`.
+  An `include` or `unmapped` glob that matches nothing is the
+  [`MAP_GLOB_INERT`](../../../docs/validation-codes.md#map_glob_inert) warning; an `exclude` glob that matches
+  nothing is not reported. Globs start at the project root, `src/**` for a folder, and any one that matches is
+  enough, so one that starts with `!` is refused: use `exclude`.
+- **Nothing runs that no statement names.** A map no check names is the
+  [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
+- **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
+  examined; `allowEmpty: true` on the map excuses it. So does a module that cannot be used. Other checks run.
+- **A file with no rows** fails the run as one `MAP_FILE_NO_ROWS`, naming every map it stopped. Fix the map
+  or the file, or keep it out with `exclude` or `unmapped`
+  ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
+- **Credential files** never reach a map that keeps free text: the list above, and `.yarnrc.yml`, `.yarnrc.yaml`,
+  `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. For such a file VAT withholds what the module's own
+  error said.
+- **The module** and all it imports, JSON included, must be git content of this repository, reached
+  through no symbolic link, and no credential file. To share a module, copy it.
+
+`data.maps` in the report says how many files each map read, and how many config chose whose kind the
+module does not take, by extension. Rows are not kept between runs: a run holds 64 MiB of them, as JSON. They are counted file by file, and in
+each file map by map; a file counts though another has the same text. From the first file and map that pass the 64 MiB on,
+that file and map and those after them have no rows. `<map>__routes` says `refused` with `PARSE_LIMIT_EXCEEDED` for each that
+would have had some, and with its own code for one refused for another reason; each such file is a `MAP_FILE_NO_ROWS` error, and the check run fails. Have the maps give fewer rows, or route files away.
 
 **Which files become TypeScript rows** (`resources.extractors.ts`). The extension decides, as the
 variant table under **TypeScript relations** (`vat resources query`, above) gives; the block can

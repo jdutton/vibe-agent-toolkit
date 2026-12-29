@@ -68,6 +68,9 @@ const ONE_READ_PER_RUN =
 const ROW_SET_TIER =
   "the row-set tier's shared proofs (cold, warm, one-file edit, eviction, not demanded: every row-set counter zero in a run naming no row-set relation), enforced by the data-rows system tests; no cost row yet";
 
+/** What the counters of an adopter's maps answer to. */
+const MAPS_RUN = 'zero in a run whose statements reach no map, enforced by maps-in-a-run.integration.test.ts, and each distinct content once a map in one that does, enforced by the MAPPED_SEED of work-counter-seeds.ts; no cost row yet';
+
 /**
  * What every io counter answers to: the primitives' counting table, proved per primitive, not a cost row.
  */
@@ -120,6 +123,8 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "the tier rows validate's checks overlap gate reads to judge its members, summed per member (a content key several members share counts once per member), kept off every store counter so the overlapped and sequential runs count alike, but for the shared tier read when no crawled member reads the tier (resource-scanning-and-caching.md 3.7b); no cost row",
   'collection.matchers.compiled':
     'one compile per collection per holder of the config (registry, MIME resolver, scoped filter), never per file matched, and one per collection declaring `dataSchema` per claim-decider build (a listing\'s narrowing, the registry\'s population filter, data routing, the registry\'s claim decider for membership and validation); enforced by collection-matcher.test.ts; no cost row',
+  'map.modulesLoaded': MAPS_RUN,
+  'map.filesMapped': MAPS_RUN,
   'dataSchema.claimed':
     "files a crawl admitted by a claim alone, counted once in ResourceRegistry.populationFrom (the one site the listing and the stored lane both pass through); zero for a project with no `dataSchema`; enforced by `population-claims.integration.test.ts` and `collection-data-schema.integration.test.ts`; no cost row",
   'dataSchema.extracted':

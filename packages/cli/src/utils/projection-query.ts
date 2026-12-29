@@ -76,10 +76,12 @@ import {
   runDataStage,
   storedRelationSpecs,
   storeMissOf,
+  toldTyped,
   tsRoutingFor,
   wholeQueryProjection,
   withPopulationRun,
   type DataValuesSource,
+  type DerivedTableSpec,
   type FactStore,
   type LensRefusalCode,
   type PopulationCache,
@@ -118,7 +120,8 @@ import {
   type LensRefusal,
   type LensRows,
 } from './projection-lenses.js';
-import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
+import { mapNamesIn, mapsReachedIn, type MapTallies, refusalByMaps, requireMapModules, runMaps, type RunMaps } from './projection-maps.js';
+import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
 
 /** What SQLite says when a statement names a table the schema does not have, before the name. */
@@ -265,6 +268,12 @@ export interface ProjectionProvenance {
    * run fact, not a cache key: the VAT version already identifies the vendored copy.
    */
   readonly typescriptVersion?: string;
+
+  /**
+   * What each map the run's statements reach read: how many files, and how many it was given and does
+   * not take. Empty when they reach none, and without a map that was refused.
+   */
+  readonly maps: MapTallies;
 }
 
 /**
@@ -353,10 +362,14 @@ export function describedFailure(sql: string, error: unknown, unhydrated: Unhydr
 export interface UnhydratedRelations {
   readonly absent: ReadonlySet<string>;
   readonly withheld: ReadonlyMap<string, string>;
+  /** The relations of the run's maps, which no registry lists. */
+  readonly ofMaps: readonly DerivedTableSpec[];
+  /** The maps config names that the run did not run, whose tables only their modules say. */
+  readonly idleMaps: readonly string[];
 }
 
-/** What the compile probe lacks: nothing, since it holds every queryable relation. */
-export const NOTHING_UNHYDRATED: UnhydratedRelations = { absent: new Set(), withheld: new Map() };
+/** What the compile probe lacks: nothing, since it holds every queryable relation, and is asked of no map. */
+export const NOTHING_UNHYDRATED: UnhydratedRelations = { absent: new Set(), withheld: new Map(), ofMaps: [], idleMaps: [] };
 
 /** A resolve step's relations, by SQL name: refused together when the step refuses. */
 function relationsProducedBy(producer: 'workspace' | 'tsconfig' | 'tsResolve'): readonly string[] {
@@ -444,6 +457,12 @@ export function refusedStatement(sql: string, refusals: ReadonlyMap<string, Lens
   return new RelationRefusedError(refused.refusal, `This statement reads ${relation}, a derived relation that could not be evaluated for this run: ${refused.refused}`, refused.path);
 }
 
+/** {@link refusedStatement}, for a statement that reaches a map. */
+function refusedByMaps(sql: string, maps: RunMaps): RelationRefusedError | undefined {
+  const refused = refusalByMaps(sql, maps);
+  return refused === undefined ? undefined : new RelationRefusedError(refused.refusal, refused.refused);
+}
+
 /**
  * Compile every statement a run intends to ask, against the schema and NO rows,
  * before anything is populated.
@@ -482,10 +501,11 @@ export function refusedStatement(sql: string, refusals: ReadonlyMap<string, Lens
  *
  * @param statements - Every statement the run will ask, in any order, each with
  *   the values it will bind
+ * @param idleMaps - The maps config names, for a refusal to list: these statements reach none
  * @throws The same legible failure `ask` throws, for the first statement that
  *   does not compile or does not pair its placeholders with its values
  */
-export async function assertQueriesCompile(statements: readonly PreflightStatement[]): Promise<void> {
+export async function assertQueriesCompile(statements: readonly PreflightStatement[], idleMaps: readonly string[]): Promise<void> {
   if (statements.length === 0) return;
   // 🔑 A compile PROBE, not the run database: this runs before any lens is
   // evaluated, and the run database has no table for an unevaluated relation.
@@ -497,7 +517,7 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
       try {
         probe.assertCompiles(sql, parameters);
       } catch (error) {
-        throw describedFailure(sql, error, NOTHING_UNHYDRATED);
+        throw describedFailure(sql, error, { ...NOTHING_UNHYDRATED, idleMaps });
       }
     }
   } finally {
@@ -579,7 +599,10 @@ export async function withQueriedProjection<T>(
   // else here is shared: a verb that forgot it would silently go back to paying
   // a full population to learn about a typo, and nothing in its output would say
   // so.
-  await assertQueriesCompile(options.preflight ?? []);
+  // What config alone shows wrong with a map refuses the run here too. A map's tables are known only
+  // once its module has run, so a statement that reaches one is compiled when it is asked.
+  requireMapModules(root);
+  await assertQueriesCompile((options.preflight ?? []).filter(({ sql }) => mapsReachedIn(root, [sql]).length === 0), mapNamesIn(root));
   const blobRows = blobRowsFor(options);
 
   // 🚨 OUTSIDE `withPopulationCache`, and it must stay outside. That helper
@@ -707,7 +730,10 @@ type QueriedProjectionWork<T> = (
   // instance that has no rows this run, empty when no statement names a relation of either. Every
   // relation of the instance answers without such a file, so the caller must publish these: they are
   // what keeps one broken file failing the run.
+  // Beside them, one `MAP_FILE_NO_ROWS` for each file and code a map the statements reach has no rows for.
   rowSetFindings: readonly ValidationIssue[],
+  // One `MAP_GLOB_INERT` for each glob of those maps that matches nothing: said, and no failure by itself.
+  inertMapGlobs: readonly ValidationIssue[],
 ) => Promise<T> | T;
 
 /**
@@ -750,7 +776,7 @@ export async function askPopulatedProjection<T>(
   const plan = planHydration({ statements: run.statements, roots: projection.roots });
   // The run's git content, once per run, before the data stage that may read it. A run served its
   // extent from the store never enumerated, so the listing checks the tree is still listable.
-  const listed = plan.gitContent ? listGitContent({ roots: projection.roots, extentServed: outcome.population === 'store' }) : undefined;
+  const listed = plan.gitContent ? listGitContent(root, { roots: projection.roots, extentServed: outcome.population === 'store' }) : undefined;
   const gitContent = listed !== undefined && 'refused' in listed ? undefined : listed;
   // A tree git cannot list refuses the statements that name git content, never the whole run: with
   // no listing neither the tsconfig nor the resolve step runs, and their relations are refused with `git_content`.
@@ -766,6 +792,9 @@ export async function askPopulatedProjection<T>(
     return { data: staged, runDatabase: hydrated };
   });
   try {
+    const maps = await runMaps({ root, statements: run.statements, projection, populationRun: run.populationRun, gitNoAnswer: (error) => gitNoAnswerRefusal(root, error) });
+    if (maps.relations.length > 0) await runDatabase.writeRelations(maps.relations);
+    const ofMaps = maps.relations.map(({ spec }) => spec);
     // 🚨 The population clock STOPS HERE, before the lens runs, so
     // `populationSecs` never contains `lensSecs`: the two are published side by
     // side to compare a served population against a derived one, and must not
@@ -813,14 +842,14 @@ export async function askPopulatedProjection<T>(
     const lensMs = lenses.length === 0 ? 0 : performance.now() - lensStart;
     // The shared setup is done. Everything after this line is the caller's.
 
-    /** Run one statement against the run database, unless it names a relation a lens refused. */
+    /** Run one statement against the run database, unless it names a relation a lens or a map refused. */
     const guarded = <R>(sql: string, execute: () => R): R => {
-      const refused = refusedStatement(sql, refusals);
+      const refused = refusedStatement(sql, refusals) ?? refusedByMaps(sql, maps);
       if (refused !== undefined) throw refused;
       try {
         return execute();
       } catch (error) {
-        throw describedFailure(sql, error, { absent, withheld: plan.withheld });
+        throw describedFailure(sql, error, { absent, withheld: plan.withheld, ofMaps, idleMaps: mapNamesIn(root).filter((name) => !Object.hasOwn(maps.tallies, name)) });
       }
     };
     const ask: AskProjection = (sql, ...parameters) => guarded(sql, () => runDatabase.query(sql, ...parameters));
@@ -836,6 +865,7 @@ export async function askPopulatedProjection<T>(
         // Only the lenses that ANSWERED: a refused one produced no relation.
         lensesEvaluated: evaluated,
         ...(data.typescriptVersion === undefined ? {} : { typescriptVersion: data.typescriptVersion }),
+        maps: maps.tallies,
       },
       // Read off the PROJECTION rather than counted back out of the run database with
       // a `SELECT COUNT(*)`: a count that travelled through the same `ask` the
@@ -844,7 +874,8 @@ export async function askPopulatedProjection<T>(
       { membersEnumerated: projection.resourceRealizations.length },
       projection,
       columnsOf,
-      data.findings,
+      [...data.findings, ...maps.noRows],
+      maps.inertGlobs,
     );
   } finally {
     // Closed however the work ends. An in-memory database is reclaimed with the
@@ -859,14 +890,15 @@ export async function askPopulatedProjection<T>(
  * answer for the tree: no repository (`GIT_NO_ANSWER`) or no git binary (`GIT_NOT_FOUND`). Any
  * other failure (a directory git cannot list, which the cold crawl refuses the same way) stops the run.
  *
+ * @param root - The run's root, as the user typed it
  * @param input - See {@link gitContentListing}
  * @returns The listing, or the refusal
  */
-function listGitContent(input: Parameters<typeof gitContentListing>[0]): QueryGitContent | LensRefusal {
+function listGitContent(root: string, input: Parameters<typeof gitContentListing>[0]): QueryGitContent | LensRefusal {
   try {
     return gitContentListing(input);
   } catch (error) {
-    return gitNoAnswerRefusal(error);
+    return gitNoAnswerRefusal(root, error);
   }
 }
 
@@ -875,13 +907,15 @@ function listGitContent(input: Parameters<typeof gitContentListing>[0]): QueryGi
  * repository (`GIT_NO_ANSWER`, published as `INPUT_UNREADABLE`) or no git binary (`GIT_NOT_FOUND`,
  * `BACKEND_UNAVAILABLE`).
  *
+ * @param root - The run's root, as the user typed it and the refusal names it
  * @param error - What the git read threw
  * @returns The refusal
  * @throws The error itself, when it is any other failure
  */
-function gitNoAnswerRefusal(error: unknown): LensRefusal {
-  if (!isVatError(error, GIT_NO_ANSWER_CODE) && !isVatError(error, GIT_NOT_FOUND_CODE)) throw error;
-  return { refusal: refusalCodeOf(error) as LensRefusalCode, refused: errorMessageOf(error) };
+function gitNoAnswerRefusal(root: string, error: unknown): LensRefusal {
+  const told = toldTyped(settledRoot(root), error);
+  if (!isVatError(told, GIT_NO_ANSWER_CODE) && !isVatError(told, GIT_NOT_FOUND_CODE)) throw told;
+  return { refusal: refusalCodeOf(told) as LensRefusalCode, refused: errorMessageOf(told) };
 }
 
 /**
@@ -889,13 +923,14 @@ function gitNoAnswerRefusal(error: unknown): LensRefusal {
  * refusal under every one of its relations' names (`TS_RELATIONS` for `ts`). The stage refuses an
  * instance only when git gives no answer for its git content, so every other relation still answers.
  *
+ * @param root - The run's root, as the user typed it
  * @param refusals - The stage's refusals, by instance
  * @returns The refusals, by relation name
  * @throws The instance's error, when it is not git's no-answer
  */
-export function rowSetRefusals(refusals: ReadonlyMap<string, Error>): ReadonlyMap<string, LensRefusal> {
+export function rowSetRefusals(root: string, refusals: ReadonlyMap<string, Error>): ReadonlyMap<string, LensRefusal> {
   return new Map([...refusals].flatMap(([instance, error]) => {
-    const refused = gitNoAnswerRefusal(error);
+    const refused = gitNoAnswerRefusal(root, error);
     return relationsOfInstance(instance).map((name) => [name, refused] as const);
   }));
 }
@@ -1002,7 +1037,7 @@ async function stageData(
   const config = loadConfigCached(run.root, 'source');
   const staged = await runDataStage({
     demand,
-    projection: run.projection,
+    projection: { ...run.projection, roots: [populationRun.content.rootOf(run.root)] },
     routing: { data: dataRoutingFor(config), ts: tsRoutingFor(config) },
     content: dataStageContentOf(populationRun.content),
     extractor: populationRun.dispatcher,
@@ -1030,7 +1065,7 @@ async function stageData(
     ...(staged.dataValues === undefined ? {} : { dataValues: staged.dataValues }),
     derived: { ...staged.derived, ...workspace.rows, ...tsconfig.rows, ...tsResolve.rows },
     findings: rowSetDefectIssues(staged.defects),
-    refusals: new Map([...workspace.refusals, ...tsconfig.refusals, ...tsResolve.refusals, ...rowSetRefusals(staged.refusals)]),
+    refusals: new Map([...workspace.refusals, ...tsconfig.refusals, ...tsResolve.refusals, ...rowSetRefusals(run.root, staged.refusals)]),
     ...(typescriptVersion === undefined ? {} : { typescriptVersion }),
   };
 }
@@ -1159,13 +1194,14 @@ export function tsResolveRelations(answer: TsResolveAnswer | undefined): { reado
  * @param root - The project root whose config routes the instance
  * @param projection - The run's projection
  * @param projection.resourceRealizations - Its realizations, the paths a glob can match
+ * @param projection.resolutionContexts - What says which root each is under
  * @param projection.roots - Its roots, as hydration plans with them
  * @param statements - The statements whose answers the findings are about, or undefined to say them whatever is named
  * @returns The findings, resolved
  */
 export function dataRoutingFindings(
   root: string,
-  projection: Pick<PathProjection, 'resourceRealizations' | 'roots'>,
+  projection: Pick<PathProjection, 'resourceRealizations' | 'resolutionContexts' | 'roots'>,
   statements: readonly string[] | undefined,
 ): readonly ValidationIssue[] {
   if (statements !== undefined) {
@@ -1176,7 +1212,7 @@ export function dataRoutingFindings(
   const routing = dataRoutingFor(config);
   return resolveFindings([
     ...dataIncludeGlobInertFindings(projection.resourceRealizations, routing),
-    ...dataCredentialFileFindings(projection.resourceRealizations, routing),
+    ...dataCredentialFileFindings({ ...projection, roots: [settledRoot(root)] }, routing),
   ], config?.resources?.validation ?? {});
 }
 
@@ -1263,13 +1299,13 @@ export function describeQueryFailure(sql: string, message: string, unhydrated: U
   //
   // Which relations the statement names is read by the scan the planner and the gate share, so a
   // relation spelled only inside a literal or a comment is not listed as one the statement reads.
-  const askable = queryableRelationSpecs();
+  const askable: readonly Pick<DerivedTableSpec, 'name' | 'columns'>[] = [...queryableRelationSpecs(), ...unhydrated.ofMaps];
   const held = askable.filter((spec) => !unhydrated.absent.has(spec.name));
   const namedNames = new Set(relationsNamedBy(sql, held.map((spec) => spec.name)));
   const named = held.filter((spec) => namedNames.has(spec.name));
   const surface = named.length > 0
     ? named.map((spec) => `  ${spec.name}(${spec.columns.join(', ')})`).join('\n')
-    : askable.map((spec) => `  ${spec.name}`).join('\n');
+    : [...askable.map(({ name }) => name), ...unhydrated.idleMaps.flatMap((map) => [`${map}__routes`, `${map}__<table>`])].map((name) => `  ${name}`).join('\n');
   const heading = named.length > 0
     ? 'The tables this statement names hold these columns:'
     : 'This tree is queryable through these relations:';
@@ -1281,35 +1317,38 @@ export function describeQueryFailure(sql: string, message: string, unhydrated: U
 const LEADING_TOKEN = /^\S+/u;
 
 /**
- * The queryable relation SQLite named in a `no such table` message, by SQL name, or undefined.
- * Schema-qualified (`main.edges`) and any case are read as the relation they spell.
+ * The name SQLite put in a `no such table` message, or undefined for any other message.
+ * Schema-qualified (`main.edges`) is read as the relation it spells.
  *
  * @param message - What the engine said
- * @returns The relation
+ * @returns The name, in the statement's own case
  */
-function missingRelationOf(message: string): string | undefined {
+function missingNameOf(message: string): string | undefined {
   const at = message.indexOf(NO_SUCH_TABLE);
   if (at < 0) return undefined;
   const spelled = LEADING_TOKEN.exec(message.slice(at + NO_SUCH_TABLE.length))?.[0] ?? '';
-  const bare = spelled.slice(spelled.lastIndexOf('.') + 1).toLowerCase();
-  return queryableRelationNames().find((name) => name.toLowerCase() === bare);
+  return spelled.slice(spelled.lastIndexOf('.') + 1);
 }
 
 /**
  * Why the engine found no table for a relation this run database does not hold, or undefined when
  * the table it named is no queryable relation. Read ONLY from the engine's `no such table`: a
- * withheld relation names its reason; any other names the spellings a statement reads it by.
+ * withheld relation names its reason; any other names the spellings a statement reads it by. A
+ * statement that names a table of a map as an identifier reaches the map, so a table of an idle
+ * map can be missing only because it was spelled as a string.
  *
  * @param message - What the engine said
  * @param unhydrated - What the run database does not hold
  * @returns The explanation, or undefined
  */
 function unhydratedRelationOf(message: string, unhydrated: UnhydratedRelations): string | undefined {
-  const missing = missingRelationOf(message);
-  if (missing === undefined) return undefined;
+  const spelled = missingNameOf(message);
+  if (spelled === undefined) return undefined;
+  const lower = spelled.toLowerCase();
+  const missing = queryableRelationNames().find((name) => name.toLowerCase() === lower) ?? spelled;
   const reason = unhydrated.withheld.get(missing);
   if (reason !== undefined) return `This statement reads ${missing}, which this run withheld: ${reason}.`;
-  if (!unhydrated.absent.has(missing)) return undefined;
+  if (!unhydrated.absent.has(missing) && !unhydrated.idleMaps.some((map) => lower.startsWith(`${map}__`))) return undefined;
   return `This statement reads ${missing}, which this run did not hydrate: a statement reads a relation only when`
     + ` it names it itself as an identifier — ${identifierSpellings(missing).join(', ')}.`
     + ` A single-quoted '${missing}' is a string, not a name. Name it as an identifier in this statement.`;

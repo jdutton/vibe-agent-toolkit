@@ -109,6 +109,7 @@ import {
   FilesystemExtentContributor,
 } from './contributors/filesystem-extent.js';
 import { crawlSourceFor, type CrawlSource, type CrawlSourceKind, type PopulationUnreadablePolicy, type RootListing } from './crawl-source.js';
+import { tellingTyped } from './identity.js';
 import {
   MEMBERSHIP_EXTENT_REQUEST,
   populate,
@@ -489,7 +490,7 @@ async function membershipThrough(
   options: TreePopulationOptions & { readonly outputs: readonly string[] },
   contributorsFor: (source: CrawlSource) => ResourceContributors,
 ): Promise<ResourceEnumeration> {
-  const root = safePath.resolve(options.root);
+  const { real: root } = options.run.content.rootOf(options.root);
 
   // Selected here, one call earlier than `FilesystemExtentContributor` would
   // select it, so the INSTANCE that enumerates is nameable afterwards. Which
@@ -561,7 +562,7 @@ export async function buildResourceListing(
     readonly members: PopulationMembers;
   },
 ): Promise<ResourceEnumeration> {
-  const root = safePath.resolve(options.root);
+  const { real: root } = options.run.content.rootOf(options.root);
   const source = options.listing.narrowed(options.members, options.unreadable);
   const registry = new ContributorRegistry();
   const filesystem = new FilesystemExtentContributor(() => source, 'deferred');
@@ -608,11 +609,13 @@ export async function buildResourceListing(
  *   which reads the stored rows, so a hit reports what the derive did
  */
 export function buildResourceProjection<Rows extends QueryBlobRows>(options: TreePopulationOptions, blobRows: Rows): Promise<QueryPopulateResults[Rows]> {
-  const root = safePath.resolve(options.root);
-  // A projection is built to be read: the root is the tree the verb examines,
-  // so no output is declared.
-  const source = crawlSourceFor(root, []);
-  return populateForQuery(resourcePopulateOptions(options, root, resourceContributors(() => source)), blobRows);
+  const root = options.run.content.rootOf(options.root);
+  return tellingTyped(root, () => {
+    // A projection is built to be read: the root is the tree the verb examines,
+    // so no output is declared.
+    const source = crawlSourceFor(root.real, []);
+    return populateForQuery(resourcePopulateOptions(options, root.real, resourceContributors(() => source)), blobRows);
+  });
 }
 
 /**

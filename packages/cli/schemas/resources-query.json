@@ -221,6 +221,36 @@
         "typescriptVersion": {
           "type": "string"
         },
+        "maps": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "dropped": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "required": [
+              "files",
+              "dropped"
+            ],
+            "additionalProperties": false
+          }
+        },
         "boundsStatement": {
           "type": "string"
         },

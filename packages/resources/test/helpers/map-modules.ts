@@ -9,7 +9,8 @@ import type { ModuleFiles } from '../../src/modules/files.js';
 import type { MapAnswer, ModuleJob, RunModuleJob } from '../../src/modules/jobs.js';
 import { LateFailures } from '../../src/modules/late-failures.js';
 import { Linker, type ModuleFile } from '../../src/modules/link.js';
-import { AUTHORING_SPECIFIER, packProgram, type PackedProgram } from '../../src/modules/program.js';
+import type { MapOutcome } from '../../src/modules/map-raw.js';
+import { AUTHORING_SPECIFIER, type CompiledModule, packProgram, type PackedProgram } from '../../src/modules/program.js';
 import { mappedFile, OpenProgram, runProgramJob } from '../../src/modules/run-program.js';
 import { DEFAULT_PARSE_LIMITS, type ParseLimits } from '../../src/parse-limits.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
@@ -29,16 +30,33 @@ const answer = (text) => {${body}};
 export default defineMap({ input: { kinds: ['raw'] }, tables: ${JSON.stringify(ANSWERS)}, map: ({ text }) => ({ answers: [{ value: String(answer(text)) }] }) });`;
 }
 
+/** What each file compiled to, by its path and text, which are all that a compile reads: many programs share a file. */
+const compiledFiles = new Map<string, CompiledModule>();
+
+function compiledOnce(path: string, text: string): CompiledModule {
+  const key = JSON.stringify([path, text]);
+  const held = compiledFiles.get(key);
+  if (held !== undefined) return held;
+  const answer = compileModule(typescript, path, text);
+  if (!answer.ok) throw new Error(answer.problem);
+  compiledFiles.set(key, answer.compiled);
+  return answer.compiled;
+}
+
 /** Compiles `source` as {@link ENTRY}, beside `others`, which it imports as `./<name>`, for what it returns to be held to `tables`. */
 export function programOf(source: string, others: Readonly<Record<string, string>> = {}, tables: TableSpecs = ANSWERS): PackedProgram {
   const files = Object.entries({ 'rule.ts': source, ...others }).map(([name, text]): ModuleFile => {
     const path = `tools/${name}`;
     if (name.endsWith('.json')) return { path, text };
-    const answer = compileModule(typescript, path, text);
-    if (!answer.ok) throw new Error(answer.problem);
-    return { path, compiled: answer.compiled };
+    return { path, compiled: compiledOnce(path, text) };
   });
   return packProgram({ entry: ENTRY, files: new Linker(new Map(files.map((file) => [file.path, file]))).program(ENTRY), tables, parameters: {} });
+}
+
+/** What mapping a file by an {@link answering} map gives when its one row says `value`. */
+export function factsOf(value: string, printed: readonly string[] = []): MapOutcome {
+  const rows = { answers: [{ value }] };
+  return { state: 'facts', rows, bytes: JSON.stringify(rows).length, printed };
 }
 
 /** What the one row of an {@link answering} map says, or how it failed. */

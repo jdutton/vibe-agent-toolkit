@@ -74,7 +74,8 @@ export async function populateAndReport<R>(
   storeMissOf: (result: R) => StoreMiss | undefined,
 ): Promise<R> {
   const { root, run, cache, logger, population } = options;
-  const gitTracker = await gitTrackerForProjectRoot(root);
+  // By the real path: a root linked into a repository has none above the link.
+  const gitTracker = await gitTrackerForProjectRoot(run.content.rootOf(root).real);
   const result = await build(populationWiring(run, gitTracker, cache, root));
   const refusals = describeBlobRefusals(refusalRowsOf(result));
   if (refusals !== undefined) logger.warn(`${population} population: ${refusals}`);

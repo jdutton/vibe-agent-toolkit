@@ -2,7 +2,7 @@
 
 import { type ParameterValue, readParameters } from '@vibe-agent-toolkit/schema/module-parameters';
 import type { MapKind, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
-import { VatError } from '@vibe-agent-toolkit/utils';
+import { VatError, visibleText } from '@vibe-agent-toolkit/utils';
 
 import { isParseLimitError, isParseWorkerDiedError } from '../parse-limits.js';
 
@@ -84,7 +84,9 @@ export async function loadMap(from: LoadsFrom, wanted: MapToLoad): Promise<MapLo
     return { ok: true, map: await new MapLoader(from, wanted.module).load(wanted.parameters) };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
-    return { ok: false, refusal: { code: 'CONFIG_INVALID', at: error.at, message: error.message, thrown: error.thrown, printed: error.printed } };
+    const { at, message, thrown, printed } = error;
+    // The words may be the module's, so they are made safe to print here, before any caller has them.
+    return { ok: false, refusal: { code: 'CONFIG_INVALID', at, message: visibleText(message), thrown: thrown === null ? null : visibleText(thrown), printed } };
   }
 }
 

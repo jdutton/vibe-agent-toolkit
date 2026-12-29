@@ -65,6 +65,7 @@ import { formatDurationSecs } from '../../utils/duration.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
 import { assertDirectoryArgument, projectRootOrLoudCwd, projectRootOrNull } from '../../utils/project-root-policy.js';
+import { mapsField } from '../../utils/projection-maps.js';
 import {
   dataRoutingFindings,
   withQueriedProjection,
@@ -196,6 +197,7 @@ export function buildProjectionQueryReport(input: ProjectionQueryPayloadInput): 
       lensPopulation: input.lensPopulation,
       // The TypeScript that answered a `tsconfig_*` relation, present exactly when one did.
       ...(input.typescriptVersion === undefined ? {} : { typescriptVersion: input.typescriptVersion }),
+      ...mapsField(input.maps),
       // The bounds of the rows, stated ONCE and only when a bounded lens ran —
       // `relation-limits.ts` carries why the SQL route owes them at all.
       ...relationBoundsFor(input.lensesEvaluated),
@@ -268,18 +270,19 @@ function runProjectionQuery(options: {
   const { root, sql, parameters, logger, base, onProgress, watched } = options;
   // The statement is compiled against the empty schema first, so a typo'd
   // column — or a `?` with no `--param` behind it — costs milliseconds instead
-  // of a full population.
+  // of a full population. One that reaches a map (`resources.maps`) is compiled only when it is
+  // asked: until the map's module has run, nothing knows its tables.
   return withQueriedProjection(
     // `statements` as well as `preflight`, and the two are not redundant: the
     // preflight COMPILES this statement early, while `statements` decides which
     // projection tables are hydrated, which lenses are evaluated and, with
     // `perFileRows: 'as-named'`, whether a hit reads the per-file rows at all.
     { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base, watched },
-    (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
+    (ask, provenance, extent, projection, columnsOf, rowSetFindings, inertMapGlobs) => {
       // 🔑 Stderr, never the document: the document's findings are only the routed files the answer
       // omits (`rowSetFindings`, a `*_FILE_NO_ROWS` error each). Written with its code, as `check` reports
       // it, at the severity the project resolves.
-      reportFindings(dataRoutingFindings(root, projection, [sql]), { verbose: true, write: (line) => logger.warn(line) });
+      reportFindings([...dataRoutingFindings(root, projection, [sql]), ...inertMapGlobs], { verbose: true, write: (line) => logger.warn(line) });
       // A supervised child's units: the population, then the statement (the log reads it as
       // `idle`), then the answer being written. Unsupervised, the optional calls are no-ops.
       onProgress?.(populationEntry(provenance, extent));

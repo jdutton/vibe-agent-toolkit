@@ -72,10 +72,8 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    guards that also need package entry points or a build's own configs, starting with the check
    that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
-   (one or several) and the paths it applies to, which together are its routing, its parameters
-   (stated, or from a relation that needs no parse of a file of any kind the map consumes;
-   data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived from them) count
-   as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`)), and its declared tables.
+   (one or several) and the paths it applies to, which together are its routing, its parameters,
+   each stated in config, and its declared tables. Built for the `raw` kind, its rows held for the run.
    It runs on the one parse per file per kind, cached per map under its
    [row-set identity](./fact-extractors.md#row-set-identity), held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
@@ -208,18 +206,14 @@ the kind of rule it unblocks.
   in place of copying each named table into the run database. It would also cut the warm copy
   floor, and with it the per-run cost of copying whole map tables, which scales with the
   repository. What would bring it forward: a lab record where the copy dominates a warm run.
-- **A stage graph.** Its two-level case, a map parameter resolved from a relation no adopter
-  map produces, is part of the map contract (item 8). What remains: maps, then derived relations, then
+- **A stage graph.** Maps, then derived relations, then
   reduces, where a derived relation's input set comes from a map (for example, which configs a build compiles, read off a map over build
   files rather than a config list). What would bring it forward: a second case after
   `resources.typescript.configs`, the declared tsconfig list.
-- **A map parameter from the built-in `ts__*` rows.** In the map contract (item 8), a
-  relation-sourced parameter comes only from a relation that needs no parse of a file of any kind
-  the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived
-  from them) count as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`). A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
-  job a file would be parsed twice, which the one-parse rule forbids, or every tree would be held
-  across the pass at a memory cost no one has bounded. What would bring it forward: a guard whose
-  vocabulary only `ts__*` rows hold, and a measured bound on holding the trees.
+- **A map parameter from a relation.** Every parameter is stated in config, and a map imports a vocabulary
+  held in source. A relation as a source would need every file it is derived from parsed before the map
+  runs, and a file of a kind the map consumes parsed twice. What would bring it forward: a guard whose
+  vocabulary only stored rows hold, and which a join in its reduce cannot express.
 - **Keying stored resolution on the `package.json` fields it reads.** A stored reduce records a
   `package.json` read by the whole text served to TypeScript, so an edit to a field resolution never
   reads (a script, a version) recomputes every subject that read the file; that was most of the

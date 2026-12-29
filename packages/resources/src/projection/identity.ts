@@ -8,27 +8,14 @@
 
 import { createHash } from 'node:crypto';
 
+
 import { linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
+import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
 /** Hex characters kept from a SHA-256 digest. 128 bits — collision-free at any corpus size. */
 const ID_HEX_LENGTH = 32;
-
-/**
- * Stable identifier for a corpus root.
- *
- * A hash rather than the path itself: `roots.path` already carries the absolute
- * path for anyone who needs it, and an id derived from the real path stays
- * stable across two runs that spell the same root differently (a trailing
- * separator, a symlinked home).
- *
- * @param absoluteRootPath - Absolute path the corpus was crawled from
- * @returns Opaque root id, `root-` prefixed
- */
-export function rootIdFor(absoluteRootPath: string): string {
-  return rootIdForReal(resolveRootPath(absoluteRootPath));
-}
 
 /**
  * A corpus root reduced to the one spelling everything else is derived from.
@@ -50,6 +37,66 @@ export function resolveRootPath(absoluteRootPath: string): string {
   const root = safePath.resolve(absoluteRootPath);
   // The root is the operator's own input: its own `within`.
   return realPathOrSelf(root, root);
+}
+
+declare const SETTLED: unique symbol;
+
+/** A path as {@link resolveRootPath} gave it: links followed, one spelling whichever way it was reached. */
+export type RealPath = string & { readonly [SETTLED]: true };
+
+/**
+ * A root as a run holds it. Files are found, keyed and read under {@link real}. {@link typed} is for what a user reads,
+ * and for a rule that judges a file by the folders above it, which a link can hide in either spelling.
+ */
+export interface RunRoot {
+  /** The id its projection rows carry. */
+  readonly id: string;
+  readonly real: RealPath;
+  /** Absolute, as the caller spelled it. */
+  readonly typed: string;
+}
+
+/** The one maker of a {@link RunRoot}. A `realpath`: a run asks through `RunContentCache.rootOf`, or before it has one through the CLI's `settledRoot`, and each asks once. */
+export function runRootOf(typed: string): RunRoot {
+  const real = resolveRootPath(typed) as RealPath;
+  return { id: rootIdForReal(real), real, typed: safePath.resolve(typed) };
+}
+
+/** Whether the path at `start` to `end` is a whole one, and not part of a longer folder name or of a longer path. */
+function isWholePath(text: string, start: number, end: number): boolean {
+  return !/[\p{L}\p{N}._/-]$/u.test(text.slice(0, start)) && !/^\.*[\p{L}\p{N}_+~@-]/u.test(text.slice(end));
+}
+
+/** A message about the run's root with the path the user typed in place of the real one, whichever separator it uses. */
+export function asTyped({ real, typed }: RunRoot, message: string): string {
+  if (real === typed) return message;
+  const text = toForwardSlashAnyPlatform(message);
+  // The longer first: a link may lie inside the folder it leads to, and its own path is left as it is.
+  const spellings = [real, typed].sort((a, b) => b.length - a.length);
+  let told = '';
+  for (let at = 0; at < message.length;) {
+    const found = spellings.find((path) => text.startsWith(path, at) && isWholePath(text, at, at + path.length)) ?? '';
+    const written = message.slice(at, at + Math.max(found.length, 1));
+    if (found === real) told += written.includes('\\') ? typed.replaceAll('/', '\\') : typed;
+    else told += written;
+    at += written.length;
+  }
+  return told;
+}
+
+/** {@link asTyped} for what `work` throws: an error's words, never its code or class. */
+export async function tellingTyped<T>(root: RunRoot, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw toldTyped(root, error);
+  }
+}
+
+/** `error` itself, its message in the words of {@link asTyped}. */
+export function toldTyped(root: RunRoot, error: unknown): unknown {
+  if (error instanceof Error) error.message = asTyped(root, error.message);
+  return error;
 }
 
 /**
@@ -173,7 +220,7 @@ export function canonicalPathFor(absolutePath: string, context: CanonicalPathCon
  * no work while creating two failure modes. Origin is an attribute on
  * `resources.origin` instead.
  *
- * @param rootId - From {@link rootIdFor}
+ * @param rootId - A {@link RunRoot}'s id
  * @param canonicalPath - From {@link canonicalPathFor}
  * @returns Opaque resource id, `res-` prefixed
  */

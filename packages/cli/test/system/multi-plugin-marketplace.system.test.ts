@@ -11,7 +11,8 @@
  *
  * Three scenarios:
  *   1. Initial publish — distinct per-plugin versions and CHANGELOGs
- *   2. Republish after one plugin version bump — only that plugin advances, the other untouched
+ *   2. Republish after one plugin version bump — only that plugin advances, the other untouched. It
+ *      republishes scenario 1's publish, which is made once for the two
  *   3. Backwards-compat fallback — no per-plugin versions, both inherit root package.json:version
  */
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,10 +20,11 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 
 import { MARKETPLACE_PUBLISH_REPORT_SCHEMA } from '../../src/commands/claude/marketplace/publish-schema.js';
+
 import {
   commitAllAndPushMain,
   createTempDirTracker,
@@ -31,7 +33,7 @@ import {
   getBinPath,
   getFixturePath,
   initGitRepoWithRemote,
-} from '../system/test-common.js';
+} from './test-common.js';
 
 const binPath = getBinPath(import.meta.url);
 const { createTempDir, cleanupTempDirs } = createTempDirTracker(
@@ -141,33 +143,36 @@ function findPluginEntry(
   return entry;
 }
 
-describe('multi-plugin marketplace — end-to-end build + publish (integration)', () => {
-  afterEach(() => cleanupTempDirs());
+describe('multi-plugin marketplace — end-to-end build + publish (system)', () => {
+  /** The fixture as first published: plugin-a@0.1.0, plugin-b@0.2.5. */
+  let first: FixtureRepos;
+  let publishResult: Awaited<ReturnType<typeof executeCli>>;
+  /** A clone of what the first publish pushed, which no later publish touches. */
+  let firstPublished: string;
 
-  it('scenario 1: initial publish — both plugins ship with their own version and CHANGELOG', async () => {
-    const { sourceRepo, bareRemote } = setupFixtureRepo('multi-plugin-marketplace');
-
-    await runVatExpectSuccess(sourceRepo, ['claude', 'plugin', 'build']);
-
+  beforeAll(async () => {
+    first = setupFixtureRepo('multi-plugin-marketplace');
+    await runVatExpectSuccess(first.sourceRepo, ['claude', 'plugin', 'build']);
     // Run publish via executeCli (not runVatExpectSuccess) so we can inspect
     // stdout YAML separately from stderr log lines.
-    const publishResult = await executeCli(
-      binPath,
-      ['claude', 'marketplace', 'publish'],
-      { cwd: sourceRepo },
-    );
+    publishResult = await executeCli(binPath, ['claude', 'marketplace', 'publish'], { cwd: first.sourceRepo });
     expect(
       publishResult.status,
       `publish failed:\nSTDOUT:\n${publishResult.stdout}\nSTDERR:\n${publishResult.stderr}`,
     ).toBe(0);
+    firstPublished = cloneBranchToInspect(first.bareRemote, PUBLISH_BRANCH);
+  });
 
+  afterAll(() => cleanupTempDirs());
+
+  it('scenario 1: initial publish — both plugins ship with their own version and CHANGELOG', () => {
     // Issue #110 regression guard: multi-plugin marketplaces have no aggregate
     // version, so published[*].version is null — never a borrowed or invented one.
     const report = MARKETPLACE_PUBLISH_REPORT_SCHEMA.parse(yaml.parse(publishResult.stdout));
     expect(report.status === 'error' ? undefined : report.data.published.map((row) => row.version)).toStrictEqual([null]);
 
     // Inspect published branch
-    const inspectDir = cloneBranchToInspect(bareRemote, PUBLISH_BRANCH);
+    const inspectDir = firstPublished;
     const { plugins } = readPublishedMarketplaceJson(inspectDir);
 
     // Both plugins listed with their per-plugin versions
@@ -199,11 +204,7 @@ describe('multi-plugin marketplace — end-to-end build + publish (integration)'
   });
 
   it('scenario 2: republish after one plugin bump — only that plugin advances; the other is untouched', async () => {
-    const { sourceRepo, bareRemote } = setupFixtureRepo('multi-plugin-marketplace');
-
-    // First publish: plugin-a@0.1.0, plugin-b@0.2.5
-    await runVatExpectSuccess(sourceRepo, ['claude', 'plugin', 'build']);
-    await runVatExpectSuccess(sourceRepo, ['claude', 'marketplace', 'publish']);
+    const { sourceRepo, bareRemote } = first;
 
     // Bump plugin-a to 0.2.0; update its CHANGELOG; commit.
     const pluginAJsonPath = safePath.join(

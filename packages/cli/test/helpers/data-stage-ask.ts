@@ -6,6 +6,7 @@
 import {
   isProjectionTable,
   NO_GIT_MEMBERS,
+  runRootOf,
   storedRelationSpecs,
   withPopulationRun,
   type ContentState,
@@ -22,11 +23,12 @@ export type Realized = ReadonlyArray<readonly [path: string, state: ContentState
 
 /** A projection with one root at `root` and the given unkeyed realizations. */
 function projectionOf(root: string, realized: Realized): QueryProjection {
+  const { id: rootId, real } = runRootOf(root);
   const tables = Object.fromEntries(storedRelationSpecs().filter(isProjectionTable).map((spec) => [spec.key, []]));
   return queryProjectionOf({
     ...tables,
-    roots: [{ id: 'root-1', path: root }],
-    resolutionContexts: [{ contextId: 'extent-1', species: 'extent', kind: 'tree', rootId: 'root-1', extentContextId: null, role: 'primary' }],
+    roots: [{ id: rootId, path: real }],
+    resolutionContexts: [{ contextId: 'extent-1', species: 'extent', kind: 'tree', rootId, extentContextId: null, role: 'primary' }],
     resourceRealizations: realized.map(([path, contentState]) => ({
       extentId: 'extent-1', path, contentState, contentKey: null, contentFaultClass: contentState === 'unreadable' ? 'absent' : null, mime: 'application/json',
     })),

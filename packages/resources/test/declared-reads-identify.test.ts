@@ -18,6 +18,8 @@ import { dataRoutingFor, tsRoutingFor } from '../src/projection/router.js';
 import { rowSetIdOf, rowSetIdText } from '../src/projection/row-set-id.js';
 import type { DataRouteRow } from '../src/schemas/projection-data.js';
 
+import { rootAt } from './helpers/run-root.js';
+
 const ROOT = 'root-1';
 const CONFIG = { resources: { extractors: { data: { exclude: ['secret/**'] } } } };
 const BLOB_A = keyContent('{"a": 1}', 'none').key;
@@ -45,6 +47,7 @@ function handleOver(declared: readonly DeclaredPair[], answer: () => Promise<nev
   const reads = { count: 0 };
   const handle = declaredReadsOver(declared, {
     routing: { data: dataRoutingFor(CONFIG), ts: tsRoutingFor(CONFIG) },
+    roots: [rootAt('/repo', { id: ROOT })],
     routes: ROUTES.map((row) => ({ row, id: row.blob === null ? undefined : rowSetIdOf(row.blob as ContentKey, 'data', row.variant) })),
     tsRoutes: undefined,
     read: () => {

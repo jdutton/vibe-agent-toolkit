@@ -1540,7 +1540,7 @@ function forgetRowSets(tables: StoreTables, numbers: readonly number[]): void {
     for (const plan of typeof instance === 'string' ? rowSetPlansOf(tables, instance) : tables.rowSetPlans) plan.remove.run(number);
     tables.forgetRowSet.run(number);
   }
-  for (const instance of instances) tables.forgetUnnamedInstance.run(instance);
+  for (const instance of instances) tables.forgetUnnamedInstance.run({ [INSTANCE_ID_COLUMN]: instance });
 }
 
 /** @returns The plans of one instance's row-set tables, in registry order */

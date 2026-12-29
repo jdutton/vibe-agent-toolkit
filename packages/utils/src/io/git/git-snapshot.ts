@@ -53,7 +53,7 @@ import { countWork } from '../../work-counters.js';
 import { normalizedTmpdir } from '../fs/path-io.js';
 import { lstatSync, openForReadingSync, outside } from '../fs/primitives.js';
 
-import { gitFindRoot } from './git-root.js';
+import { gitRepositoryOf } from './git-root.js';
 import { type GitRunResult, runGit } from './git-run.js';
 import { gitLsFiles } from './git-utils.js';
 import { getGitTreeSnapshot, GIT_MODE_GITLINK, GIT_MODE_SYMLINK } from './primitives.js';
@@ -375,8 +375,8 @@ export function gitTreeSnapshot(options: { cwd: string }): GitSnapshotOutcome {
   // question internally, and asking it twice invites the two answers to disagree
   // on a worktree, where the git directory and the worktree root are different
   // places. `gitFindRoot` is memoized, so this is free after the first call.
-  const repositoryRoot = gitFindRoot(options.cwd);
-  if (repositoryRoot === null) {
+  const repositoryRoot = gitRepositoryOf(options.cwd)?.real;
+  if (repositoryRoot === undefined) {
     // Not memoized: there is no key to file it under — the memo is keyed by
     // repository root, and this is the case with none. The one diagnostic spawn
     // tells a git missing from PATH from a directory in no repository.
@@ -449,8 +449,8 @@ export function peekGitTreeSnapshot(cwd: string): GitTreeSnapshot | undefined {
   // keyed by repository root and not by the directory anyone asked from. A peek
   // keyed on `cwd` would miss every time the snapshot was taken from a different
   // depth — which is the normal case, and a miss here is silent.
-  const repositoryRoot = gitFindRoot(cwd);
-  if (repositoryRoot === null) return undefined;
+  const repositoryRoot = gitRepositoryOf(cwd)?.real;
+  if (repositoryRoot === undefined) return undefined;
 
   const memoized = memo.get(repositoryRoot);
   return memoized?.ok === true ? memoized : undefined;

@@ -8,11 +8,12 @@ import { dirname, parse } from 'node:path';
 import { appendAll } from '../../append-all.js';
 import { errnoForGitReason } from '../../errors/git-errno.js';
 import { requireUnreadablePolicy, settleRefusal, type UnreadablePolicy } from '../../listing-refusal.js';
-import { safePath } from '../../path-core.js';
+import { safePath, toForwardSlash } from '../../path-core.js';
 import { directoryRefusalFor, listingFailure } from '../fs/fs-utils.js';
 import { currentDirectory } from '../fs/primitives.js';
+import { isWithinUnder } from '../fs/tree-change/link-chain.js';
 
-import { gitFindRoot } from './git-root.js';
+import { gitFolderOf, gitPathIn, gitRepositoryOf } from './git-root.js';
 import { runGit } from './git-run.js';
 
 
@@ -113,12 +114,14 @@ function runListing(
   }
 
   if (result.stderr !== '') {
-    // The warning is worktree-root-relative regardless of `cwd`.
-    const worktreeRoot = gitFindRoot(cwd) ?? cwd;
+    // The warning is worktree-root-relative regardless of `cwd`, and a caller compares it with `cwd`.
+    const folder = gitFolderOf(cwd);
+    const worktreeRoot = gitRepositoryOf(cwd)?.real ?? folder;
+    const asAsked = (path: string): string => (isWithinUnder(path, folder, 'posix') ? safePath.join(safePath.resolve(cwd), path.slice(folder.length)) : path);
     for (const { directory, code } of unlistableDirectoriesIn(result.stderr)) {
       settleRefusal(
         unreadable,
-        directoryRefusalFor({ outcome: 'unreadable', code }, safePath.resolve(worktreeRoot, directory)),
+        directoryRefusalFor({ outcome: 'unreadable', code }, asAsked(safePath.resolve(worktreeRoot, directory))),
       );
     }
   }
@@ -293,14 +296,21 @@ export function isGitIgnored(filePath: string, cwd: string = currentDirectory())
   //
   // "Is there a repository here?" is a filesystem question, so settle it from the
   // filesystem before spawning anything.
-  if (gitFindRoot(cwd) === null) {
+  const repository = gitRepositoryOf(cwd);
+  if (repository === null) {
     return false;
   }
+
+  // Asked by the real path: git calls one that goes by a link from outside "outside repository" (128, not 1).
+  const folder = gitFolderOf(cwd);
+  const spelled = safePath.resolve(cwd);
+  const target = safePath.resolve(cwd, filePath);
+  const asked = isWithinUnder(target, spelled, 'posix') ? safePath.join(folder, target.slice(spelled.length)) : gitPathIn(target, repository.real);
 
   const checkIgnoreArgs = ['check-ignore', '-q'] as const;
 
   // git check-ignore returns exit code 0 if file is ignored, 1 if not
-  const result = runGit([...checkIgnoreArgs, filePath], { cwd });
+  const result = runGit([...checkIgnoreArgs, asked], { cwd: folder });
 
   if (result.status === 0) {
     return true;
@@ -311,12 +321,10 @@ export function isGitIgnored(filePath: string, cwd: string = currentDirectory())
   // Example: data/ is gitignored, data/symlink/deep/file.md fails with 128,
   // but checking data/ directly returns 0.
   if (result.status !== 1) {
-    const resolvedCwd = safePath.resolve(cwd);
-    const resolvedFile = safePath.resolve(cwd, filePath);
-    let current = dirname(resolvedFile);
+    let current = dirname(asked);
 
-    while (current !== resolvedCwd && !current.endsWith(parse(current).root)) {
-      const ancestorResult = runGit([...checkIgnoreArgs, current], { cwd });
+    while (toForwardSlash(current) !== folder && !current.endsWith(parse(current).root)) {
+      const ancestorResult = runGit([...checkIgnoreArgs, current], { cwd: folder });
       if (ancestorResult.status === 0) {
         return true;
       }

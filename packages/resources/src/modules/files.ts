@@ -3,6 +3,7 @@
 import { fsFaultOf, isAbsolutePath, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
 import { lstatSync, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
+
 /** One file of the repository, or why it is refused. The reason names no path and quotes nothing of the file. */
 export type ModuleFileRead =
   | { readonly ok: true; readonly text: string; readonly byteLength: number }
@@ -21,7 +22,7 @@ interface RepositoryFiles {
   readonly listed: ReadonlySet<string>;
   /** Links that a checkout without links wrote as plain files, as `gitLinksCheckedOutAsFiles` gives them. */
   readonly linksAsFiles: ReadonlySet<string>;
-  /** Whether a path names a file that holds credentials. Asked of a path before anything is read. */
+  /** Whether a file, by its path under {@link root}, is one that holds credentials. Asked before anything is read. */
   readonly isCredentialFile: (path: string) => boolean;
 }
 

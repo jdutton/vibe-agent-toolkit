@@ -5,10 +5,14 @@
 
 import { DatabaseSync } from 'node:sqlite';
 
+import type { ResourceCheck } from '@vibe-agent-toolkit/resources';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { vi } from 'vitest';
 
+import { __internal } from '../../src/commands/resources/check.js';
+import { loadConfigCached } from '../../src/utils/config-loader.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
@@ -16,8 +20,8 @@ import { storeFilesUnder } from './projection-store-probe.js';
 
 /** The directories one owner (a test, or a suite) makes, removed together. */
 interface QueryLaneDirs {
-  /** A committed tree of files (root-relative path to content) in a fresh directory: its root. */
-  readonly plantTree: (files: Readonly<Record<string, string | Uint8Array>>) => string;
+  /** A committed tree of files (root-relative path to content) in a fresh directory, or in a `folder` of one: its root. */
+  readonly plantTree: (files: Readonly<Record<string, string | Uint8Array>>, folder?: string) => string;
   /** Point the lane at a fresh, empty store directory, until the environment is unstubbed. */
   readonly freshCache: () => string;
   /** Remove every directory made so far. */
@@ -33,8 +37,8 @@ export function queryLaneDirs(): QueryLaneDirs {
     return dir;
   };
   return {
-    plantTree: (files) => {
-      const root = writeCorpus(make('vat-stored-copy-tree-'), files);
+    plantTree: (files, folder = '.') => {
+      const root = writeCorpus(safePath.join(make('vat-stored-copy-tree-'), folder), files);
       commitTestFixture(root);
       return root;
     },
@@ -110,4 +114,16 @@ export function onStore(cache: string, body: (database: DatabaseSync) => void): 
   } finally {
     database.close();
   }
+}
+
+type CheckRun = Awaited<ReturnType<typeof __internal.runOutcome>>;
+
+/** What `vat resources check` finds at `root`, the logger's lines pushed on `shown`. */
+export function checkRun(root: string, checks: Readonly<Record<string, ResourceCheck>>, shown: string[], only?: string): Promise<CheckRun> {
+  const noop = (): void => undefined;
+  const show = (message: string): void => { shown.push(message); };
+  return __internal.runOutcome({
+    root, checks, only, base: undefined, logger: { info: show, warn: show, error: noop, debug: noop },
+    validation: loadConfigCached(root, 'source')?.resources?.validation, onProgress: undefined, watched: undefined,
+  });
 }

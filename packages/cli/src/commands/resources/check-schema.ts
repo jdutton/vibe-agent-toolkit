@@ -17,6 +17,7 @@ import { FindingSchema, presenceImplies, reportSchema, type Report } from '@vibe
 import { z } from 'zod';
 
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
+import { MapTallySchema } from '../../utils/projection-maps.js';
 import { RUN_INTEGRITY_CODE, type ExaminedDeclaration } from '../../utils/run-integrity.js';
 
 /** What one rule cost, as the document publishes it. */
@@ -32,6 +33,8 @@ const PublishedCheckCostSchema = z.strictObject({
   builtin: z.literal(true).optional(),
   /** The one count the declared `examined` statement returned (`EXAMINED_ALLOWED`). ABSENT, never 0, unless it completed. */
   examined: z.int().nonnegative().optional(),
+  /** `examined` is VAT's own count of the files the check's maps read (state `facts`), because the check states none. */
+  examinedByMaps: z.literal(true).optional(),
   /** The check declares an `examined` count of 0 legitimate. */
   allowEmpty: z.literal(true).optional(),
   /** Selected columns that nearly name a reserved one (case and `_` aside, or a bare `severity`/`line`/`column`), as spelled — the stderr warning's. */
@@ -144,6 +147,8 @@ const CheckDataSchema = z.strictObject({
    * checks read; present exactly when it did (absent too when the population never completed).
    */
   typescriptVersion: z.string().optional(),
+  /** What each map the checks reach read; absent when they reach none. A map that was refused is not in it. */
+  maps: z.record(z.string(), MapTallySchema).optional(),
   /**
    * The prose frame {@link CheckDataSchema.limits} is read under. Present
    * exactly when a lens with stated bounds was evaluated.

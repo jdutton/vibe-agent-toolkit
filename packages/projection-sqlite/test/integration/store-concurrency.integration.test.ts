@@ -153,7 +153,7 @@ describe('concurrent writers', () => {
     // Exit codes first, so a crashed writer is diagnosed as a crash rather than
     // as data loss.
     for (const [index, result] of results.entries()) {
-      expect(result.code, `writer ${index}: ${result.stderr}`).toBe(0);
+      expect(result, `writer ${index}`).toEqual({ code: 0, stderr: '' });
     }
 
     const store = open();

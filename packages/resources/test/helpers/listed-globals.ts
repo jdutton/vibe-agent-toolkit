@@ -34,7 +34,7 @@ export function leftOut(): ReadonlySet<string> {
 /** Node 22 cannot parse `using`. */
 const HAS_USING = 'SuppressedError' in globalThis;
 
-const keysOf = (value: unknown): string[] => ((typeof value === 'object' && value !== null) || typeof value === 'function' ? Reflect.ownKeys(value).map(spelled) : []);
+const keysOf = (value: unknown): string[] => ((typeof value === 'object' && value !== null) || typeof value === 'function' ? Reflect.ownKeys(value).map((key) => spelled(key)) : []);
 
 /** @returns Every global of `context`, and member of what code reaches in it, that is on one side only */
 export function unlikeListed(context: vm.Context): { readonly unlisted: ReadonlySet<string>; readonly missing: ReadonlySet<string> } {

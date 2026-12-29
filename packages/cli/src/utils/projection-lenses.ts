@@ -142,7 +142,7 @@ export const CLAUDE_CONTEXT_LENS: ProjectionLens = {
 export const CHANGED_FILES_LENS: ProjectionLens = {
   name: 'changed-files',
   relations: ['changedFiles'],
-  evaluate: ({ root, base }) => evaluateChangedFilesLens(root, base),
+  evaluate: ({ root, base, populationRun }) => evaluateChangedFilesLens(populationRun.content.rootOf(root), base),
 };
 
 /** Every lens the query lane can evaluate, in evaluation order. */

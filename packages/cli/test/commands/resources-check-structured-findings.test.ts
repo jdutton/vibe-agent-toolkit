@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ORCHESTRATOR_REPORT_SCHEMA } from '../../src/commands/orchestrator-schema.js';
 import { orchestratorReport } from '../../src/commands/phase-utils.js';
-import { parseProgressLog, type ProgressEntry } from '../../src/commands/resources/check-progress.js';
+import { parseProgressLog, populationEntry, type ProgressEntry } from '../../src/commands/resources/check-progress.js';
 import { CHECK_REPORT_SCHEMA, type CheckReport } from '../../src/commands/resources/check-schema.js';
 import {
   buildCheckOutputData,
@@ -33,8 +33,11 @@ const NEAR_COLUMNS: ColumnsOfStatement = () => ['path', 'Finding_Line'];
 const EXAMINED_NOTHING = 'RESOURCE_CHECK_EXAMINED_NOTHING';
 const BROKEN = 'RESOURCE_CHECK_BROKEN';
 const POPULATED = {
-  population: 'derived', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], membersEnumerated: 7,
+  population: 'derived', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, membersEnumerated: 7,
 } satisfies Omit<Extract<ProgressEntry, { kind: 'population' }>, 'kind'>;
+
+/** What one map of a run read. */
+const MAPS_READ = { raw_words: { files: 3, dropped: { '.tsx': 2 } } };
 
 /**
  * An `ask` answering each statement with fixed rows, or throwing the error it is given.
@@ -68,6 +71,7 @@ function publish(
   const { issues, costs } = runProjectChecks({
     warn: () => undefined,
     columnsOf: options.columnsOf ?? NO_COLUMNS,
+    maps: {},
     builtins: options.builtins ?? [],
     checks,
     only: undefined,
@@ -113,6 +117,7 @@ function rebuiltFromLog(
   runProjectChecks({
     warn: () => undefined,
     columnsOf,
+    maps: {},
     builtins: [],
     checks,
     only: undefined,
@@ -254,16 +259,18 @@ describe('examinedNothing on a check entry agrees with the refusal, in both dire
 describe('a killed run rebuilds the check entry a completed run publishes', () => {
   // A kill at either stage is compared with the completed run that BROKE at that stage.
   it.each([
-    ['converting', { V: [{ finding_line: 0 }], E: [{ n: 1 }] }],
-    ['examining', { V: [{ n: 1 }], E: new Error('no such table: t') }],
-  ] as const)('while %s', (stage, answers) => {
+    ['converting', { sql: 'V', examined: 'E' }, { V: [{ finding_line: 0 }], E: [{ n: 1 }] }],
+    ['examining', { sql: 'V', examined: 'E' }, { V: [{ n: 1 }], E: new Error('no such table: t') }],
+    ['converting', { sql: 'SELECT 1 FROM raw_words__words' }, { 'SELECT 1 FROM raw_words__words': [{ finding_line: 0 }] }],
+  ] as const)('while %s %j', (stage, declared, answers) => {
     const progress: ProgressEntry[] = [];
     let reading = 0;
     const ran = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: MAPS_READ,
       builtins: [],
-      checks: { c: { description: 'd', sql: 'V', examined: 'E', allowEmpty: true } },
+      checks: { c: { description: 'd', ...declared, allowEmpty: true } as ResourceCheck },
       only: undefined,
       ask: askRows(answers),
       validation: undefined,
@@ -271,16 +278,31 @@ describe('a killed run rebuilds the check entry a completed run publishes', () =
       now: () => (reading += 5),
       onProgress: (entry) => progress.push(entry),
     });
-    const completed = buildCheckOutputData({ root: '/corpus', durationMs: 3, ...ran, populated: POPULATED });
+    const populated = { ...POPULATED, maps: MAPS_READ };
+    const completed = buildCheckOutputData({ root: '/corpus', durationMs: 3, ...ran, populated });
     const killedAfter = progress.findIndex((entry) => entry.kind === stage);
-    const rebuilt = interruptedReport([{ kind: 'population', ...POPULATED }, ...progress.slice(0, killedAfter + 1)]);
+    const rebuilt = interruptedReport([{ kind: 'population', ...populated }, ...progress.slice(0, killedAfter + 1)]);
 
     // A kill mid-statement cannot know that statement's time; everything else must agree.
     const withoutTime = (report: CheckReport): unknown[] => (report.data?.checks ?? []).map(({ durationSecs: _t, ...entry }) => entry);
     expect(killedAfter).toBeGreaterThan(-1);
     expect(withoutTime(rebuilt)).toStrictEqual(withoutTime(completed));
+    expect(rebuilt.data?.maps).toStrictEqual(MAPS_READ);
     expectValid(rebuilt);
   });
+});
+
+it('a check that reaches a map keeps its count, and whose count it is, through the progress log of a killed run', () => {
+  const lines = parseProgressLog([
+    populationEntry({ ...POPULATED, maps: MAPS_READ }, { membersEnumerated: POPULATED.membersEnumerated }),
+    { kind: 'check', name: 'words', durationMs: 1, rows: 0, examined: 0, examinedByMaps: true },
+  ].map((entry) => JSON.stringify(entry)).join('\n'));
+  const report = interruptedReport(lines);
+
+  expect(report.data?.maps).toStrictEqual(MAPS_READ);
+  expect(report.data?.checks[0]).toMatchObject({ examined: 0, examinedByMaps: true });
+  expect(examinedNothingPairs(report)).toStrictEqual({ pairs: [['words', false, false]], orphans: [] });
+  expectValid(report);
 });
 
 describe('a check whose rows could not be read carries the reason as structure', () => {
@@ -358,6 +380,7 @@ describe('a near miss of a reserved column is published on its check\'s entry', 
     const warnings: string[] = [];
     const ran = runProjectChecks({
       columnsOf: (sql) => (sql === 'V' ? ['path', 'Finding_Line'] : ['path']),
+      maps: {},
       builtins: [],
       checks: { near: { description: 'd', sql: 'V' }, clean: { description: 'd', sql: 'C' } },
       only: undefined,
@@ -413,6 +436,7 @@ describe('a near miss of a reserved column is published on its check\'s entry', 
     runProjectChecks({
       warn: () => undefined,
       columnsOf: NEAR_COLUMNS,
+      maps: {},
       builtins: [],
       checks: { near: { description: 'd', sql: 'V', examined: 'E' } },
       only: undefined,

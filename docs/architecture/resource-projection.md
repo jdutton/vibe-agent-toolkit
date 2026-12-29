@@ -212,7 +212,7 @@ their own.
 
 | table (🔷 proposed) | contents |
 |---|---|
-| `roots` | a **table**, not an implicit singleton — federating sibling corpora stays additive |
+| `roots` | a **table**, not an implicit singleton — federating sibling corpora stays additive. `path` is the root's real path, which `id` is a digest of; a report names the path the user typed |
 | `resources` | root-relative path, `path_lower` + `basename_lower` (case-insensitivity as columns, not function calls), nullable content key, dir, depth, ext, mtime, VAT id, `origin`, `observed` (false for declared-but-unwritten nodes), `from_enumeration` (false for nodes discovered during parse and filled in afterward), plus the node attributes `exists` / `is_directory` / `gitignored` / `is_symlink` / `symlink_resolves` |
 | `resource_realizations` | `(resource_id, zone_id, path)` — one resource id can have many paths (e.g. a source registry and a build-output registry sharing node identity) |
 | `resource_zones` | `(resource_id, zone_kind, zone_id, role)`; `zone_kind ∈ {skill, plugin, marketplace, collection, package, tree}`; tree `role ∈ {source, dist, vendored}` |

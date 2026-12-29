@@ -23,7 +23,7 @@ import { normalizePath } from '../src/io/fs/path-io.js';
 import { statSync } from '../src/io/fs/primitives.js';
 import { assumeProjectRoot, findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
-import { gitFindRoot } from '../src/io/git/git-root.js';
+import { gitFindRoot, gitFolderOf, gitPathIn } from '../src/io/git/git-root.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
@@ -105,6 +105,29 @@ describe('root discovery never hands the kernel a planted link to a network path
     // The kernel first: a walk that followed the link and THEN refused would still have leaked.
     expect(kernel?.asked().filter((asked) => asked.startsWith(link)), 'paths the kernel was asked to follow').toEqual([]);
     expect(thrown).toEqual(refused);
+  });
+
+  it('a path asked of git goes by no planted link', ({ skip }) => {
+    const link = plant(scanned, 'planted', skip);
+    kernel = spyOnTheKernel();
+    const asked = safePath.join(link, 'a.md');
+    expect(gitPathIn(asked, safePath.join(scanned, 'another'))).toBe(asked);
+    expect(kernel.asked().filter((path) => toForwardSlash(path).startsWith(link))).toEqual([]);
+  });
+
+  it('a project the user opened on a network path is asked about there, by the path typed too', ({ skip }) => {
+    const mounted = plant(scanned, 'mounted', skip);
+    // eslint-disable-next-line local/no-fs-realpathSync -- a test double must name the function it intercepts; it never resolves a path through it
+    const real = fs.realpathSync.native;
+    // eslint-disable-next-line local/no-fs-realpathSync -- a test double must name the function it intercepts; it never resolves a path through it
+    const share = vi.spyOn(fs.realpathSync, 'native').mockImplementation(((path: fs.PathLike) => (toForwardSlash(String(path)) === mounted ? '//server/share/project' : real(path))) as typeof fs.realpathSync.native);
+    try {
+      const folder = gitFolderOf(mounted);
+      expect(folder).toBe('//server/share/project');
+      expect(gitPathIn(safePath.join(mounted, 'docs', 'a.md'), folder)).toBe(safePath.join(folder, 'docs', 'a.md'));
+    } finally {
+      share.mockRestore();
+    }
   });
 
   it('findProjectRoot answers the directory a caller settled on after the refusal, until the memo is cleared', ({ skip }) => {

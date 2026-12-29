@@ -1,7 +1,7 @@
 import nodeFs, { mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { MAX_DECODABLE_BYTES, mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, MAX_DECODABLE_BYTES, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { ioMovedBy } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -80,6 +80,16 @@ describe('RunContentCache', () => {
     // A throw is not a value. A negatively-cached miss would make a file that
     // appeared during the run permanently unreadable to it.
     expect((await cache.read(missing, 'markdown')).content).toBe('# arrived late\n');
+  });
+
+  it('reads a file once whether it is asked for through a link to the root or under its real path', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    const link = `${root}-link`;
+    createSymlink(cap, root, link, 'dir');
+    const cache = new RunContentCache({ root: link, resolve: () => null });
+    const linked = await cache.read(safePath.join(link, DOC), 'markdown');
+    expect(await cache.read(docPath(), 'markdown')).toBe(linked);
+    expect(cache.stats.misses).toBe(1);
   });
 
   it('keys a path outside its members\' root from disk without asking for the members', async () => {

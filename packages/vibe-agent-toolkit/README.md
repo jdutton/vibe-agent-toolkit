@@ -45,7 +45,7 @@ vat resources validate docs/
 ## Writing a map
 
 A map turns one file into rows. `vibe-agent-toolkit/authoring` has `defineMap` and the types of what a map declares,
-receives and returns; VAT does not run maps yet.
+receives and returns.
 
 ```ts
 import { defineMap } from 'vibe-agent-toolkit/authoring';
@@ -62,6 +62,20 @@ export default defineMap({
 ```
 
 What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
+Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, and its tables are SQL relations
+([how](../cli/docs/resources.md#maps-rows-of-your-own)).
+
+`vibe-agent-toolkit/testing` runs one on a text of your own, with the parameters your config gives it:
+
+```ts
+import { runMapOnText } from 'vibe-agent-toolkit/testing';
+
+const config = new URL('../vibe-agent-toolkit.config.yaml', import.meta.url);
+const result = await runMapOnText({ config, map: 'long_lines_raw', kind: 'raw', text: 'short\n' });
+// { outcome: 'rows', tables: { long_lines: [] }, printed: [] }, or { outcome: 'failed', code, message, printed }
+```
+
+It has no path, so it withholds nothing: test with made-up tokens.
 
 ## Documentation
 

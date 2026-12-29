@@ -76,7 +76,7 @@ vi.mock('@vibe-agent-toolkit/utils/io', async (original) => {
 const CLEAN_DOCUMENT = JSON.stringify(buildCheckOutputData({
   root: '/corpus',
   durationMs: 10,
-  populated: { population: 'store', lensPopulation: 'none', populationMs: 5, lensMs: 0, lensesEvaluated: [], membersEnumerated: 1 },
+  populated: { population: 'store', lensPopulation: 'none', populationMs: 5, lensMs: 0, lensesEvaluated: [], maps: {}, membersEnumerated: 1 },
   issues: [],
   // One check ran: a run with none is not a clean pass.
   costs: [{ name: 'no-markdown', durationMs: 1, rows: 0 }],

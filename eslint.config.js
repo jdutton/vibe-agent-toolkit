@@ -848,8 +848,17 @@ const CHILD_KILL_RESTRICTED_SYNTAX = [{
   selector: "CallExpression[callee.type='MemberExpression']:matches([callee.property.name='kill'], [callee.property.value='kill']):not([callee.object.name='process'])",
   message: 'Stop a child with stopChild (or killProcessTree) from @vibe-agent-toolkit/utils/process, never its own kill: for a child that never started, that signals this process\'s whole group.',
 }];
+// Node 22.16's `node:sqlite` binds no positional value to `?1`, and throws; a later Node binds it. Sees a
+// number written in a string of product source, not one joined on with `+`.
+const NUMBERED_SQL_PARAMETER_MESSAGE = 'Number no parameter in SQL: Node 22.16 cannot bind a value to `?1`. Write a bare `?`, or `$name` for a value the statement uses twice.';
+const NUMBERED_SQL_PARAMETER_SYNTAX = [
+  { selector: String.raw`Literal[value=/\?\d/]`, message: NUMBERED_SQL_PARAMETER_MESSAGE },
+  { selector: String.raw`TemplateElement[value.raw=/\?\d/]`, message: NUMBERED_SQL_PARAMETER_MESSAGE },
+];
+/** The number worked out as it runs. Only in the package that writes the store's SQL: elsewhere this shape is a URL's query. */
+const COMPOSED_SQL_PARAMETER_SYNTAX = [{ selector: String.raw`TemplateElement[tail=false][value.raw=/\?$/]`, message: NUMBERED_SQL_PARAMETER_MESSAGE }];
 /** What product source may not write, wherever in it. */
-const SOURCE_RESTRICTED_SYNTAX = [...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...CHILD_KILL_RESTRICTED_SYNTAX];
+const SOURCE_RESTRICTED_SYNTAX = [...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...CHILD_KILL_RESTRICTED_SYNTAX, ...NUMBERED_SQL_PARAMETER_SYNTAX];
 const GIT_NO_ANSWER_CLASSIFIER_FILE = 'packages/utils/src/git-no-answer.ts';
 
 // General rules that apply to both TS and JS — except `no-unused-vars`,
@@ -1101,10 +1110,15 @@ export default [
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],
     rules: { 'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
+  // The package that writes the store's SQL (see NUMBERED_SQL_PARAMETER_SYNTAX).
+  {
+    files: ['packages/projection-sqlite/src/**/*.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...COMPOSED_SQL_PARAMETER_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
+  },
   // `stopChild` itself: the one file that calls a child's own `kill` (see CHILD_KILL_RESTRICTED_SYNTAX).
   {
     files: ['packages/utils/src/io/process/kill-process-tree.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
+    rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...NUMBERED_SQL_PARAMETER_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
   // The files each elapsed-value ban lets through (see ELAPSED_VALUE_BANS).
   { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO) } },

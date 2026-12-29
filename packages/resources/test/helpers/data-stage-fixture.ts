@@ -30,6 +30,8 @@ import { tsFacadeOver } from '../../src/ts-facade.js';
 import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS, type StoreBudgets } from '../fake-fact-store.js';
 
+import { rootAt } from './run-root.js';
+
 /** The stage's inputs, as `runDataStage` takes them. */
 type DataStageInput = Parameters<typeof runDataStage>[0];
 
@@ -73,7 +75,7 @@ function absoluteOf(file: Realized): string {
 export function projectionOf(files: readonly Realized[]): DataStageProjection {
   const ids = files.some((file) => file.root === 'root-2') ? (['root-1', 'root-2'] as const) : (['root-1'] as const);
   return {
-    roots: ids.map((id) => ({ id, path: ROOT_PATHS[id] })),
+    roots: ids.map((id) => rootAt(ROOT_PATHS[id], { id })),
     resolutionContexts: ids.map((id, index) => ({ contextId: `extent-${String(index + 1)}`, species: 'extent', kind: 'tree', rootId: id, extentContextId: null, role: 'primary' })),
     resourceRealizations: files.map((file) => {
       const state = file.state ?? 'keyed';

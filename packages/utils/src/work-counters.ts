@@ -270,6 +270,10 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * store, head rows included. A copy counts in `hydration.rows.copied`, a repeat decode in
  * `store.rows.decoded.repeated`.
  *
+ * `map.modulesLoaded` counts each adopter map whose module a run compiled and ran to read what it
+ * declares; `map.filesMapped` each distinct content one map gave rows for. Both are 0 in a run whose
+ * statements name no map's table.
+ *
  * `dataSchema.verdicts.*` counts the validate lane's data-schema verdicts, one per distinct (row
  * set, schema set) pair asked, with the store on or off: `served` from the store, `computed` from
  * the rows. A pair the run refused (a parse limit, a changed file, a dead worker) is neither: its
@@ -357,6 +361,8 @@ export const WORK_COUNTER_NAMES = [
   'rowSet.storeServed',
   'rowSet.refused',
   'rowSet.rows.decoded',
+  'map.modulesLoaded',
+  'map.filesMapped',
   'dataSchema.claimed',
   'dataSchema.extracted',
   'dataSchema.validated',

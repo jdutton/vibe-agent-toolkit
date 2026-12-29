@@ -307,7 +307,10 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
               workspace_* relations. Either way every routed file is
               extracted. The rows answer without that file; data__routes
               names its state and code. A statement the workspace
-              relations refuse (exit 2) still carries these findings
+              relations refuse (exit 2) still carries these findings.
+              Also one MAP_FILE_NO_ROWS error per file that a map
+              (resources.maps) the statement reaches could not turn
+              into rows
   durationMs: Wall time of the run
   data.root:  The project the statement was asked about
   data.columns:
@@ -331,6 +334,9 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
               'none', 'derived' or 'store' -- the same tell for a lens that
               populates its own lane (claude-context). 'none' when no evaluated
               lens populated anything
+  data.maps:  For each map (resources.maps) the statement reaches, the files it
+              read, and the files config chose whose kind its module does not
+              take, by extension. Absent when it reaches none
   data.rows:  The selected rows, exactly as SQLite holds them -- a boolean as
               0/1, a date and a JSON column as text. Values are NOT decoded,
               because decoding needs a table spec and arbitrary SQL has none
@@ -349,13 +355,16 @@ Path Argument:
 Exit Codes:
   0 - The statement ran over a populated tree (whatever it selected)
   1 - The population was empty (RESOURCE_CHECK_BROKEN), or a routed data or ts
-      file has no rows (DATA_FILE_NO_ROWS, TS_FILE_NO_ROWS; the answer is still
-      published)
+      file, or a file of a map the statement reaches, has no rows
+      (DATA_FILE_NO_ROWS, TS_FILE_NO_ROWS, MAP_FILE_NO_ROWS; the answer is
+      still published)
   2 - The statement was refused -- not a query, a second statement, a
       placeholder with no --param behind it, a name the projection lacks
       (USAGE_INVALID) -- a derived relation it reads could not be evaluated
       (that relation's own code; a refused WORKSPACE_* relation is
       RUN_INCOMPLETE when a rerun may answer, INPUT_UNREADABLE otherwise),
+      a map it reaches cannot be used or is given no file, or the module
+      file of any map is not there (CONFIG_INVALID),
       or [path] names no directory, or the
       crawl failed, or a --budget run was killed or died before it finished
       (RUN_INCOMPLETE)
@@ -404,8 +413,8 @@ Description:
   same projection \`vat resources query\` reads -- and fails the run when any
   error-severity check is violated. --check <name> runs only that one
   check, and evaluates only the lenses and relations its statements name.
-  DATA_FILE_NO_ROWS, TS_FILE_NO_ROWS and the data routing warnings are then
-  reported only for an instance it reads, so a passing --check run does not
+  DATA_FILE_NO_ROWS, TS_FILE_NO_ROWS, MAP_FILE_NO_ROWS and the data and map
+  routing warnings are then reported only for an instance or map it reads, so a passing --check run does not
   say a full run passes.
 
   A query answers a question once. This runs the questions a project decided
@@ -506,7 +515,9 @@ Declaring a check:
   no finding, and every data.checks entry of that check carries
   allowEmpty: true, whatever it counted.
   allowEmpty without examined is refused at config load. An examined
-  statement that fails is RESOURCE_CHECK_BROKEN. examined is OPTIONAL: a
+  statement that fails is RESOURCE_CHECK_BROKEN. A check that reads a table
+  of a map (resources.maps) and declares none gets the count of files its
+  maps read. Otherwise examined is OPTIONAL: a
   check without it can pass over an empty population. Declare it; a
   consumer can require it on every data.checks entry.
 
@@ -691,8 +702,9 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
              {name, durationSecs, broken} for one whose statement threw, plus
              \`builtin: true\` on the ones vat supplied (absent, never false, on
              a rule you declared), and examined (+ allowEmpty) on a check that
-             declares examined, once that statement completed -- absent, never
-             0, otherwise -- and examinedNothing: true exactly when that check
+             declares examined, once that statement completed, or that reads a
+             map and declares none (then with examinedByMaps: true) -- absent,
+             never 0, otherwise -- and examinedNothing: true exactly when that check
              earned RESOURCE_CHECK_EXAMINED_NOTHING, and nearMisses: the
              columns that nearly name a reserved one (case and _ aside,
              or a bare severity, line or column; the stderr
@@ -714,11 +726,14 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
              'none', 'derived' or 'store' -- where a populating lens's own rows
              came from; 'none' when no evaluated lens populated anything. Null
              as data.population is
+  data.maps: Per map the checks read: the files it read, and those config chose
+             whose kind its module does not take, by extension
 
 Exit Codes:
   0 - No error-severity findings
   1 - At least one (a violation, a broken check, an empty corpus, a check
-      whose declared examined statement counted 0, a routed data file with
+      whose declared examined statement counted 0, a file a map the checks
+      read has no rows for, a routed data file with
       no rows (every one when any check the run runs names a data__*
       relation; only the files the workspace step reads when those checks
       name only workspace_* relations; under --check, the one check

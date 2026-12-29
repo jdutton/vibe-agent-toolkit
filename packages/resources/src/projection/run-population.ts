@@ -67,6 +67,7 @@ import type { NotAdmittedEntry } from './blob-refusals.js';
 import type { BlobResourceFacts } from './blob-resource-facts.js';
 import { NO_GIT_MEMBERS, readKeyedContent, RunContentCache } from './content-cache.js';
 import { RootListing, type PopulationUnreadablePolicy } from './crawl-source.js';
+import { type RunRoot, tellingTyped } from './identity.js';
 import type { PopulationCache } from './merge.js';
 import type { PopulationMembers } from './population-members.js';
 import {
@@ -340,7 +341,7 @@ const WITHOUT_STORE: Pick<RunPopulationOptions, 'cacheOf' | 'questionCacheOf' | 
 
 /** One VAT process run's shared reads, parses, admissions and enumerations. */
 export class RunPopulation implements PopulationRun {
-  /** The run's home root, resolved. */
+  /** The run's home root, resolved, as the caller spelled it: what a user is shown. */
   readonly root: string;
   /** The home root's ignore oracle (see {@link RunPopulationOptions.gitTracker}). */
   readonly gitTracker: GitTracker;
@@ -408,6 +409,11 @@ export class RunPopulation implements PopulationRun {
       storedDocument: (absolutePath, parserKind) => this.storedDocument(absolutePath, parserKind),
       holdsStore: this.#options.holdsStore,
     };
+  }
+
+  /** The home root, settled: its population is found, keyed and read under its real path. */
+  get #home(): RunRoot {
+    return this.content.rootOf(this.root);
   }
 
   /**
@@ -559,7 +565,8 @@ export class RunPopulation implements PopulationRun {
       countWork('skillText.storeUnopened', 1);
       return undefined;
     });
-    if (recorded !== undefined) this.#recordStored(recorded);
+    // Asked by the run's own spelling of its root, so recorded by it.
+    if (recorded !== undefined) this.#recordStored(respelled(recorded, this.#home.real, this.root));
   }
 
   /**
@@ -697,18 +704,18 @@ export class RunPopulation implements PopulationRun {
   ): Promise<ResourceEnumeration> {
     const resolved = safePath.resolve(root);
     const home = sameDirectory(this.root, resolved);
-    if (unreadable !== 'refuse') return this.#list(resolved, home, outputs, unreadable, members);
+    if (unreadable !== 'refuse') return tellingTyped(this.content.rootOf(resolved), () => this.#list(resolved, home, outputs, unreadable, members));
     // The home's full population is one per run whatever the crawl's members;
     // a listing is of the members asked for.
     const key = `${JSON.stringify(outputs)} ${resolved} ${JSON.stringify(members)}`;
-    return memoized(this.#enumerations, key, async () => {
+    return memoized(this.#enumerations, key, () => tellingTyped(this.content.rootOf(resolved), async () => {
       const cache = home ? await this.#options.cacheOf() : undefined;
       if (cache === undefined) return this.#list(resolved, home, outputs, unreadable, members);
       const population = await this.#homePopulation(outputs, cache);
-      const enumeration = respelled(population, this.root, resolved);
+      const enumeration = respelled(population, this.#home.real, resolved);
       this.#recordStored(enumeration);
       return enumeration;
-    });
+    }));
   }
 
   /**
@@ -742,13 +749,13 @@ export class RunPopulation implements PopulationRun {
 
   /** The home root's full population, under the run's store. */
   async #populate(outputs: readonly string[], cache: PopulationCache): Promise<ResourceEnumeration> {
-    const { gitTracker, collectionsFor } = this.#options;
-    const collections = await collectionsFor(this.root);
+    const collections = await this.#options.collectionsFor(this.root);
+    const gitTracker = this.gitTracker;
     // The store is open: opening it took the snapshot that keys it, which the
     // tracker now reads rather than asking git again.
     await gitTracker.initialize();
     return buildResourcePopulation({
-      root: this.root,
+      root: this.#home.real,
       outputs,
       run: this,
       gitTracker,
@@ -759,8 +766,8 @@ export class RunPopulation implements PopulationRun {
 
   /**
    * A root's members, listed with no store (see {@link buildResourceListing}).
-   * The home is listed under the run's spelling of it, which its tracker's
-   * names are spelled under, and handed back in the spelling asked.
+   * Listed under its real path, which its tracker's names are spelled under,
+   * and handed back in the spelling asked.
    */
   async #list(
     root: string,
@@ -769,8 +776,8 @@ export class RunPopulation implements PopulationRun {
     unreadable: PopulationUnreadablePolicy,
     members: PopulationMembers,
   ): Promise<ResourceEnumeration> {
-    const listed = home ? this.root : root;
-    const collections = await this.#options.collectionsFor(listed);
+    const listed = home ? this.#home.real : this.content.rootOf(root).real;
+    const collections = await this.#options.collectionsFor(home ? this.root : root);
     const gitTracker = await this.#trackerOf(listed, home);
     const listing = await memoized(this.#listings, `${JSON.stringify(outputs)} ${listed}`, () =>
       RootListing.of(listed, outputs, {

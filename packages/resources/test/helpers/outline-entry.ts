@@ -33,7 +33,7 @@ export const OUTLINE: RowSetInstanceDescriptor = {
   noRows: { code: 'DATA_FILE_NO_ROWS', answering: 'Every outline__* relation', routeAway: 'route it away from the outline' },
   gitContentOnly: false,
   derivedDemanded: () => false,
-  variantOf: (path, routings) => (rowSetInstance('data').variantOf(path, routings) === 'json' ? 'json' : undefined),
+  variantOf: (file, routings) => (rowSetInstance('data').variantOf(file, routings) === 'json' ? 'json' : undefined),
   emptiness: () => undefined,
   tablesOf: (rows) => {
     const { files, keys } = rows as { readonly files: readonly object[]; readonly keys: readonly object[] };

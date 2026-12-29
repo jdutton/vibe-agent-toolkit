@@ -35,6 +35,7 @@ import {
 } from './content-key.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
+import type { RunModuleJob } from './modules/jobs.js';
 import { defaultParseCache, type ParseCache } from './parse-cache.js';
 import { inputBytesBreach, outputBreach, ParseLimitError, type ParseLimits, resolveParseLimits } from './parse-limits.js';
 import type { ParsableRemainder } from './parse-pool-width.js';
@@ -610,7 +611,13 @@ export class ParseDispatcher {
   }
 
   /**
-   * The input cap, held before a row-set job reaches (or builds) the pool: counted, and the
+   * Run one job over an adopter's module on the run's pool: compile it, read what it declares, or map
+   * one file. Never cached: a file past {@link inputBytes} is refused before the pool is built.
+   */
+  readonly moduleJob: RunModuleJob = (job, byteLength) => this.#job((pool) => this.#refusedAtDispatch(byteLength) ?? pool().runModuleJob(job, byteLength));
+
+  /**
+   * The input cap, held before a row-set or module job reaches (or builds) the pool: counted, and the
    * rejection the job answers with.
    *
    * @param byteLength - The raw bytes the file was read from

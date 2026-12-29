@@ -1,4 +1,5 @@
 import { keyedRecord, numberOrInfinity, ValidationConfigSchema, wholeNumber } from '@vibe-agent-toolkit/schema';
+import { AdopterNameSchema } from '@vibe-agent-toolkit/schema/module-parameters';
 import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment } from '@vibe-agent-toolkit/utils';
 import { NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
@@ -342,6 +343,36 @@ const TypeScriptConfigSchema = z.strictObject({
     .describe('tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file\'s directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file\'s directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation.'),
 }).describe('TypeScript module-resolution inputs');
 
+/** Why a map's module must be a path: it is git content of this repository, which an installed package never is. */
+const MODULE_RELATIVE_ONLY = 'a map\'s `module` is a path relative to this config file (`./...`, `../...` or a file name) written with `/`, never absolute, a package name or written with a backslash';
+
+/**
+ * A glob of a map. The matcher takes a leading `!` for every path but those, and a list's globs are joined by "or", so one
+ * such glob would choose nearly the whole repository. `!(a|b)` is no negation: it stands for a part of a name.
+ */
+const MapGlobSchema = z.string().min(1).regex(/^(?!(?:\.\/)?!(?!\()|(?:\.\/)?!\(\?[!:<=])/, 'a glob that starts with `!` matches every file but the ones it names; name the files to leave out in `exclude`, without the `!`');
+
+const scalarParameter = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+
+/** One map an adopter wrote. `config-issues.ts` refuses the run over a key none of these is. */
+const MapConfigSchema = z.strictObject({
+  module: z.string().min(1).regex(NON_ABSOLUTE_ANY_PLATFORM_RE, MODULE_RELATIVE_ONLY).regex(NON_BARE_SPECIFIER_RE, MODULE_RELATIVE_ONLY).regex(NO_BACKSLASH_RE, MODULE_RELATIVE_ONLY)
+    .describe('The TypeScript or JavaScript file whose default export is a `defineMap({...})`, relative to this config file\'s directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file.'),
+  include: z.array(MapGlobSchema).min(1)
+    .describe('Globs, anchored at the project root, of the files this map gets; none may start with `!`. Only git content outside `**/node_modules/**` is ever one. A map that no file reaches breaks every check and query that reaches it; one glob that matches nothing while others match is the MAP_GLOB_INERT warning.'),
+  exclude: z.array(MapGlobSchema).optional()
+    .describe('Globs, anchored at the project root, of files this map never gets, which other maps still may. For a file no map may get, use `resources.unmapped`.'),
+  parameters: keyedRecord(AdopterNameSchema, z.union([scalarParameter, z.array(scalarParameter)])).optional()
+    .describe('A value for each parameter the module declares.'),
+  allowEmpty: z.literal(true).optional()
+    .describe('This map may get no file. Only `true` is accepted: omit the key instead of writing `false`.'),
+}).describe('One map: a module that turns one file into rows');
+
+export type MapConfig = z.infer<typeof MapConfigSchema>;
+
+/** A map's name. A built-in's is one word, so two words or more can never meet one. */
+const MapNameSchema = AdopterNameSchema.regex(/_/, 'Use at least two words joined by `_`: one word is a name VAT keeps for its own');
+
 /**
  * Resources section of project configuration.
  *
@@ -393,6 +424,10 @@ export const ResourcesConfigSchema = z.strictObject({
     .describe('Named SQL assertions over the resource projection, run by `vat resources check`. Each key becomes a CUSTOM:<name> validation code. A key may not be a built-in check\'s name.'),
   extractors: ExtractorsConfigSchema.optional()
     .describe('Structured-row extractors: which files become rows in which relations. Absent: every extractor runs on its defaults only.'),
+  maps: keyedRecord(MapNameSchema, MapConfigSchema).optional()
+    .describe('Maps this project wrote, by name. Each one\'s tables are `<map>__<table>` in a check or a query, beside `<map>__routes`, which says what became of each file. A map runs only when a check or query names one of its tables.'),
+  unmapped: z.array(MapGlobSchema).optional()
+    .describe('Globs, anchored at the project root, of files that reach no map. They keep the `data__*` and `ts__*` rows `resources.extractors` gives them.'),
   typescript: TypeScriptConfigSchema.optional()
     .describe('TypeScript module-resolution inputs for the `tsconfig_*` relations'),
 }).describe('Resources section of project configuration');

@@ -12,20 +12,35 @@
 import { resolveFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { describe, expect, it } from 'vitest';
 
+import type { PlacedPath } from '../src/projection/extent-roots.js';
 import { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRouteDecision, dataRouteFor, type DataRouting, dataRoutingFor, routingEmptiness } from '../src/projection/router.js';
 import { ProjectConfigSchema, type ProjectConfig } from '../src/schemas/project-config.js';
 import { DATA_INSTANCE } from '../src/schemas/projection-data.js';
 
 import { claimingRouting } from './helpers/claiming-routing.js';
+import { rootAt } from './helpers/run-root.js';
 
 /** A config whose `resources.extractors.data` is exactly `data`. */
 function configWith(data: Record<string, unknown>): ProjectConfig {
   return ProjectConfigSchema.parse({ resources: { extractors: { data } } });
 }
 
+/** Where the files here lie, in no folder the credentials rule names. */
+const ROOT = '/repo';
+const placed = (path: string): PlacedPath => ({ root: rootAt(ROOT), path });
+
+/** The credentials findings of `paths`, each a file with content. */
+function credentialFindings(paths: readonly string[], routing: DataRouting, root = ROOT): readonly ValidationIssue[] {
+  return dataCredentialFileFindings({
+    roots: [rootAt(root)],
+    resolutionContexts: [],
+    resourceRealizations: paths.map((path) => ({ extentId: 'e', path, contentState: 'keyed' })),
+  }, routing);
+}
+
 /** The variant `path` routes to under `data` (or under no config at all when `data` is undefined). */
 function routeOf(path: string, data?: Record<string, unknown>): string | undefined {
-  return dataRouteFor(path, dataRoutingFor(data === undefined ? undefined : configWith(data)));
+  return dataRouteFor(placed(path), dataRoutingFor(data === undefined ? undefined : configWith(data)));
 }
 
 describe('dataRouteFor: the defaults, with no config', () => {
@@ -127,7 +142,7 @@ describe('dataRouteFor: the order, each rule winning and losing', () => {
   it('the credentials rule does not cancel the ini route: an .npmrc a credentials glob names is still ini, with no warning', () => {
     expect(routeOf('.npmrc', EVERY_ROUTE)).toBe('ini');
     expect(routeOf('.npmrc')).toBe('ini');
-    expect(dataCredentialFileFindings([{ path: '.npmrc', contentState: 'keyed' }], dataRoutingFor(configWith(EVERY_ROUTE)))).toEqual([]);
+    expect(credentialFindings(['.npmrc'], dataRoutingFor(configWith(EVERY_ROUTE)))).toEqual([]);
   });
 
   it('exclude beats the yaml default', () => {
@@ -185,9 +200,9 @@ describe('dataRouteFor: patterns are anchored at the project root and see dot di
     const data = { include: ['**/*.json'], exclude: ['b/**'] };
     const routing = dataRoutingFor(configWith(data));
     const paths = ['a/x.json', 'b/x.json', 'tsconfig.json', 'README.md'];
-    const first = paths.map((path) => dataRouteFor(path, routing));
-    expect(paths.map((path) => dataRouteFor(path, routing))).toEqual(first);
-    expect(paths.map((path) => dataRouteFor(path, dataRoutingFor(configWith(data))))).toEqual(first);
+    const first = paths.map((path) => dataRouteFor(placed(path), routing));
+    expect(paths.map((path) => dataRouteFor(placed(path), routing))).toEqual(first);
+    expect(paths.map((path) => dataRouteFor(placed(path), dataRoutingFor(configWith(data))))).toEqual(first);
     expect(first).toEqual(['json', undefined, 'jsonc', undefined]);
   });
 });
@@ -206,11 +221,11 @@ describe('dataRouteDecision: a collection declaring a dataSchema routes the file
     ['other/a.jsonl', undefined, { unrouted: 'unrouted' }],
     ['config/a.toml', undefined, { unrouted: 'unrouted' }],
   ] as const)('%s under extractors.data %j -> %j', (path, data, expected) => {
-    expect(dataRouteDecision(path, claimingRouting({ data }))).toEqual(expected);
+    expect(dataRouteDecision(placed(path), claimingRouting({ data }))).toEqual(expected);
   });
 
   it('reads a line-delimited extension case-insensitively', () => {
-    expect(dataRouteDecision('config/A.NDJSON', claimingRouting())).toEqual({ variant: 'jsonl' });
+    expect(dataRouteDecision(placed('config/A.NDJSON'), claimingRouting())).toEqual({ variant: 'jsonl' });
   });
 });
 
@@ -334,11 +349,23 @@ describe('dataRouteFor: a credentials file is never stored whole, whatever glob 
   });
 });
 
+describe('a project that lies in a folder the credentials rule names', () => {
+  it.each([['/home/u/.config', 'gh/hosts.yml'], ['/repo/.docker', 'config.json'], ['/home/u/.config/gh', 'hosts.yaml'], ['/repo/.SSH', 'any.json']])('does not route %s/%s, and says so', (root, path) => {
+    const routing = dataRoutingFor(configWith(EVERY_ROUTE));
+    expect(dataRouteDecision({ root: rootAt(root), path }, routing)).toEqual({ unrouted: 'credentials' });
+    expect(credentialFindings([path], routing, root).map(({ location }) => location)).toEqual([path]);
+  });
+
+  it('still reads its own config and settings as their variants', () => {
+    const variants = ['package.json', '.npmrc', '.yarnrc.yml'].map((path) => dataRouteFor({ root: rootAt('/home/u/.config'), path }, dataRoutingFor(configWith(EVERY_ROUTE))));
+    expect(variants).toEqual(['jsonc', 'ini', 'yarnrc']);
+  });
+});
+
 describe('dataCredentialFileFindings: a credentials file a glob would route is a named warning', () => {
-  const REALIZATIONS = ['package.json', '.yarnrc.yml', '.env', '.npmrc', '.docker/config.json', 'notes/a.yml']
-    .map((path) => ({ path, contentState: 'keyed' as const }));
+  const FILES = ['package.json', '.yarnrc.yml', '.env', '.npmrc', '.docker/config.json', 'notes/a.yml'];
   const findingsOf = (data: Record<string, unknown> | undefined): readonly ValidationIssue[] =>
-    dataCredentialFileFindings(REALIZATIONS, dataRoutingFor(data === undefined ? undefined : configWith(data)));
+    credentialFindings(FILES, dataRoutingFor(data === undefined ? undefined : configWith(data)));
 
   it('names each refused file a glob matches, once, at warning, with the exclude remedy', () => {
     const findings = findingsOf({ include: ['**/*.json'], jsonc: ['**/.env'] });
@@ -355,21 +382,19 @@ describe('dataCredentialFileFindings: a credentials file a glob would route is a
   });
 
   it('carries the path as its location, so a per-path allow waives exactly that one file', () => {
-    const realizations = ['.env', '.env.example', '.docker/config.json'].map((path) => ({ path, contentState: 'keyed' as const }));
     const routing = dataRoutingFor(configWith({ jsonc: ['**/*'] }));
-    const raw = dataCredentialFileFindings(realizations, routing);
+    const raw = credentialFindings(['.env', '.env.example', '.docker/config.json'], routing);
     expect(raw.map((finding) => finding.location)).toEqual(['.env', '.env.example', '.docker/config.json']);
     const resolved = resolveFindings(raw, { allow: { DATA_CREDENTIAL_FILE_NOT_ROUTED: [{ paths: ['.env.example'], reason: 'a template, no secret' }] } });
     expect(resolved.map((finding) => finding.location)).toEqual(['.env', '.docker/config.json']);
   });
 
   it('names one path once, however many roots realize it', () => {
-    const twice = ['.env', '.env'].map((path) => ({ path, contentState: 'keyed' as const }));
-    expect(dataCredentialFileFindings(twice, dataRoutingFor(configWith({ jsonc: ['**/.env'] })))).toHaveLength(1);
+    expect(credentialFindings(['.env', '.env'], dataRoutingFor(configWith({ jsonc: ['**/.env'] })))).toHaveLength(1);
   });
 
   it('steers to exclude or a per-path allow, never the project-wide severity override', () => {
-    const [finding] = dataCredentialFileFindings([{ path: '.env', contentState: 'keyed' }], dataRoutingFor(configWith({ jsonc: ['**/.env'] })));
+    const [finding] = credentialFindings(['.env'], dataRoutingFor(configWith({ jsonc: ['**/.env'] })));
     expect(finding?.message).toContain('resources.validation.allow.DATA_CREDENTIAL_FILE_NOT_ROUTED');
     expect(finding?.message).not.toContain('severity');
   });
@@ -378,8 +403,7 @@ describe('dataCredentialFileFindings: a credentials file a glob would route is a
     expect(findingsOf({ include: ['**/*.json'], jsonc: ['**/.env'], exclude: ['**/.env', '**/.docker/**'] })).toEqual([]);
   });
   it('names a credentials file a collection\'s dataSchema claim would route, naming the claim', () => {
-    const realizations = ['config/credentials.json', 'config/app.json'].map((path) => ({ path, contentState: 'keyed' as const }));
-    const findings = dataCredentialFileFindings(realizations, claimingRouting());
+    const findings = credentialFindings(['config/credentials.json', 'config/app.json'], claimingRouting());
     expect(findings.map(({ code, location }) => ({ code, location }))).toEqual([{ code: 'DATA_CREDENTIAL_FILE_NOT_ROUTED', location: 'config/credentials.json' }]);
     expect(findings[0]?.message).toContain('collection dataSchema claim');
   });
@@ -388,8 +412,7 @@ describe('dataCredentialFileFindings: a credentials file a glob would route is a
     const asked: string[] = [];
     const base = claimingRouting();
     const routing: DataRouting = { ...base, claims: { ...base.claims, claimsOf: (path) => { asked.push(path); return base.claims.claimsOf(path); } } };
-    const realizations = ['config/credentials.json', 'config/app.json', 'notes/a.yml'].map((path) => ({ path, contentState: 'keyed' as const }));
-    dataCredentialFileFindings(realizations, routing);
+    credentialFindings(['config/credentials.json', 'config/app.json', 'notes/a.yml'], routing);
     expect(asked).toEqual(['config/credentials.json']);
   });
 });

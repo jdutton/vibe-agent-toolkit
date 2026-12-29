@@ -14,7 +14,7 @@
 
 import { DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES, type RowSetId, type RowSetInstanceField } from '@vibe-agent-toolkit/resources';
 
-import { INSTANCE_ID_COLUMN, joinedColumn, numberedJoinSql, ROW_SET_ID_COLUMN, ROW_SET_KEYS_TABLE } from './schema-sql.js';
+import { INSTANCE_ID_COLUMN, joinedColumn, named, numberedJoinSql, ROW_SET_ID_COLUMN, ROW_SET_KEYS_TABLE } from './schema-sql.js';
 
 /** Where the nodes are: the run database's own `data__nodes`, or the store's, attached under a schema name. */
 export type DataNodesAt = { readonly in: 'run' } | { readonly in: 'store'; readonly schema: string };
@@ -40,8 +40,8 @@ function pointerOrder(pointer: string): string {
  * canonical already; only one route's nodes are ever sorted.
  *
  * @param nodes - Where the nodes are
- * @returns The `INSERT ... SELECT`: over the store's, bound to the ledger numbers of the run's row sets as
- *   one JSON array; over the run's, with no placeholder
+ * @returns The `INSERT ... SELECT`: over the store's, `held` bound by name to the ledger numbers of the
+ *   run's row sets as one JSON array; over the run's, with no placeholder
  */
 export function insertDataValuesSql(nodes: DataNodesAt): string {
   const { columns, name } = DERIVED_TABLES.dataValues;
@@ -80,7 +80,7 @@ function nodesOfRouteSql(nodes: DataNodesAt): string {
   if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${terms}`;
   const instance = quoteIdentifier(INSTANCE_ID_COLUMN);
   const number = quoteIdentifier(ROW_SET_ID_COLUMN);
-  const given = '(SELECT "value" FROM json_each(?1))';
+  const given = `(SELECT "value" FROM json_each(${named('held')}))`;
   const instances = `(SELECT ${instance} FROM ${quoteIdentifier(nodes.schema)}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${number} IN ${given})`;
   return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND k.${instance} IN ${instances} AND ${terms} AND +k.${number} IN ${given}`;
 }

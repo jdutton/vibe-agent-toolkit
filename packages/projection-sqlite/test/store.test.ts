@@ -8,7 +8,7 @@
  * fixture built the same wrong way.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -35,23 +35,17 @@ import {
   withPopulationRun,
 } from '@vibe-agent-toolkit/resources';
 import {
-  BLOB_WRITER_CONTRACT,
-  EXTENT_WRITER_CONTRACT,
-  ROW_SET_WRITER_CONTRACT,
   contractRowSet,
   contractReduceSubject,
   contractReduceWrite,
   contractRowSetId,
   uncoveredBlobWrite,
   uncoveredRowSetWrite,
-  type BlobWriterContractFactory,
-  type ExtentWriterContractFactory,
-  type RowSetWriterContractFactory,
 } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, isVatError, readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest, ioBesideProject } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrateRunDatabase } from '../src/run-database.js';
 import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
@@ -62,14 +56,16 @@ import {
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   KEY_BATCH_SIZE,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
-  evictBlobForTest,
-  evictRowSetForTest,
   openSqliteFactStore,
 } from '../src/store.js';
 import { encodeRow, type SqliteResultValue } from '../src/values.js';
 
 import {
   ageStampsOf,
+  blobLedgerBytes,
+  blobSpecs,
+  blobStoredBytes,
+  emptyStoreDirectories,
   FIRST_BLOB,
   SECOND_BLOB,
   contentKey,
@@ -79,10 +75,8 @@ import {
   sampleBlobRows,
   sampleExtentRows,
   sampleProjection,
-  bytesByMember,
   openStoreFile,
   rowSetLedgerBytes,
-  rowSetStoredBytes,
   storedBlobRows,
 } from './fixtures.js';
 
@@ -91,33 +85,24 @@ const KEY: ExtentKey = { rootId: 'root-1', treeHash: 'tree-aaa' };
 let directory: string;
 let store: FactStore;
 
-/** An empty store's one file: each test starts from its bytes, for less than making the schema again. */
-let emptyStore: Buffer;
-
-beforeAll(async () => {
-  const at = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-empty-'));
-  await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
-  emptyStore = readFileSync(safePath.join(at, 'projection.db'));
-  rmSync(at, { recursive: true, force: true });
-});
-
-/**
- * @param prefix - Under which directory, and how it is named
- * @returns A new directory holding an empty store
- */
-function emptyStoreDirectory(prefix: string): string {
-  const at = mkdtempSync(prefix);
-  writeFileSync(safePath.join(at, 'projection.db'), emptyStore);
-  return at;
-}
+const emptyStoreDirectory = emptyStoreDirectories();
 
 beforeEach(() => {
   directory = emptyStoreDirectory(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-'));
-  store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 });
 
-afterEach(async () => {
-  await store.close();
+/** Opens {@link store} on {@link directory} for each test of the calling `describe`: first in it, and only where a test uses it. */
+function withOpenStore(): void {
+  beforeEach(() => {
+    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  });
+
+  afterEach(async () => {
+    await store.close();
+  });
+}
+
+afterEach(() => {
   // What a test left open would only fail on Windows, at the removal. The lock shows a store; with
   // the lock gone the database itself is asked, which shows a bare connection that has read the file.
   const storeOpen = isStoreInUse(directory);
@@ -294,6 +279,8 @@ function everyFormRows(): { rows: BlobScopedRows; astRows: number } {
 }
 
 describe('a blob read states what it reads', () => {
+  withOpenStore();
+
   it('reads only the requested tables and forms', async () => {
     const { rows, astRows } = everyFormRows();
     await store.writeBlobFacts(uncoveredBlobWrite(rows));
@@ -327,6 +314,8 @@ describe('a blob read states what it reads', () => {
 });
 
 describe('blob facts', () => {
+  withOpenStore();
+
   it('round-trips every column kind back into schema-valid rows', async () => {
     const written = sampleBlobRows();
     await store.writeBlobFacts(uncoveredBlobWrite(written));
@@ -485,6 +474,8 @@ describe('blob facts', () => {
 });
 
 describe('extents', () => {
+  withOpenStore();
+
   it('round-trips every column kind back into schema-valid rows', async () => {
     const written = sampleExtentRows(KEY.rootId);
     await store.writeExtent(KEY, written);
@@ -582,6 +573,8 @@ describe('extents', () => {
 });
 
 describe('extents are additive at context granularity', () => {
+  withOpenStore();
+
   it('keeps the contexts a narrower write does not name', async () => {
     // The regression this whole design exists for. A broad run declares three
     // contexts; a narrow run over the same tree declares one. Before the write
@@ -671,6 +664,8 @@ describe('extents are additive at context granularity', () => {
 });
 
 describe('lifetime', () => {
+  withOpenStore();
+
   it('reopens an existing store and still reads what was written', async () => {
     await store.writeExtent(KEY, sampleExtentRows(KEY.rootId));
     await store.close();
@@ -719,6 +714,8 @@ function dropTable(directory: string, table: string): void {
 }
 
 describe('a row this process already decoded from the file is counted as repeated', () => {
+  withOpenStore();
+
   /** The AST forms' complement: the lexical forms. */
   const LEXICAL_FORMS = new Set(ReferenceSyntacticFormSchema.options.filter((form) => !AST_SYNTACTIC_FORMS.has(form)));
   const REFERENCES_OF = (forms: ReadonlySet<string>) => ({ tables: ['blobReferences'] as const, referenceForms: forms as typeof AST_SYNTACTIC_FORMS });
@@ -825,6 +822,8 @@ describe('a row this process already decoded from the file is counted as repeate
 });
 
 describe('decoded rows are counted against the store they came from', () => {
+  withOpenStore();
+
   /** Rows one {@link sampleBlobRows} bundle holds across every blob-scoped table. */
   const bundleRowCount = Object.values(sampleBlobRows() as unknown as Record<string, readonly unknown[]>)
     .reduce((total, rows) => total + rows.length, 0);
@@ -1033,6 +1032,8 @@ function treeKey(hash: string, rootId: string = KEY.rootId): ExtentKey {
 }
 
 describe('eviction', () => {
+  withOpenStore();
+
   it('bounds how many ROOTS it holds, dropping the least recently written root whole', async () => {
     // ⛔ Retention is per root, so every distinct root path — a worktree, a CI
     // job directory, a subdirectory a command ran from — kept its trees forever.
@@ -1328,21 +1329,11 @@ function keyBytes(rows: BlobScopedRows, key: ContentKey): number {
   return measuredBytes(rows)[key] ?? 0;
 }
 
-/**
- * The logical bytes of every key's STORED rows, read from the file rather than
- * through the store: what the ledger must equal for every key.
- *
- * @param at - The store directory
- * @returns Per content key, the `storedRowBytes` of its stored rows; a row no ledger row numbers throws
- */
-function storedBytes(at: string = directory): Record<string, number> {
-  return bytesByMember(at, (database) => blobSpecs().flatMap((spec) => storedBlobRows(database, spec.name)));
-}
+/** Every key's stored bytes in this case's store, which the ledger must equal. */
+const storedBytes = (): Record<string, number> => blobStoredBytes(directory);
 
-/** Every blob-scoped table. */
-function blobSpecs(): ReturnType<typeof allSpecs> {
-  return allSpecs().filter(({ scope }) => scope === 'blob');
-}
+/** This case's ledger as the file holds it: each tracked key and its recorded bytes. */
+const ledgerBytes = (): Record<string, number> => blobLedgerBytes(directory);
 
 /**
  * Rows held for one content key across every blob-scoped table, read from the
@@ -1573,6 +1564,8 @@ function withPair(key: ContentKey, harness: HarnessId, injectedTokens: number): 
 }
 
 describe('the blob ledger records exactly what each key stores', () => {
+  withOpenStore();
+
   it('records a replaced key at the size of the rows that replaced it, not the rows it had', async () => {
     const key = contentKey('a');
     const small = declinedBlobRows(key);
@@ -1652,17 +1645,6 @@ function sizedConditionRows(key: ContentKey, messageLength: number): BlobScopedR
 /** What {@link sizedConditionRows} measures for a message of `messageLength` bytes. */
 const conditionRowBytes = (messageLength: number): number => 36 + messageLength;
 
-/** The ledger as the file holds it: each tracked key and its recorded bytes. */
-function ledgerBytes(at: string = directory): Record<string, number> {
-  const database = openStoreFile(at);
-  try {
-    const rows = database.prepare('SELECT "contentKey", "bytes" FROM "blob_keys"').all() as { contentKey: string; bytes: number }[];
-    return Object.fromEntries(rows.map((row) => [row.contentKey, Number(row.bytes)]));
-  } finally {
-    database.close();
-  }
-}
-
 describe('the blob tier is kept within a byte budget', () => {
   it('evicts the oldest keys until the newest fit, by their bytes and not their count', async () => {
     // Five single-key writes of unequal size, oldest first; the budget is the
@@ -1736,95 +1718,6 @@ describe('the blob tier is kept within a byte budget', () => {
   });
 });
 
-/**
- * The SQLite store under the shared writer contract: a fresh store in a new
- * directory under this case's, evicted through {@link evictBlobForTest}, its
- * ledger and stored rows read from the file.
- */
-const openForContract: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => {
-  // A fresh directory per open: a case opens a probe store before its own.
-  const at = emptyStoreDirectory(safePath.join(directory, 'contract-'));
-  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
-  return Promise.resolve({
-    store: opened,
-    evict: (key) => {
-      evictBlobForTest(opened, key);
-      return Promise.resolve();
-    },
-    ageStamps: () => {
-      ageStampsOf(at, 'blob_keys');
-      return Promise.resolve();
-    },
-    ledgerBytes: () => Promise.resolve(ledgerBytes(at)),
-    storedBytes: () => Promise.resolve(storedBytes(at)),
-  });
-};
-
-describe('the blob writer contract', () => {
-  for (const contractCase of BLOB_WRITER_CONTRACT) {
-    it(contractCase.name, async () => {
-      await expect(contractCase.run(openForContract), contractCase.mutant).resolves.toBeUndefined();
-    });
-  }
-
-  it('refuses to evict from a store that is not a SQLite fact store', () => {
-    expect(() => evictBlobForTest({} as FactStore, contentKey('foreign'))).toThrow(TypeError);
-  });
-});
-
-/**
- * The SQLite store under the shared row-set writer contract: a fresh store in a new directory
- * under this case's, evicted through {@link evictRowSetForTest}, its ledger and stored rows read
- * from the file.
- */
-const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes }) => {
-  const at = emptyStoreDirectory(safePath.join(directory, 'row-set-contract-'));
-  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
-  return Promise.resolve({
-    store: opened,
-    evict: (id) => {
-      evictRowSetForTest(opened, id);
-      return Promise.resolve();
-    },
-    ageStamps: () => {
-      ageStampsOf(at, 'row_set_keys');
-      return Promise.resolve();
-    },
-    ledgerBytes: () => Promise.resolve(rowSetLedgerBytes(at)),
-    storedBytes: () => Promise.resolve(rowSetStoredBytes(at)),
-  });
-};
-
-/** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
-const openForExtentContract: ExtentWriterContractFactory = () => {
-  const at = emptyStoreDirectory(safePath.join(directory, 'extent-contract-'));
-  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
-  return Promise.resolve({
-    store: opened,
-    loseRealization: ({ rootId, treeHash }) => {
-      const database = new DatabaseSync(safePath.join(at, 'projection.db'));
-      try {
-        const lost = database.prepare(
-          'DELETE FROM "resource_realizations" WHERE ("groupId", "groupOrdinal") IN (SELECT r."groupId", r."groupOrdinal" FROM "resource_realizations" AS r'
-          + ' JOIN "extent_tree_groups" AS l ON l."groupId" = r."groupId" WHERE l."storeRootId" = ? AND l."storeTreeHash" = ? LIMIT 1)',
-        ).run(rootId, treeHash);
-        expect(lost.changes).toBe(1);
-      } finally {
-        database.close();
-      }
-      return Promise.resolve();
-    },
-  });
-};
-
-describe('the extent writer contract', () => {
-  for (const contractCase of EXTENT_WRITER_CONTRACT) {
-    it(contractCase.name, async () => {
-      await expect(contractCase.run(openForExtentContract), contractCase.mutant).resolves.toBeUndefined();
-    });
-  }
-});
-
 describe('the stored tables', () => {
   it.each(Object.keys(STORED_ROW_LAYOUTS) as (keyof typeof STORED_ROW_LAYOUTS)[])('of the %s tier are laid out as its declared layout says', (tier) => {
     const layout = STORED_ROW_LAYOUTS[tier];
@@ -1854,18 +1747,6 @@ describe('the stored tables', () => {
   });
 });
 
-describe('the row-set writer contract', () => {
-  for (const contractCase of ROW_SET_WRITER_CONTRACT) {
-    it(contractCase.name, async () => {
-      await expect(contractCase.run(openForRowSetContract), contractCase.mutant).resolves.toBeUndefined();
-    });
-  }
-
-  it('refuses to evict from a store that is not a SQLite fact store', () => {
-    expect(() => evictRowSetForTest({} as FactStore, contractRowSetId('foreign'))).toThrow(TypeError);
-  });
-});
-
 /** Each scalar class a node's value takes, as the row carries it: `[type, value, lexeme]`. */
 const SCALAR_NODES = [
   ['string', 'text', null],
@@ -1884,6 +1765,8 @@ const SCALAR_NODES = [
 ] as const;
 
 describe('a scalar value is stored in the class its type and lexeme name', () => {
+  withOpenStore();
+
   it('stores TEXT, INTEGER for a boolean or an integer lexeme, REAL for any other number, NULL otherwise, and reads each back', async () => {
     const id = contractRowSetId('scalars');
     const base = contractRowSet(id);

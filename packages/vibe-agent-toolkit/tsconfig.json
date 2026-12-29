@@ -9,6 +9,7 @@
   "exclude": ["node_modules", "dist"],
   "references": [
     { "path": "../cli" },
+    { "path": "../resources" },
     { "path": "../schema" },
     { "path": "../utils" }
   ]

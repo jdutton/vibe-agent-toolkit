@@ -7,7 +7,7 @@
  * would pass against a broken codec.
  */
 
-import { rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -31,7 +31,8 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { vi } from 'vitest';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { beforeAll, expect, it, vi } from 'vitest';
 
 import {
   hydrateRunDatabase,
@@ -39,7 +40,8 @@ import {
   type ProjectionCompileProbe,
   type RunDatabase,
 } from '../src/run-database.js';
-import { rowSetSpecs } from '../src/schema-sql.js';
+import { allSpecs, rowSetSpecs } from '../src/schema-sql.js';
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '../src/store.js';
 import type { SqliteResultValue } from '../src/values.js';
 
 /** A `markdown` content key for a fixture, minted by the one test-key helper. */
@@ -155,6 +157,59 @@ export function rowSetLedgerBytes(at: string): Record<string, number> {
  */
 export function rowSetStoredBytes(at: string): Record<string, number> {
   return bytesByMember(at, (database) => [...storedKeyRows(database), ...rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))]);
+}
+
+/** Every blob-scoped table. */
+export function blobSpecs(): ReturnType<typeof allSpecs> {
+  return allSpecs().filter(({ scope }) => scope === 'blob');
+}
+
+/**
+ * The blob ledger as the file holds it.
+ *
+ * @param at - The store directory
+ * @returns Each tracked content key and its recorded bytes
+ */
+export function blobLedgerBytes(at: string): Record<string, number> {
+  const database = openStoreFile(at);
+  try {
+    const rows = database.prepare('SELECT "contentKey", "bytes" FROM "blob_keys"').all() as { contentKey: string; bytes: number }[];
+    return Object.fromEntries(rows.map((row) => [row.contentKey, Number(row.bytes)]));
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * The logical bytes of every key's STORED rows, read from the file rather than
+ * through the store: what the ledger must equal for every key.
+ *
+ * @param at - The store directory
+ * @returns Per content key, the `storedRowBytes` of its stored rows; a row no ledger row numbers throws
+ */
+export function blobStoredBytes(at: string): Record<string, number> {
+  return bytesByMember(at, (database) => blobSpecs().flatMap((spec) => storedBlobRows(database, spec.name)));
+}
+
+/**
+ * Makes an empty store once for the calling test file: each new store starts from its bytes, for less than making the
+ * schema again.
+ *
+ * @returns Makes a new directory holding an empty store, given under which directory and how it is named
+ */
+export function emptyStoreDirectories(): (prefix: string) => string {
+  let emptyStore: Buffer;
+  beforeAll(async () => {
+    const at = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-empty-'));
+    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+    emptyStore = readFileSync(safePath.join(at, 'projection.db'));
+    rmSync(at, { recursive: true, force: true });
+  });
+  return (prefix) => {
+    const at = mkdtempSync(prefix);
+    writeFileSync(safePath.join(at, 'projection.db'), emptyStore);
+    return at;
+  };
 }
 
 /** One stored row as the file holds it, number included, with the ledger member its number names. */
@@ -539,4 +594,18 @@ export function crawlWholeTree(registry: ResourceRegistry, root: string, populat
 export function teardownTreeSuite(...directories: readonly string[]): void {
   vi.unstubAllEnvs();
   for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+}
+
+/**
+ * Registers a test for each case of a shared writer contract, run over the SQLite store.
+ *
+ * @param contract - The cases
+ * @param open - Opens the store a case runs over
+ */
+export function itKeepsContract<Factory>(contract: readonly { readonly name: string; readonly mutant: string; readonly run: (open: Factory) => Promise<void> }[], open: Factory): void {
+  for (const { name, mutant, run } of contract) {
+    it(name, async () => {
+      await expect(run(open), mutant).resolves.toBeUndefined();
+    });
+  }
 }

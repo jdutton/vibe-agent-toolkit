@@ -53,6 +53,8 @@ import {
   openSqliteFactStore,
 } from '../src/store.js';
 
+import { itKeepsContract } from './fixtures.js';
+
 let directory: string;
 
 beforeEach(() => {
@@ -165,11 +167,7 @@ const openForContract: ReduceWriterContractFactory = ({ reduceTierBudgetBytes })
 };
 
 describe('the reduce writer contract', () => {
-  for (const contractCase of REDUCE_WRITER_CONTRACT) {
-    it(contractCase.name, async () => {
-      await expect(contractCase.run(openForContract), contractCase.mutant).resolves.toBeUndefined();
-    });
-  }
+  itKeepsContract(REDUCE_WRITER_CONTRACT, openForContract);
 
   it('refuses to evict from a store that is not a SQLite fact store', () => {
     expect(() => evictReduceForTest({} as FactStore, 'k')).toThrow(TypeError);

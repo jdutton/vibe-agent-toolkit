@@ -10,6 +10,7 @@ import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability } fro
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { rootsBelowRepositoryTop } from '../../src/projection/data-stage.js';
+import { runRootOf } from '../../src/projection/identity.js';
 
 const made: string[] = [];
 
@@ -19,7 +20,7 @@ afterEach(() => {
 
 /** The ids of the roots below `top`, for one root at `rootPath`. */
 function below(rootPath: string, top: string | null): readonly string[] {
-  return [...rootsBelowRepositoryTop({ projection: { roots: [{ id: 'r0', path: rootPath }] }, repositoryTop: () => top })];
+  return [...rootsBelowRepositoryTop({ projection: { roots: [{ ...runRootOf(rootPath), id: 'r0' }] }, repositoryTop: () => top })];
 }
 
 describe('rootsBelowRepositoryTop', () => {

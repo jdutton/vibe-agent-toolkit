@@ -57,10 +57,12 @@ import { randomUUID } from 'node:crypto';
 
 import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
 import {
+  asTyped,
   contentKeyParts,
   isProjectionTable,
   NO_DATA_STAGE_SEAMS,
   NO_GIT_MEMBERS,
+  runRootOf,
   StoreQuestionUnavailableError,
   DERIVED_TABLES,
   storedRelationSpecs,
@@ -76,6 +78,7 @@ import {
   type RealizedContentKeys,
   type StoreFault,
   type RowSetId,
+  type RunRoot,
   type RowSetSource,
   type StoredRelationSpec,
 } from '@vibe-agent-toolkit/resources';
@@ -224,7 +227,7 @@ export interface OpenedPopulationCache {
  * @returns The snapshot, or `null` when the tree cannot be keyed
  */
 function storeKeyOrNotice(root: string): GitTreeKey | null {
-  const snapshot = gitTreeKey({ cwd: root });
+  const snapshot = gitTreeKey({ cwd: settledRoot(root).real });
   if (snapshot.ok) {
     noticeLfsFilterAbsent(snapshot, root);
     return withTestTreeHash(snapshot);
@@ -234,7 +237,7 @@ function storeKeyOrNotice(root: string): GitTreeKey | null {
   noticeToOperator(
     'store',
     'The projection store is on, but git cannot key this tree, so there is no deterministic key to store a'
-    + ` projection under: ${gitSnapshotFailureOf(snapshot).reason}`
+    + ` projection under: ${asTyped(settledRoot(root), gitSnapshotFailureOf(snapshot).reason)}`
     + ` Populating without a cache. Set ${PROJECTION_STORE_ENV}=${PROJECTION_STORE_OFF} to silence this.`,
     root,
   );
@@ -430,7 +433,7 @@ async function openCacheWith(
         lost: (error) => backend.markLostStore(store, error),
       }),
       treeHash: snapshot.hash,
-      treeUnchanged: (realized) => treeStillKeyedBy(snapshot, root, realized),
+      treeUnchanged: (realized) => treeStillKeyedBy(snapshot, settledRoot(root).real, realized),
     },
     close: async () => {
       await store.close().catch((error: unknown) => {
@@ -440,6 +443,15 @@ async function openCacheWith(
     },
     faultOf: file.faultOf,
   };
+}
+
+/**
+ * A run's root, settled once per scope and spelling: git answers for its real path, whatever link the user typed.
+ *
+ * @param root - The root, as the user typed it
+ */
+export function settledRoot(root: string): RunRoot {
+  return populationScope.getStore()?.rootOf(root) ?? runRootOf(root);
 }
 
 /**
@@ -724,7 +736,7 @@ export async function hydrateRunDatabase(
 ): Promise<ProjectionSqlite.RunDatabase> {
   const { projection } = sources;
   // The key is read OFF the projection rather than re-derived from the root.
-  // The driver mints `roots.id` with `rootIdFor` and every
+  // The driver mints `roots.id` with `runRootOf` and every
   // `resolution_contexts.rootId` is a foreign key into it, so taking it from
   // the rows means the key provably describes them.
   const rootId = projection.roots[0]?.id;
@@ -967,6 +979,8 @@ interface ActivePopulationScope {
    * answer, a failed one included, which the snapshot memo does not hold.
    */
   readonly keyOf: (root: string) => GitTreeKey | null;
+  /** A root's real path beside the typed one ({@link settledRoot}), asked of the disk once per scope. */
+  readonly rootOf: (root: string) => RunRoot;
 }
 
 /**
@@ -993,7 +1007,7 @@ function joinableCache(
   if (active === undefined) return undefined;
   // Memoized by the enclosing `withGitSnapshotCache` bracket, so a map lookup
   // for a repository it has visited and a real snapshot only for one it has not.
-  const snapshot = gitTreeKey({ cwd: root });
+  const snapshot = gitTreeKey({ cwd: settledRoot(root).real });
   // 🔑 The tree hash, never "a scope is open". An extent is filed under
   // `(rootId, treeHash)`, so a lane in another repository handed this one's hash
   // would file its extent under a key that does not describe it — silently. Two
@@ -1038,8 +1052,15 @@ function runOwnedScope<T>(
   // Registered even when nothing is opened, so a nested scope can tell "no
   // store in this process" from "no scope above me" — and so the nested scope
   // stays inside THIS scope's git-snapshot memo either way.
-  const loss = populationScope.getStore()?.loss ?? new StoreLoss();
-  return runThenClose(() => populationScope.run({ opened, keyOf, loss }, () => work(async () => (await opened())?.cache)), () => opening);
+  const enclosing = populationScope.getStore();
+  const loss = enclosing?.loss ?? new StoreLoss();
+  const roots = new Map<string, RunRoot>();
+  const rootOf = enclosing?.rootOf ?? ((root: string): RunRoot => {
+    const settled = roots.get(root) ?? runRootOf(root);
+    roots.set(root, settled);
+    return settled;
+  });
+  return runThenClose(() => populationScope.run({ opened, keyOf, rootOf, loss }, () => work(async () => (await opened())?.cache)), () => opening);
 }
 
 /**

@@ -75,6 +75,8 @@ import { declaredReadsOver, rowsOfFacts, type DeclaredPair, type DeclaredReads, 
 import { allDerivedSpecs, DERIVED_TABLES } from './derived-table-registry.js';
 import { looksBinary } from './document-facts.js';
 import { compareRows, type RowComparator } from './export.js';
+import { type RootedExtents, rootsByExtent } from './extent-roots.js';
+import type { RunRoot } from './identity.js';
 import type { Position } from './line-index.js';
 import { type NoRowsCause, PAIR_FAILURE_WORDS, type PairFailureCode } from './pair-failure-codes.js';
 import { StoredRowsEvictedError, type QueryProjection } from './query-projection.js';
@@ -377,7 +379,7 @@ interface StagedWithReads {
 }
 
 /** How the stage reads bytes: only through the run's one content reader. */
-interface DataStageContent {
+export interface DataStageContent {
   /** A keyed realization's bytes, re-keyed under its parser kind, or null when the file is gone (`RunContentSource.read`). */
   read(entry: { readonly absolutePath: string; readonly contentKey: ContentKey }): Promise<KeyedContent | null>;
   /** A deferred realization's bytes, read and keyed now under its parser kind. */
@@ -438,7 +440,7 @@ function reduceReadsOf(reads: StoreReads | undefined, seams: DataStageSeams): St
 }
 
 /** The projection tables the stage routes from. */
-type DataStageProjection = Pick<QueryProjection, 'roots' | 'resolutionContexts' | 'resourceRealizations'>;
+type DataStageProjection = RootedExtents & Pick<QueryProjection, 'resolutionContexts' | 'resourceRealizations'>;
 
 /** One row-set stage's inputs. */
 interface DataStageInput {
@@ -516,13 +518,13 @@ export function gitContentPathsOf(rootPath: string): ReadonlySet<string> | undef
  * directory spelled twice is not "below". A path that cannot be resolved compares as spelled.
  */
 export function rootsBelowRepositoryTop(input: {
-  readonly projection: { readonly roots: ReadonlyArray<Pick<QueryProjection['roots'][number], 'id' | 'path'>> };
+  readonly projection: Pick<RootedExtents, 'roots'>;
   readonly repositoryTop?: DataStageInput['repositoryTop'];
 }): Set<string> {
   const topOf = input.repositoryTop ?? gitFindRoot;
   return new Set(input.projection.roots.flatMap((root) => {
-    const top = topOf(root.path);
-    return top !== null && directoryOf(top) !== directoryOf(root.path) ? [root.id] : [];
+    const top = topOf(root.real);
+    return top !== null && directoryOf(top) !== directoryOf(root.real) ? [root.id] : [];
   }));
 }
 
@@ -577,7 +579,7 @@ export function pairFailureWords({ code, fault, cause }: Pick<PairFailure, 'code
 }
 
 /** Why one pair has no rows. */
-interface PairFailure {
+export interface PairFailure {
   readonly state: 'defective' | 'refused';
   readonly code: PairFailureCode;
   readonly detail: string;
@@ -605,7 +607,12 @@ interface NoRowsRemedy {
 function noRowsRemedy({ descriptor, row }: Pick<RouteState, 'descriptor' | 'row'>, failure: PairFailure): NoRowsRemedy {
   const rule = CAUSE_RULES[failure.cause];
   const rootInput = descriptor.instance === DATA_INSTANCE && (isWorkspaceRootInput(row.path) || isTsconfigRootInput(row.path));
-  return { remedy: rootInput ? rule.rootRemedy(failure) : rule.remedy(failure, descriptor.noRows.routeAway), retryable: rule.retryable(failure) };
+  return { remedy: rootInput ? rule.rootRemedy(failure) : remedyFor(failure, descriptor.noRows.routeAway), retryable: rule.retryable(failure) };
+}
+
+/** What to do about a failure of a file no step needs, which may be routed away in the words `routeAway` gives. */
+export function remedyFor(failure: PairFailure, routeAway: string): string {
+  return CAUSE_RULES[failure.cause].remedy(failure, routeAway);
 }
 
 /** A route with its row set, or why it has none before any extraction. */
@@ -688,6 +695,7 @@ export async function runDataStageWithReads(input: DataStageInput, descriptors: 
     for (const pair of declared) if (pair.instance === DATA_INSTANCE) declaredPlaces.add(placeOf(pair));
     return declaredReadsOver(declared, {
       routing: input.routing,
+      roots: input.projection.roots,
       routes: dataStates,
       tsRoutes: instanceDemanded(input.demand, TS_INSTANCE) ? tsStates : undefined,
       read: (ids, request) => read(ids, request, { relation: relationOf(request.tables, demanded), before: input.seams.beforeDeclaredRead }),
@@ -710,11 +718,11 @@ export async function runDataStageWithReads(input: DataStageInput, descriptors: 
   });
   const { tsconfig, tsResolve } = await filingReduces(reduce, async () => {
     const parsed = tsconfigRuns
-      ? await resolveTsconfig({ ...tsconfigInputOf(input), declaredConfigs: declaredConfigsOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
+      ? await resolveTsconfig({ ...tsconfigInputOf(input), declaredConfigs: declaredConfigsOf(input), roots: placesOf(input), files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
       : undefined;
     // After the tsconfig step, over its parsed configs; TypeScript loads on this thread only for what the store cannot serve.
     const resolved = parsed !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
-      ? await resolveTsImports({ roots: input.projection.roots.map((root) => ({ id: root.id, path: root.path })), tsconfig: parsed, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
+      ? await resolveTsImports({ roots: placesOf(input), tsconfig: parsed, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
       : undefined;
     return { tsconfig: parsed, tsResolve: resolved };
   });
@@ -759,10 +767,15 @@ function linksOf(workspace: WorkspaceAnswer | undefined): Map<string, WorkspaceL
   return tables;
 }
 
+/** The roots as the TypeScript steps take them: each id with its real path. */
+function placesOf(input: DataStageInput): { readonly id: string; readonly path: string }[] {
+  return input.projection.roots.map(({ id, real }) => ({ id, path: real }));
+}
+
 /** Each root's case rule, probed once. */
 function caseRuleOf(input: DataStageInput): Map<string, boolean> {
   const probe = tsconfigInputOf(input).foldsCase ?? diskFoldsCase;
-  return new Map(input.projection.roots.map((root) => [root.id, probe(root.path)]));
+  return new Map(input.projection.roots.map((root) => [root.id, probe(root.real)]));
 }
 
 /** @returns A text key for a route's failure: its instance and place */
@@ -783,7 +796,7 @@ function tsconfigLimitsOf(input: DataStageInput): TsconfigTextLimits {
 
 /** @returns The project's declared configs, placed under the run's roots: asked once, only by a run of the tsconfig step */
 function declaredConfigsOf(input: DataStageInput): readonly DeclaredTsconfig[] {
-  const declared = tsconfigInputOf(input).declaredConfigs(input.projection.roots);
+  const declared = tsconfigInputOf(input).declaredConfigs(placesOf(input));
   if (declared.length > 0) countWork('resolve.tsconfig.declared', declared.length);
   return declared;
 }
@@ -824,7 +837,7 @@ function heldFiles(projection: DataStageProjection): Map<string, Set<string>> {
 function staticRoutes(input: DataStageInput, demanded: readonly RowSetInstanceDescriptor[]): InstanceRoutes {
   const routes: Route[] = [];
   const refusals = new Map<string, Error>();
-  const isGitContent = gitContentOf(input);
+  const isGitContent = gitContentTest(input.gitContentPaths ?? gitContentPathsOf);
   for (const descriptor of demanded) {
     try {
       appendAll(routes, instanceRoutes(input, descriptor, isGitContent));
@@ -837,14 +850,13 @@ function staticRoutes(input: DataStageInput, demanded: readonly RowSetInstanceDe
 }
 
 /** Whether a root-relative path under a root is git content. */
-type GitContentTest = (root: { readonly id: string; readonly path: string }, path: string) => boolean;
+type GitContentTest = (root: RunRoot, path: string) => boolean;
 
-/** The git-content test over the stage's `gitContentPaths`, asked once per root. */
-function gitContentOf(input: DataStageInput): GitContentTest {
-  const pathsOf = input.gitContentPaths ?? gitContentPathsOf;
+/** The git-content test over a stage's `gitContentPaths`, asked once per root. */
+export function gitContentTest(pathsOf: (rootPath: string) => ReadonlySet<string> | undefined): GitContentTest {
   const byRoot = new Map<string, ReadonlySet<string> | undefined>();
   return (root, path) => {
-    if (!byRoot.has(root.id)) byRoot.set(root.id, pathsOf(root.path));
+    if (!byRoot.has(root.id)) byRoot.set(root.id, pathsOf(root.real));
     const paths = byRoot.get(root.id);
     return paths === undefined || paths.has(path);
   };
@@ -856,15 +868,15 @@ function instanceRoutes(input: DataStageInput, descriptor: RowSetInstanceDescrip
   const routes: Route[] = [];
   for (const realization of input.projection.resourceRealizations) {
     if (realization.contentState === 'none') continue;
-    const variant = descriptor.variantOf(realization.path, input.routing);
-    if (variant === undefined) continue;
     const root = rootOf(realization.extentId);
+    const variant = descriptor.variantOf({ root, path: realization.path }, input.routing);
+    if (variant === undefined) continue;
     if (descriptor.gitContentOnly && !isGitContent(root, realization.path)) continue;
     routes.push({
       descriptor,
       root: root.id,
       path: realization.path,
-      absolutePath: safePath.join(root.path, realization.path),
+      absolutePath: safePath.join(root.real, realization.path),
       variant,
       contentKey: realization.contentKey,
       contentState: realization.contentState,
@@ -883,47 +895,51 @@ function emptinessOf(input: DataStageInput, demanded: readonly RowSetInstanceDes
   for (const descriptor of demanded) {
     if (refusals.has(descriptor.instance)) continue;
     const routed = routes.filter((route) => route.descriptor === descriptor).length;
-    const emptiness = descriptor.emptiness(routed, input.routing, input.projection.resourceRealizations);
+    const emptiness = descriptor.emptiness(routed, input.routing, input.projection);
     if (emptiness !== undefined) return emptiness;
   }
   return undefined;
 }
 
-/**
- * The root each extent's realizations are under: its resolution context's root, or the run's one
- * root when a realization's extent has none.
- *
- * @throws Error When an extent's root cannot be named
- */
-function rootsByExtent(projection: DataStageProjection): (extentId: string) => { readonly id: string; readonly path: string } {
-  const roots = new Map(projection.roots.map((root) => [root.id, root]));
-  const rootIdOf = new Map(projection.resolutionContexts.map((context) => [context.contextId, context.rootId]));
-  return (extentId) => {
-    const rootId = rootIdOf.get(extentId) ?? (projection.roots.length === 1 ? projection.roots[0]?.id : undefined);
-    const root = rootId === undefined ? undefined : roots.get(rootId);
-    if (root === undefined) throw new Error(`The extent ${extentId} names no root in this projection, so its row-set routes have no root.`);
-    return root;
-  };
+/** A route's row set, or why it has none. */
+async function resolveRoute(route: Route, content: DataStageContent): Promise<ResolvedRoute> {
+  const identity = await contentKeyOf(route, content);
+  return 'failure' in identity ? { route, failure: identity.failure } : { route, id: rowSetIdFor(route.descriptor, identity.key, route.variant) };
 }
 
+/** What a realization says of its content, and where the file is. */
+type ContentOnDisk = Pick<Route, 'absolutePath' | 'contentKey' | 'contentState' | 'contentFaultClass' | 'mime'>;
+
 /**
- * A route's row set, or why it has none, from its realization's content state. A deferred
+ * A routed file's content key, or why it has none, from its realization's content state. A deferred
  * realization is read and keyed now, through the run's reader. An unreadable one is never read
  * again: the fault class the population recorded from its one failed read decides the pair's state
  * by the fault table.
  */
-async function resolveRoute(route: Route, content: DataStageContent): Promise<ResolvedRoute> {
-  const idOf = (contentKey: ContentKey): ResolvedRoute => ({ route, id: rowSetIdFor(route.descriptor, contentKey, route.variant) });
-  if (route.contentKey !== null) return idOf(route.contentKey);
-  if (route.contentFaultClass !== null) return { route, failure: fsFailureOf(route.contentFaultClass, (words) => `the population could not read it: ${words}`) };
-  if (route.contentState === 'oversize') {
-    return { route, failure: { state: 'defective', code: 'PARSE_LIMIT_EXCEEDED', detail: 'it is past the input cap (inputBytes)', cause: 'bytes-cap' } };
+export async function contentKeyOf(file: ContentOnDisk, content: DataStageContent): Promise<{ readonly key: ContentKey } | { readonly failure: PairFailure }> {
+  if (file.contentKey !== null) return { key: file.contentKey };
+  if (file.contentFaultClass !== null) return { failure: fsFailureOf(file.contentFaultClass, (words) => `the population could not read it: ${words}`) };
+  if (file.contentState === 'oversize') {
+    return { failure: { state: 'defective', code: 'PARSE_LIMIT_EXCEEDED', detail: 'it is past the input cap (inputBytes)', cause: 'bytes-cap' } };
   }
   try {
-    return idOf((await content.readUnkeyed(route.absolutePath, parserKindForMime(route.mime))).key);
+    return { key: (await content.readUnkeyed(file.absolutePath, parserKindForMime(file.mime))).key };
   } catch (error) {
-    return { route, failure: failureOf(error) };
+    return { failure: failureOf(error) };
   }
+}
+
+/**
+ * The bytes a content key names, read through the run's reader, or why they are not there to read: the file is gone,
+ * or no longer holds them.
+ *
+ * @throws What the reader throws: {@link failureOf} says which of it is the file's
+ */
+export async function contentUnder(contentKey: ContentKey, absolutePath: string, content: RunContentSource): Promise<{ readonly keyed: KeyedContent } | { readonly failure: PairFailure }> {
+  const keyed = await content.read({ absolutePath, contentKey });
+  if (keyed === null) return { failure: { state: 'refused', code: BLOB_UNREADABLE, detail: 'the file is gone', cause: 'changed' } };
+  if (keyed.key === contentKey) return { keyed };
+  return { failure: { state: 'refused', code: BLOB_CONTENT_CHANGED, detail: 'its bytes no longer match the key the population recorded', cause: 'changed' } };
 }
 
 /** One row set of the run: its id, the instance it is of, and a file holding its bytes. */
@@ -1204,11 +1220,9 @@ async function extractSharing(sharing: readonly RoutedRowSet[], content: RunCont
   const { id: { contentKey, variant }, descriptor: { parser }, absolutePath } = first;
   const failed = (failure: PairFailure): ReturnType<typeof forEach> => forEach(() => ({ failure }));
   try {
-    const keyed = await content.read({ absolutePath, contentKey });
-    if (keyed === null) return failed({ state: 'refused', code: BLOB_UNREADABLE, detail: 'the file is gone', cause: 'changed' });
-    if (keyed.key !== contentKey) {
-      return failed({ state: 'refused', code: BLOB_CONTENT_CHANGED, detail: 'its bytes no longer match the key the population recorded', cause: 'changed' });
-    }
+    const read = await contentUnder(contentKey, absolutePath, content);
+    if ('failure' in read) return failed(read.failure);
+    const { keyed } = read;
     if (looksBinary(keyed.content)) return failed({ state: 'defective', code: BLOB_NOT_TEXT, detail: 'its bytes are not text', cause: 'malformed' });
     // The id was made under the parser's own variants (`rowSetIdFor`), so the two are a job's pair.
     const job = { parser, variant, consumers: sharing.map(({ descriptor }) => descriptor.instance) } as RowSetJob;
@@ -1236,7 +1250,7 @@ function outcomeOfAnswer(descriptor: RowSetInstanceDescriptor | undefined, answe
  *
  * @throws `error` when it is neither a limit, a worker death, a size refusal nor a file fault
  */
-function failureOf(error: unknown): PairFailure {
+export function failureOf(error: unknown): PairFailure {
   const detail = error instanceof Error ? error.message : String(error);
   if (isParseLimitError(error)) {
     const cause = LIMIT_CAUSES[error.limit];

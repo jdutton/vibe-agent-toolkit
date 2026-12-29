@@ -34,7 +34,7 @@ on every run. As a map and a reduce, intended and not yet built:
 3. **Finding.** It names the file and the missing read, in the check finding format.
 
 Edit one file and only its map re-runs; the join runs over stored rows. This map is the kind a
-project writes for itself, which is not built yet: project-supplied maps are phase 3
+project writes for itself. Project maps read a file's text today; its syntax tree is phase 3
 ([roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse-and-reduces-over-the-facts),
 item 8). Until then the test stays as it is.
 
@@ -44,7 +44,7 @@ item 8). Until then the test stays as it is.
 |---|---|---|
 | A fact VAT already extracts (links, headings, imports, JSON and YAML values) | A **built-in map**: query its table | Built |
 | A join, count or filter over rows | A **SQL rule**: `vat resources check` or `query` | Built |
-| A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Phase 3, not built |
+| A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Built for the `raw` kind (the file's text) |
 | A judge SQL says badly: a worklist, a fixed point over names | A **code rule** (code reduce) over named SQL inputs | Planned |
 | A derived relation computed from many files, where redoing it each run is the cost | A **stored reduce**: kept per subject, recomputed only when an input it read changed | Built for the TypeScript import graph and the tsconfig relations; yours would use the recorder library (`@vibe-agent-toolkit/utils/recorded-calls`), not yet wired into config |
 | What a running process, the clock, the network, gitignored build output or a type checker answers | **Stay outside VAT** | VAT stores facts about git content only |

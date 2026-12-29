@@ -5,7 +5,7 @@ type Attempt<Value> = { readonly ok: true; readonly value: Value } | { readonly 
 export function attempt<Value>(run: () => Value): Attempt<Value> {
   try {
     return { ok: true, value: run() };
-  } catch (thrown) {
-    return { ok: false, thrown };
+  } catch (error_) {
+    return { ok: false, thrown: error_ };
   }
 }

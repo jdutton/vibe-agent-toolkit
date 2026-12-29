@@ -18,7 +18,8 @@ export interface OverLimit {
 }
 
 export type RowsAnswer =
-  | { readonly outcome: 'rows'; readonly rows: MapRows }
+  /** `bytes`: the rows' size as JSON. */
+  | { readonly outcome: 'rows'; readonly rows: MapRows; readonly bytes: number }
   /** What the declaration does not allow. `problem` names the place and the rule, never a value or an undeclared name. */
   | { readonly outcome: 'misfit'; readonly problem: string }
   | OverLimit
@@ -98,12 +99,12 @@ function freeTextCap(text: string): number {
   return Math.floor(bytes / 2) + FREE_TEXT_BYTES;
 }
 
-function capped(tables: TableSpecs, rows: MapRows, text: string, limits: Pick<ParseLimits, 'outputBytes'>): RowsAnswer | undefined {
+function capped(tables: TableSpecs, rows: MapRows, text: string, limits: Pick<ParseLimits, 'outputBytes'>): RowsAnswer {
   const free = Object.entries(tables).reduce((bytes, [table, columns]) => bytes + freeTextBytes(columns, rows[table] ?? []), 0);
   const cap = free > FREE_TEXT_BYTES ? freeTextCap(text) : FREE_TEXT_BYTES;
   if (free > cap) return { outcome: 'free-text', found: free, cap };
   const bytes = Buffer.byteLength(JSON.stringify(rows));
-  return bytes > limits.outputBytes ? { outcome: 'over-limit', limit: 'outputBytes', value: limits.outputBytes, found: bytes } : undefined;
+  return bytes > limits.outputBytes ? { outcome: 'over-limit', limit: 'outputBytes', value: limits.outputBytes, found: bytes } : { outcome: 'rows', rows, bytes };
 }
 
 /**
@@ -118,7 +119,7 @@ export function checkRows(tables: TableSpecs, returned: unknown, text: string, l
       const columns = Object.entries(tables[table] ?? {});
       return [table, given.map((row, index) => rowOf(columns, row, `${table}[${String(index)}]`))];
     }));
-    return capped(tables, rows, text, limits) ?? { outcome: 'rows', rows };
+    return capped(tables, rows, text, limits);
   } catch (error) {
     if (error instanceof Misfit) return { outcome: 'misfit', problem: error.message };
     throw error;

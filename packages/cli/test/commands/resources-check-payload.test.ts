@@ -313,6 +313,7 @@ function populatedDefaults(): PopulatedRun {
     // empty list means "no declared statement named a derived relation", which
     // is a real state a case should have to ASK for rather than inherit.
     lensesEvaluated: ['authored-link'],
+    maps: {},
     // A NON-ZERO default on purpose: every case that does not care about the
     // corpus is a case that ran over one, so a case that sets this to 0 is
     // visibly asserting something about emptiness rather than inheriting it.
@@ -345,6 +346,7 @@ function runWithClock(options: {
   return runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    maps: {},
     builtins: options.builtins ?? NO_BUILTINS,
     checks: options.checks,
     only: options.only,
@@ -420,6 +422,7 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -440,6 +443,7 @@ describe('runProjectChecks — the loop', () => {
     const { costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask, validation: undefined,
       membersEnumerated: POPULATED,
@@ -453,6 +457,7 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: SECOND, ask: ASK_ONE_ROW, validation: undefined,
       membersEnumerated: POPULATED,
@@ -466,6 +471,7 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: BROKEN_CHECK,
       only: undefined,
@@ -494,6 +500,7 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask, validation: undefined,
       membersEnumerated: POPULATED,
@@ -602,6 +609,7 @@ describe('a check severity override does not silence a BROKEN check', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: BROKEN_CHECK,
       only: undefined,
@@ -624,6 +632,7 @@ describe('a check severity override does not silence a BROKEN check', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: BROKEN_CHECK,
       only: undefined,
@@ -642,6 +651,7 @@ describe('a check severity override does not silence a BROKEN check', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: { soft: { description: 'prefer no markdown', sql: 'SELECT path FROM a' } },
       only: undefined,
@@ -1040,6 +1050,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1065,6 +1076,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1084,6 +1096,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_NO_ROWS, validation: undefined,
       membersEnumerated: 0,
@@ -1104,6 +1117,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_NO_ROWS, validation: undefined,
       membersEnumerated: 1,
@@ -1124,6 +1138,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: {}, only: undefined, ask: ASK_NO_ROWS, validation: undefined,
       membersEnumerated: 0,
@@ -1141,6 +1156,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_ONE_ROW, validation: undefined,
       membersEnumerated: 0,
@@ -1292,6 +1308,7 @@ function progressOf(options: {
   runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    maps: {},
     builtins: options.builtins ?? NO_BUILTINS,
     checks: options.checks,
     only: undefined,
@@ -1377,6 +1394,7 @@ describe('runProjectChecks — progress emitted for an outside observer', () => 
     const { costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1399,6 +1417,7 @@ describe('runProjectChecks — progress emitted for an outside observer', () => 
     const { costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_DISTINCT_ROWS, validation: undefined,
       membersEnumerated: POPULATED,
@@ -1433,6 +1452,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1454,6 +1474,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1477,6 +1498,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: TWO_VIOLATED,
       only: INERT_CHECK_NAME,
@@ -1497,6 +1519,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1520,6 +1543,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1538,6 +1562,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: [{ name: 'exploding', run: EXPLODING_PREDICATE }],
       checks: {},
       only: undefined,
@@ -1560,6 +1585,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1592,6 +1618,7 @@ describe('the built-in check set runs without any config', () => {
     runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1653,6 +1680,7 @@ function gradedWithOverride(rowSeverity: string, override: 'error' | 'warning' |
   return runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    maps: {},
     builtins: NO_BUILTINS,
     checks: { [GRADED]: GRADED_CHECKS[GRADED] },
     only: undefined,
@@ -1682,6 +1710,7 @@ describe('runProjectChecks — a row the check cannot interpret', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: GRADED_CHECKS,
       only: undefined,
@@ -1725,6 +1754,7 @@ describe('runProjectChecks — a near miss of a reserved column name', () => {
     const warnings: string[] = [];
     runProjectChecks({
       columnsOf: () => ['path', 'Finding_Severity'],
+      maps: {},
       builtins: NO_BUILTINS,
       checks: { [GRADED]: GRADED_CHECKS[GRADED] },
       only: undefined,
@@ -1744,6 +1774,7 @@ describe('runProjectChecks — a near miss of a reserved column name', () => {
     const warnings: string[] = [];
     runProjectChecks({
       columnsOf: NO_COLUMNS,
+      maps: {},
       builtins: NO_BUILTINS,
       checks: { [GRADED]: GRADED_CHECKS[GRADED] },
       only: undefined,

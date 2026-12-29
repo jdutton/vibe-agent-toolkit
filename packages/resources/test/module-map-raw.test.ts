@@ -9,7 +9,7 @@ import { loadMap, type LoadedMap, reads } from '../src/modules/load-map.js';
 import { type MapOutcome, mapRaw } from '../src/modules/map-raw.js';
 import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
 
-import { answering, ENTRY, filesOf, jobsHere, programOf, withLateFailures } from './helpers/map-modules.js';
+import { answering, ENTRY, factsOf, filesOf, jobsHere, programOf, withLateFailures } from './helpers/map-modules.js';
 
 async function loaded(source: string): Promise<LoadedMap<'raw'>> {
   const load = await loadMap({ files: filesOf({ [ENTRY]: source }), runJob: jobsHere() }, { module: ENTRY, parameters: {} });
@@ -22,7 +22,7 @@ const failed = (state: string, code: string, message: string, rest: object = {})
 
 const LENGTH = await loaded(answering('return text.length;'));
 const STOPPING = await loaded(answering('return 0;'));
-const FACTS = { state: 'facts', rows: { answers: [{ value: '6' }] }, printed: [] };
+const FACTS = factsOf('6');
 
 describe('a file through its maps', () => {
   it('is one job, however many read it', async () => {
@@ -63,6 +63,10 @@ describe('an open program', () => {
   });
 });
 
+it('shows a terminal nothing it would act on, in what a map says as it throws', async () => {
+  expect(await map([await loaded(answering(String.raw`throw new Error('\u001b[2J\u0007 gone');`))])).toMatchObject([{ message: 'tools/rule.ts:2: It threw an error', thrown: String.raw`Error: \u001b[2J\u0007 gone` }]);
+});
+
 describe('what a promise of a map throws once the map has returned', () => {
   const mapped = async (...bodies: string[]): Promise<readonly MapOutcome[]> => {
     const maps = await Promise.all(bodies.map((body) => loaded(answering(body))));
@@ -95,9 +99,9 @@ describe('what a promise throws as VAT reads what another threw', () => {
   });
   const odd = loaded(answering(`${ODD} console.log('mine'); return 'fine';`));
   const own = failed('defective', 'MAP_FAILED', 'tools/rule.ts:2: It threw an error', { at: { path: ENTRY, line: 2 }, thrown: 'Error: odd', printed: ['mine'] });
-  const fine = { state: 'facts', rows: { answers: [{ value: 'fine' }] }, printed: ['mine'] };
+  const fine = factsOf('fine', ['mine']);
   const helped = loaded(answering('(async () => 1)(); return 1;'));
-  const ONE = { state: 'facts', rows: { answers: [{ value: '1' }] }, printed: [] };
+  const ONE = factsOf('1');
 
   it('is not the failure of the next map of its file', async () => {
     expect(await inTurn(async (run) => run([await odd, await helped], 'a'))).toStrictEqual([own, ONE]);
@@ -139,7 +143,7 @@ describe("a failure of one map leaves the next one's rows alone", () => {
     ['a throw', answering('\nthrow new Error(text);'), failed('defective', 'MAP_FAILED', 'tools/rule.ts:3: It threw an error', { at: { path: ENTRY, line: 3 }, thrown: 'Error: SECRET' })],
     ['a promise', answering('return 1;').replace('map: (', 'map: async ('), failed('defective', 'MAP_FAILED', 'It returned a promise: a map is synchronous')],
     ['a revoked proxy thrown', answering('const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); throw proxy;'), failed('defective', 'MAP_FAILED', 'It threw a value that is no `Error`, so VAT cannot tell its line')],
-    ['a list with an iterator of its own', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new (class extends Array { *[Symbol.iterator]() { for (;;) yield { value: '' }; } })(1).fill({ value: 'one' })"), { state: 'facts', rows: { answers: [{ value: 'one' }] }, printed: [] }],
+    ['a list with an iterator of its own', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new (class extends Array { *[Symbol.iterator]() { for (;;) yield { value: '' }; } })(1).fill({ value: 'one' })"), factsOf('one')],
     ['a bad row', answering(String.raw`return text + '\0';`), failed('defective', 'MAP_FAILED', '`answers[0].value` holds a NUL, which SQLite would cut the text at')],
     ['a copy of the file', answering("return 'x'.repeat(400);"), failed('defective', 'PARSE_LIMIT_EXCEEDED', 'It returned 400 bytes of free text, more than the 259 it may for this file: half of the file and 256')],
     ['a list that lies about its length', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new Proxy([], { get: (list, key) => (key === 'length' ? Infinity : list[key]) })"), failed('defective', 'MAP_FAILED', expect.stringContaining('answers') as string)],

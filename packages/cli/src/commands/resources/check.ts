@@ -76,6 +76,7 @@ import { reportFindings } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
 import { EVERY_NOTICE, type NoticeAudience, withNoticeAudience } from '../../utils/operator-notices.js';
 import { assertDirectoryArgument, projectRootOrLoudCwd, projectRootOrNull } from '../../utils/project-root-policy.js';
+import { filesReadFor, mapsField, type MapTallies, unusedMapFindings } from '../../utils/projection-maps.js';
 import {
   dataRoutingFindings,
   RelationRefusedError,
@@ -189,6 +190,8 @@ export interface CheckCost {
   readonly builtin?: true;
   /** The count the declared `examined` statement returned; absent (never 0) unless it completed. */
   readonly examined?: number;
+  /** Set when {@link examined} is VAT's own count, of the files the check's maps read, for it states none. */
+  readonly examinedByMaps?: true;
   /** Set when the check declares that an `examined` count of 0 is legitimate. */
   readonly allowEmpty?: true;
   /** Selected columns that nearly name a reserved one ({@link nearMissesOf}), as spelled; absent when none. */
@@ -376,6 +379,7 @@ export function buildCheckOutputData(input: CheckPayloadInput): CheckReport {
         // the whole claim and a reader never has to tell `false` from unset.
         ...(cost.builtin === undefined ? {} : { builtin: cost.builtin }),
         ...(cost.examined === undefined ? {} : { examined: cost.examined }),
+        ...(cost.examinedByMaps === undefined ? {} : { examinedByMaps: cost.examinedByMaps }),
         ...(cost.allowEmpty === undefined ? {} : { allowEmpty: cost.allowEmpty }),
         ...(cost.nearMisses === undefined ? {} : { nearMisses: cost.nearMisses }),
         // The predicate that emits the refusal, so entry and finding cannot disagree.
@@ -423,7 +427,7 @@ function couldNotRun(report: CheckReport): CheckReport {
  */
 function populationData(populated: PopulatedRun | null): Pick<
   CheckData,
-  'population' | 'populationSecs' | 'lensSecs' | 'lensesEvaluated' | 'lensPopulation' | 'typescriptVersion' | 'boundsStatement' | 'limits'
+  'population' | 'populationSecs' | 'lensSecs' | 'lensesEvaluated' | 'lensPopulation' | 'typescriptVersion' | 'maps' | 'boundsStatement' | 'limits'
 > {
   if (populated === null) {
     return { population: null, populationSecs: null, lensSecs: null, lensesEvaluated: null, lensPopulation: null };
@@ -447,6 +451,7 @@ function populationData(populated: PopulatedRun | null): Pick<
     lensPopulation: populated.lensPopulation,
     // The TypeScript that answered a `tsconfig_*` relation, present exactly when one did.
     ...(populated.typescriptVersion === undefined ? {} : { typescriptVersion: populated.typescriptVersion }),
+    ...mapsField(populated.maps),
     // The bounds of the rows those lenses produced, stated ONCE and only when
     // a bounded lens ran. This is the verb an adopter makes GATE, so it is the
     // one that most owes them — `utils/relation-limits.ts` carries why.
@@ -594,10 +599,11 @@ function examinedNothingFinding(name: string): CheckIssue {
 /**
  * Whether a cost record earns {@link examinedNothingFinding}. 🔑 The ONE decision:
  * the emitter, the interrupted-run rebuild and the published `examinedNothing`
- * flag all read it. A `broken` record never qualifies — its earlier refusal wins.
+ * flag all read it. A `broken` record never qualifies — its earlier refusal wins. Nor does a
+ * count of VAT's own: a map no file reaches is refused, unless the map itself may be empty.
  */
 function examinedNothing(cost: CheckCost): boolean {
-  return cost.examined === 0 && cost.allowEmpty === undefined && cost.broken === undefined;
+  return cost.examined === 0 && cost.allowEmpty === undefined && cost.broken === undefined && cost.examinedByMaps === undefined;
 }
 
 /** The one stderr line for a check that selects a near miss of a reserved column. */
@@ -648,6 +654,8 @@ interface CheckUnit {
   readonly select: (noteNearMisses: (misses: readonly NearMiss[]) => void) => CheckSelection;
   /** Run its declared `examined` statement and read its one count. Absent when it declares none. */
   readonly examine?: () => ExaminedCount;
+  /** The files its maps read, when it reaches one and declares no `examined` statement. */
+  readonly filesRead?: number;
   /** Set when an examined count of 0 is declared legitimate. Only alongside {@link examine}. */
   readonly allowEmpty?: true;
 }
@@ -657,11 +665,12 @@ interface CheckUnit {
  *
  * @param name - The check's key in `resources.checks`
  * @param check - Its declaration
- * @param query - Runs one statement against the populated projection, and names a statement's columns
+ * @param query - Runs one statement against the populated projection, names a statement's columns, and says what the maps read
  * @returns The runnable unit
  */
 function sqlCheckUnit(name: string, check: ResourceCheck, query: CheckQuery): CheckUnit {
   const { examined } = check;
+  const filesRead = examined === undefined ? filesReadFor([check.sql], query.maps) : undefined;
   const { ask } = query;
   return {
     name,
@@ -674,6 +683,7 @@ function sqlCheckUnit(name: string, check: ResourceCheck, query: CheckQuery): Ch
     },
     // 🪤 Only the count leaves: the statement's result is never a finding or evidence.
     ...(examined === undefined ? {} : { examine: () => examinedCount(ask(examined)) }),
+    ...(filesRead === undefined ? {} : { filesRead }),
     ...(check.allowEmpty === undefined ? {} : { allowEmpty: check.allowEmpty }),
   };
 }
@@ -733,6 +743,8 @@ function checkUnits(
 interface CheckQuery {
   readonly ask: AskProjection;
   readonly columnsOf: ColumnsOfStatement;
+  /** What each map of the run read. */
+  readonly maps: MapTallies;
 }
 
 /** A completed check's progress line. */
@@ -821,7 +833,7 @@ function runUnit(unit: CheckUnit, now: () => number, sinks: UnitSinks): UnitResu
     return { cost, refusal: unexamined, issues: [] };
   }
 
-  const counted = examined?.ok === true && examined.value.ok ? { examined: examined.value.count } : {};
+  const counted = countOf(unit, examined);
   const converted = convertSelection(outcome.value, { name, durationMs, rows, ...counted, ...allowEmpty, ...nearMisses }, sinks);
   if (!converted.ok) {
     const cost = { name, durationMs, rows, broken: true as const, ...counted, ...origin, ...nearMisses };
@@ -833,6 +845,12 @@ function runUnit(unit: CheckUnit, now: () => number, sinks: UnitSinks): UnitResu
     ...(examinedNothing(cost) ? { refusal: examinedNothingFinding(name) } : {}),
     issues: converted.issues,
   };
+}
+
+/** What a check examined: the count it states, or else the files its maps read. Neither, when it reaches no map and states none. */
+function countOf({ filesRead }: CheckUnit, stated: Timed<ExaminedCount> | undefined): Pick<CheckCost, 'examined' | 'examinedByMaps'> {
+  if (filesRead !== undefined) return { examined: filesRead, examinedByMaps: true };
+  return stated?.ok === true && stated.value.ok ? { examined: stated.value.count } : {};
 }
 
 /** A broken check's refusal as its `check` line carries it; examined-nothing is re-derived from the cost. */
@@ -1138,6 +1156,7 @@ function stoppedMidCheck(
     : 'they were being converted into findings, so none of them were reported.';
   // The line carries the cost record so far, so the rebuilt entry is the completed run's.
   const examined = 'examined' in line && line.examined !== undefined ? { examined: line.examined } : {};
+  const examinedByMaps = 'examinedByMaps' in line && line.examinedByMaps !== undefined ? { examinedByMaps: line.examinedByMaps } : {};
   return {
     cost: {
       name: line.name,
@@ -1145,6 +1164,7 @@ function stoppedMidCheck(
       rows: line.rows,
       broken: true,
       ...examined,
+      ...examinedByMaps,
       ...(line.allowEmpty === undefined ? {} : { allowEmpty: line.allowEmpty }),
       ...(line.nearMisses === undefined ? {} : { nearMisses: line.nearMisses }),
     },
@@ -1206,6 +1226,7 @@ export function buildInterruptedCheckInput(options: {
     ...(entry.broken === undefined ? {} : { broken: entry.broken }),
     ...(entry.builtin === undefined ? {} : { builtin: entry.builtin }),
     ...(entry.examined === undefined ? {} : { examined: entry.examined }),
+    ...(entry.examinedByMaps === undefined ? {} : { examinedByMaps: entry.examinedByMaps }),
     ...(entry.allowEmpty === undefined ? {} : { allowEmpty: entry.allowEmpty }),
     ...(entry.nearMisses === undefined ? {} : { nearMisses: entry.nearMisses }),
   }));
@@ -1232,6 +1253,7 @@ export function buildInterruptedCheckInput(options: {
         lensesEvaluated: population.lensesEvaluated,
         membersEnumerated: population.membersEnumerated,
         ...(population.typescriptVersion === undefined ? {} : { typescriptVersion: population.typescriptVersion }),
+        maps: population.maps ?? {},
       },
     // Earlier checks' refusals before the in-flight check's, as a completed run files them —
     // and through the one finding resolver a completed run's findings go through, so a
@@ -1298,6 +1320,8 @@ export function runProjectChecks(options: {
   only: string | undefined;
   ask: AskProjection;
   columnsOf: ColumnsOfStatement;
+  /** What each map of the run read, which is what a check that reaches one and states no count examined. */
+  maps: MapTallies;
   validation: ValidationConfig | undefined;
   membersEnumerated: number;
   now?: () => number;
@@ -1901,7 +1925,7 @@ function runOutcome(options: {
   // 🔑 `statements` IS passed, and it is a different question from `preflight`: it decides which
   // relations the run hydrates, which row sets it extracts and which lenses it evaluates.
   const planned = plannedFor(checks, only);
-  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base, watched }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
+  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base, watched }, (ask, provenance, extent, projection, columnsOf, rowSetFindings, inertMapGlobs) => {
     // 🔑 Emitted HERE, inside the callback, because this is the one place where
     // the provenance and the extent are both exactly in hand — and emitted the
     // INSTANT population completes, because its arrival is what tells a
@@ -1922,6 +1946,9 @@ function runOutcome(options: {
       ...notAdmittedPopulationFindings(projection, root, validation),
       ...rowSetFindings,
       ...dataRoutingFindings(root, projection, only === undefined ? undefined : planned.statements),
+      ...inertMapGlobs,
+      // Which maps no check reaches is a question about every check, so a narrowed run does not ask it.
+      ...(only === undefined ? unusedMapFindings(root) : []),
     ];
     onProgress?.({ kind: 'not-admitted', findings: notAdmitted });
     onProgress?.(populationEntry(provenance, extent));
@@ -1937,6 +1964,7 @@ function runOutcome(options: {
       only,
       ask,
       columnsOf,
+      maps: provenance.maps,
       validation,
       ...extent,
       onProgress,

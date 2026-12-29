@@ -24,7 +24,7 @@
  *
  * A discriminator is real data — an npm package name, so `@scope/pkg-name`,
  * containing both `/` and `-`. With `-` as the separator the mapping is not
- * injective: `rootIdFor` emits `root-` + 32 hex characters, so a parse anchored
+ * injective: `runRootOf` emits `root-` + 32 hex characters, so a parse anchored
  * on that fixed shape reads `ctx-package-<rootId>-root-<32 hex>` either as
  * "kind `package`, this root, discriminator `root-<32 hex>`" or as "kind
  * `package-<rootId>`, root `root-<32 hex>`, no discriminator". `#` cannot occur

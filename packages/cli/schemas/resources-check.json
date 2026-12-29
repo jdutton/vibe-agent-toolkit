@@ -276,6 +276,7 @@
               "type": "string",
               "enum": [
                 "USAGE_INVALID",
+                "CONFIG_INVALID",
                 "BACKEND_UNAVAILABLE",
                 "INPUT_UNREADABLE",
                 "RUN_INCOMPLETE"
@@ -428,6 +429,36 @@
         "typescriptVersion": {
           "type": "string"
         },
+        "maps": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "dropped": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                }
+              }
+            },
+            "required": [
+              "files",
+              "dropped"
+            ],
+            "additionalProperties": false
+          }
+        },
         "boundsStatement": {
           "type": "string"
         },
@@ -491,6 +522,10 @@
               "examined": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "examinedByMaps": {
+                "type": "boolean",
+                "const": true
               },
               "allowEmpty": {
                 "type": "boolean",

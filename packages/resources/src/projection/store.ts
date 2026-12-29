@@ -468,7 +468,7 @@ export const ALL_EXTENT_REQUEST: ExtentRequest<ExtentScopedTableName> = deepFree
  */
 export interface ExtentKey {
   /**
-   * The corpus root, as `rootIdFor()` mints it — a hash of the resolved real
+   * The corpus root, as `runRootOf()` mints it — a hash of the resolved real
    * path, not the path itself.
    */
   readonly rootId: string;
