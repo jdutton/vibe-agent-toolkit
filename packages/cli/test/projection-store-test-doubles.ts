@@ -81,7 +81,7 @@ function makeStore(): unknown {
     readBlobFacts: guarded({ rows: emptyBlobRows(), present: new Set() }),
     writeExtent: guarded(undefined),
     readExtent: guarded(undefined),
-    writeRowSets: guarded(undefined),
+    writeRowSets: guarded(0),
     // Holds nothing, as the blob tier: every row set is absent.
     readRowSets: guarded(new Map()),
     // Holds nothing, as the other tiers: every subject is a miss.

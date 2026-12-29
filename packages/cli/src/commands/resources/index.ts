@@ -269,7 +269,9 @@ Bounding the run (--budget):
 
   --budget <seconds> runs it in a child process instead, killed once it goes
   that long WITHOUT PROGRESS. The clock resets when the child has booted, when
-  its population completes, and when the statement returns. A run killed, or
+  its population completes, and when the statement returns; and, once a run
+  finds its cache failed, or too full for the rows of data and TypeScript
+  files, at each file it computes. A run killed, or
   dead of anything else, before it finished has no answer: status: error,
   RUN_INCOMPLETE, exit 2, and the message says where it stopped. A healthy
   statement slower than the budget is killed too: one statement is one unit.
@@ -594,9 +596,11 @@ A run that HANGS is killed and reported, not waited on:
   That per-unit property holds for the CHECKS. It does NOT hold for the
   population, which reports progress only when it FINISHES -- so for that one
   unit the budget is a total bound, and a population slower than the budget is
-  killed however healthily it is working. Most of it is one uninterruptible
-  parse stage, so the default is set well above every tree anyone has measured
-  rather than pretending to instrument it. Two MEASURED trees, for scale, and
+  killed however healthily it is working. One exception: once a run finds
+  its cache failed, or too full for the rows of data and TypeScript files, it
+  reports each file. Most of
+  it is one uninterruptible parse stage, so the default is set well above every
+  tree anyone has measured rather than pretending to instrument it. Two MEASURED trees, for scale, and
   neither of them is yours: VAT's own repository is ~1.2s warm and 33-35s with
   a cold parse cache; a 9,992-file adopter tree is ~5s warm and 16.5s cold. On
   a tree much larger than that with a cold parse cache, raise the bound.

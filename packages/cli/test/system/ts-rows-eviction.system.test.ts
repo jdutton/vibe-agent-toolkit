@@ -2,7 +2,7 @@
  * The `ts` instance under the row-set tier's budget, through the real CLI:
  *
  * - **Eviction between write and copy** (`VAT_TEST_EVICT_ROW_SET`, honoured only in a test process):
- *   the run asks once more with no store, and answers as the unseeded run does.
+ *   the run extracts every pair again into a file of its own, and answers as the unseeded run does.
  * - **Two instances, the default budget (spec D2):** a run naming `data__*` and `ts__*` together, at
  *   the store's default row-set budget, writes both instances' row sets cold and extracts nothing
  *   warm. That is the default-budget claim only: nothing is evicted at that budget, so the test
@@ -10,8 +10,8 @@
  *
  * - **Reduce-tier eviction between validation and copy** (`VAT_TEST_EVICT_REDUCE_BEFORE_COPY`, a test
  *   process only): a fully served `ts_import_targets` run whose first stored answer is evicted before its
- *   rows are read asks once more with no store. The retry answers as the unseeded run does, at exit
- *   0, with `reduce.*.recomputed.storeOff` equal to the demanded count; the unseeded control reads 0 there
+ *   rows are read computes them again in a file of its own. The retry answers as the unseeded run does, at exit
+ *   0, with `reduce.*.recomputed.absent` equal to the demanded count; the unseeded control reads 0 there
  *   and serves every subject, so the case cannot pass without evicting.
  * - **No graph demanded:** a run naming no `ts_*` or `tsconfig_*` relation moves no `reduce.*` counter and
  *   leaves `reduce_keys` empty (no load and no write; task 11's in-process case owns "no tier call").
@@ -66,7 +66,7 @@ const TS_FILES_SQL = 'SELECT blob, variant, moduleSyntax, hasJsx, globalAugmenta
 const BOTH_SQL = "SELECT 'data' AS instance, blob, variant FROM data__files UNION ALL SELECT 'ts', blob, variant FROM ts__files ORDER BY 1, 2, 3";
 
 describe('a ts row set evicted between write and copy', () => {
-  it('runs again with no store: the same rows', async () => {
+  it('extracts every pair again: the same rows', async () => {
     const unseeded = await coldRun(context, cwd, TS_FILES_SQL);
     const seeded = await coldRun(context, cwd, TS_FILES_SQL, true);
     expect(answeredRows(unseeded)).toHaveLength(TS_ROUTED_PAIRS);
@@ -76,9 +76,8 @@ describe('a ts row set evicted between write and copy', () => {
     expect(countersOf(seeded.counters, DATA_RUN_COUNTERS)).toEqual({
       ...base,
       'rowSet.extracted': 2 * TS_ROUTED_PAIRS,
-      // The retry hydrates the head rows it has in hand, copying none.
-      'hydration.rows.copied': 0,
-      'hydration.rows.written': TS_ROUTED_PAIRS,
+      // The retry copies its head rows from its own file, as the unseeded run does from the store.
+      'rowSet.rows.decoded': 2 * base['rowSet.rows.decoded'],
     });
   });
 });
@@ -144,9 +143,9 @@ function reduceKeyRows(cacheDir: string): number {
 
 describe('a reduce-tier answer evicted between validation and copy', () => {
   // Red, seeded once and reverted: the seam evicting nothing (the eviction call replaced by a no-op): the
-  // seeded run reads `storeOff` 0. A correct build evicts, asks again with no store, and reads `storeOff`
+  // seeded run reads `absent` 0. A correct build evicts, asks again of its empty file, and reads `absent`
   // equal to the control's served count; the control, which sets no seam, can never read it.
-  it('retries once with no store: the cold answer, exit 0, every subject recomputed storeOff', async () => {
+  it('retries once: the cold answer, exit 0, every subject recomputed', async () => {
     const corpus = graphCorpus();
     const arm = freshDataArm(context, false);
     const cold = await countedQuery(context, corpus, arm, GRAPH_SQL);
@@ -159,16 +158,16 @@ describe('a reduce-tier answer evicted between validation and copy', () => {
       tsResolve: control.counters['reduce.tsResolve.subjectsServed'],
     };
     expect(demanded.tsResolve, 'premise: the control serves every resolve subject').toBeGreaterThan(0);
-    expect(countersOf(control.counters, ['reduce.tsconfig.recomputed.storeOff', 'reduce.tsResolve.recomputed.storeOff', 'reduce.tsResolve.subjectsRecomputed'])).toEqual({
-      'reduce.tsconfig.recomputed.storeOff': 0,
-      'reduce.tsResolve.recomputed.storeOff': 0,
+    expect(countersOf(control.counters, ['reduce.tsconfig.recomputed.absent', 'reduce.tsResolve.recomputed.absent', 'reduce.tsResolve.subjectsRecomputed'])).toEqual({
+      'reduce.tsconfig.recomputed.absent': 0,
+      'reduce.tsResolve.recomputed.absent': 0,
       'reduce.tsResolve.subjectsRecomputed': 0,
     });
 
     const seeded = await countedQuery(context, corpus, arm, GRAPH_SQL, { [TEST_EVICT_REDUCE_BEFORE_COPY_ENV]: '1' });
     expect(answeredRows(seeded)).toEqual(coldRows);
-    expect(seeded.counters['reduce.tsResolve.recomputed.storeOff']).toBe(demanded.tsResolve);
-    expect(seeded.counters['reduce.tsconfig.recomputed.storeOff']).toBe(demanded.tsconfig);
+    expect(seeded.counters['reduce.tsResolve.recomputed.absent']).toBe(demanded.tsResolve);
+    expect(seeded.counters['reduce.tsconfig.recomputed.absent']).toBe(demanded.tsconfig);
   });
 });
 

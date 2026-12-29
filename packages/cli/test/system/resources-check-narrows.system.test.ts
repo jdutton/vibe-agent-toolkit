@@ -99,7 +99,7 @@ async function run(root: string, only?: string, checks = DECLARED): Promise<{
   lenses: readonly string[];
 }> {
   const { issues, costs, population, lensesEvaluated } = await __internal.runOutcome({
-    root, checks, only, base: 'HEAD', logger: { info: noop, warn: noop, error: noop, debug: noop }, validation: undefined, onProgress: undefined,
+    root, checks, only, base: 'HEAD', logger: { info: noop, warn: noop, error: noop, debug: noop }, validation: undefined, onProgress: undefined, watched: undefined,
   });
   return { issues, checks: costs.map((cost) => ({ ...cost, durationMs: 0 })), population, lenses: lensesEvaluated };
 }

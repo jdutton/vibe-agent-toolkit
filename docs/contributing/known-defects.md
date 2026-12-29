@@ -1254,6 +1254,20 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   written with the rows and checked when they are read or copied; one that does not match is damage, and
   takes the path damage takes today. Measure what checking it adds to a warm run first.
 
+### A SIGKILL or a crash of an unsupervised query leaves its private file behind
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (disk space in the temporary directory, not answers)
+- **Mechanism:** a run whose store pushed its rows out, or failed, keeps them in a
+  `vat-private-store-*` directory under the temporary directory, and deletes it as it ends. A SIGKILL,
+  the kernel's out-of-memory killer included, runs none of its code, nor does a crash of the process,
+  such as Node running out of heap. A supervised run's directory lies
+  in its supervisor's, which removes it; `vat resources query` with no `--budget`, and `--budget 0`,
+  have no supervisor. Neither `vat cache clear` nor `vat cache prune` looks there.
+- **Reproduce:** SIGKILL the run in `private-store-ended.system.test.ts` in place of the SIGTERM.
+- **Where:** `withPrivateStore` in
+  [`private-store.ts`](../../packages/cli/src/utils/private-store.ts)
+- **Fix:** have `vat cache prune` remove the directories no process holds the store lock of.
+
 ### A cache root inside the scanned tree can make a store in use look free
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** yes (a run can lose its store; the answer stands)

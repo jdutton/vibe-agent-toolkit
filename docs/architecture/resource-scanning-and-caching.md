@@ -773,15 +773,16 @@ miss is a cold scan, never a wrong answer. The store itself is held to the same 
 
 **Trouble with the store slows a run and never fails it.** The first time the store fails (it is
 locked past its 5 s busy timeout, damaged, read-only, or the disk is full), the run says so once on
-stderr, naming the path, SQLite's error and what the operator can do, and goes on with the store off: every read misses and
-every write does nothing, so the answer and the exit code are a store-off run's, with one exception:
-files keep the content keys the run started with, so the `blob` column matches a healthy run with the
+stderr, naming the path, SQLite's error and what the operator can do, and goes on without it: every read misses and
+every write does nothing, so the answer and the exit code are a healthy run's. Files keep the content keys the run started with, so the `blob` column matches a healthy run with the
 store on (a git object name), not a store-off run's (a checksum of the bytes). Every use of the
 store goes through one wrapper (`forgivingStore` in
 [`forgiving-store.ts`](../../packages/cli/src/utils/forgiving-store.ts)), put on where the store is
 opened (`openCacheWith` in [`projection-store.ts`](../../packages/cli/src/utils/projection-store.ts)).
-`resources query` and `resources check` may have copied half their tables when it happens, so they
-populate once more with no store, before any of the caller's SQL has run. `vat validate` can say it
+`resources query` and `resources check` keep their row sets in a file, so they put them in a private
+one instead, computing them again if need be, before any of the caller's SQL has run (or in hand, up to
+64 MiB, when that file fails too)
+([the projection's design](./resource-projection.md), "A store that cannot keep the run's row sets"). `vat validate` can say it
 twice: its checks run in a process of their own.
 
 - **What counts as the store failing** is decided by `storeFaultOf`

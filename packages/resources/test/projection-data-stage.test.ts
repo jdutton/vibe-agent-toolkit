@@ -284,7 +284,7 @@ describe('runDataStage: a filesystem fault takes its refusal from the one fault 
     const result = staged(await stage([{ path: 'a/package.json', state: 'unreadable', faultClass }]));
     expect(result.defects).toStrictEqual([{
       instance: 'data', finding: { code: 'DATA_FILE_NO_ROWS', answering: 'Every data__* relation', routesRelation: 'data__routes' },
-      path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, remedy,
+      path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, cause: 'fs', remedy,
     }]);
   });
 
@@ -393,6 +393,14 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
     expect(batched.derived).toStrictEqual(staged(await stage(SAME_SIZE)).derived);
   });
 
+  it('store on, writes after sixteen files however few their rows, then each time it has as many again', async () => {
+    const { store, writes } = recordingStore();
+    const files = Array.from({ length: 70 }, (_, index) => ({ path: `p${String(index)}/package.json`, text: `{"a":${String(index)}}` }));
+
+    expect(staged(await stage(files, { store })).defects).toStrictEqual([]);
+    expect(writes.map((write) => write.sets.length)).toStrictEqual([16, 16, 32, 6]);
+  });
+
   it('writes a batch in id order, whichever extraction settles first', async () => {
     const real = extractorOf();
     /** The stage's one batch, its extractions settling in the order `turns` names their content. */
@@ -436,7 +444,7 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
   });
 
   it('store off, answers a pair past the hold as refused and not retryable, and tells a root input only the store-on fix', async () => {
-    const HELD_CAP_FIX = 'run with the projection store on, inside a git repository, so each row set is written as it is extracted instead of held';
+    const HELD_CAP_FIX = 'run with the projection store on, in a tree git can key, so each row set is written as it is extracted instead of held';
     const files: readonly Realized[] = [{ path: 'package.json', text: '{"a":1}' }, { path: 'a/package.json', text: '{"b":1}' }];
     const demand = { ...EVERYTHING, workspace: true };
     const { declaredReads } = await stagedWithReads(files, { demand, rowBytesHeld: 1 });
@@ -456,10 +464,11 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
 describe('runDataStage: a row set gone from the store refuses the attempt by tier', () => {
   it('names a written row set the read-back finds gone', async () => {
     const dropping = new (class extends FakeFactStore {
-      override async writeRowSets(write: RowSetWrite): Promise<void> {
-        await super.writeRowSets(write);
+      override async writeRowSets(write: RowSetWrite): Promise<number> {
+        const evicted = await super.writeRowSets(write);
         const [first] = write.sets;
         if (first !== undefined) this.forgetRowSet(first.id);
+        return evicted;
       }
     })(WIDE_STORE_BUDGETS);
     const thrown = await stage(CLEAN.slice(0, 1), { store: dropping }).catch((error: unknown) => error);

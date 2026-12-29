@@ -103,9 +103,9 @@ class RowSetStore implements FactStore {
     return Promise.resolve(new Map(read) as unknown as RowSetRead<Table>);
   }
 
-  writeRowSets(write: RowSetWrite): Promise<void> {
+  writeRowSets(write: RowSetWrite): Promise<number> {
     for (const { id, rows } of write.sets) this.held.set(rowSetIdText(id), { id, rows: { ...emptyRowSets(), ...rows } });
-    return Promise.resolve();
+    return Promise.resolve(0);
   }
 
   writeBlobFacts(): Promise<void> { return Promise.reject(new Error('not the row-set tier')); }

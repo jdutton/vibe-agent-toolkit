@@ -154,7 +154,7 @@ function evictionSize(eviction: StoredRowsEviction): readonly [count: number, un
  * A row the run was served left the store before it was used: an eviction landed between the run's
  * read and its copy (or, for row sets, a stage's later read). Rows leave the store only with their
  * ledger row, so a held ledger row is proof its rows are the ones the read saw. The query lane
- * catches it with {@link isStoredRowsEvicted} and asks again without the store.
+ * catches it with {@link isStoredRowsEvicted} and asks again over a private store of the run's own.
  */
 export class StoredRowsEvictedError extends VatError {
   /** What was evicted, by tier. */

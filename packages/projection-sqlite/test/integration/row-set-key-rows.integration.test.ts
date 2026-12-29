@@ -42,7 +42,7 @@ function filesOf(count: number, parts: Partial<RowSetId> = {}): WholeRowSet[] {
 }
 
 /** Run `use` on a store under this case's directory, and close it. */
-async function onStore(rowSetTierBudgetBytes: number, use: (store: ReturnType<typeof openSqliteFactStore>) => Promise<void> | void): Promise<void> {
+async function onStore(rowSetTierBudgetBytes: number, use: (store: ReturnType<typeof openSqliteFactStore>) => unknown): Promise<void> {
   const store = openSqliteFactStore({ directory, rowSetTierBudgetBytes, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
   try {
     await use(store);

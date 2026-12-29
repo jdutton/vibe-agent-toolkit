@@ -84,6 +84,7 @@ import {
   type ColumnsOfStatement,
   type PopulationExtent,
   type ProjectionProvenance,
+  type RecomputeWatch,
 } from '../../utils/projection-query.js';
 import { relationBoundsFor } from '../../utils/relation-limits.js';
 import { RUN_INTEGRITY_CODE, runIntegrityFinding } from '../../utils/run-integrity.js';
@@ -96,6 +97,7 @@ import {
   letSupervisorLossSurface,
   parseProgressLog,
   populationEntry,
+  recomputeWatchOf,
   unitInFlight,
   type ProgressEntry,
   type UnitInFlight,
@@ -1826,6 +1828,7 @@ async function runChecksHere(
     logger,
     validation: config?.resources?.validation,
     onProgress,
+    watched: child === undefined ? undefined : recomputeWatchOf(child),
   });
   const { issues, costs, ...populated } = outcome;
   // The checks ran synchronously: a supervisor lost meanwhile ends this child HERE, unpublished.
@@ -1871,6 +1874,7 @@ function plannedFor(checks: Readonly<Record<string, ResourceCheck>>, only: strin
  * @param options.validation - The project's severity overrides, or undefined
  * @param options.onProgress - Where each unit is announced for a supervisor
  *   outside this process, or undefined when nothing is watching
+ * @param options.watched - What a supervised child tells of rows it computes again, or undefined
  * @returns The findings and the provenance of the population behind them
  */
 function runOutcome(options: {
@@ -1881,8 +1885,9 @@ function runOutcome(options: {
   logger: Logger;
   validation: ValidationConfig | undefined;
   onProgress: ProgressSink | undefined;
+  watched: RecomputeWatch | undefined;
 }): Promise<CheckOutcome> {
-  const { root, checks, only, base, logger, validation, onProgress } = options;
+  const { root, checks, only, base, logger, validation, onProgress, watched } = options;
   // 🪤 **No `preflight` here, deliberately.** `withQueriedProjection` can compile
   // statements against the empty schema before populating — `vat resources query`
   // passes its one statement and gets a typo back in milliseconds instead of
@@ -1896,7 +1901,7 @@ function runOutcome(options: {
   // 🔑 `statements` IS passed, and it is a different question from `preflight`: it decides which
   // relations the run hydrates, which row sets it extracts and which lenses it evaluates.
   const planned = plannedFor(checks, only);
-  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
+  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base, watched }, (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
     // 🔑 Emitted HERE, inside the callback, because this is the one place where
     // the provenance and the extent are both exactly in hand — and emitted the
     // INSTANT population completes, because its arrival is what tells a

@@ -470,9 +470,9 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       const second = extras.map((_, index) => contractRowSetId(`second-${index}`));
       await withStore(open, budget, async (subject) => {
         const { store, ledgerBytes } = subject;
-        await store.writeRowSets(uncoveredRowSetWrite(...first.map((id, index) => contractRowSet(id, extras[index]))));
+        strictEqual(await store.writeRowSets(uncoveredRowSetWrite(...first.map((id, index) => contractRowSet(id, extras[index])))), 0, 'a write that pushed nothing out said it did');
         deepStrictEqual(tracked(await ledgerBytes()), idTexts(first), 'a write evicted its own held row sets');
-        await store.writeRowSets(uncoveredRowSetWrite(...second.map((id, index) => contractRowSet(id, extras[index]))));
+        strictEqual(await store.writeRowSets(uncoveredRowSetWrite(...second.map((id, index) => contractRowSet(id, extras[index])))), first.length, 'a write did not say how many row sets it pushed out');
         deepStrictEqual(tracked(await ledgerBytes()), idTexts(second), 'the second write kept another set than its own');
         deepStrictEqual(await heldRows(store, first), answered(), 'an evicted row set was still served');
         await assertRowsMatchLedger(subject, 'a write evicted every row set of the one before');

@@ -17,8 +17,8 @@ export function readNoRowSets<Table extends string>(): Promise<RowSetRead<Table>
 /**
  * A write to a store that keeps no row set: nothing is filed.
  *
- * @returns Settles at once
+ * @returns None evicted
  */
-export function writeNoRowSets(): Promise<void> {
-  return Promise.resolve();
+export function writeNoRowSets(): Promise<number> {
+  return Promise.resolve(0);
 }

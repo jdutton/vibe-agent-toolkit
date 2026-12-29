@@ -1436,12 +1436,12 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
  *
  * @param tables - The connection's statements
  * @param write - The row sets to file and the ids covered at read
- * @returns The row sets it replaced, whose decoded rows the caller forgets
+ * @returns The row sets it replaced, whose decoded rows the caller forgets, and how many it evicted
  * @throws TypeError When a row set is not whole ({@link assertWholeRowSet}), before anything is written
  */
-function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWrite): readonly RowSetIdText[] {
+function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWrite): { readonly replaced: readonly RowSetIdText[]; readonly evicted: number } {
   for (const set of sets) assertWholeRowSet(set, rowSetPlansOf(tables, set.id.instance).map(({ spec }) => spec));
-  if (sets.length + coveredAtRead.length === 0) return [];
+  if (sets.length + coveredAtRead.length === 0) return { replaced: [], evicted: 0 };
   let written = 0;
   let evicted = 0;
   inTransaction(tables.database, () => {
@@ -1466,7 +1466,7 @@ function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWri
   countWrite(written);
   // Outside the transaction, as `writeBlobRows`'s: SQLite refuses `incremental_vacuum` inside one.
   if (evicted > 0) tables.database.exec(INCREMENTAL_VACUUM_SQL);
-  return sets.map(({ id }) => rowSetIdText(id));
+  return { replaced: sets.map(({ id }) => rowSetIdText(id)), evicted };
 }
 
 /**
@@ -2506,11 +2506,13 @@ export class SqliteFactStore implements FactStore {
   }
 
   /** @inheritdoc */
-  writeRowSets(write: RowSetWrite): Promise<void> {
+  writeRowSets(write: RowSetWrite): Promise<number> {
     return promised(() => {
       this.#assertOpen();
       // Only a replaced row set's stored rows changed; a re-stamped one keeps its rows.
-      for (const text of writeRowSetRows(this.#tables, write)) this.#ledger.decoded.delete(rowSetLedgerEntry(text));
+      const { replaced, evicted } = writeRowSetRows(this.#tables, write);
+      for (const text of replaced) this.#ledger.decoded.delete(rowSetLedgerEntry(text));
+      return evicted;
     });
   }
 

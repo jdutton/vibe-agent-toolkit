@@ -244,8 +244,10 @@ export interface StoreReads {
    * {@link FactStore.writeRowSets} through the reader, forgetting what the write moves: every row
    * set it files. Not named `writeRowSets`: the access
    * boundary matches port members by spelling, and this is the reader's member, not the port's.
+   *
+   * @returns How many row sets the write evicted
    */
-  writeSets(write: RowSetWrite): Promise<void>;
+  writeSets(write: RowSetWrite): Promise<number>;
   /** {@link FactStore.writeExtent} through the reader, forgetting the tree. @param key - The tree @param rows - Its rows */
   writeTree(key: ExtentKey, rows: ExtentScopedRows): Promise<void>;
   /**
@@ -691,8 +693,9 @@ function storeReads(store: FactStore): StoreReads {
       return keysNamedBy(write);
     },
     writeSets: async (write) => {
-      await store.writeRowSets(write);
+      const evicted = await store.writeRowSets(write);
       rowSetUnits.forget(write.sets.map(({ id }) => rowSetIdText(id)));
+      return evicted;
     },
     writeTree: async (key, rows) => {
       await store.writeExtent(key, rows);

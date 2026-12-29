@@ -255,7 +255,7 @@ export function evictingFirstDeclaredRead(store: { forgetRowSet(id: RowSetId): v
 export function recordingStore(budgets: StoreBudgets = WIDE_STORE_BUDGETS): { store: FakeFactStore; writes: RowSetWrite[] } {
   const writes: RowSetWrite[] = [];
   const store = new (class extends FakeFactStore {
-    override writeRowSets(write: RowSetWrite): Promise<void> {
+    override writeRowSets(write: RowSetWrite): Promise<number> {
       writes.push(write);
       return super.writeRowSets(write);
     }

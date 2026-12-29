@@ -71,6 +71,7 @@ import {
   type AskProjection,
   type ColumnsOfStatement,
   type ProjectionProvenance,
+  type RecomputeWatch,
 } from '../../utils/projection-query.js';
 import { relationBoundsFor } from '../../utils/relation-limits.js';
 
@@ -81,6 +82,7 @@ import {
   endWhenSupervisorGone,
   letSupervisorLossSurface,
   populationEntry,
+  recomputeWatchOf,
   type ProgressEntry,
 } from './check-progress.js';
 import {
@@ -250,6 +252,7 @@ export function answerStatement(
  * @param options.base - The ref `changed_files` compares with, or undefined when none was given
  * @param options.onProgress - The supervised child's progress writer, or undefined when nothing is
  *   watching (every run without `--budget`)
+ * @param options.watched - What a supervised child tells of rows it computes again, or undefined
  * @returns The rows and the provenance of the population behind them, or the statement's refusal
  *   with the data findings that publish beside it
  */
@@ -260,8 +263,9 @@ function runProjectionQuery(options: {
   logger: Logger;
   base: string | undefined;
   onProgress: ((entry: ProgressEntry) => void) | undefined;
+  watched: RecomputeWatch | undefined;
 }): Promise<QueryOutcome | QueryRefused> {
-  const { root, sql, parameters, logger, base, onProgress } = options;
+  const { root, sql, parameters, logger, base, onProgress, watched } = options;
   // The statement is compiled against the empty schema first, so a typo'd
   // column — or a `?` with no `--param` behind it — costs milliseconds instead
   // of a full population.
@@ -270,7 +274,7 @@ function runProjectionQuery(options: {
     // preflight COMPILES this statement early, while `statements` decides which
     // projection tables are hydrated, which lenses are evaluated and, with
     // `perFileRows: 'as-named'`, whether a hit reads the per-file rows at all.
-    { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base },
+    { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base, watched },
     (ask, provenance, extent, projection, columnsOf, rowSetFindings) => {
       // 🔑 Stderr, never the document: the document's findings are only the routed files the answer
       // omits (`rowSetFindings`, a `*_FILE_NO_ROWS` error each). Written with its code, as `check` reports
@@ -396,6 +400,7 @@ export async function queryCommand(
       logger,
       base: options.base,
       onProgress,
+      watched: child === undefined ? undefined : recomputeWatchOf(child),
     });
     // The statement ran synchronously: a supervisor lost meanwhile ends this child HERE, unpublished.
     if (child !== undefined) await letSupervisorLossSurface();

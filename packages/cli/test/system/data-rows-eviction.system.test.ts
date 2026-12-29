@@ -1,6 +1,6 @@
 /**
- * A row set evicted while a query holds it: the run asks once more with no store, extracting every
- * pair itself, and answers as the unseeded run does. Driven through the real CLI by the data stage's test seam between
+ * A row set evicted while a query holds it: the run extracts every pair again into a file of its
+ * own, and answers as the unseeded run does. Driven through the real CLI by the data stage's test seam between
  * its write and the run database's reads of the store (`VAT_TEST_EVICT_ROW_SET`: the first `facts`
  * row set is evicted), honoured only in a test process. Both reads find it
  * gone: the copy, for a statement naming `data__nodes`, and the join, for one naming `data__values`.
@@ -40,28 +40,25 @@ afterAll(() => context.cleanup());
 
 /**
  * Holds the seeded run to the unseeded one's counters but for the retry, which extracts every pair
- * and hydrates every node from the rows in its hand.
- *
- * @param copied - What the retry's run database still counts as copied: the `data__values` join's rows
+ * and decodes its head rows a second time: it hydrates from its own file as a run does from the store.
  */
-function expectAskedAgainWithoutStore(seeded: CountedQuery, unseeded: CountedQuery, copied: number): void {
+function expectExtractedAgain(seeded: CountedQuery, unseeded: CountedQuery): void {
   const base = countersOf(unseeded.counters, DATA_RUN_COUNTERS);
   expect(base['rowSet.extracted'], 'the unseeded arm extracts every pair').toBe(ROUTED_PAIRS);
   expect(countersOf(seeded.counters, DATA_RUN_COUNTERS)).toEqual({
     ...base,
     'rowSet.extracted': 2 * ROUTED_PAIRS,
-    'hydration.rows.copied': copied,
-    'hydration.rows.written': base['hydration.rows.written'] + CLEAN_NODES,
+    'rowSet.rows.decoded': 2 * base['rowSet.rows.decoded'],
   });
 }
 
 describe('a row set evicted while a query holds it', () => {
-  it('between write and copy: run again with no store, the same rows', async () => {
+  it('between write and copy: extracted again, the same rows', async () => {
     const unseeded = await coldRun(context, cwd, NODES_SQL);
     const seeded = await coldRun(context, cwd, NODES_SQL, true);
     expect(answeredRows(seeded)).toEqual(answeredRows(unseeded));
     expect(answeredRows(unseeded)).toHaveLength(CLEAN_NODES);
-    expectAskedAgainWithoutStore(seeded, unseeded, 0);
+    expectExtractedAgain(seeded, unseeded);
   });
 
   // The join reads the stored nodes itself, with its own ledger check: red without that check, the
@@ -70,6 +67,6 @@ describe('a row set evicted while a query holds it', () => {
     const unseeded = await coldRun(context, cwd, VALUES_SQL);
     const seeded = await coldRun(context, cwd, VALUES_SQL, true);
     expect(answeredRows(seeded)).toEqual(answeredRows(unseeded));
-    expectAskedAgainWithoutStore(seeded, unseeded, answeredRows(unseeded).length);
+    expectExtractedAgain(seeded, unseeded);
   });
 });

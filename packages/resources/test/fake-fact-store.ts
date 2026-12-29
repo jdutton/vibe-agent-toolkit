@@ -528,14 +528,15 @@ export class FakeFactStore implements FactStore {
    * bytes; then the row-set tier is evicted past its budget, never an id the write names.
    *
    * @param write - The row sets to file and the ids covered at read
+   * @returns How many row sets were evicted
    */
-  writeRowSets(write: RowSetWrite): Promise<void> {
+  writeRowSets(write: RowSetWrite): Promise<number> {
     this.writeRowSetsCalls++;
     return promised(() => this.#mergeRowSets(write));
   }
 
   /** The synchronous body of {@link writeRowSets}. */
-  #mergeRowSets(write: RowSetWrite): void {
+  #mergeRowSets(write: RowSetWrite): number {
     for (const set of write.sets) assertWholeRowSet(set, this.#tablesOf(set.id.instance));
     for (const set of write.sets) {
       const text = rowSetIdText(set.id);
@@ -549,10 +550,12 @@ export class FakeFactStore implements FactStore {
       if (bytes !== undefined) stamp(this.#rowSetLedger, text, bytes);
     }
     const held = new Set([...write.sets.map(({ id }) => rowSetIdText(id)), ...covered]);
-    for (const text of pastBudget(this.#rowSetLedger, held, this.#budgets.rowSetTierBudgetBytes)) {
+    const evicted = [...pastBudget(this.#rowSetLedger, held, this.#budgets.rowSetTierBudgetBytes)];
+    for (const text of evicted) {
       this.#rowSets.delete(text);
       this.#rowSetLedger.delete(text);
     }
+    return evicted.length;
   }
 
   /** @returns The tables of one instance; none when the double holds no such instance */

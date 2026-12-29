@@ -80,6 +80,7 @@ import {
   wholeQueryProjection,
   withPopulationRun,
   type DataValuesSource,
+  type FactStore,
   type LensRefusalCode,
   type PopulationCache,
   type PopulationRun,
@@ -97,13 +98,15 @@ import {
 import { resolveFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { forEachInOrder, isVatError, VatError } from '@vibe-agent-toolkit/utils';
 import { GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from './command-refusal.js';
 import { configPathFor, getConfigDir, loadConfigCached } from './config-loader.js';
-import { isStoreLost } from './forgiving-store.js';
+import { behindTierRead, isStoreLost } from './forgiving-store.js';
 import type { LensPopulation } from './lens-population.js';
 import type { Logger } from './logger.js';
 import { populateAndReport } from './population-wiring.js';
+import { withPrivateStore } from './private-store.js';
 import {
   CHANGED_FILES_LENS,
   evaluateLens,
@@ -115,7 +118,7 @@ import {
   type LensRefusal,
   type LensRows,
 } from './projection-lenses.js';
-import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, storeMembersOf, withPopulationCache } from './projection-store.js';
+import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
 
 /** What SQLite says when a statement names a table the schema does not have, before the name. */
@@ -521,6 +524,14 @@ function blobRowsFor(options: { readonly perFileRows: PerFileRows; readonly stat
   return options.perFileRows === 'as-named' && readsPathsOnly(options.statements) ? 'unread' : 'copy';
 }
 
+/** What a supervised run gives its supervisor when it has to compute rows again. */
+export interface RecomputeWatch {
+  /** The directory the supervisor removes however the run ends: where the run's private file goes. */
+  readonly directory: string;
+  /** Called for each file computed once the store has failed or proved too full to keep the run's rows. */
+  readonly recomputedFile: () => void;
+}
+
 /**
  * Populate the tree, load it into something askable, and hand the caller a way
  * to ask.
@@ -539,6 +550,8 @@ function blobRowsFor(options: { readonly perFileRows: PerFileRows; readonly stat
  *   separate from `preflight`. Required: a relation no statement names is absent
  * @param options.base - The `--base` ref for the changed-files lens, or undefined when the run was
  *   given none. REQUIRED, so no caller can drop the person's `--base` and still compile
+ * @param options.watched - What a supervised run tells its supervisor, or undefined when nothing
+ *   bounds the run. REQUIRED: a supervised caller that left it out would be killed as silent
  * @param work - Given the asker, where its rows came from, how much of the tree
  *   they cover, and the ROWS THEMSELVES. The run database is open for exactly this call
  *   and closed however it ends
@@ -554,11 +567,11 @@ export async function withQueriedProjection<T>(
     preflight?: readonly PreflightStatement[];
     statements: readonly string[];
     base: string | undefined;
+    watched: RecomputeWatch | undefined;
   },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
-  const { root, logger } = options;
-
+  const { root, logger, watched } = options;
 
   // 🔑 BEFORE the clock and before the population, because being before the
   // population is the entire point — see {@link assertQueriesCompile}. It is an
@@ -590,18 +603,25 @@ export async function withQueriedProjection<T>(
   // ONE population run for the query: the resources population and a lens that
   // populates (claude-context) read and parse each file once between them.
   return withPopulationCache({ root }, (cache) => withPopulationRun(storeMembersOf(root, options.verb), async (populationRun) => {
-    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart };
+    const lost = storeLossOfScope();
+    let tooFull = false;
+    const foundTooFull = (): void => { tooFull = true; };
+    // Only over a store that failed or is too full, which may have made the run compute these files
+    // before: while the store has room without pushing rows out, the budget holds the run as a whole.
+    if (watched !== undefined) populationRun.dispatcher.reportFilesTo(() => { if (tooFull || lost()) watched.recomputedFile(); });
+    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull };
     // A hit copies `blob_references` inside SQLite. A lens that populates after it reads, through
     // the run's one reader, only the reference forms the query population left out.
     const unrepeated = sayingOnce(logger);
     try {
-      return await populateThenAsk({ ...run, logger: unrepeated, blobRows }, work);
+      return await populateThenAsk({ ...run, keepsRowSetsPrivately: lost(), logger: unrepeated, blobRows }, work);
     } catch (error) {
       // Rows the run counted on left the store, or the store failed, before hydration had copied
-      // them. Hydration runs before `work`, so nothing of the caller's ran. The run again with no
-      // store is a store-off run, which reads nothing that can leave, so once is enough.
+      // them. Hydration runs before `work`, so nothing of the caller's ran. The run again reads
+      // only what no other run can take from it, so once is enough.
       if (!isStoredRowsEvicted(error) && !isStoreLost(error)) throw error;
-      return populateThenAsk({ ...run, cache: undefined, logger: unrepeated, blobRows }, work);
+      foundTooFull();
+      return populateThenAsk({ ...run, cache: undefined, keepsRowSetsPrivately: true, logger: unrepeated, blobRows }, work);
     }
   }));
 }
@@ -624,6 +644,15 @@ interface QueryRun {
   readonly statements: readonly string[];
   readonly base: string | undefined;
   readonly cache: PopulationCache | undefined;
+  /**
+   * Whether an attempt with no `cache` keeps its row sets in a private file: true when the run's
+   * store pushed them out or failed, false when the run was given none and holds them in hand.
+   */
+  readonly keepsRowSetsPrivately: boolean;
+  /** Where a private file's directory is made, or undefined for the OS temp directory. */
+  readonly privateDirectory: string | undefined;
+  /** Called when a row-set write of the run pushes other rows out of the store. */
+  readonly foundTooFull: () => void;
   readonly populationRun: PopulationRun;
   readonly populationStart: number;
 }
@@ -698,6 +727,8 @@ type QueriedProjectionWork<T> = (
  * @param run.statements - Every statement this run may ask; what is hydrated and evaluated
  * @param run.base - The `--base` ref for the changed-files lens, or undefined
  * @param run.cache - The run's projection store, so a lens's own population can hit it
+ * @param run.keepsRowSetsPrivately - Whether a run with no `cache` keeps its row sets in a private file
+ * @param run.privateDirectory - Where that file's directory is made
  * @param run.populationRun - The population run the projection was read through, so a
  *   lens's own population reads and parses through the same one
  * @param run.populationStart - When the population clock started (`performance.now()`)
@@ -724,12 +755,16 @@ export async function askPopulatedProjection<T>(
   // A tree git cannot list refuses the statements that name git content, never the whole run: with
   // no listing neither the tsconfig nor the resolve step runs, and their relations are refused with `git_content`.
   const unlisted = listed !== undefined && 'refused' in listed ? listed : undefined;
-  const data = await stageData(run, unlisted === undefined ? plan.rowSets : withoutGitContentSteps(plan.rowSets), gitContent ?? []);
-  // The TypeScript that answered, once, a run fact on stderr as in the document (`typescriptVersion`).
-  if (data.typescriptVersion !== undefined) logger.info(`${answeredRelationsOf(plan.rowSets)} answered by VAT's vendored TypeScript ${data.typescriptVersion}`);
-  // ONE tree, in a database nothing else can reach, built fresh for this call
-  // from this run's own rows and only the relations the plan names.
-  const runDatabase = await hydrateRunDatabase({ projection, blobReferences: run.blobReferences, rowSets: data.sources, ...(data.dataValues === undefined ? {} : { dataValues: data.dataValues }) }, plan);
+  const demand = unlisted === undefined ? plan.rowSets : withoutGitContentSteps(plan.rowSets);
+  const { data, runDatabase } = await withRowSetStore(run, demand, async (holding) => {
+    const staged = await stageData({ ...run, ...holding }, demand, gitContent ?? []);
+    // The TypeScript that answered, once, a run fact on stderr as in the document (`typescriptVersion`).
+    if (staged.typescriptVersion !== undefined) logger.info(`${answeredRelationsOf(plan.rowSets)} answered by VAT's vendored TypeScript ${staged.typescriptVersion}`);
+    // ONE tree, in a database nothing else can reach, built fresh for this call
+    // from this run's own rows and only the relations the plan names.
+    const hydrated = await hydrateRunDatabase({ projection, blobReferences: run.blobReferences, rowSets: staged.sources, ...(staged.dataValues === undefined ? {} : { dataValues: staged.dataValues }) }, plan);
+    return { data: staged, runDatabase: hydrated };
+  });
   try {
     // 🚨 The population clock STOPS HERE, before the lens runs, so
     // `populationSecs` never contains `lensSecs`: the two are published side by
@@ -907,26 +942,63 @@ interface StagedData {
 /** A run that names no row-set relation: the stage does not run, and nothing of either instance is held. */
 const NOTHING_STAGED: StagedData = { sources: new Map(), derived: {}, findings: [], refusals: new Map() };
 
+/** Where one attempt keeps the row sets it stages. */
+interface RowSetHolding {
+  /** The store that keeps them, or undefined to hold them in hand, up to a cap. */
+  readonly store: FactStore | undefined;
+  /** What refuses the run when they pass that cap, or undefined to refuse each file past it. */
+  readonly pastCap?: PrivateStoreError;
+}
+
+/**
+ * Run `work`, which stages the row sets a run demands and copies them into its run database, with
+ * the store that keeps them meanwhile: the run's own, a private one, or none (they are then held in
+ * hand, up to a cap). When a private one fails the rows are held in hand, and the run is refused only
+ * when they do not fit there. Nothing reads a row set once `work` is done, so a private one ends with it.
+ *
+ * @param run - The run's store, or why it has none
+ * @param demand - What the statements demand, or undefined when they name no row-set relation
+ * @param work - Given where the row sets are kept; run again from the start when a private store fails
+ * @returns What `work` returned
+ */
+async function withRowSetStore<T>(
+  run: Pick<QueryRun, 'cache' | 'keepsRowSetsPrivately' | 'privateDirectory'>,
+  demand: RowSetDemand | undefined,
+  work: (holding: RowSetHolding) => Promise<T>,
+): Promise<T> {
+  if (demand === undefined || (run.cache === undefined && !run.keepsRowSetsPrivately)) return await work({ store: undefined });
+  if (run.cache === undefined) {
+    try {
+      return await withPrivateStore({ parent: run.privateDirectory ?? normalizedTmpdir(), open: openPrivateStore }, (store) => work({ store }));
+    } catch (error) {
+      const failure = behindTierRead(error);
+      if (!(failure instanceof PrivateStoreError)) throw failure;
+      return await work({ store: undefined, pastCap: failure });
+    }
+  }
+  return await work({ store: run.cache.store });
+}
+
 /**
  * Run the row-set stage for one attempt, when the statements demand an instance: each instance
  * routed by the project's config, reading bytes only through the run's one content reader,
  * extracting on the run's dispatcher, and reading and writing the store through the run's one
  * reader of it.
  *
- * @param run - The populated run
+ * @param run - The populated run, and where its row sets are kept
  * @param demand - What the statements demand of the instances, or undefined when they name none
  * @param gitContent - The run's git content, which the tsconfig step reads (empty when not demanded)
  * @returns Each named relation's source or rows, and one finding per routed file with no rows
  * @throws CommandRefusalError `CONFIG_INVALID` when a declared instance routed nothing and does
- *   not allow that, before any statement runs
+ *   not allow that, before any statement runs; `pastCap` when the rows do not fit in hand
  */
 async function stageData(
-  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun'> & { readonly projection: PathProjection },
+  run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'foundTooFull'> & RowSetHolding & { readonly projection: PathProjection },
   demand: RowSetDemand | undefined,
   gitContent: QueryGitContent,
 ): Promise<StagedData> {
   if (demand === undefined) return NOTHING_STAGED;
-  const { cache, populationRun } = run;
+  const { cache, populationRun, store } = run;
   const config = loadConfigCached(run.root, 'source');
   const staged = await runDataStage({
     demand,
@@ -934,7 +1006,8 @@ async function stageData(
     routing: { data: dataRoutingFor(config), ts: tsRoutingFor(config) },
     content: dataStageContentOf(populationRun.content),
     extractor: populationRun.dispatcher,
-    store: cache === undefined ? undefined : { store: cache.store, reads: populationRun.stored.of(cache.store) },
+    store: store === undefined ? undefined : { store, reads: noticingEvictions(populationRun.stored.of(store), run.foundTooFull) },
+    // They evict as another run would: from the machine's store only.
     seams: await dataStageSeamsFor(cache?.store),
     // The tsconfig step's parse runs on the run's dispatcher, in a parse worker: never this thread.
     tsconfig: {
@@ -946,6 +1019,7 @@ async function stageData(
     },
   });
   if (staged.outcome === 'examined-nothing') throw new CommandRefusalError('CONFIG_INVALID', staged.message);
+  if (run.pastCap !== undefined && staged.defects.some(({ cause }) => cause === 'held-cap')) throw run.pastCap;
   const workspace = workspaceRelations(staged.workspace);
   const tsconfig = tsconfigRelations(staged.tsconfig);
   const tsResolve = tsResolveRelations(staged.tsResolve);
@@ -958,6 +1032,21 @@ async function stageData(
     findings: rowSetDefectIssues(staged.defects),
     refusals: new Map([...workspace.refusals, ...tsconfig.refusals, ...tsResolve.refusals, ...rowSetRefusals(staged.refusals)]),
     ...(typescriptVersion === undefined ? {} : { typescriptVersion }),
+  };
+}
+
+/** The run's reads of the store that keeps its row sets. */
+type RowSetStoreReads = ReturnType<PopulationRun['stored']['of']>;
+
+/** `reads`, calling `evicted` for each row-set write that pushed other rows out of the store. */
+function noticingEvictions(reads: RowSetStoreReads, evicted: () => void): RowSetStoreReads {
+  return {
+    ...reads,
+    writeSets: async (write) => {
+      const count = await reads.writeSets(write);
+      if (count > 0) evicted();
+      return count;
+    },
   };
 }
 

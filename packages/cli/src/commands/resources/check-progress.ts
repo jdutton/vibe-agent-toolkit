@@ -39,14 +39,17 @@
  * exactly and automatically by the schema the reader compiles with.
  */
 
+import { dirname } from 'node:path';
+
 import { CHECK_REFUSAL_REASON_SCHEMA, POPULATION_ORIGINS } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type ValidationIssue, ValidationIssueSchema } from '@vibe-agent-toolkit/schema';
 import { outside } from '@vibe-agent-toolkit/utils/io';
 import { whenStandardInputEnds } from '@vibe-agent-toolkit/utils/process';
 import { z } from 'zod';
 
+import { turnEventLoop } from '../../utils/event-loop.js';
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
-import type { PopulationExtent, ProjectionProvenance } from '../../utils/projection-query.js';
+import type { PopulationExtent, ProjectionProvenance, RecomputeWatch } from '../../utils/projection-query.js';
 
 import { SUPERVISED_RUN_NOUN, type SupervisedChild, type SupervisedVerb } from './check-supervisor.js';
 
@@ -100,6 +103,16 @@ const PopulationEntrySchema = z.strictObject({
   // The TypeScript that answered a `tsconfig_*` relation, carried for the reason every field here
   // is: an interrupted run's document is rebuilt from these lines alone.
   typescriptVersion: z.string().optional(),
+});
+
+/**
+ * A run whose store failed, or is too full to keep its rows, has computed one more file. The budget then
+ * bounds one file and not the whole: such a run may compute everything twice, or every time, and
+ * `vat validate`'s bound cannot be raised. While the store has room without pushing rows out, the budget
+ * bounds the population as a whole.
+ */
+const RecomputedEntrySchema = z.strictObject({
+  kind: z.literal('recomputed'),
 });
 
 /**
@@ -212,6 +225,7 @@ const StatementsCompleteEntrySchema = z.strictObject({
 
 const ProgressEntrySchema = z.discriminatedUnion('kind', [
   StartedEntrySchema,
+  RecomputedEntrySchema,
   NotAdmittedEntrySchema,
   PopulationEntrySchema,
   StartEntrySchema,
@@ -386,6 +400,17 @@ export function createProgressWriter(
 }
 
 /**
+ * What a supervised child gives the query lane for rows it has to compute again.
+ *
+ * @param child - Where the supervisor is watching
+ * @returns The directory the supervisor removes, and a report into the progress log for each file
+ */
+export function recomputeWatchOf(child: Pick<SupervisedChild, 'progressLog'>): RecomputeWatch {
+  const write = createProgressWriter(child);
+  return { directory: dirname(child.progressLog), recomputedFile: () => { write({ kind: 'recomputed' }); } };
+}
+
+/**
  * End this supervised child the moment its supervisor is gone, however the supervisor ended.
  *
  * ## 🚨 Why: the bound lives in the supervisor
@@ -430,18 +455,15 @@ export function endWhenSupervisorGone(verb: SupervisedVerb, supervisorPid: numbe
 }
 
 /**
- * Let a supervisor's loss END this child before it publishes: turn the event loop twice, so an
+ * Let a supervisor's loss END this child before it publishes: turn the event loop, so an
  * end-of-file that has waited on stdin since the supervisor died — while the synchronous check loop
  * held the thread — is read, and {@link endWhenSupervisorGone} exits before any document is written.
  *
- * Twice, because the first turn may begin after this iteration's poll phase: the second always
- * crosses one. Without it, a child orphaned inside a check wrote its document to a pipe nobody
+ * Without it, a child orphaned inside a check wrote its document to a pipe nobody
  * reads and exited 0.
  *
- * @returns A promise that resolves after two turns — when the child is still supervised
+ * @returns A promise that resolves when the child is still supervised
  */
-export async function letSupervisorLossSurface(): Promise<void> {
-  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-  await turn();
-  await turn();
+export function letSupervisorLossSurface(): Promise<void> {
+  return turnEventLoop();
 }

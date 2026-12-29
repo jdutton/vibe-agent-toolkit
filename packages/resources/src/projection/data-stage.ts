@@ -51,8 +51,8 @@
  * and the backend joins them, so no node row is decoded for it. `ts_imports` reads the routed pairs'
  * imports through the reader, an extending read. A row set the reader or a copy finds gone is a
  * {@link StoredRowsEvictedError} of the row-set tier: the lane runs the stage once
- * more, without the store. Store off, every relation comes from the rows in hand, never
- * mixed with stored rows in one attempt.
+ * more over a store nothing evicts from, a private file of the run's own. Store off, every relation
+ * comes from the rows in hand, never mixed with stored rows in one attempt.
  */
 
 import { anchoredAt, fsFaultRefusal, type ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -137,7 +137,7 @@ const LIMIT_CAUSES: Readonly<Record<ParseLimitName, Extract<NoRowsCause, 'bytes-
 };
 
 /** What frees a run that holds as many bytes of rows as it may: the store takes them as they are extracted. */
-const HELD_CAP_FIX = 'run with the projection store on, inside a git repository, so each row set is written as it is extracted instead of held';
+const HELD_CAP_FIX = 'run with the projection store on, in a tree git can key, so each row set is written as it is extracted instead of held';
 
 /**
  * What one cause of a pair with no rows means past who decided it (`CAUSE_DECIDED_BY`, in a leaf
@@ -271,6 +271,8 @@ export interface RowSetDefect {
   readonly code: string;
   /** What happened, in words: the parse error's position, the limit and how far past it. */
   readonly detail: string;
+  /** Which kind of cause that is: `held-cap` when the run, not the file, held too much. */
+  readonly cause: NoRowsCause;
   readonly remedy: string;
 }
 
@@ -452,7 +454,7 @@ interface DataStageInput {
   readonly seams: DataStageSeams;
   /**
    * The most bytes of extracted rows' JSON, as each instance's byte cap counts them, the stage holds
-   * at once, of every instance: store on, what it holds before writing a batch to the store; store
+   * at once, of every instance: store on, the most it holds before writing a batch to the store; store
    * off, what it holds at all, past which a file is `refused`. One data file's own byte cap
    * ({@link DATA_OUTPUT_CAPS}) unless a test names less, so a run holds no more extracted rows
    * than one data job may produce.
@@ -1076,16 +1078,27 @@ class InHandRows implements RowHolder {
 }
 
 /**
+ * How many row sets a run writes first, however few their bytes: until it writes, a run cannot learn
+ * that its store is full, and it reports no file.
+ */
+const FIRST_WRITE_ROW_SETS = 16;
+
+/**
  * Store on: rows go to the store in batches of about `limit` bytes as their extractions settle, so
  * the run holds one batch (plus whatever settles while one is written), never every row set at
- * once. One writer serves every instance, and each write lists what the run was served and every row
- * set an earlier batch wrote, of every instance, as covered at read: the store rewrites none of them
- * and evicts none of them for this write, as one write of everything would not have, so one
- * instance's batch never evicts another's row sets.
+ * once. A batch is written sooner once it has {@link FIRST_WRITE_ROW_SETS} row sets and as many as the
+ * run has written before it: a write names every row set the run holds, so batches of one size would
+ * cost the square of a large tree. Those the run was served do not count, or a large run that computes
+ * few would learn too late that its store is full. One writer serves every instance, and each write
+ * lists what the run was served and every row set an earlier batch wrote, of every instance, as covered
+ * at read: the store rewrites none of them and evicts none of them for this write, as one write of
+ * everything would not have, so one instance's batch never evicts another's row sets.
  */
 class BatchedRowSetWriter implements RowHolder {
   #batch: WholeRowSet[] = [];
   #batchBytes = 0;
+  /** How many row sets have been handed to a write. */
+  #written = 0;
   /** The writes, one after another: each one's covered list names every batch before it. */
   #writing: Promise<void> = Promise.resolve();
   /** What the run holds in the store: what it was served, then every batch written. */
@@ -1102,7 +1115,7 @@ class BatchedRowSetWriter implements RowHolder {
   async take({ id, descriptor }: RoutedRowSet, extracted: ExtractedRows): Promise<undefined> {
     this.#batch.push({ id, rows: wholeRowsOf(id, descriptor, extracted.tables) });
     this.#batchBytes += extracted.bytes;
-    if (this.#batchBytes >= this.limit) await this.#flush();
+    if (this.#batchBytes >= this.limit || this.#batch.length >= Math.max(FIRST_WRITE_ROW_SETS, this.#written)) await this.#flush();
     return undefined;
   }
 
@@ -1116,6 +1129,7 @@ class BatchedRowSetWriter implements RowHolder {
     const batch = this.#batch.toSorted((a, b) => compareRowSetIds(a.id, b.id));
     this.#batch = [];
     this.#batchBytes = 0;
+    this.#written += batch.length;
     if (batch.length > 0) this.#writing = this.#writing.then(() => this.#write(batch));
     return this.#writing;
   }
@@ -1286,7 +1300,7 @@ function defectsOf(states: readonly RouteState[], reported: (state: RouteState) 
   return states.flatMap((state): RowSetDefect[] => {
     const { descriptor: { instance, noRows: { code, answering }, routesRelation }, row, failure } = state;
     if (failure === undefined || !reported(state)) return [];
-    return [{ instance, finding: { code, answering, routesRelation }, path: row.path, state: failure.state, code: failure.code, detail: failure.detail, remedy: noRowsRemedy(state, failure).remedy }];
+    return [{ instance, finding: { code, answering, routesRelation }, path: row.path, state: failure.state, code: failure.code, detail: failure.detail, cause: failure.cause, remedy: noRowsRemedy(state, failure).remedy }];
   });
 }
 

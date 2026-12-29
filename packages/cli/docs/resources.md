@@ -462,10 +462,13 @@ A routed file's rows are held to the data extractor's own output caps: 262,144 r
 conditions, and its file and document rows) and 64 MiB of the rows' JSON, against 16,384 rows and
 4 MiB for a markdown or HTML document; the depth cap (1,000 levels) is the same for both. A file
 past one is `defective` with `PARSE_LIMIT_EXCEEDED`, and no config moves them. A 1.1 MB JSON Schema
-document is about 23,000 rows and 6.6 MB of rows' JSON. With the projection store off (outside a
-git repository, or `VAT_PROJECTION_STORE` off), a run holds at most 64 MiB of extracted rows'
+document is about 23,000 rows and 6.6 MB of rows' JSON. With no projection store
+(`VAT_PROJECTION_STORE` off, or a tree git cannot key: one outside a git repository, or with a file on
+disk that its index marks assume-unchanged or skip-worktree), a run holds at most 64 MiB of extracted rows'
 JSON in memory, and a routed file past that is `refused` with `PARSE_LIMIT_EXCEEDED`, named; with
-the store on, row sets are written as they are extracted, so no such bound applies.
+the store on, row sets are written as they are extracted, so no such bound applies. Nor does it when
+the store is full, locked or damaged: the run writes them to a temporary file of its own. Only when that
+file fails too does the bound return, and passing it refuses the run (`BACKEND_UNAVAILABLE`), not the file.
 
 **A check takes its subjects from `data__routes WHERE state = 'facts'`.** A file with no rows is
 already its own error finding, and it has no values: a check that takes every routed path as a

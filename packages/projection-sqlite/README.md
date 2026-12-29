@@ -191,7 +191,8 @@ its variant and the number of its instance's row in `row_set_instances`), when a
 the `storedRowBytes` of its stored rows and of the ledger row itself, so a row set with no rows is
 bounded too. A
 `writeRowSets` keeps the newest row sets whose bytes fit `rowSetTierBudgetBytes`
-and evicts the rest in the same transaction, never one the write holds; an
+and evicts the rest in the same transaction, never one the write holds, and
+answers how many it evicted; an
 evicted row set leaves every table of its instance together with its ledger row,
 and an instance's row leaves with its last one.
 Each tier sums its own ledger on every write and runs the one eviction statement
@@ -220,7 +221,8 @@ lock, or the machine), `readOnly` (a file or directory this user may not write),
 (the file's bytes), `suspect` (a lost table or a broken constraint, which a wrong
 statement raises too), `lock` (the lock file beside the store), or nothing for an
 error that is not the store's. This package throws; going on without the store is the caller's decision,
-and `vat` always takes it.
+and `vat` always takes it. For the rows it cannot do without a file, it opens a second store in a
+`directory` of its own, with every budget at `Number.MAX_SAFE_INTEGER`, and deletes the directory.
 
 `projection.db.lock` says who has the store open: every connection holds it shared
 from before its open until after its close. `markLostStore` leaves

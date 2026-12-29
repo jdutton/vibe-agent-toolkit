@@ -691,8 +691,9 @@ vat resources check --budget 0     # remove the bound; CAN then hang forever
 ```
 
 **Default 300 s, and it is time WITHOUT PROGRESS, not total runtime.** ⚠️ In practice those are
-nearly the same thing today: the population is a single un-instrumented unit, so for a cold run the
-budget IS effectively a total-runtime bound. Size it against your population, not against your SQL —
+nearly the same thing today: the population reports only when it is done, so for a cold run the
+budget IS effectively a total-runtime bound (a run that finds its cache failed, or too full for the
+rows of data and TypeScript files, reports each file from then on). Size it against your population, not against your SQL —
 on a large adopter tree the population is essentially the whole check run while the SQL itself is
 milliseconds; `vat resources check --help` states the reference timings.
 

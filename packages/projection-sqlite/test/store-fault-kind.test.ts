@@ -24,6 +24,8 @@ describe('storeFaultOf', () => {
     ['SQLITE_READONLY', 8, 'readOnly'],
     ['SQLITE_READONLY_DIRECTORY', 1544, 'readOnly'],
     ['SQLITE_IOERR', 10, 'moment'],
+    ['SQLITE_IOERR_SHMSIZE, as a full disk raises it when the store opens', 4874, 'full'],
+    ['SQLITE_IOERR_WRITE, which a full disk never raises', 778, 'moment'],
     ['SQLITE_FULL', 13, 'full'],
     ['SQLITE_CANTOPEN', 14, 'readOnly'],
     ['SQLITE_PROTOCOL', 15, 'moment'],

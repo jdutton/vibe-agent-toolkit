@@ -427,7 +427,12 @@ stored tree is keyed by the repository's identity and path and misses when the c
 
 A projection store that fails never fails the run. VAT says so once on stderr, naming the file and the
 error, and the run goes on without the store: the same answer, only slower. (`vat validate` can say it
-twice, because its checks run in a process of their own.) What to do about it:
+twice, because its checks run in a process of their own.) `vat resources query`, `vat resources check` and
+`vat validate`'s checks then keep the rows of data and TypeScript files in a temporary file of their own,
+`vat-private-store-*` in the temporary directory (`TMPDIR`), and delete it when they are done with it. They
+do the same when another run has pushed their rows out of a full store, which no notice mentions. If that
+file cannot be made or written either, they hold the rows in memory, and refuse the run once those pass
+64 MiB of JSON (`BACKEND_UNAVAILABLE`, naming the file and why it failed). What to do about each notice:
 
 | The notice says | What happens, and what to do |
 |---|---|

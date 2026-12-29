@@ -47,9 +47,10 @@ export function queryLaneDirs(): QueryLaneDirs {
   };
 }
 
-/** One answered run: what each statement returned, where the population came from, and whether it held every per-file row. */
+/** One answered run: what each statement returned, the findings of the routed files with no rows, where the population came from, and whether it held every per-file row. */
 interface Answered {
   readonly rows: readonly unknown[];
+  readonly findings: readonly unknown[];
   readonly population: string;
   readonly whole: boolean;
 }
@@ -59,10 +60,10 @@ interface Answered {
  *
  * @param root - The tree
  * @param statements - The SQL
- * @param options - Where the lane's warnings go, and which per-file rows the run reads
+ * @param options - Where the lane's warnings go, which per-file rows the run reads, what supervises it, and what is called before the first statement runs
  * @returns What the run answered, statement by statement
  */
-export async function askAll(root: string, statements: readonly string[], options: { warnings?: string[]; perFileRows?: 'all' | 'as-named' } = {}): Promise<Answered> {
+export async function askAll(root: string, statements: readonly string[], options: { warnings?: string[]; perFileRows?: 'all' | 'as-named'; watched?: Parameters<typeof withQueriedProjection>[0]['watched']; asking?: (projection: Parameters<Parameters<typeof withQueriedProjection>[1]>[3]) => void } = {}): Promise<Answered> {
   const noop = (): void => undefined;
   let answer: Answered | undefined;
   await withQueriedProjection(
@@ -73,9 +74,11 @@ export async function askAll(root: string, statements: readonly string[], option
       logger: { info: noop, warn: (message) => options.warnings?.push(message), error: noop, debug: noop },
       statements,
       base: undefined,
+      watched: options.watched,
     },
-    (query, provenance, _extent, projection) => {
-      answer = { rows: statements.map((statement) => query(statement)), population: provenance.population, whole: 'astReferences' in projection };
+    (query, provenance, _extent, projection, _columnsOf, findings) => {
+      options.asking?.(projection);
+      answer = { rows: statements.map((statement) => query(statement)), findings, population: provenance.population, whole: 'astReferences' in projection };
     },
   );
   if (answer === undefined) throw new Error('the query lane never ran its work');

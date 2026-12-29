@@ -414,6 +414,8 @@ export class ParseDispatcher {
   #pool: ParsePool | null = null;
   #width = 1;
   #closed = false;
+  /** Told of every file settled, once a caller asks: see {@link reportFilesTo}. */
+  #fileSettled: (() => void) | undefined;
   /** The misses this run must have before its width is decided: see {@link PARSES_BEFORE_SIZING}. */
   readonly #missThreshold: number;
 
@@ -519,6 +521,30 @@ export class ParseDispatcher {
   }
 
   /**
+   * Tell `listener` of every file this dispatcher settles from now on, answered or refused, whichever
+   * job reads it: what a supervised run shows its supervisor while it works. A document is told once,
+   * however many lanes ask for its parse; each wave of a tsconfig parse is told once. A listener that
+   * throws changes no job's answer: that file goes untold, and the next is told as any other.
+   *
+   * @param listener - Called as each settles
+   */
+  reportFilesTo(listener: () => void): void {
+    this.#fileSettled = listener;
+  }
+
+  /**
+   * Run one job and tell the listener once it settles. Every job is run by this, and is handed the
+   * pool by nothing else, so none goes untold.
+   */
+  #job<Answer>(run: (pool: () => ParsePool) => Promise<Answer>): Promise<Answer> {
+    const job = run(() => this.#poolForMiss());
+    const settled = this.#fileSettled;
+    // Beside the job, never in its chain: a report that fails is not the file's failure.
+    if (settled !== undefined) job.then(settled, settled).catch(() => undefined);
+    return job;
+  }
+
+  /**
    * Parse one document, off-thread once a pool is active: on a run's dispatcher,
    * once per content key for the run, and frozen (see {@link #parsed}).
    *
@@ -531,22 +557,22 @@ export class ParseDispatcher {
    * @throws A `ParseLimitError` (`inputBytes`) for content past the cap
    */
   parse(keyed: ParsableContent): Promise<ParseResult> {
-    if (this.#parsed === undefined) return this.#parseOnce(keyed);
+    if (this.#parsed === undefined) return this.#job((pool) => this.#parseOnce(keyed, pool));
     const held = this.#parsed.get(keyed.key);
     if (held !== undefined) return held;
-    const parsed = this.#parseOnce(keyed).then(deepFreeze);
+    const parsed = this.#job((pool) => this.#parseOnce(keyed, pool).then(deepFreeze));
     this.#parsed.set(keyed.key, parsed);
     return parsed;
   }
 
   /** {@link parse}, for a key this dispatcher has not answered yet. */
-  #parseOnce(keyed: ParsableContent): Promise<ParseResult> {
+  #parseOnce(keyed: ParsableContent, pool: () => ParsePool): Promise<ParseResult> {
     const breach: Error | undefined = inputBytesBreach(keyed.byteLength, this.#inputBytes);
     if (breach !== undefined) {
       countWork('parse.refused.inputCap.dispatch', 1);
       return Promise.reject(breach);
     }
-    return parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, () => this.#poolForMiss(), this.#transport);
+    return parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, pool, this.#transport);
   }
 
   /**
@@ -562,8 +588,7 @@ export class ParseDispatcher {
    *   refuses the file, and a parser-unavailable error for a broken install
    */
   async harnessFacts(harness: HarnessId, input: MeasuredContent): Promise<HarnessContentFacts> {
-    const facts = await this.#poolForMiss().harnessFacts(harness, input.content, input.byteLength);
-    return facts;
+    return await this.#job((pool) => pool().harnessFacts(harness, input.content, input.byteLength));
   }
 
   /**
@@ -580,8 +605,8 @@ export class ParseDispatcher {
    *   `ParseWorkerDiedError`; a parser-unavailable error for a broken install
    */
   rowSets(job: RowSetJob, input: DataContent): Promise<readonly RowSetJobAnswer[]> {
-    return this.#refusedAtDispatch(input.byteLength)
-      ?? this.#poolForMiss().rowSets(job, input.content, input.byteLength, input.decoding.encodingSource === 'bom');
+    return this.#job((pool) => this.#refusedAtDispatch(input.byteLength)
+      ?? pool().rowSets(job, input.content, input.byteLength, input.decoding.encodingSource === 'bom'));
   }
 
   /**
@@ -610,7 +635,7 @@ export class ParseDispatcher {
    *   error when the vendored TypeScript cannot be loaded
    */
   tsconfig(input: TsconfigJobInput): Promise<TsconfigJobAnswer> {
-    return this.#poolForMiss().tsconfig(input);
+    return this.#job((pool) => pool().tsconfig(input));
   }
 
   /**

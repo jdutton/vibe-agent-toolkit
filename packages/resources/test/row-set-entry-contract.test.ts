@@ -52,7 +52,7 @@ class ForgetfulStore extends FakeFactStore {
     return this.#held.filter((held) => ROW_SET_ID_FIELDS.every((field) => field === this.ignored || held[field] === id[field]));
   }
 
-  override writeRowSets(write: RowSetWrite): Promise<void> {
+  override writeRowSets(write: RowSetWrite): Promise<number> {
     this.#held.push(...write.sets.map(({ id }) => id));
     return super.writeRowSets(write);
   }

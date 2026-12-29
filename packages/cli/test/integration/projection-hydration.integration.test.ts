@@ -102,6 +102,8 @@ describe('a run holding two roots', () => {
         statements: [NAMES_REALIZATIONS, NAMES_BLOBS],
         base: undefined,
         cache: undefined,
+        keepsRowSetsPrivately: false,
+        privateDirectory: undefined, foundTooFull: () => undefined,
         populationRun,
         populationStart: performance.now(),
       },
@@ -129,6 +131,8 @@ async function issuesOf(checks: Readonly<Record<string, { description: string; s
       statements: Object.values(checks).map((check) => check.sql),
       base: undefined,
       cache: undefined,
+      keepsRowSetsPrivately: false,
+      privateDirectory: undefined, foundTooFull: () => undefined,
       populationRun,
       populationStart: performance.now(),
     },
@@ -179,7 +183,7 @@ describe('vat resources query\'s path: one statement reaching blobs only through
   it('is refused at preflight, naming the string and the identifier spellings, and nothing about other statements', async () => {
     const sql = "SELECT COUNT(*) AS n FROM 'blobs'";
     const refused = await withQueriedProjection(
-      { root, verb: 'resources query', perFileRows: 'as-named', logger: createLogger(), preflight: [{ sql, parameters: [] }], statements: [sql], base: undefined },
+      { root, verb: 'resources query', perFileRows: 'as-named', logger: createLogger(), preflight: [{ sql, parameters: [] }], statements: [sql], base: undefined, watched: undefined },
       (ask) => ask(sql),
     ).then(() => undefined, (error: unknown) => error);
     expect(isVatError(refused, PROJECTION_STATEMENT_REFUSED_CODE), String(refused)).toBe(true);

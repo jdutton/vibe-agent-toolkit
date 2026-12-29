@@ -1,6 +1,6 @@
 /**
- * The query lane over an in-memory projection whose realizations the row-set instances route:
- * `askPopulatedProjection` in process, store off. Shared by the unit and integration tiers.
+ * The query lane over a projection already in hand, one made in memory or one a run populated:
+ * `askPopulatedProjection` in process, with no store. Shared by the unit and integration tiers.
  */
 
 import {
@@ -47,16 +47,36 @@ export function askOverRealized<T>(
   options: { readonly root: string; readonly realized: Realized; readonly statements: readonly string[] },
   work: Parameters<typeof askPopulatedProjection<T>>[1],
 ): Promise<T> {
+  const { root, realized, statements } = options;
+  return askOverProjection({ root, projection: projectionOf(root, realized), statements, privateDirectory: undefined }, work);
+}
+
+/**
+ * Run `work` over `projection` with `statements` declared, as a run that has no store.
+ *
+ * @param options - The run
+ * @param options.root - The corpus root, whose config routes the instance
+ * @param options.projection - Its rows
+ * @param options.statements - Every statement the run may ask
+ * @param options.privateDirectory - Where a run that lost its store makes its private file, or
+ *   undefined for a run that was given none
+ * @param work - The caller's work
+ * @returns What `work` returns
+ */
+export function askOverProjection<T>(
+  options: Pick<Parameters<typeof askPopulatedProjection<T>>[0], 'root' | 'projection' | 'statements' | 'privateDirectory'>,
+  work: Parameters<typeof askPopulatedProjection<T>>[1],
+): Promise<T> {
   return withPopulationRun(NO_GIT_MEMBERS, (populationRun) => askPopulatedProjection(
     {
-      projection: projectionOf(options.root, options.realized),
+      ...options,
       blobReferences: { rows: [] },
       outcome: { population: 'derived' },
-      root: options.root,
       logger: createLogger(),
-      statements: options.statements,
       base: undefined,
       cache: undefined,
+      keepsRowSetsPrivately: options.privateDirectory !== undefined,
+      foundTooFull: () => undefined,
       populationRun,
       populationStart: performance.now(),
     },

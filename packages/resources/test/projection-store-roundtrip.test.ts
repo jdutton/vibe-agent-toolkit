@@ -174,7 +174,7 @@ class BrokenFactStore implements FactStore {
   }
 
   /** @returns Never */
-  async writeRowSets(): Promise<void> {
+  async writeRowSets(): Promise<never> {
     throw new Error(STORE_FAILURE);
   }
 
@@ -253,7 +253,7 @@ class HarnesslessFactStore implements FactStore {
   }
 
   /** @param write - Passed through */
-  writeRowSets(write: RowSetWrite): Promise<void> {
+  writeRowSets(write: RowSetWrite): Promise<number> {
     return this.inner.writeRowSets(write);
   }
 

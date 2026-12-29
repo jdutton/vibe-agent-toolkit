@@ -43,6 +43,8 @@ function askEmpty<T>(statements: readonly string[], work: Parameters<typeof askP
       statements,
       base: undefined,
       cache: undefined,
+      keepsRowSetsPrivately: false,
+      privateDirectory: undefined, foundTooFull: () => undefined,
       populationRun,
       populationStart: performance.now(),
     },

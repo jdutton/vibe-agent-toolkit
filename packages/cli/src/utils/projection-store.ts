@@ -53,6 +53,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 
 import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
 import {
@@ -88,9 +89,10 @@ import {
   type LfsPointer,
   withGitSnapshotCache,
 } from '@vibe-agent-toolkit/utils/git';
-import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncRealAs, readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 
+import { CommandRefusalError, errorMessageOf } from './command-refusal.js';
 import { StoreLoss, forgivingStore, plantedFaultPatienceMs, storeBehindForTest, storeCloseNotice, type StoreFile } from './forgiving-store.js';
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
@@ -596,6 +598,76 @@ function loadStore(backend: Backend, patience: StorePatience | undefined): FactS
       noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run marked it after "${reason}", which is probably a defect in VAT: please report it.`, path);
     },
   });
+}
+
+/** A tier with no bound of its own: the disk is the only one. */
+const NO_TIER_BUDGET = Number.MAX_SAFE_INTEGER;
+
+/** A private store that cannot be made, opened or used: the refusal of a run whose rows fit nowhere else. */
+export class PrivateStoreError extends CommandRefusalError {
+  /**
+   * @param path - The store's database file
+   * @param cause - Its failure
+   * @param full - Whether the disk has no room for it
+   */
+  constructor(path: string, cause: unknown, full: boolean) {
+    super(
+      'BACKEND_UNAVAILABLE',
+      `The projection store could not keep this run's rows, which are more than a run holds in memory, and neither could a temporary file of its own at ${path}: ${errorMessageOf(cause)}.`
+      + `${full ? ' Free some space there, or point' : ' Point'} the temporary directory (TMPDIR; TEMP and TMP on Windows) at a directory that can hold it.`,
+      { cause },
+    );
+  }
+}
+
+/** The faults of a fresh file that are VAT's own: nothing else has written to it. */
+const OWN_FAULTS: ReadonlySet<StoreFault | undefined> = new Set([undefined, 'defect', 'suspect']);
+
+/**
+ * Open a store of a run's own (`private-store.ts`), which nothing is ever evicted from.
+ *
+ * @param parent - The directory its own is made in
+ * @param made - Told of that directory in the turn it is made
+ * @returns The store
+ * @throws {@link PrivateStoreError} when the machine will not make, open or keep it, as every call of
+ *   the store does; a defect in VAT as it is
+ */
+export async function openPrivateStore(parent: string, made: (directory: string) => void): Promise<FactStore> {
+  const backend = await loadBackend();
+  const directory = safePath.join(parent, `vat-private-store-${randomUUID()}`);
+  const path = backend.storeDatabasePath(directory);
+  const refusing = (error: unknown): unknown => {
+    const fault = backend.storeFaultOf(error, path);
+    return OWN_FAULTS.has(fault) ? error : new PrivateStoreError(path, error, fault === 'full');
+  };
+  const refusingOf = <T>(work: () => T): T => {
+    try {
+      return work();
+    } catch (error) {
+      throw refusing(error);
+    }
+  };
+  const store = refusingOf(() => {
+    made(mkdirSyncRealAs('vatState', directory, { mode: 0o700 }));
+    return backend.openSqliteFactStore({
+      directory,
+      blobTierBudgetBytes: NO_TIER_BUDGET,
+      rowSetTierBudgetBytes: NO_TIER_BUDGET,
+      reduceTierBudgetBytes: NO_TIER_BUDGET,
+    });
+  });
+  return { ...codingFailures(store, refusing), attachedTo: (target, schema, work) => refusingOf(() => store.attachedTo(target, schema, work)) };
+}
+
+/**
+ * Whether the run this scope belongs to has lost its store: asked now, and again whenever the
+ * returned function is called, which may be from outside the scope.
+ *
+ * @returns The question
+ */
+export function storeLossOfScope(): () => boolean {
+  const loss = populationScope.getStore()?.loss;
+  return () => loss?.failure !== undefined;
 }
 
 /**

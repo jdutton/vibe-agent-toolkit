@@ -759,13 +759,13 @@ and the config of both are in
   holds, with no rows. Together they are the held row sets. In one `BEGIN IMMEDIATE`: (1) every row set
   of `sets` is recorded in the ledger, which answers its number, then its old rows are deleted and the
   write's inserted under it; (2) every covered one still in the ledger is re-stamped in place, its rows
-  and recorded bytes kept; (3) evict past the budget, never a held row set. A row set that lacks a
+  and recorded bytes kept; (3) evict past the budget, never a held row set, and answer how many went. A row set that lacks a
   table, has other than one head row, or holds a row of another blob or variant is refused.
   Only successes are stored (I6). The row-set writer contract (`@vibe-agent-toolkit/resources/testing`)
   runs against the SQLite store and the test double.
   **Amendment to the design:** the design had the writer replace a covered row set evicted between
   the read and the write. It cannot: the write holds only that row set's id. Such a row set is left absent; the copy's ledger check
-  finds it missing and the query lane's one retry extracts and writes it.
+  finds it missing and the query lane's one retry extracts it again, into the run's private file.
 - **Reader and coverage.** The run's one reader (`stored-reads.ts`) holds each table of a row set
   from one read, and reads only what it was asked for and does not hold, adding no table. The answer
   is a map: a row set has an entry exactly when the ledger held it, read in the rows' transaction,
@@ -812,10 +812,44 @@ and the config of both are in
   ([`data-values.ts`](../../packages/projection-sqlite/src/data-values.ts)). The data stage hands
   over the routes and the nodes' source, and hydration joins them inside SQLite, from the store or
   from the run's own rows, so no node row is decoded for it and there is no second definition.
-- **Eviction retry.** A row set evicted before the copy refuses that attempt
-  (`StoredRowsEvictedError`, tier `rowSet`, naming the ids); the
-  query lane then populates once more with no store at all, so the second attempt cannot meet another
-  eviction. The blob tier's eviction, and a store that fails, take the same retry.
+- **A store that cannot keep the run's row sets.** A row set evicted before the copy refuses that
+  attempt (`StoredRowsEvictedError`, tier `rowSet`, naming the ids), and so does a store that fails
+  before it (`PROJECTION_STORE_LOST`), the blob tier's eviction and a stored reduce's. The query lane
+  then runs the attempt once more over a **private file**
+  ([`private-store.ts`](../../packages/cli/src/utils/private-store.ts)): a store of the run's own in a
+  fresh `vat-private-store-*` directory under the temporary directory, whose tiers have no budget. The
+  population comes from the run itself, and the data stage extracts every row set again and writes,
+  reads and copies it there as it does in the machine's store, so the 64 MiB a run may hold in hand
+  does not apply and no other run can evict from it. A run whose store is already lost when the stage
+  begins goes to its private file at once. Nothing is copied over from the machine's store. Which store
+  keeps the row sets is one choice (`withRowSetStore` in
+  [`projection-query.ts`](../../packages/cli/src/utils/projection-query.ts)); the stage is told nothing,
+  so an instance added to it needs nothing for this.
+  - The file is closed and deleted once hydration has copied from it, before any of the caller's SQL
+    runs. It is deleted too when the run fails, and when a signal ends it, at the next turn of its event
+    loop. The copy is synchronous, so the run turns the loop after deleting the file and before it goes
+    on: a signal that came during the copy still ends it. A supervised run is ended by a SIGKILL, so its
+    file lies in the directory its supervisor removes. Only a SIGKILL or a
+    crash (running out of heap, say) of a run nobody supervises leaves it behind.
+  - When the machine will not make, open, write or read the private file, the attempt starts again and
+    holds its rows in hand, up to the cap. Rows past the cap refuse the run
+    (`BACKEND_UNAVAILABLE`, naming the file and why it failed), never a file. A failure that is VAT's own
+    (a call SQLite does not take, a broken constraint) surfaces as it is.
+  - A supervised run reports each file it computes (`recomputed` in the progress log) once it has lost
+    its store or its rows, or once a row-set write of its own has pushed other rows out of the tier
+    (`writeRowSets` answers how many), so from then on its budget bounds one file and not the whole. The
+    last case is a store that was full before the run began, whose rows for this tree another run pushed
+    out. The first write comes after 16 row sets, the next each time as many again are waiting, and any
+    write sooner at 64 MiB of rows' JSON. So a run learns that its store is full from its first 16 files,
+    and that it has filled since by the time it has computed twice as many files as fitted. What comes
+    before is held to the budget as a whole. So is a population whose store has room for it without pushing
+    anything out, which reports once, when it is done; a store in regular use may be at its budget, and
+    then a first population reports file by file once it passes its first 16 row sets. Blobs pushed out of the blob tier are not
+    counted: that tier is written once, when every document is parsed.
+  - A report that fails is dropped, and the next file reports again: no file is refused for it.
+  - A run with the store turned off, or over a tree git cannot key (outside a repository, or with a file
+    on disk that its index marks assume-unchanged or skip-worktree), has no private file: it holds its
+    rows in hand, up to the cap.
 - **Positions.** Every instance's `line` and `column` come from one line index
   (`projection/line-index.ts`, `lineStarts` and `positionOf`): 1-based lines over the decoded text
   (BOM stripped) with CR, LF and CRLF each one break, and 1-based columns in UTF-16 code units. So a

@@ -599,8 +599,9 @@ export interface FactStore {
    * @throws TypeError When a row set lacks a table of its instance, holds other than one head row, or
    *   holds a row of other bytes or another variant than its id's: each would be stored partially or
    *   answered under an id it is not
+   * @returns How many row sets step 3 evicted: more than none says the tier was too full for this write
    */
-  writeRowSets(write: RowSetWrite): Promise<void>;
+  writeRowSets(write: RowSetWrite): Promise<number>;
 
   /**
    * Read the requested tables of some row sets, of those the ledger holds.

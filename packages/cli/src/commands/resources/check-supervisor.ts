@@ -1585,7 +1585,8 @@ function raiseBoundSentence(invocation: RunInvocation): string {
     ? ' Raise it with `--budget <seconds>`.'
     : ' `vat validate` cannot give it more time: its checks phase always runs under the default'
       + ` bound of ${DEFAULT_BUDGET_SECONDS}s WITHOUT PROGRESS (a total bound on the population,`
-      + ' which reports progress only when it finishes), and this release has no way to change'
+      + ' which reports progress only when it finishes, or file by file once it finds its cache'
+      + ' failed or too full), and this release has no way to change'
       + ' it. Running the same checks on their own with `vat resources check --budget <seconds>`'
       + ' can let them pass there, but `vat validate` will still fail on this tree.';
 }
@@ -2018,7 +2019,8 @@ function startupRemedy(raise: string): string {
 function populationRemedy(raise: string): string {
   return ' Population is legitimately slow on a large tree, and it reports progress only when it'
     + ' FINISHES, so the budget is a total bound for that one unit — a crawl that outlasts it is'
-    + ` not necessarily stuck.${raise}`
+    + ' not necessarily stuck. (Once a run finds its cache failed, or too full for the rows of data and TypeScript files, it reports'
+    + ` each file.)${raise}`
     + ' For scale, two MEASURED trees, neither of them yours: VAT\'s own repository is ~1.2s'
     + ' warm and 33-35s with a cold parse cache; a 10,000-file adopter tree is ~5s warm and'
     + ' 16.5s cold. Your tree is a third number.';

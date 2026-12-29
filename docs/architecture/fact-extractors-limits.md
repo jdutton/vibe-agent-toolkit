@@ -97,7 +97,9 @@ The store holds a worst job: `vat resources query` over the one-job subject read
 across jobs, by the same figure, one data job's byte cap (64 MiB of rows' JSON). Its answers need
 every row set in memory at once only with the store off: store on, every relation is copied or read
 from the store, and the rows were held only for the one store write. So store on, the stage writes
-row sets in batches as their extractions settle, flushing once a batch reaches 64 MiB, each write
+row sets in batches as their extractions settle, flushing once a batch reaches 64 MiB, or
+sooner once it holds 16 row sets and as many as the run has already written, so a run learns early
+that its store is full, each write
 covering every earlier batch so none is rewritten or evicted by a later one; store off (outside a git
 repository, or with the projection store turned off), it holds at most 64 MiB of rows, and a file
 past that is `refused` with `PARSE_LIMIT_EXCEEDED`, naming the file (`InHandRows` and
