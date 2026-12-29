@@ -429,9 +429,9 @@ describe('a SKILL.md the registry crawl could not read', () => {
 
 	const extract = (skillPath: string) => extractClaudeSkillInventory(skillPath, { dispatcher: undefined, gitTrackerSource: NO_GIT_TRACKER });
 
-	it('is an unreadable row on the skill when the OS refuses the project root, never an empty link list alone', async () => {
+	it('is an unreadable row on the skill when the crawl cannot read what the frontmatter read could', async () => {
 		const { root, skillPath } = linkedSkill(suite.getTempDir());
-		const session = installFaultFs({ within: root, faults: [{ op: 'realpath', path: (path) => path === root, errno: 'EACCES' }] });
+		const session = installFaultFs({ within: root, faults: [{ op: 'open', path: (path) => path === skillPath, errno: 'EACCES', nth: 2 }] });
 		let inv: Awaited<ReturnType<typeof extract>>;
 		try {
 			inv = await extract(skillPath);
@@ -439,9 +439,25 @@ describe('a SKILL.md the registry crawl could not read', () => {
 			session.restore();
 		}
 
-		expect(inv.manifest.name).toBe('one');
+		expect(session.fired).toHaveLength(1);
 		expect(inv.files.linked).toEqual([]);
 		expect(inv.parseErrors).toEqual([{ path: skillPath, message: expect.stringContaining('EACCES'), unreadable: true }]);
+	});
+
+	it('is still walked when the OS will not resolve the project root', async () => {
+		const { root, skillPath } = linkedSkill(suite.getTempDir());
+		const session = installFaultFs({ within: root, faults: [1, 2, 3, 4].map((nth) => ({ op: 'realpath', path: (path: string) => path === root, errno: 'EACCES', nth })) });
+		let inv: Awaited<ReturnType<typeof extract>>;
+		try {
+			inv = await extract(skillPath);
+		} finally {
+			session.restore();
+		}
+
+		expect(session.fired.length).toBeGreaterThan(0);
+		expect(inv.manifest.name).toBe('one');
+		expect(inv.files.linked).toEqual([safePath.join(root, 'skills', 'one', REFERENCE_FILENAME)]);
+		expect(inv.parseErrors).toEqual([]);
 
 		// The same skill, nothing refused: its link, and no row.
 		const clean = await extract(skillPath);

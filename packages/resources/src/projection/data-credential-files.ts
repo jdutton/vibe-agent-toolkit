@@ -33,8 +33,8 @@
  *
  * Some kinds are named by their folder (`.docker/config.json`), and a project may lie in that very
  * folder, so a file is judged by its absolute path: {@link credentialFileOf} takes its root with it. It is judged by
- * its real path and by the path given to the command as its argument, and by no other: the name of a link reached by
- * `cd` or `--cwd`, or of a link in the middle of a chain, is not seen.
+ * its real path and by the path given to the command as its argument, and by no other: the name of a link in the
+ * middle of a chain is not seen, nor, except on Windows, of one reached by `cd` or `--cwd`.
  *
  * Matched case-insensitively, dot files as ordinary segments, at any depth. Adding an entry is a
  * code change reviewed as one.

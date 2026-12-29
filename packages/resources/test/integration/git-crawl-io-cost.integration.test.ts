@@ -130,6 +130,13 @@ const COMMIT_CONFIG = [
   'commit.gpgsign=false',
 ];
 
+/**
+ * Stages every file into one pack. A loose object per file took a Windows runner over git's 60 second
+ * limit for the 900 files. git packs only what it need not convert, so the fixture's own config turns
+ * line-ending conversion off.
+ */
+const ADD_ALL = ['-c', 'core.bigFileThreshold=1', 'add', '-A'];
+
 /** What the driver child process should do after importing. */
 type DriverMode = 'import-only' | 'enumerate' | 'extent';
 
@@ -404,6 +411,8 @@ beforeAll(() => {
   fixtureRoot = toForwardSlash(mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-crawl-io-')));
 
   git(['init', '-b', 'main']);
+  // Every later git command, VAT's own among them, must see the files as they were staged.
+  git(['config', 'core.autocrlf', 'false']);
   writeFileSync(safePath.resolve(fixtureRoot, '.gitignore'), `${IGNORED_DIR}/\n`, 'utf-8');
   // Ignored territory exists before the first measurement, so the bounded walk
   // the git source does over it is included in every number below rather than
@@ -412,7 +421,7 @@ beforeAll(() => {
   writeFileSync(safePath.resolve(fixtureRoot, IGNORED_DIR, 'deep/buried.md'), '# buried\n', 'utf-8');
 
   addFiles(0, BASE_FILE_COUNT);
-  git(['add', '-A']);
+  git(ADD_ALL);
   git([...COMMIT_CONFIG, 'commit', '-m', 'fixture']);
 
   importOnly = measure('import-only');
@@ -424,7 +433,7 @@ beforeAll(() => {
   smallExtent = netOfImports(measure('extent'), importOnly);
 
   addFiles(BASE_FILE_COUNT, GROWTH_FILE_COUNT);
-  git(['add', '-A']);
+  git(ADD_ALL);
   git([...COMMIT_CONFIG, 'commit', '-m', 'grown']);
 
   grownCrawl = netOfImports(measure('enumerate'), importOnly);

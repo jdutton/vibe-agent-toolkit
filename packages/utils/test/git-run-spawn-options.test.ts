@@ -12,7 +12,7 @@ import { constants } from 'node:buffer';
 import { executeGitCommand } from '@vibe-validate/git';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { runGit, runGitBytes } from '../src/io/git/git-run.js';
+import { runGit, runGitBytes, runGitOrThrow } from '../src/io/git/git-run.js';
 
 vi.mock('@vibe-validate/git', () => ({
   executeGitCommand: vi.fn(() => ({ success: true, exitCode: 0, stdout: '', stderr: '' })),
@@ -52,6 +52,21 @@ describe('runGitBytes stderr', () => {
   it('decodes what git wrote, which crossed the transport as hex', () => {
     spawned.mockReturnValueOnce({ success: false, exitCode: 128, stdout: '', stderr: Buffer.from('fatal: bad object\n').toString('hex') } as never);
     expect(runGitBytes(['cat-file', '--batch']).stderr).toBe('fatal: bad object');
+  });
+});
+
+describe('runGitOrThrow on a git that did not finish', () => {
+  const WARNING = 'warning: LF will be replaced by CRLF';
+  const spawnFailure = (code: string): Error => Object.assign(new Error(`spawnSync git ${code}`), { code });
+
+  it.each<readonly [string, string, string, { readonly timeout?: number }, string]>([
+    ['its default time limit, after a warning', 'ETIMEDOUT', WARNING, {}, `git add failed: stopped after 60 seconds, its time limit: ${WARNING}`],
+    ['its caller\'s time limit', 'ETIMEDOUT', WARNING, { timeout: 1500 }, `git add failed: stopped after 1.5 seconds, its time limit: ${WARNING}`],
+    ['too much output, after a warning', 'ENOBUFS', WARNING, {}, `git add failed: spawnSync git ENOBUFS: ${WARNING}`],
+    ['a spawn that failed, said once', 'EACCES', 'spawnSync git EACCES', {}, 'git add failed: spawnSync git EACCES'],
+  ])('says what stopped it: %s', (_, code, stderr, options, message) => {
+    spawned.mockReturnValueOnce({ success: false, exitCode: -1, stdout: '', stderr, error: spawnFailure(code) } as never);
+    expect(() => runGitOrThrow(['add', '-A'], options)).toThrow(new Error(message));
   });
 });
 

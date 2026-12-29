@@ -165,11 +165,11 @@ describe.skipIf(LINKS === null)('what a project is told when its root is a link'
 });
 
 describe.skipIf(LINKS === null)('a folder reached by --cwd', () => {
-  it.each([['no path argument', []], ['a relative one', ['src']]])('is the folder a link leads to, its project with it, for a command with %s', async (_, argument) => {
+  it.each([['no path argument', []], ['a relative one', ['src']]])('is the folder a link leads to, its project with it, and on Windows the link itself, for a command with %s', async (_, argument) => {
     const project = dirs.plantTree({
       'src/a.md': '# A\n',
       'src/src/b.md': '# B\n',
-      'vibe-agent-toolkit.config.yaml': JSON.stringify({ resources: { include: ['**/*.md'], checks: { none: { description: 'none', sql: 'SELECT path FROM resources' } } } }),
+      'vibe-agent-toolkit.config.yaml': JSON.stringify({ resources: { include: ['**/*.md'], checks: { none: { description: 'none', sql: 'SELECT path FROM resource_realizations' } } } }),
     });
     const real = safePath.join(project, 'src');
     // The link lies where no project is: judged by its own name, the check would find none and pass.
@@ -180,6 +180,8 @@ describe.skipIf(LINKS === null)('a folder reached by --cwd', () => {
     };
     const direct = await checked(real);
     expect(direct).toMatchObject({ status: 1 });
-    expect(await checked(link)).toEqual(direct);
+    // Windows' current folder keeps the link's name, so the project is looked for where the link lies.
+    const through = process.platform === 'win32' ? { status: 0, said: expect.stringContaining(`root: ${link}`) } : direct;
+    expect(await checked(link)).toEqual(through);
   });
 });
