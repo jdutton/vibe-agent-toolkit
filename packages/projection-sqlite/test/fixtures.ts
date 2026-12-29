@@ -20,7 +20,7 @@ import {
   storedRowBytes,
   type RowSetId,
   type RowSetIdText,
-  type RowSetTableEntry,
+  type StoredRowSetSpec,
   type BlobScopedRows,
   type ContentKey,
   type CrawlOptions,
@@ -28,6 +28,7 @@ import {
   type Projection,
   type RegistryCrawl,
   type ResourceRegistry,
+  storedRowSetSpecs,
 } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -40,7 +41,7 @@ import {
   type ProjectionCompileProbe,
   type RunDatabase,
 } from '../src/run-database.js';
-import { allSpecs, rowSetSpecs } from '../src/schema-sql.js';
+import { allSpecs } from '../src/schema-sql.js';
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '../src/store.js';
 import type { SqliteResultValue } from '../src/values.js';
 
@@ -83,7 +84,7 @@ export function storedRowSetText(ledger: Readonly<Record<string, unknown>>): Row
  * @returns Each row's row set, as text, and the row as the file holds it, number included
  * @throws TypeError When a row's number names no ledger row of the table's instance: an orphan
  */
-export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): StoredMemberRow<RowSetIdText>[] {
+export function storedRowSetRows(database: DatabaseSync, spec: StoredRowSetSpec): StoredMemberRow<RowSetIdText>[] {
   const owned = ROW_SET_ID_FIELDS.map((field) => [field, `ledger.${field}`] as const);
   return storedRowsOf(database, spec.name, {
     ledger: `(SELECT * FROM ${ROW_SET_LEDGER})`, number: 'rowSetId', owner: owned.map(([field, as]) => `k."${field}" AS "${as}"`).join(', '), also: ` AND k."instance" = '${spec.instance}'`,
@@ -156,7 +157,7 @@ export function rowSetLedgerBytes(at: string): Record<string, number> {
  * @returns Each row set's text and the bytes its key row and rows measure
  */
 export function rowSetStoredBytes(at: string): Record<string, number> {
-  return bytesByMember(at, (database) => [...storedKeyRows(database), ...rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))]);
+  return bytesByMember(at, (database) => [...storedKeyRows(database), ...storedRowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))]);
 }
 
 /** Every blob-scoped table. */

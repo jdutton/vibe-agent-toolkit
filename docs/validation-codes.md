@@ -1866,7 +1866,7 @@ These are the `code` values of its `<map>__routes`, not findings: a file with on
 | Code | State | What |
 |---|---|---|
 | `MAP_FAILED` | defective | The map threw, or returned a row its tables do not allow. The message names the map, the file and, for a throw, the module's line |
-| `PARSE_LIMIT_EXCEEDED` | defective or refused | `defective` past a cap the file's text decides: its size, the rows returned, their bytes, their depth, or free text over half of the file and 256 bytes. `refused` when the map ran out of time, heap or stack, or the rows of the files before it leave no room for its own in the 64 MiB (as JSON) a run's maps hold. Those are counted file by file, and in each file map by map; a file counts though another has the same text |
+| `PARSE_LIMIT_EXCEEDED` | defective or refused | `defective` past a cap the file's text decides: its size, the rows returned, their bytes, their depth, or free text over half of the file and 256 bytes. `refused` when the map ran out of time, heap or stack, or, as for the `data` instance, a run with no store to write to already held 64 MiB of rows (as JSON): those of `data__*` and `ts__*` first, then the maps' file by file, and in each file map by map, each content once however many files have it |
 | `MAP_CREDENTIAL_FILE` | refused | The file is on the [list of credential files](#data_credential_file_not_routed), which for maps also holds `.yarnrc.yml`, `.yarnrc.yaml`, `.npmrc`, and a column of the map keeps free text (`max`, not `oneOf`), so the map is not given it. Exclude the file, or have the map keep no free text |
 | `BLOB_NOT_TEXT`, `BLOB_UNREADABLE`, `BLOB_CONTENT_CHANGED`, `PARSE_WORKER_DIED` | as above | As for a data file |
 

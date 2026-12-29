@@ -478,7 +478,7 @@ describe('runDataStage: a row set gone from the store refuses the attempt by tie
   it('runs the after-write seam with the facts row sets, after the read-back', async () => {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     const seen: RowSetId[][] = [];
-    const result = staged(await stage(CLEAN, { store, seams: { ...NO_DATA_STAGE_SEAMS, afterWrite: (facts) => seen.push([...facts]) } }));
+    const result = staged(await stage(CLEAN, { store, seams: { ...NO_DATA_STAGE_SEAMS, afterWrite: (facts) => seen.push([...facts()]) } }));
     expect(seen).toHaveLength(1);
     expect(seen[0]?.length).toBe(4);
     expect(result.defects).toStrictEqual([]);

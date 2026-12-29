@@ -85,6 +85,8 @@ import {
   type ReduceCandidate,
   type ReduceSubjectId,
   type ReduceWrite,
+  type MapRowSetsRead,
+  type RowSetGroup,
   type RowSetRead,
   type RowSetRequest,
   type RowSetWrite,
@@ -230,6 +232,12 @@ export interface StoreReads {
    * @throws A {@link StoreRequestUnmetError} when its answer is no map or lacks a requested table
    */
   rowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>>;
+  /**
+   * {@link FactStore.readMapRowSets} through the reader. Never held: a run asks once for each staging of its maps.
+   *
+   * @throws A {@link StoreTierReadError} when the store's read rejects
+   */
+  mapSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]>;
   /** The rows of `request` for one tree, from one read, read only when the run does not already hold them. */
   extent<Table extends ExtentScopedTableName>(key: ExtentKey, request: ExtentRequest<Table>): Promise<Pick<ExtentScopedRows, Table> | undefined>;
   /**
@@ -676,6 +684,9 @@ function storeReads(store: FactStore): StoreReads {
     },
     rowSets: async <Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>) =>
       (await rowSetUnits.rowsOf(ids, request)) as unknown as RowSetRead<Table>,
+    mapSets: (groups) => store.readMapRowSets(groups).catch((error: unknown) => {
+      throw new StoreTierReadError('rowSet', error);
+    }),
     extent: async <Table extends ExtentScopedTableName>(key: ExtentKey, request: ExtentRequest<Table>) => {
       const id = extentId(key);
       let held = extents.get(id);

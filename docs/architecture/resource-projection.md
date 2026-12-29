@@ -41,8 +41,8 @@ say where content lives in one tree, including which instances read each path. *
 (resolve outputs and core producers) are computed per run or read from a memo.
 
 🎯 **Target, per [fact-extractors.md](./fact-extractors.md#the-shape-map-and-reduce): a map and a
-reduce.** Per-file facts are map output (the extractor instances are maps VAT ships; adopter maps are
-planned), and every check, query and resolve step is a reduce over them. The tsconfig and TypeScript
+reduce.** Per-file facts are map output (the extractor instances are maps VAT ships; an adopter's maps
+of the `raw` kind are built), and every check, query and resolve step is a reduce over them. The tsconfig and TypeScript
 resolve steps below are **stored reduces**: their output stored per demanded config under the calls the computation made,
 each recorded with its answer, re-validated against the tree on a warm run, and recomputed only for the subjects whose calls changed
 (measured in the [evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)).
@@ -754,14 +754,14 @@ and the config of both are in
   nothing from the other. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
   budget and the column naming a member); a row set leaves every table of its instance together with
   its ledger row, in one transaction.
-- **Writer.** `FactStore.writeRowSets({ sets, coveredAtRead })`, both required. `sets` carries the
+- **Writer.** `FactStore.writeRowSets({ sets, coveredAtRead, restampsCovered })`, all required. `sets` carries the
   complete row sets the run extracted, each beside its id; `coveredAtRead` the ids of the others it
   holds, with no rows. Together they are the held row sets. In one `BEGIN IMMEDIATE`: (1) every row set
   of `sets` is recorded in the ledger, which answers its number, then its old rows are deleted and the
-  write's inserted under it; (2) every covered one still in the ledger is re-stamped in place, its rows
-  and recorded bytes kept; (3) evict past the budget, never a held row set, and answer how many went. A row set that lacks a
+  write's inserted under it; (2) with `restampsCovered`, which a run sets on its first write alone, every covered one still in the
+  ledger is re-stamped in place, its rows and recorded bytes kept; (3) evict past the budget, never a held row set, and answer how many went. A row set that lacks a
   table, has other than one head row, or holds a row of another blob or variant is refused.
-  Only successes are stored (I6). The row-set writer contract (`@vibe-agent-toolkit/resources/testing`)
+  Only successes are stored (I6), but for an adopter map's failure that its file's text decides. The row-set writer contract (`@vibe-agent-toolkit/resources/testing`)
   runs against the SQLite store and the test double.
   **Amendment to the design:** the design had the writer replace a covered row set evicted between
   the read and the write. It cannot: the write holds only that row set's id. Such a row set is left absent; the copy's ledger check
@@ -835,14 +835,15 @@ and the config of both are in
     holds its rows in hand, up to the cap. Rows past the cap refuse the run
     (`BACKEND_UNAVAILABLE`, naming the file and why it failed), never a file. A failure that is VAT's own
     (a call SQLite does not take, a broken constraint) surfaces as it is.
-  - A supervised run reports each file it computes (`recomputed` in the progress log) once it has lost
-    its store or its rows, or once a row-set write of its own has pushed other rows out of the tier
+  - A supervised run reports each file an adopter's map runs on (`madeRows` in the progress log), whatever
+    the state of its store: how long a first run over all of them takes is the maps' to decide. It reports
+    each other file it computes once it has lost its store or its rows, or once a row-set write of its own has pushed other rows out of the tier
     (`writeRowSets` answers how many), so from then on its budget bounds one file and not the whole. The
     last case is a store that was full before the run began, whose rows for this tree another run pushed
     out. The first write comes after 16 row sets, the next each time as many again are waiting, and any
     write sooner at 64 MiB of rows' JSON. So a run learns that its store is full from its first 16 files,
     and that it has filled since by the time it has computed twice as many files as fitted. What comes
-    before is held to the budget as a whole. So is a population whose store has room for it without pushing
+    before is held to the budget as a whole. So is a population that maps no file and whose store has room for it without pushing
     anything out, which reports once, when it is done; a store in regular use may be at its budget, and
     then a first population reports file by file once it passes its first 16 row sets. Blobs pushed out of the blob tier are not
     counted: that tier is written once, when every document is parsed.
@@ -918,14 +919,14 @@ and the config of both are in
   Its host is a virtual isolated install with no disk behind it. It is the one main-thread importer
   of the vendored TypeScript; one refusal refuses all three relations. Every rule and code:
   `packages/cli/docs/resources.md` and `docs/validation-codes.md`.
-- **Not built yet.** Row-set keys carry no extractor code identity, contract identity or runtime
-  tuple (row sets follow the namespace rule: clear the cache after an extractor change within one
-  version).
+- **Not built yet.** The row-set keys of the built-in instances carry no extractor code identity, contract
+  identity or runtime tuple (they follow the namespace rule: clear the cache after an extractor change within
+  one version); an adopter map's carry its code and the runtime.
   Built, per [fact-extractors.md](./fact-extractors.md#reduce-judging-across-files): the
   tsconfig step and the TypeScript resolve step are stored reduces in a tier of their own, keyed by
   their recorded calls (I0, per its soundness enforcer). A claimed data file's `dataSchema` verdict is
-  stored in the same tier, keyed by its row set and the schema set's digest. 🎯 Target: an adopter map's row sets keyed by their
-  [row-set identity](./fact-extractors.md#row-set-identity).
+  stored in the same tier, keyed by its row set and the schema set's digest. An adopter map's row sets are in the row-set tier, keyed by their
+  [row-set identity](./fact-extractors.md#row-set-identity), and what its module declares in the reduce tier.
 
 ## Related
 

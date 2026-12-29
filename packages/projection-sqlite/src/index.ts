@@ -87,6 +87,7 @@ export {
   isStoreUnavailableNow,
   storeFaultOf,
 } from './store-faults.js';
+export { thisRuntimeDigest } from './runtime-identity.js';
 export { isStoreInUse, storeDatabasePath, storeLockPath } from './store-file.js';
 
 // The one handle SQL runs on, opened only by hydrating the relations a run's

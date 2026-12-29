@@ -7,8 +7,8 @@
  * (`for (const c of ROW_SET_WRITER_CONTRACT) it(c.name, () => c.run(open))`).
  *
  * The rule under test (`FactStore.writeRowSets`): (1) every row set the write files replaces what
- * the store holds under its id, whole; (2) every covered id still in the ledger is re-stamped, and one
- * gone from it is left absent; (3) the tier is evicted past its budget, never an id the write names.
+ * the store holds under its id, whole; (2) with `restampsCovered`, every covered id still in the ledger is
+ * re-stamped, and one gone from it is left absent; (3) the tier is evicted past its budget, never an id the write names.
  * At every step, and in every read, a row set is matched by its whole identity.
  *
  * Every case names the mutant it was proved red with: a writer that breaks the one rule the case pins.
@@ -19,9 +19,10 @@ import { deepStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
 import { compareCodeUnits, forEachInOrder, readWorkCounters } from '@vibe-agent-toolkit/utils';
 
 import { emptyRowSetRows, rowSetTableNames } from '../projection/derived-table-registry.js';
-import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdOf, type RowSetInstanceId } from '../projection/row-set-id.js';
+import { MAP_INSTANCE, type MapFailureRow } from '../projection/map-row-sets.js';
+import { BUILT_IN_DIGESTS, rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdOf, type RowSetInstanceId } from '../projection/row-set-id.js';
 import type { RowSetRows, RowSetTableName } from '../projection/row-set-table-registry.js';
-import type { FactStore, RowSetRead, RowSetRequest, RowSetWrite, WholeRowSet } from '../projection/store.js';
+import type { FactStore, RowSetGroup, RowSetRead, RowSetRequest, RowSetWrite, WholeRowSet } from '../projection/store.js';
 import type { DataVariant } from '../schemas/projection-data.js';
 import type { TsVariant } from '../schemas/projection-ts.js';
 
@@ -150,6 +151,30 @@ export function contractTsRowSet(id: RowSetIdOf<'ts'>): ContractRowSet<'ts', 'ts
   };
 }
 
+/** What one map's code is, as its row sets tell it from another's. */
+function contractMap(codeDigest: string): RowSetGroup['instance'] {
+  return { ...BUILT_IN_DIGESTS, instance: MAP_INSTANCE, codeDigest };
+}
+
+/**
+ * One map's row set of one file: a row, or the failure it came to.
+ *
+ * @param seed - Distinguishes one file's bytes from another's
+ * @param codeDigest - The map
+ * @param failure - The failure's message, when it is one
+ * @returns The row set, both tables of the maps
+ */
+function contractMapRowSet(seed: string, codeDigest = 'one', failure?: string): WholeRowSet & { readonly rows: { readonly mapFailures: readonly MapFailureRow[] } } {
+  const at = { blob: testContentKey('none', seed), variant: 'raw' };
+  return {
+    id: { ...contractMap(codeDigest), contentKey: at.blob, variant: at.variant },
+    rows: {
+      mapFailures: failure === undefined ? [] : [{ ...at, code: 'MAP_FAILED', message: failure, thrown: null, withheld: false }],
+      mapRows: failure === undefined ? [{ ...at, table: 0, seq: 0, row: '[1]' }] : [],
+    },
+  };
+}
+
 /**
  * A write whose read covered nothing.
  *
@@ -157,7 +182,7 @@ export function contractTsRowSet(id: RowSetIdOf<'ts'>): ContractRowSet<'ts', 'ts
  * @returns The write
  */
 export function uncoveredRowSetWrite(...sets: readonly WholeRowSet[]): RowSetWrite {
-  return { sets, coveredAtRead: [] };
+  return { sets, coveredAtRead: [], restampsCovered: true };
 }
 
 /**
@@ -306,7 +331,7 @@ function twinCase(field: keyof RowSetId): RowSetWriterContractCase {
         await store.writeRowSets(uncoveredRowSetWrite(TWINNED));
         deepStrictEqual(await heldRows(store, [twin.id]), answered(), `a read of a row set answered one of another ${field}`);
 
-        await store.writeRowSets({ sets: [], coveredAtRead: [twin.id] });
+        await store.writeRowSets({ sets: [], coveredAtRead: [twin.id], restampsCovered: true });
         deepStrictEqual(tracked(await ledgerBytes()), idTexts([TWINNED.id]), 'a covered twin the store never held was recorded');
 
         await store.writeRowSets(uncoveredRowSetWrite(twin));
@@ -322,7 +347,7 @@ function twinCase(field: keyof RowSetId): RowSetWriterContractCase {
 
       // One byte: only being held keeps a row set.
       await eachHeld(open, 1, async ({ store }, held) => {
-        await store.writeRowSets({ sets: [], coveredAtRead: [held.id] });
+        await store.writeRowSets({ sets: [], coveredAtRead: [held.id], restampsCovered: true });
         return [held];
       });
 
@@ -330,7 +355,7 @@ function twinCase(field: keyof RowSetId): RowSetWriterContractCase {
       const third = contractRowSet(contractRowSetId('third'));
       await eachHeld(open, bytesOfBoth, async ({ store, ageStamps }, held) => {
         await ageStamps();
-        await store.writeRowSets({ sets: [], coveredAtRead: [held.id] });
+        await store.writeRowSets({ sets: [], coveredAtRead: [held.id], restampsCovered: true });
         await ageStamps();
         await store.writeRowSets(uncoveredRowSetWrite(third));
         return [held, third];
@@ -378,7 +403,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       const covered = contractRowSet(contractRowSetId('covered'));
       await store.writeRowSets(uncoveredRowSetWrite(covered));
 
-      await store.writeRowSets({ sets: [], coveredAtRead: [covered.id] });
+      await store.writeRowSets({ sets: [], coveredAtRead: [covered.id], restampsCovered: true });
 
       deepStrictEqual(await heldRows(store, [covered.id]), answered(covered), 'a covered row set in the ledger lost its rows');
     }),
@@ -393,7 +418,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       await evict(id);
       await assertRowsMatchLedger(subject, 'an eviction');
 
-      await store.writeRowSets({ sets: [], coveredAtRead: [id] });
+      await store.writeRowSets({ sets: [], coveredAtRead: [id], restampsCovered: true });
 
       deepStrictEqual(await heldRows(store, [id]), answered(), 'a covered row set evicted since the read was called present');
       deepStrictEqual(tracked(await ledgerBytes()), [], 'a covered row set evicted since the read was re-stamped');
@@ -411,7 +436,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
         await evict(healed.id);
         await assertRowsMatchLedger(subject, 'an eviction');
 
-        await store.writeRowSets({ sets: [healed], coveredAtRead });
+        await store.writeRowSets({ sets: [healed], coveredAtRead, restampsCovered: true });
 
         await assertRowsMatchLedger(subject, 'an evicted row set was written back');
         deepStrictEqual(await heldRows(store, [healed.id]), answered(healed), 'a filed row set was not written back whole');
@@ -428,7 +453,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       const added = contractRowSet(contractRowSetId('restamp-added'));
       await store.writeRowSets(uncoveredRowSetWrite(...covered));
 
-      await store.writeRowSets({ sets: [added], coveredAtRead: coveredIds });
+      await store.writeRowSets({ sets: [added], coveredAtRead: coveredIds, restampsCovered: true });
 
       const held = [...coveredIds, added.id];
       deepStrictEqual(tracked(await ledgerBytes()), idTexts(held), 'a write evicted row sets it held at a budget of one byte');
@@ -450,11 +475,35 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
         await ageStamps();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(newer)));
         await ageStamps();
-        await store.writeRowSets({ sets: [], coveredAtRead: [older] });
+        await store.writeRowSets({ sets: [], coveredAtRead: [older], restampsCovered: true });
         await ageStamps();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(later)));
         deepStrictEqual(tracked(await ledgerBytes()), idTexts([older, later]), 'the re-stamped row set was evicted before the one written after it');
         await assertRowsMatchLedger(subject, 'a write evicted a row set');
+      });
+    },
+  },
+  {
+    name: 'a write told not to re-stamp leaves its covered row sets as old as they were, and evicts none of them',
+    mutant: 're-stamp whatever the write covers; or protect only the re-stamped',
+    run: async (open: RowSetWriterContractFactory): Promise<void> => {
+      const [older, newer, later] = mintThree((seed) => contractRowSetId(`unstamped-${seed}`), ['older', 'newer', 'later']);
+      const last = contractRowSetId('unstamped-last');
+      // Room for three row sets, so the last write evicts the one least recently stamped.
+      await withStore(open, 3 * (await measuredSize(open, 0)), async ({ store, ledgerBytes, ageStamps }) => {
+        await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(older)));
+        await ageStamps();
+        await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(newer)));
+        await ageStamps();
+        await store.writeRowSets({ sets: [contractRowSet(later)], coveredAtRead: [older], restampsCovered: false });
+        await ageStamps();
+        await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(last)));
+        deepStrictEqual(tracked(await ledgerBytes()), idTexts([newer, later, last]), 'a row set was re-stamped by a write told not to');
+      });
+      await withStore(open, 1, async ({ store, ledgerBytes }) => {
+        await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(older)));
+        await store.writeRowSets({ sets: [contractRowSet(later)], coveredAtRead: [older], restampsCovered: false });
+        deepStrictEqual(tracked(await ledgerBytes()), idTexts([older, later]), 'a write evicted a row set it covers');
       });
     },
   },
@@ -487,7 +536,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(a, 20), contractRowSet(b, 30)));
       const before = (await ledgerBytes())[rowSetIdText(a)];
       // a covered and re-stamped beside c replaced; then b replaced at another size.
-      await store.writeRowSets({ sets: [contractRowSet(c, 5)], coveredAtRead: [a] });
+      await store.writeRowSets({ sets: [contractRowSet(c, 5)], coveredAtRead: [a], restampsCovered: true });
       await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(b, 90)));
 
       strictEqual((await ledgerBytes())[rowSetIdText(a)], before, 'a re-stamp changed the recorded bytes');
@@ -520,7 +569,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       await store.writeRowSets(uncoveredRowSetWrite(...both));
       deepStrictEqual(await heldRows(store, ids), answered(...both), 'a write holding two instances\' row sets did not store both whole');
 
-      await store.writeRowSets({ sets: [], coveredAtRead: ids });
+      await store.writeRowSets({ sets: [], coveredAtRead: ids, restampsCovered: true });
 
       deepStrictEqual(tracked(await ledgerBytes()), idTexts(ids), 'a write covering both instances evicted one');
       deepStrictEqual(await heldRows(store, ids), answered(...both), 'a covered row set of one instance lost rows');
@@ -536,6 +585,41 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       await evict(evicted);
       await assertRowsMatchLedger(subject, 'a ts row set was evicted');
       deepStrictEqual(await heldRows(store, [kept, evicted]), answered(contractTsRowSet(kept)), 'an eviction beside a ts row set changed its rows');
+    }),
+  },
+  {
+    name: 'an evicted map row set leaves no row in either table of the maps',
+    mutant: 'leave the rows of an evicted map row set where they are',
+    run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
+      const [kept, evicted, failed] = [contractMapRowSet('map-kept'), contractMapRowSet('map-evicted'), contractMapRowSet('map-failed', 'one', 'stopped')];
+      await subject.store.writeRowSets(uncoveredRowSetWrite(kept, evicted, failed));
+      await subject.evict(evicted.id);
+      await subject.evict(failed.id);
+      await assertRowsMatchLedger(subject, 'two map row sets were evicted');
+    }),
+  },
+  {
+    name: 'a read of maps answers what the ledger lacks and what failed, group by group',
+    mutant: 'match a map\'s row set by its content key alone',
+    run: (open) => withStore(open, WIDE_BUDGET, async ({ store, evict }) => {
+      const failed = contractMapRowSet('map-b', 'one', 'stopped');
+      const gone = contractMapRowSet('map-c');
+      await store.writeRowSets(uncoveredRowSetWrite(contractMapRowSet('map-a'), failed, gone, contractMapRowSet('map-b', 'two')));
+      await evict(gone.id);
+      const [a, b, c] = ['map-a', 'map-b', 'map-c'].map((seed) => testContentKey('none', seed));
+      if (a === undefined || b === undefined || c === undefined) throw new Error('the premise: three keys');
+      const groupOf = (codeDigest: string, variant = 'raw'): RowSetGroup => ({ instance: contractMap(codeDigest), variant, contentKeys: [c, a, b] });
+
+      const before = readWorkCounters()['rowSet.rows.decoded'];
+      const read = await store.readMapRowSets([groupOf('two'), groupOf('one'), groupOf('three'), groupOf('one', 'other')]);
+      deepStrictEqual(read, [
+        { missing: [c, a], failures: [] },
+        { missing: [c], failures: failed.rows.mapFailures },
+        { missing: [c, a, b], failures: [] },
+        { missing: [c, a, b], failures: [] },
+      ], 'a read of maps answered other row sets than the ledger holds');
+      strictEqual(readWorkCounters()['rowSet.rows.decoded'] - before, 1, 'a read of maps decoded another row than the failure');
+      deepStrictEqual(await store.readMapRowSets([]), [], 'a read of no map answered one');
     }),
   },
   {

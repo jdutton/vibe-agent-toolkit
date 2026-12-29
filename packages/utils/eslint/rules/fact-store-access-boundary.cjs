@@ -2,8 +2,8 @@
  * ESLint rule: fact-store-access-boundary
  *
  * Flags every access to a `FactStore` port member that reads or writes stored
- * facts (`readBlobFacts`, `readExtent`, `readRowSets`, `readReduces`, `readReducedRows`,
- * `writeBlobFacts`, `writeExtent`, `writeRowSets`, `writeReduces`) in
+ * facts (`readBlobFacts`, `readExtent`, `readRowSets`, `readMapRowSets`, `readReduces`,
+ * `readReducedRows`, `writeBlobFacts`, `writeExtent`, `writeRowSets`, `writeReduces`) in
  * whatever file the rule is enabled for: a call, a reference handed on, a
  * computed access with a literal name, and a destructure.
  *
@@ -45,7 +45,7 @@ const { memberName } = require('./callee-name.cjs');
 
 /** The port members that reach stored facts. */
 const PORT_MEMBERS = new Set([
-  'readBlobFacts', 'readExtent', 'readRowSets', 'readReduces', 'readReducedRows',
+  'readBlobFacts', 'readExtent', 'readRowSets', 'readMapRowSets', 'readReduces', 'readReducedRows',
   'writeBlobFacts', 'writeExtent', 'writeRowSets', 'writeReduces',
 ]);
 

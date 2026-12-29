@@ -94,7 +94,7 @@ function idOf(key: ContentKey, variant: Variant): RowSetId {
 
 /** Some row sets as one write, none of them held before it: each is one content key and variant's rows. */
 function writeOf(...sets: readonly DataRowSets[]): RowSetWrite {
-  return { sets: sets.map((rows) => ({ id: headId(rows), rows })), coveredAtRead: [] };
+  return { sets: sets.map((rows) => ({ id: headId(rows), rows })), coveredAtRead: [], restampsCovered: true };
 }
 
 /** The id a row set's head row names. */
@@ -241,12 +241,12 @@ function thrownBy(sources: ReadonlyMap<string, RelationSource>): unknown {
  */
 async function expectCopiedApart(asked: WholeRowSet, twin: WholeRowSet, tables: Readonly<Record<string, string>>): Promise<void> {
   const [relation = ''] = Object.keys(tables);
-  await store.writeRowSets({ sets: [twin], coveredAtRead: [] });
+  await store.writeRowSets({ sets: [twin], coveredAtRead: [], restampsCovered: true });
   const thrown = thrownBy(new Map([[relation, storedSource([asked.id])]]));
   expect(isStoredRowsEvicted(thrown), String(thrown)).toBe(true);
   expect((thrown as StoredRowsEvictedError).eviction).toStrictEqual({ tier: 'rowSet', relation, ids: [asked.id] });
 
-  await store.writeRowSets({ sets: [asked], coveredAtRead: [] });
+  await store.writeRowSets({ sets: [asked], coveredAtRead: [], restampsCovered: true });
   for (const { id, rows } of [asked, twin]) {
     const from = (source: (key: string) => RelationSource): Map<string, RelationSource> => new Map(Object.entries(tables).map(([name, key]) => [name, source(key)]));
     const copied = await answersOf(from(() => storedSource([id])));
@@ -412,7 +412,7 @@ describe('data__values, joined from the routes and the nodes', () => {
   // field the copy's cases hold.
   it('joins the nodes of the ids it was given, digests and all, and no twin\'s', async () => {
     const twin = { ...idOf(A, 'json'), codeDigest: 'c1' };
-    await store.writeRowSets({ sets: [{ id: twin, rows: rowSetOf(A, 'json', seedsFor('jsonc')) }], coveredAtRead: [] });
+    await store.writeRowSets({ sets: [{ id: twin, rows: rowSetOf(A, 'json', seedsFor('jsonc')) }], coveredAtRead: [], restampsCovered: true });
     const joined = async (...ids: RowSetId[]): Promise<unknown[]> => (await valuesOf([routeOf('a.json', A, 'json')], ids)).map((row) => row['value']);
     expect(await joined(idOf(A, 'json'))).toStrictEqual([null, 'json-value', 1]);
     expect(await joined(twin)).toStrictEqual([null, 'jsonc-value', 2]);

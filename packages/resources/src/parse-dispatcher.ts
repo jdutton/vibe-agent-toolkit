@@ -35,7 +35,7 @@ import {
 } from './content-key.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
-import type { RunModuleJob } from './modules/jobs.js';
+import { MAPS_A_FILE, type RunModuleJob } from './modules/jobs.js';
 import { defaultParseCache, type ParseCache } from './parse-cache.js';
 import { inputBytesBreach, outputBreach, ParseLimitError, type ParseLimits, resolveParseLimits } from './parse-limits.js';
 import type { ParsableRemainder } from './parse-pool-width.js';
@@ -416,7 +416,7 @@ export class ParseDispatcher {
   #width = 1;
   #closed = false;
   /** Told of every file settled, once a caller asks: see {@link reportFilesTo}. */
-  #fileSettled: (() => void) | undefined;
+  #fileSettled: ((isMapped: boolean) => void) | undefined;
   /** The misses this run must have before its width is decided: see {@link PARSES_BEFORE_SIZING}. */
   readonly #missThreshold: number;
 
@@ -527,9 +527,9 @@ export class ParseDispatcher {
    * however many lanes ask for its parse; each wave of a tsconfig parse is told once. A listener that
    * throws changes no job's answer: that file goes untold, and the next is told as any other.
    *
-   * @param listener - Called as each settles
+   * @param listener - Called as each settles: with true when an adopter's maps ran on the file
    */
-  reportFilesTo(listener: () => void): void {
+  reportFilesTo(listener: (isMapped: boolean) => void): void {
     this.#fileSettled = listener;
   }
 
@@ -537,11 +537,14 @@ export class ParseDispatcher {
    * Run one job and tell the listener once it settles. Every job is run by this, and is handed the
    * pool by nothing else, so none goes untold.
    */
-  #job<Answer>(run: (pool: () => ParsePool) => Promise<Answer>): Promise<Answer> {
+  #job<Answer>(run: (pool: () => ParsePool) => Promise<Answer>, isMapped = false): Promise<Answer> {
     const job = run(() => this.#poolForMiss());
     const settled = this.#fileSettled;
     // Beside the job, never in its chain: a report that fails is not the file's failure.
-    if (settled !== undefined) job.then(settled, settled).catch(() => undefined);
+    if (settled !== undefined) {
+      const tell = (): void => { settled(isMapped); };
+      job.then(tell, tell).catch(() => undefined);
+    }
     return job;
   }
 
@@ -614,7 +617,7 @@ export class ParseDispatcher {
    * Run one job over an adopter's module on the run's pool: compile it, read what it declares, or map
    * one file. Never cached: a file past {@link inputBytes} is refused before the pool is built.
    */
-  readonly moduleJob: RunModuleJob = (job, byteLength) => this.#job((pool) => this.#refusedAtDispatch(byteLength) ?? pool().runModuleJob(job, byteLength));
+  readonly moduleJob: RunModuleJob = (job, byteLength) => this.#job((pool) => this.#refusedAtDispatch(byteLength) ?? pool().runModuleJob(job, byteLength), MAPS_A_FILE[job.task]);
 
   /**
    * The input cap, held before a row-set or module job reaches (or builds) the pool: counted, and the

@@ -1,7 +1,7 @@
 /** Loads an adopter's map: reads and compiles its modules, runs them once, and checks what the map declares. */
 
 import { type ParameterValue, readParameters } from '@vibe-agent-toolkit/schema/module-parameters';
-import type { MapKind, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
+import type { MapKind, ParameterSpecs, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 import { VatError, visibleText } from '@vibe-agent-toolkit/utils';
 
 import { isParseLimitError, isParseWorkerDiedError } from '../parse-limits.js';
@@ -30,6 +30,8 @@ export interface LoadedMap<Kind extends MapKind = never> {
   /** The kinds it lists: those of `Kind` for certain. {@link reads} tells the others. */
   readonly kinds: MapKinds & Readonly<Record<Kind, true>>;
   readonly tables: TableSpecs;
+  /** The parameters it declares, and what it is given for them. */
+  readonly takes: ParameterSpecs;
   readonly parameters: Readonly<Record<string, ParameterValue>>;
   /** Everything the map's answer depends on but the file and the runtime; `id` is a digest of it. */
   readonly program: PackedProgram;
@@ -119,7 +121,7 @@ class MapLoader {
     const read = readParameters(declared.parameters, given);
     if (!read.ok) throw new Refused(this.#whole(), `Config gives parameters that do not fit it: ${read.problem}`, null, printed);
     const { kinds, tables } = declared;
-    return { kinds, tables, parameters: read.parameters, program: packProgram({ entry: this.#entry, files, tables, parameters: read.parameters }) };
+    return { kinds, tables, takes: declared.parameters, parameters: read.parameters, program: packProgram({ entry: this.#entry, files, tables, parameters: read.parameters }) };
   }
 
   #whole(): ModulePlace {

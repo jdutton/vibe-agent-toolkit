@@ -26,7 +26,7 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'dev-tools': 28.3,
   'discovery': 42.1,
   'lab': 49.1,
-  'projection-sqlite': 53.7,
+  'projection-sqlite': 52.6,
   'rag': 47.4,
   'rag-lancedb': 41.4,
   'resource-compiler': 37.8,

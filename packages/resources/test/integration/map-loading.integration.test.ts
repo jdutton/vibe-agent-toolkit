@@ -4,10 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import type { ModuleJob } from '../../src/modules/jobs.js';
 import { runRootOf } from '../../src/projection/identity.js';
 import { absentMapModule, loadMaps } from '../../src/projection/map-loading.js';
+import type { RowSetDigests } from '../../src/projection/row-set-id.js';
+import { runStoredReads } from '../../src/projection/stored-reads.js';
+import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { answering, jobsHere } from '../helpers/map-modules.js';
 import { createGitRepo } from '../test-helpers.js';
 
@@ -62,7 +66,7 @@ afterAll(() => {
 /** What came of a map whose config, in `project/`, names this module: loaded, or why not. */
 async function loading(module: string, root = repo, configDir = safePath.join(root, 'project')): Promise<string> {
   const maps = { raw_sizes: { module, include: ['**'] } };
-  const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, root: runRootOf(root), runJob: jobsHere() });
+  const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, root: runRootOf(root), runJob: jobsHere(), store: undefined });
   return loaded[0]?.name ?? refused.get('raw_sizes')?.message ?? 'neither';
 }
 
@@ -106,5 +110,99 @@ describe('a map\'s module', () => {
   it('that is no file is known from config', () => {
     const maps = { raw_here: { module: '../tools/plain.ts', include: ['**'] }, raw_gone: { module: './gone.ts', include: ['**'] } };
     expect(absentMapModule(maps, safePath.join(repo, 'project'))).toBe('resources.maps.raw_gone.module names no file: ./gone.ts');
+  });
+});
+
+const RULE = 'tools/rule.ts';
+const WORDS = 'tools/words.ts';
+const ruleOf = (max: number): string => `import { word } from './words.ts';
+import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({ input: { kinds: ['raw'] }, parameters: { limit: { type: 'integer' } }, tables: { words: { word: { type: 'text', max: ${String(max)} } } }, map: () => ({ words: [{ word }] }) });`;
+const TEXTS = { [RULE]: ruleOf(9), [WORDS]: 'export const word = "one";', 'tools/other.ts': answering('return text.length;') };
+let edited = '';
+let store: FakeFactStore;
+
+/** Loads both maps as a run does. */
+function loadBoth(seen: (job: ModuleJob) => void, parameters: Record<string, number> = { limit: 1 }, runtimeDigest = 'one'): ReturnType<typeof loadMaps> {
+  const maps = { raw_rule: { module: `./${RULE}`, include: ['**'], parameters }, raw_other: { module: './tools/other.ts', include: ['**'] } };
+  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, root: runRootOf(edited), runJob: jobsHere(seen), store: { reads: runStoredReads().of(store), runtimeDigest } });
+}
+/** A run of both maps: what identifies the rows of each, why one is refused, and how many modules it ran. */
+async function reached({ parameters = { limit: 1 }, runtimeDigest = 'one' }: { parameters?: Record<string, number>; runtimeDigest?: string } = {}): Promise<{ rule: RowSetDigests | undefined; other: RowSetDigests | undefined; refusal: string | undefined; ran: number }> {
+  let ran = 0;
+  const { loaded, refused } = await loadBoth(({ task }) => { if (task === 'describe') ran += 1; }, parameters, runtimeDigest);
+  const digestsOf = (name: string): RowSetDigests | undefined => loaded.find((each) => each.name === name)?.digests;
+  return { rule: digestsOf('raw_rule'), other: digestsOf('raw_other'), refusal: refused.get('raw_rule')?.message, ran };
+}
+/** The digests of a map that are others than they were. */
+const moved = (before: RowSetDigests | undefined, after: RowSetDigests | undefined): string[] => Object.entries(after ?? {}).filter(([name, digest]) => digest !== before?.[name as keyof RowSetDigests]).map(([name]) => name).toSorted((a, b) => a.localeCompare(b));
+
+describe('what identifies a map\'s rows, over a store that holds what its module declares', () => {
+  beforeAll(() => {
+    edited = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-map-loading-'));
+    mkdirSyncReal(safePath.join(edited, 'tools'));
+    for (const [path, text] of Object.entries(TEXTS)) writeFileSync(safePath.join(edited, path), text);
+    createGitRepo(edited);
+  });
+  afterAll(() => { rmSync(edited, { recursive: true, force: true }); });
+  beforeEach(() => { store = new FakeFactStore(WIDE_STORE_BUDGETS); });
+
+  it('is the same on the next run, which runs no module', async () => {
+    const first = await reached();
+    expect(first.ran).toBe(2);
+    expect(await reached()).toEqual({ ...first, ran: 0 });
+  });
+
+  it('changes with a parameter, which runs no module', async () => {
+    const first = await reached();
+    const second = await reached({ parameters: { limit: 2 } });
+    expect([moved(first.rule, second.rule), moved(first.other, second.other), second.ran]).toEqual([['parametersDigest'], [], 0]);
+  });
+
+  it.each([
+    ['a table', RULE, ruleOf(10), ['codeDigest', 'tablesDigest']],
+    ['a file the module imports', WORDS, 'export const word = "two";', ['codeDigest']],
+  ])('changes with %s, for that map alone, and is what it was once that is taken back', async (_name, path, text, digests) => {
+    const first = await reached();
+    writeFileSync(safePath.join(edited, path), text);
+    try {
+      const second = await reached();
+      expect([moved(first.rule, second.rule), moved(first.other, second.other), second.ran]).toEqual([digests, [], 1]);
+    } finally {
+      writeFileSync(safePath.join(edited, path), TEXTS[path as keyof typeof TEXTS]);
+    }
+    expect(await reached()).toEqual({ ...first, ran: 0 });
+  });
+
+  it('is of the code that is compiled later in the run, though a file of it has changed since', async () => {
+    await reached();
+    const compiled: string[] = [];
+    const { loaded } = await loadBoth((job) => { if (job.task === 'compile' && job.path === WORDS) compiled.push(job.content); });
+    writeFileSync(safePath.join(edited, WORDS), 'export const word = "two";');
+    try {
+      expect((await loaded[0]?.load())?.ok).toBe(true);
+    } finally {
+      writeFileSync(safePath.join(edited, WORDS), TEXTS[WORDS]);
+    }
+    expect(compiled).toEqual([TEXTS[WORDS]]);
+  });
+
+  it('runs one module at a time', async () => {
+    const tasks: string[] = [];
+    await loadBoth(({ task }) => { tasks.push(task); });
+    expect(tasks).toEqual(['compile', 'compile', 'describe', 'compile', 'describe']);
+  });
+
+  it('changes with the runtime, for every map', async () => {
+    const first = await reached();
+    const second = await reached({ runtimeDigest: 'two' });
+    expect([moved(first.rule, second.rule), moved(first.other, second.other), second.ran]).toEqual([['runtimeDigest'], ['runtimeDigest'], 2]);
+  });
+
+  it('is none for parameters the module does not take: that map is refused by name, as with no store', async () => {
+    await reached();
+    const { rule, other, refusal } = await reached({ parameters: { limit: 1, limmit: 2 } });
+    expect([rule, other === undefined]).toEqual([undefined, false]);
+    expect(refusal).toMatch(/The map `raw_rule` cannot be used\. .*limmit/su);
   });
 });

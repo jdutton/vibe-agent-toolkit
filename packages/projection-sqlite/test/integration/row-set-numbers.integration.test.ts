@@ -38,6 +38,8 @@ import {
   rowSetIdText,
   type StoredRowsEviction,
   type WholeRowSet,
+  isRowSetTable,
+  storedRelationSpecs,
 } from '@vibe-agent-toolkit/resources';
 import { contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredBlobWrite, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
@@ -45,7 +47,7 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrateRunDatabase, isCopyEligible, type RelationSource, type RunDatabase } from '../../src/run-database.js';
-import { allSpecs, BLOB_ID_COLUMN, ROW_SET_ID_COLUMN, queryableSpecs, rowSetSpecs } from '../../src/schema-sql.js';
+import { allSpecs, BLOB_ID_COLUMN, ROW_SET_ID_COLUMN, queryableSpecs } from '../../src/schema-sql.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -56,8 +58,10 @@ import {
 } from '../../src/store.js';
 import { contentKey, sampleBlobRows, storedBlobRows, storedRowSetRows, storedRowSetText, ROW_SET_LEDGER } from '../fixtures.js';
 
-/** Every row-set table: what a whole read names. */
-const TABLES = rowSetSpecs().map((spec) => spec.key);
+/** Every built-in instance's tables. */
+const BUILT_IN_SPECS = storedRelationSpecs().filter(isRowSetTable);
+/** Every one of them: what a whole read names. */
+const TABLES = BUILT_IN_SPECS.map((spec) => spec.key);
 
 /** Every blob-scoped table's SQL name. */
 const BLOB_TABLES = allSpecs().filter(({ scope }) => scope === 'blob').map(({ name }) => name);
@@ -166,7 +170,7 @@ function valuesSource(store: FactStore, ids: readonly RowSetId[]): Map<string, R
 
 /** Every row-set table copied for `ids`. */
 function tableSources(store: FactStore, ids: readonly RowSetId[]): Map<string, RelationSource> {
-  return new Map(rowSetSpecs().map((spec) => [spec.name, { stored: { tier: 'rowSet', store, ids: ids.filter((id) => id.instance === spec.instance) } }]));
+  return new Map(BUILT_IN_SPECS.map((spec) => [spec.name, { stored: { tier: 'rowSet', store, ids: ids.filter((id) => id.instance === spec.instance) } }]));
 }
 
 function wholeRowSetOf(id: RowSetId): WholeRowSet {
@@ -187,7 +191,7 @@ const TS_IDS: readonly RowSetId[] = Array.from({ length: 6 }, (_, index) => cont
 const ROW_SETS: NumberedTier<RowSetId> = {
   ledger: 'row_set_keys',
   readAs: ROW_SET_LEDGER,
-  tables: rowSetSpecs().map(({ name }) => name),
+  tables: BUILT_IN_SPECS.map(({ name }) => name),
   number: ROW_SET_ID_COLUMN,
   searchedBy: 'instanceId=? AND contentKey=? AND variant=?',
   budget: 'rowSetTierBudgetBytes',
@@ -206,7 +210,7 @@ const ROW_SETS: NumberedTier<RowSetId> = {
     await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(id as RowSetIdOf<'data'>, 9)));
   },
   restamp: async (store, id) => {
-    await store.writeRowSets({ sets: [], coveredAtRead: [id] });
+    await store.writeRowSets({ sets: [], coveredAtRead: [id], restampsCovered: true });
   },
   evict: evictRowSetForTest,
   read: async (store, ids) => {
@@ -214,7 +218,7 @@ const ROW_SETS: NumberedTier<RowSetId> = {
     return { rows: [...read], present: new Set(read.keys()) };
   },
   sources: (store, ids) => [tableSources(store, ids), valuesSource(store, ids)],
-  owners: (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec).map(({ text }) => text)),
+  owners: (database) => BUILT_IN_SPECS.flatMap((spec) => storedRowSetRows(database, spec).map(({ text }) => text)),
   eviction: (gone) => ({ tier: 'rowSet', relation: 'data__files', ids: [gone] }),
 };
 
@@ -459,7 +463,7 @@ describe('a row set\'s number', () => {
         .run(...ROW_SET_INSTANCE_FIELDS.map((field) => (field === 'instance' ? 'ts' : a[field]))).lastInsertRowid;
       const id = database.prepare('INSERT INTO "row_set_keys" ("instanceId", "contentKey", "variant", "writtenAt", "bytes") VALUES (?, ?, ?, \'2026-01-01\', 1)')
         .run(instance, a.contentKey, a.variant).lastInsertRowid;
-      for (const spec of rowSetSpecs().filter((each) => each.instance === 'data')) {
+      for (const spec of BUILT_IN_SPECS.filter((each) => each.instance === 'data')) {
         const own = spec.columns.filter((column) => column !== 'blob' && column !== 'variant').map((column) => `"${column}"`).join(', ');
         database.prepare(`INSERT INTO "${spec.name}" ("rowSetId", ${own}) SELECT ?, ${own} FROM "${spec.name}"`).run(id);
       }

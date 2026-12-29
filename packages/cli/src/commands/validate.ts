@@ -188,8 +188,8 @@ Checks bound:
   that command's default bound: the child is killed after ${DEFAULT_BUDGET_SECONDS}s WITHOUT
   PROGRESS (each check finishing resets it; the population reports only when it
   finishes, so for the population it is a total bound, except that a run reports
-  each file once it finds its cache failed, or too full for the rows of data and
-  TypeScript files). This release has no
+  each file a map runs on, and each file it computes once it finds its cache
+  failed, or too full for the rows of data and TypeScript files). This release has no
   way to give 'vat validate' more time. 'vat resources check --budget <seconds>'
   runs the same checks on their own with a larger bound, so they can pass
   there, but that does not make 'vat validate' pass.

@@ -46,9 +46,15 @@ const hooks = vi.hoisted(() => ({
   /** Called as the computing of each file begins, one file at a time. */
   computing: undefined as (() => void) | undefined,
   /** The call of the private store's that fails, and how, if any. */
-  privateFailure: undefined as { readonly call: 'open' | 'writeRowSets' | 'readRowSets' | 'attachedTo'; readonly error: Error } | undefined,
+  privateFailure: undefined as { readonly call: 'open' | 'writeRowSets' | 'readRowSets' | 'readMapRowSets' | 'attachedTo'; readonly error: Error } | undefined,
   /** The bytes of rows a run may hold in hand, or {@link HELD_BYTES}. */
   heldBytes: undefined as number | undefined,
+  /** How often the runtime's digest was made. */
+  runtimeDigests: 0,
+  /** What making it throws, if anything. */
+  runtimeFailure: undefined as Error | undefined,
+  /** Given each run database, before it is filled. */
+  onRunDatabase: undefined as ((database: ProjectionSqlite.RunDatabase) => void) | undefined,
 }));
 
 vi.mock('@vibe-agent-toolkit/resources', async (original) => {
@@ -74,6 +80,16 @@ vi.mock('@vibe-agent-toolkit/projection-sqlite', async (original) => {
   const actual = await original<typeof ProjectionSqlite>();
   return {
     ...actual,
+    thisRuntimeDigest: () => {
+      hooks.runtimeDigests += 1;
+      if (hooks.runtimeFailure !== undefined) throw hooks.runtimeFailure;
+      return actual.thisRuntimeDigest();
+    },
+    hydrateRunDatabase: (...given: Parameters<typeof actual.hydrateRunDatabase>) => {
+      const database = actual.hydrateRunDatabase(...given);
+      hooks.onRunDatabase?.(database);
+      return database;
+    },
     openSqliteFactStore: (options: ProjectionSqlite.SqliteStoreOptions) => {
       if (options.directory !== undefined) {
         hooks.privateDirectories.push(options.directory);
@@ -165,7 +181,7 @@ beforeAll(async () => {
   filled = freshCache();
   otherGood = await askAll(other, DATA_STATEMENTS);
   cpSync(filled, filledByOther, { recursive: true });
-  good = await askAll(tree, STATEMENTS, { watched: { directory: filled, recomputedFile: () => { reportedByFirstRun += 1; } } });
+  good = await askAll(tree, STATEMENTS, { watched: { directory: filled, madeRows: () => { reportedByFirstRun += 1; } } });
   goodData = { ...good, rows: good.rows.slice(0, DATA_STATEMENTS.length) };
   expect(good.findings, 'the premise: a good store refuses no file').toEqual([]);
   hooks.heldBytes = FITS_IN_HAND;
@@ -183,7 +199,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  Object.assign(hooks, { beforeRowSetsWritten: undefined, afterRowSetsWritten: undefined, rowSetBudget: undefined, computing: undefined, privateDirectories: [], privateFailure: undefined, heldBytes: undefined });
+  Object.assign(hooks, { beforeRowSetsWritten: undefined, afterRowSetsWritten: undefined, rowSetBudget: undefined, computing: undefined, privateDirectories: [], privateFailure: undefined, heldBytes: undefined, runtimeDigests: 0, runtimeFailure: undefined, onRunDatabase: undefined });
   vi.unstubAllEnvs();
   removeTempDir(temporary);
 });
@@ -255,7 +271,7 @@ function supervised(fileMs: number): { readonly watched: NonNullable<Parameters<
     state = polled.state;
     seen.breached ||= polled.breach;
   };
-  return { watched: { directory: temporary, recomputedFile: () => { bytes += 1; } }, seen };
+  return { watched: { directory: temporary, madeRows: () => { bytes += 1; } }, seen };
 }
 
 describe('a store too small for two trees', () => {
@@ -298,6 +314,13 @@ function loseFilledStore(): void {
   lock(`${storeFileIn(filled)}.lock`, 'EXCLUSIVE');
 }
 
+/** A copy of {@link filled}, which the run is pointed at. */
+function filledCopy(): string {
+  const own = freshCache();
+  cpSync(filled, own, { recursive: true });
+  return own;
+}
+
 /** Lose the store at a moment of the run, and hold the run to the good answer. */
 async function expectAnswerWithout(moment: 'beforeRowSetsWritten' | 'afterRowSetsWritten', lose: (file: string) => void): Promise<void> {
   const cache = freshCache();
@@ -312,8 +335,9 @@ async function failing(call: NonNullable<typeof hooks.privateFailure>['call'], e
   hooks.privateFailure = { call, error };
   const store = await openPrivateStore(temporary, () => undefined);
   try {
-    if (call === 'writeRowSets') return await store.writeRowSets({ sets: [], coveredAtRead: [] });
+    if (call === 'writeRowSets') return await store.writeRowSets({ sets: [], coveredAtRead: [], restampsCovered: true });
     if (call === 'readRowSets') return await store.readRowSets([], { tables: [] });
+    if (call === 'readMapRowSets') return await store.readMapRowSets([]);
     return store.attachedTo(new DatabaseSync(':memory:'), 'store', () => undefined);
   } finally {
     await store.close();
@@ -354,14 +378,14 @@ function askWithLostStore(privateDirectory = temporary): Promise<unknown> {
 describe('the private file', () => {
   it('is not made by a run whose store is good, nor by one whose store is turned off', async () => {
     vi.stubEnv(VAT_CACHE_DIR_ENV, filled);
-    const recomputedFile = vi.fn();
-    await askQuietly({ watched: { directory: temporary, recomputedFile } }, DATA_STATEMENTS);
+    const madeRows = vi.fn();
+    await askQuietly({ watched: { directory: temporary, madeRows } }, DATA_STATEMENTS);
     vi.stubEnv(PROJECTION_STORE_ENV, 'off');
     const off = await askQuietly({}, DATA_STATEMENTS);
 
     expect(hooks.privateDirectories).toEqual([]);
     expect(reportedByFirstRun, 'a run whose store has room is held to its budget as a whole').toBe(0);
-    expect(recomputedFile, 'a warm run computes nothing again').not.toHaveBeenCalled();
+    expect(madeRows, 'a warm run computes nothing again').not.toHaveBeenCalled();
     expect(off.findings, 'a store turned off keeps its cap').not.toEqual([]);
   });
 
@@ -403,11 +427,59 @@ describe('the private file', () => {
     expect(modes).toEqual([0o700]);
   });
 
-  it.each(['open', 'writeRowSets', 'readRowSets', 'attachedTo'] as const)('says what failed in %s: the machine, by its file, or VAT', async (call) => {
+  it.each(['open', 'writeRowSets', 'readRowSets', 'readMapRowSets', 'attachedTo'] as const)('says what failed in %s: the machine, by its file, or VAT', async (call) => {
     await expect(failing(call, FULL)).rejects.toThrow(/vat-private-store-.*disk is full\. Free some space/u);
     await expect(failing(call, sqliteError(10, 'disk I/O error'))).rejects.toThrow(/vat-private-store-.*disk I\/O error\. Point the temporary directory/u);
     for (const own of [sqliteError(21, 'bad parameter or other API misuse'), sqliteError(19, 'NOT NULL constraint failed'), new TypeError('row is not iterable')]) {
       await expect(failing(call, own)).rejects.toBe(own);
     }
+  });
+});
+
+describe('a run that reaches a map', () => {
+  /** A map whose rows pass {@link HELD_BYTES}. */
+  const MAPPED = {
+    'vibe-agent-toolkit.config.yaml': JSON.stringify({ resources: { maps: { raw_lines: { module: './map.ts', include: ['a.txt'] } } } }),
+    'map.ts': "import { defineMap } from 'vibe-agent-toolkit/authoring';\nexport default defineMap({ input: { kinds: ['raw'] }, tables: { lines: { line: { type: 'text', max: 64 } } }, map: ({ text }) => ({ lines: text.split(' ').map((line) => ({ line })) }) });\n",
+    'a.txt': 'some words '.repeat(20),
+  };
+  const LINES = 'SELECT line FROM raw_lines__lines';
+  let root: string;
+  beforeAll(() => { root = plantTree(MAPPED); });
+
+  it('refuses it once, with the store\'s reason, when no file can hold its rows and they do not fit in hand', async () => {
+    lock(`${storeFileIn(filledCopy())}.lock`, 'EXCLUSIVE');
+    hooks.privateFailure = { call: 'open', error: FULL };
+    const stderr = captureStderr();
+    try {
+      await expect(askAll(root, [LINES])).rejects.toMatchObject({ refusal: 'BACKEND_UNAVAILABLE' });
+    } finally {
+      stderr.restore();
+    }
+  });
+
+  it('names the runtime in its rows, and a run that reaches none never asks what it is', async () => {
+    freshCache();
+    await askAll(root, [PATHS]);
+    expect(hooks.runtimeDigests).toBe(0);
+    await askAll(root, [LINES]);
+    expect(hooks.runtimeDigests).toBe(1);
+  });
+
+  it('ends with what no git answer explains, and does not call it a map\'s refusal', async () => {
+    freshCache();
+    hooks.runtimeFailure = new TypeError('a defect');
+    await expect(askAll(root, [LINES])).rejects.toBe(hooks.runtimeFailure);
+  });
+
+  it('closes its database when a map\'s tables cannot be filled', async () => {
+    freshCache();
+    const close = vi.fn();
+    hooks.onRunDatabase = (database) => {
+      const closed = database.close.bind(database);
+      Object.assign(database, { writeMaps: () => Promise.reject(FULL), close: () => { close(); return closed(); } });
+    };
+    await expect(askAll(root, [LINES])).rejects.toBe(FULL);
+    expect(close).toHaveBeenCalledOnce();
   });
 });

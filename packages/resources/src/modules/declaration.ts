@@ -36,13 +36,20 @@ export type MapKinds = Readonly<Partial<Record<MapKind, true>>>;
 
 const KindSchema = z.string().refine((kind) => Object.hasOwn(KINDS, kind), { error: ({ input }) => `This version of VAT builds only the kind ${quoted(Object.keys(KINDS))}, not \`${String(input)}\`` });
 
-const MapDeclarationSchema = z.strictObject({
+/** What `defineMap` is given, but for `map`: also how a store keeps it. */
+export const MapDeclarationSchema = z.strictObject({
   input: z.strictObject({ kinds: z.array(KindSchema).min(1, 'List a kind') }),
   tables: TablesSchema,
   parameters: ParameterSpecsSchema.default({}),
 });
 
-type MapDeclaration = { readonly ok: true; readonly kinds: MapKinds; readonly tables: TableSpecs; readonly parameters: ParameterSpecs } | { readonly ok: false; readonly problem: string };
+/** What a map declares. */
+export interface DeclaredByMap {
+  readonly kinds: MapKinds;
+  readonly tables: TableSpecs;
+  readonly parameters: ParameterSpecs;
+}
+type MapDeclaration = { readonly ok: true } & DeclaredByMap | { readonly ok: false; readonly problem: string };
 
 const COLUMN_TYPES = ['integer', 'real', 'boolean', 'text'];
 
@@ -65,7 +72,11 @@ function sentenceOf(issue: z.core.$ZodIssue): string {
 export function readMapDeclaration(declared: unknown): MapDeclaration {
   const read = MapDeclarationSchema.safeParse(declared);
   if (!read.success) return { ok: false, problem: read.error.issues.map(sentenceOf).join('; ') };
+  return { ok: true, ...declaredBy(read.data) };
+}
+
+/** What a checked declaration says. */
+export function declaredBy({ input, tables, parameters }: z.infer<typeof MapDeclarationSchema>): DeclaredByMap {
   // The schema holds text to one of `max` and `oneOf`, which its own type cannot say.
-  const kinds = Object.fromEntries(read.data.input.kinds.map((kind) => [kind, true])) as MapKinds;
-  return { ok: true, kinds, tables: read.data.tables as TableSpecs, parameters: read.data.parameters as ParameterSpecs };
+  return { kinds: Object.fromEntries(input.kinds.map((kind) => [kind, true])) as MapKinds, tables: tables as TableSpecs, parameters: parameters as ParameterSpecs };
 }

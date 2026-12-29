@@ -79,6 +79,9 @@ export const ROW_SET_INSTANCE_FIELDS = [
 /** One of {@link ROW_SET_INSTANCE_FIELDS}. */
 export type RowSetInstanceField = (typeof ROW_SET_INSTANCE_FIELDS)[number];
 
+/** An instance as the ledger tells it from every other. */
+export type RowSetInstanceFields = Pick<RowSetId, RowSetInstanceField>;
+
 /** Every field of an identity, in its order: the file's bytes, the instance's fields, how it read them. */
 export const ROW_SET_ID_FIELDS = ['contentKey', ...ROW_SET_INSTANCE_FIELDS, 'variant'] as const satisfies readonly (keyof RowSetId)[];
 

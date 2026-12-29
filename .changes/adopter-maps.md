@@ -1,7 +1,8 @@
 ### Added
 
 - **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
-  makes of each file's text. `resources.unmapped` keeps files from every map. See `packages/cli/docs/resources.md`.
+  makes of each file's text. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
+  files from every map. See `packages/cli/docs/resources.md`.
 - **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test.
 
 ### Fixed

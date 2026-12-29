@@ -13,7 +13,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { DERIVED_TABLES, EXTENT_KEY_COLUMNS, allDerivedSpecs, isProjectionTable, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
-import { mapTableSpec } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it, vi } from 'vitest';
@@ -131,32 +130,6 @@ describe('writeDerived fills the relations the run database creates', () => {
         store.writeDerived({ edges: [{ ...edgeRow('res-1', 0, 'lens-a'), refOrdinal: null }] }),
       ).resolves.toBeUndefined();
       expect(store.query('SELECT refOrdinal FROM edges')).toEqual([{ refOrdinal: null }]);
-    } finally {
-      await store.close();
-    }
-  });
-});
-
-describe('writeRelations fills relations only this run has', () => {
-  const marks = mapTableSpec('house_marks', 'marks', { open: { type: 'boolean' }, note: { type: 'text', max: 8, nullable: true } });
-  const row = (seq: number, open: boolean): Record<string, unknown> => ({ root: 'r', path: 'a.txt', variant: 'raw', seq, open, note: null });
-
-  it('answers a statement that names one, a boolean as 0 or 1, in key order', async () => {
-    const store = hydrateEveryTable(sampleProjection());
-    try {
-      expect(() => store.query('SELECT 1 FROM house_marks__marks')).toThrow('no such table: house_marks__marks');
-      await store.writeRelations([{ spec: marks, rows: [row(1, false), row(0, true)] }]);
-      expect(store.query('SELECT seq, open, note FROM "house_marks__marks"')).toEqual([{ seq: 0, open: 1, note: null }, { seq: 1, open: 0, note: null }]);
-    } finally {
-      await store.close();
-    }
-  });
-
-  it('is read by its name alone, as every relation is', async () => {
-    const store = hydrateEveryTable(sampleProjection());
-    try {
-      await store.writeRelations([{ spec: marks, rows: [] }]);
-      expect(() => store.query("SELECT seq FROM 'house_marks__marks'")).toThrow('single-quoted');
     } finally {
       await store.close();
     }

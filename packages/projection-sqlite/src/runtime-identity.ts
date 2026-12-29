@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
+import { openMemoryDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
 /** Every part of the runtime a map's rows depend on. */
 export interface RuntimeParts {
@@ -43,4 +44,18 @@ export function runtimeParts(database: DatabaseSync): RuntimeParts {
 export function runtimeDigestOf(parts: RuntimeParts): string {
   const named = Object.entries(parts).sort(([a], [b]) => compareCodeUnits(a, b));
   return createHash('sha256').update(JSON.stringify(named)).digest('hex');
+}
+
+let own: string | undefined;
+
+/** The digest of the runtime this process is, which cannot change while it runs. */
+export function thisRuntimeDigest(): string {
+  if (own !== undefined) return own;
+  const database = openMemoryDatabase();
+  try {
+    own = runtimeDigestOf(runtimeParts(database));
+  } finally {
+    database.close();
+  }
+  return own;
 }

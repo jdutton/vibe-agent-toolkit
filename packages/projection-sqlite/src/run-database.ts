@@ -25,7 +25,7 @@
  * learning which relations exist by asking the schema instead.
  */
 
-import type { DatabaseSync, StatementResultingChanges, StatementSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import {
   compareRows,
@@ -36,12 +36,15 @@ import {
   type DataValuesSource,
   type DerivedTableSpec,
   type FactStore,
+  type MapRelations,
   type QueryableRelationSpec,
   type RowComparator,
   type RowSetId,
-  type RowSetTableEntry,
+  type RowSetInstanceFields,
+  type StoredRowSetSpec,
   allDerivedSpecs,
   DERIVED_TABLES,
+  MAP_ROW_SET_TABLES,
   projectionColumnTypes,
   projectionRowShape,
   quoteIdentifier,
@@ -52,22 +55,27 @@ import {
 import { countWork, promised } from '@vibe-agent-toolkit/utils';
 import { openMemoryDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
-import { type DataNodesAt, insertDataValuesSql } from './data-values.js';
+import { insertDataValuesSql, type RowsAt, rowSetsGoneSql } from './data-values.js';
+import { insertMapTableSql, readingJsonReals } from './map-tables.js';
 import { registerScalarFunctions } from './scalar-functions.js';
 import {
   BLOB_KEY_COLUMN,
   BLOB_KEYS_TABLE,
   createDerivedTableSql,
+  createRowSetTableSql,
   insertDerivedSql,
+  insertRowSetSql,
+  INSTANCE_ID_COLUMN,
   joinedColumn,
   numberedJoinSql,
   type QueryableRelation,
   queryableSpecs,
   ROW_SET_ID_COLUMN,
+  selectInstanceNumberSql,
   type StoredTableSpec,
 } from './schema-sql.js';
 import { type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
-import { failAfter, inTransaction, prepareRowSetLookup, rowSetNumbersOf } from './store.js';
+import { failAfter, inTransaction, instanceFieldsOf, prepareRowSetLookup, rowSetNumbersOf } from './store.js';
 import { encodeRow, type RowColumns, type SqliteValue } from './values.js';
 
 /** One relation's rows, as a projection or a lens holds them. */
@@ -325,22 +333,21 @@ export interface RunDatabase {
   writeDerived(rows: DerivedRows): Promise<void>;
 
   /**
-   * Write relations whose shape this run made, as the tables of an adopter's map are: created, then
-   * filled, under {@link RunDatabase.writeDerived}'s rules. All of them, or none if one fails.
+   * Create and fill the relations of adopters' maps, once in a run: each map's routes, then its tables,
+   * joined inside SQLite from the routes and the map's row sets. After a failure some may be left, so the
+   * caller closes the database.
    *
-   * @param relations - Each relation's shape and all of its rows
+   * @param maps - Each map's relations
+   * @throws {@link StoredRowsEvictedError} When a stored row set has left the store
    */
-  writeRelations(relations: readonly RunRelation[]): Promise<void>;
+  writeMaps(maps: readonly MapRelations[]): Promise<void>;
 
   /** Release the connection. Idempotent; every other call refuses afterwards. */
   close(): Promise<void>;
 }
 
-/** A relation of one run, its shape made in the run or registered, and its rows. */
-export interface RunRelation {
-  readonly spec: DerivedTableSpec;
-  readonly rows: readonly Readonly<Record<string, unknown>>[];
-}
+/** A derived relation, and its rows. */
+type FilledRelation = MapRelations['routes'];
 
 /**
  * The full queryable schema — every projection table AND every derived
@@ -567,9 +574,9 @@ function copyStoredRelation(database: DatabaseSync, relation: QueryableRelation,
   const from = names.map((column) => filter.column(column)).join(', ');
   const order = relation.spec.primaryKey.map((column) => filter.column(column)).join(', ');
   database.exec(relation.createSql);
-  return insertFromStore(database, stored.store, filter, (held) => database
+  return insertFromStore(database, stored.store, filter.assertHeld, (held) => Number(database
     .prepare(`INSERT INTO main.${table} (${columns}) SELECT ${from} FROM ${filter.from} WHERE ${filter.where} ORDER BY ${order}`)
-    .run(held));
+    .run(held).changes));
 }
 
 /**
@@ -605,10 +612,10 @@ function joinDataValues(database: DatabaseSync, source: DataValuesSource, relati
     database.exec(values.createSql);
     for (const { relation, rows } of scratch) written += insertRelation(database, relation, [], rows);
   });
-  const joinFrom = (at: DataNodesAt, bound: Record<string, string>): StatementResultingChanges => database.prepare(insertDataValuesSql(at)).run(bound);
+  const joinFrom = (at: RowsAt, bound: Record<string, string>): number => Number(database.prepare(insertDataValuesSql(at)).run(bound).changes);
   const joined = hydratedNodes === undefined && 'stored' in nodes
-    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name), (held) => joinFrom({ in: 'store', schema: STORE_SCHEMA }, { held }))
-    : Number(joinFrom({ in: 'run' }, {}).changes);
+    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name).assertHeld, (held) => joinFrom({ in: 'store', schema: STORE_SCHEMA, givenBy: 'numbers' }, { held }))
+    : joinFrom({ in: 'run' }, {});
   for (const { relation } of scratch) database.exec(`DROP TABLE main.${quoteIdentifier(relation.spec.name)}`);
   return { written, joined };
 }
@@ -627,19 +634,19 @@ function joinDataValues(database: DatabaseSync, source: DataValuesSource, relati
  *
  * @param database - The run database, outside any transaction (`ATTACH` cannot run inside one)
  * @param store - The store the identities were read from
- * @param filter - The identities' ledger check
+ * @param assertHeld - The identities' ledger check
  * @param insert - Runs the statement, reading the store under {@link STORE_SCHEMA}, given what the check answered
  * @returns How many rows it inserted
  * @throws {@link StoredRowsEvictedError} When an identity left the tier's ledger, naming it by tier
  * @throws Error When the store has no file to attach, or is closed
  */
-function insertFromStore(database: DatabaseSync, store: FactStore, filter: Pick<CopyFilter, 'assertHeld'>, insert: (held: string) => StatementResultingChanges): number {
+function insertFromStore<Held>(database: DatabaseSync, store: FactStore, assertHeld: (database: DatabaseSync) => Held, insert: (held: Held) => number): number {
   return store.attachedTo(database, STORE_SCHEMA, () => {
     database.exec('BEGIN');
     try {
-      const { changes } = insert(filter.assertHeld(database));
+      const inserted = insert(assertHeld(database));
       database.exec('COMMIT');
-      return Number(changes);
+      return inserted;
     } catch (error) {
       failAfter(error, () => database.exec('ROLLBACK'));
     }
@@ -719,7 +726,7 @@ function blobCopyFilter(spec: StoredTableSpec, contentKeys: readonly ContentKey[
  * @returns The filter
  * @throws TypeError When an id belongs to another instance than the table's
  */
-function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], relation: string = spec.name): CopyFilter {
+function rowSetCopyFilter(spec: StoredRowSetSpec, ids: readonly RowSetId[], relation: string = spec.name): CopyFilter {
   const foreign = ids.find((id) => id.instance !== spec.instance);
   if (foreign !== undefined) {
     throw new TypeError(`"${spec.name}" holds the "${spec.instance}" instance's row sets, not "${foreign.instance}"'s.`);
@@ -738,6 +745,29 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
   };
 }
 
+/** The number of the instance some routes' row sets are of, as the statements that join them bind it; null when the ledger names none. */
+type InstanceBound = Readonly<Record<typeof INSTANCE_ID_COLUMN, number | null>>;
+
+/**
+ * The ledger check of a map's tables, joined from its routes: every `facts` route's row set is still held. It reads the routes
+ * where the join does and looks each up by its whole identity in the join's own snapshot, so nothing the run learned of
+ * the store before is trusted, and one statement checks however many there are.
+ *
+ * @param instance - The instance every route's row set is of
+ * @param routes - The SQL name of the routes, already filled
+ * @param relation - What is joined from them, for the eviction
+ * @returns The check, for {@link insertFromStore}
+ */
+function routesHeld(instance: RowSetInstanceFields, routes: string, relation: string): (database: DatabaseSync) => InstanceBound {
+  return (database) => {
+    const number = database.prepare(selectInstanceNumberSql(STORE_SCHEMA)).get(instanceFieldsOf(instance))?.[INSTANCE_ID_COLUMN];
+    const bound = { [INSTANCE_ID_COLUMN]: number === undefined ? null : Number(number) };
+    const gone = database.prepare(rowSetsGoneSql(routes, STORE_SCHEMA)).all(bound) as unknown as Pick<RowSetId, 'contentKey' | 'variant'>[];
+    if (gone.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation, ids: gone.map((file) => ({ ...instance, ...file })) });
+    return bound;
+  };
+}
+
 /**
  * Create one relation and insert its rows in canonical order.
  *
@@ -749,7 +779,7 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
  */
 function insertRelation(
   database: DatabaseSync,
-  relation: QueryableRelation,
+  relation: Pick<QueryableRelation, 'createSql' | 'insertSql'> & { readonly spec: Pick<QueryableRelationSpec | StoredRowSetSpec, 'primaryKey' | 'columns' | 'schema'> },
   leading: readonly string[],
   rows: RelationRows,
 ): number {
@@ -915,20 +945,51 @@ class SqliteRunDatabase implements RunDatabase {
     // Omitted is not the same as empty: an omitted relation is one this evaluation has nothing to say
     // about, and clearing or creating it would be this method inventing a claim. An empty ARRAY does
     // mean "no rows", and creates-then-clears, so the two are told apart here.
-    return this.writeRelations(allDerivedSpecs().flatMap((spec) => {
+    const relations = allDerivedSpecs().flatMap((spec) => {
       const supplied = bundle[spec.key];
       return supplied === undefined ? [] : [{ spec, rows: supplied }];
-    }));
+    });
+    return this.#writing(() => { this.#writeRows(relations); });
   }
 
   /** @inheritdoc */
-  writeRelations(relations: readonly RunRelation[]): Promise<void> {
+  writeMaps(maps: readonly MapRelations[]): Promise<void> {
+    return this.#writing(() => {
+      readingJsonReals(this.#database, () => { for (const map of maps) this.#writeMap(map); });
+    });
+  }
+
+  /** One map's relations: the routes are read by the joins that fill the tables. */
+  #writeMap({ routes, tables, rowSets }: MapRelations): void {
+    const database = this.#database;
+    this.#writeRows([routes]);
+    for (const spec of tables) database.exec(createDerivedTableSql(spec));
+    const fill = (at: RowsAt, bound: InstanceBound | Record<string, never>): number => tables.reduce(
+      (filled, spec, table) => filled + Number(database.prepare(insertMapTableSql(spec, routes.spec.name, at)).run({ ...bound, table }).changes),
+      0,
+    );
+    const table = MAP_ROW_SET_TABLES.mapRows;
+    if ('stored' in rowSets) {
+      const { store, instance } = rowSets.stored;
+      if (routes.rows.some(({ state }) => state === 'facts')) insertFromStore(database, store, routesHeld(instance, routes.spec.name, routes.spec.name), (bound) => fill({ in: 'store', schema: STORE_SCHEMA, givenBy: 'instance' }, bound));
+      return;
+    }
+    inTransaction(database, () => {
+      insertRelation(database, { spec: table, createSql: createRowSetTableSql(table), insertSql: insertRowSetSql(table) }, [], rowSets.rows);
+      fill({ in: 'run' }, {});
+      // Scratch: a statement must not find it, nor the next map's rows meet this one's.
+      database.exec(`DROP TABLE main.${quoteIdentifier(table.name)}`);
+    });
+  }
+
+  /** Runs one write, and keeps what it leaves known to the handle. */
+  #writing(write: () => void): Promise<void> {
     return promised(() => {
       this.#assertOpen();
       const knownBefore = new Set(this.#derivedPlans.keys());
       let failed = false;
       try {
-        this.#writeRows(relations);
+        write();
       } catch (error) {
         failed = true;
         // The rollback removed every table this write created; forget their plans
@@ -946,7 +1007,7 @@ class SqliteRunDatabase implements RunDatabase {
   }
 
   /** One write's transaction: create, clear and fill each relation. */
-  #writeRows(relations: readonly RunRelation[]): void {
+  #writeRows(relations: readonly FilledRelation[]): void {
     inTransaction(this.#database, () => {
       for (const { spec, rows } of relations) {
         const plan = this.#derivedPlanFor(spec);

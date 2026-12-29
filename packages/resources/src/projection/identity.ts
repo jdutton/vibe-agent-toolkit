@@ -7,6 +7,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { basename, dirname } from 'node:path';
 
 
 import { linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -317,11 +318,9 @@ function realPathOrSelf(absolutePath: string, within: string): string {
     return direct;
   }
 
-  const lastSlash = forward.lastIndexOf('/');
-  if (lastSlash <= 0) {
-    return forward;
-  }
-  return `${realPathOrSelf(forward.slice(0, lastSlash), within)}/${forward.slice(lastSlash + 1)}`;
+  // `dirname`, as a drive cut at its slash (`D:`) names that drive's current folder.
+  const parent = toForwardSlash(dirname(forward));
+  return parent === forward ? forward : safePath.join(realPathOrSelf(parent, within), basename(forward));
 }
 
 /**

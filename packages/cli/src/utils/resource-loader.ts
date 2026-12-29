@@ -145,6 +145,9 @@ function markingStoredReads(store: FactStore): FactStore {
     readRowSets: (ids, request) => store.readRowSets(ids, request).catch((error: unknown) => {
       throw markRunRefusal(error);
     }),
+    readMapRowSets: (groups) => store.readMapRowSets(groups).catch((error: unknown) => {
+      throw markRunRefusal(error);
+    }),
     readReduces: (subjects, limit) => store.readReduces(subjects, limit).catch((error: unknown) => {
       throw markReduceReadFailure(error);
     }),

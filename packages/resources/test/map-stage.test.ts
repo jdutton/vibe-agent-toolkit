@@ -1,12 +1,21 @@
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { readWorkCounters } from '@vibe-agent-toolkit/utils';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
+import { keyContent, parseContentKey } from '../src/content-key.js';
 import { type LoadedMap, loadMap } from '../src/modules/load-map.js';
+import { ParseLimitError, ParseWorkerDiedError, resolveDataOutputCaps } from '../src/parse-limits.js';
+import { NO_INSTANCE_DEMANDED, runDataStage } from '../src/projection/data-stage.js';
+import type { ReachedMap } from '../src/projection/map-loading.js';
 import { mapsRoutingFor } from '../src/projection/map-routing.js';
-import { type MapStageInput, type MapStageResult, runMapStage, type StagedMap } from '../src/projection/map-stage.js';
+import type { MapRowRow } from '../src/projection/map-row-sets.js';
+import { MapStage, type MapStageInput, type MapStageResult, routeMaps, type StagedMap } from '../src/projection/map-stage.js';
+import { type RowSetId, rowSetIdText } from '../src/projection/row-set-id.js';
 import type { MapConfig } from '../src/schemas/project-config.js';
 
+import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
+import { extractDataRows } from './helpers/data-rows.js';
+import { EVERYTHING, type Realized, stageInput } from './helpers/data-stage-fixture.js';
 import { filesOf, jobsHere } from './helpers/map-modules.js';
 import { rootAt } from './helpers/run-root.js';
 
@@ -35,31 +44,58 @@ beforeAll(async () => {
   }
 });
 
+/** A map as a run reaches it: its module's name stands for its code. */
+function reached(name: string, module: Name, load?: ReachedMap['load']): ReachedMap {
+  const map = loaded.get(module) as LoadedMap;
+  return { name, map, digests: { codeDigest: module, tablesDigest: '', parametersDigest: '', runtimeDigest: '', mapsBelowDigest: '' }, load: load ?? (() => Promise.resolve({ ok: true, map })) };
+}
+
 interface Run {
   readonly maps: Partial<Record<Name, Partial<MapConfig>>>;
   readonly files: Readonly<Record<string, string>>;
   readonly unmapped?: string[];
   readonly root?: string;
   readonly over?: Partial<MapStageInput>;
+  /** The store the run keeps its rows in; none unless given. */
+  readonly store?: FakeFactStore;
+  /** The most bytes of rows a run with no store holds. */
+  readonly held?: number;
+  /** Files of the `data` instance, which the run stages beside its maps. */
+  readonly data?: readonly Realized[];
 }
 
-function staged({ maps, files, unmapped = [], root = '/repo', over = {} }: Run): Promise<MapStageResult> {
+/** What a run gave, and the rows each map's relations are made from. */
+type Staged = MapStageResult & { readonly rows: (name: Name) => readonly MapRowRow[]; readonly isPastCap: boolean };
+
+async function staged({ maps, files, unmapped = [], root = '/repo', over = {}, store, held = 10_000, data = [] }: Run): Promise<Staged> {
   const config = Object.fromEntries(Object.entries(maps).map(([name, map]) => [name, { module: './rule.ts', include: ['**'], ...map }]));
   const keyed = new Map(Object.entries(files).map(([path, text]) => [path, keyContent(text, 'none')]));
-  return runMapStage({
+  const stage = new MapStage(await routeMaps({
     projection: {
       roots: [rootAt(root)],
       resolutionContexts: [],
       resourceRealizations: [...keyed].map(([path, { key }]) => ({ extentId: 'e', path, contentKey: key, contentState: 'keyed', contentFaultClass: null, mime: null })),
     },
-    maps: Object.keys(maps).map((name) => ({ name, map: loaded.get(name as Name) as LoadedMap })),
+    maps: Object.keys(maps).map((name) => reached(name, name as Name)),
     routing: mapsRoutingFor({ resources: { maps: config, unmapped } }),
     gitContentPaths: () => undefined,
     content: { read: ({ absolutePath }) => Promise.resolve(keyed.get(absolutePath.slice(root.length + 1)) ?? null), readUnkeyed: () => Promise.reject(new Error('every file is keyed')) },
     runJob: jobsHere(),
-    rowBytesHeld: 10_000,
     ...over,
-  });
+  }));
+  await runDataStage(stageInput(data, { demand: data.length > 0 ? EVERYTHING : NO_INSTANCE_DEMANDED, rowBytesHeld: held, maps: stage, ...(store === undefined ? {} : { store }) }));
+  const result = stage.result(store);
+  const rows = (name: Name): readonly MapRowRow[] => {
+    const { routes, rowSets } = mapOf(result, name).relations;
+    if ('rows' in rowSets) return rowSets.rows;
+    // As the backend finds them: by the instance, and what each route says of its file.
+    const ids = routes.rows.flatMap(({ state, blob, variant }): RowSetId[] => {
+      const contentKey = parseContentKey(String(blob));
+      return state === 'facts' && contentKey !== undefined ? [{ ...rowSets.stored.instance, contentKey, variant: String(variant) }] : [];
+    });
+    return (store?.copyRowSets([...new Map(ids.map((id) => [rowSetIdText(id), id])).values()], 'mapRows') ?? []) as readonly MapRowRow[];
+  };
+  return { ...result, rows, isPastCap: stage.isPastCap };
 }
 
 function mapOf(result: MapStageResult, name: Name): StagedMap {
@@ -67,8 +103,18 @@ function mapOf(result: MapStageResult, name: Name): StagedMap {
   if (map === undefined) throw new Error(`${name} was refused: ${result.refused.get(name)?.message ?? 'no reason'}`);
   return map;
 }
-const rowsOf = (result: MapStageResult, name: Name, table: string): readonly unknown[] => mapOf(result, name).relations.find(({ spec }) => spec.name === `${name}__${table}`)?.rows ?? [];
-const routesOf = (result: MapStageResult, name: Name): unknown[] => rowsOf(result, name, 'routes').map((row) => { const { path, state, code } = row as Record<string, unknown>; return [path, state, code]; });
+
+/** The rows of a map's routes, or of one of its tables as the backend joins them. */
+function rowsOf(result: Staged, name: Name, table: string): readonly unknown[] {
+  const { routes, tables } = mapOf(result, name).relations;
+  if (table === 'routes') return routes.rows;
+  const at = tables.findIndex((spec) => spec.name === `${name}__${table}`);
+  const columns = tables[at]?.columns.filter((column) => !['root', 'path', 'variant', 'seq'].includes(column)) ?? [];
+  return routes.rows.filter(({ state }) => state === 'facts').flatMap(({ root, path, variant, blob }) => result.rows(name)
+    .filter((row) => row.blob === blob && row.table === at)
+    .map(({ seq, row }) => ({ root, path, variant, seq, ...Object.fromEntries((JSON.parse(row) as unknown[]).map((value, place) => [columns[place], value])) })));
+}
+const routesOf = (result: Staged, name: Name): unknown[] => rowsOf(result, name, 'routes').map((row) => { const { path, state, code } = row as Record<string, unknown>; return [path, state, code]; });
 const said = (findings: readonly ValidationIssue[]): unknown[] => findings.map(({ code, severity, location }) => [code, severity, location]);
 
 describe('the rows of a run', () => {
@@ -112,7 +158,7 @@ describe('a file that gives no rows', () => {
   });
 
   it('is refused by the rows a run holds, not by the file', async () => {
-    const result = await staged({ maps: { raw_lines: {} }, files: { 'a.txt': 'some text' }, over: { rowBytesHeld: 10 } });
+    const result = await staged({ maps: { raw_lines: {} }, files: { 'a.txt': 'some text' }, held: 10 });
     expect(routesOf(result, 'raw_lines')).toEqual([['a.txt', 'refused', 'PARSE_LIMIT_EXCEEDED']]);
   });
 
@@ -120,17 +166,19 @@ describe('a file that gives no rows', () => {
     const { noRows: [finding] } = await staged({ maps: { raw_fails: {}, raw_kinds: {} }, files: { 'a.txt': 'made-up' } });
     expect(finding?.fix).toMatch(/^fix the map or the file, or keep it from the map with the map's `exclude`, or from every map with resources\.unmapped$/u);
     // Free text past half of the file for one map, rows past the run's cap for the other: one code, two remedies.
-    const { noRows: both } = await staged({ maps: { raw_lines: {}, raw_nuls: {} }, files: { 'a.txt': 'x'.repeat(600) }, over: { rowBytesHeld: 10 } });
+    const { noRows: both } = await staged({ maps: { raw_lines: {}, raw_nuls: {} }, files: { 'a.txt': 'x'.repeat(600) }, held: 10 });
     expect(both.map(({ fix }) => fix)).toEqual([expect.stringMatching(/^fix the map or the file, .*; or have the run's maps give fewer rows/su)]);
   });
 
   it('is refused by the rows of the files before it, though its own would fit', async () => {
-    const result = await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': 'a\0', 'b.txt': 'b\0' }, over: { rowBytesHeld: ONE_HIT + 5 } });
+    const result = await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': 'a\0', 'b.txt': 'b\0' }, held: ONE_HIT + 5 });
     expect(routesOf(result, 'raw_nuls').map((route) => (route as unknown[]).slice(1))).toEqual([KEPT, NO_ROOM]);
   });
 
   it('is the same one whichever file finishes first: the later in the order of the files', async () => {
     const run = jobsHere();
+    // Enough files that three are mapped at once.
+    const others = Object.fromEntries(Array.from({ length: 16 }, (_, at) => [`d${String(at)}.txt`, `no hit ${String(at)}`]));
     for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0]]) {
       const holds = order.map(() => Promise.withResolvers<undefined>());
       const finished: number[] = [];
@@ -141,33 +189,49 @@ describe('a file that gives no rows', () => {
         if (started === order.length) holds[order[0] ?? 0]?.resolve(undefined);
         await holds[at]?.promise;
         const done = await run(...job);
-        finished.push(at);
+        if (at < order.length) finished.push(at);
         holds[order[order.indexOf(at) + 1] ?? at]?.resolve(undefined);
         return done;
       }) as typeof run;
-      const files = { 'a.txt': 'a\0', 'b.txt': 'b\0\0\0', 'c.txt': 'c\0' };
-      const result = await staged({ maps: { raw_nuls: {} }, files, over: { runJob, rowBytesHeld: 2 * ONE_HIT + 5 } });
+      const files = { 'a.txt': 'a\0', 'b.txt': 'b\0\0\0', 'c.txt': 'c\0', ...others };
+      const result = await staged({ maps: { raw_nuls: {} }, files, over: { runJob }, held: 2 * ONE_HIT + 5 });
       expect(finished).toEqual(order);
-      expect(routesOf(result, 'raw_nuls')).toEqual([['a.txt', ...KEPT], ['b.txt', ...NO_ROOM], ['c.txt', ...NO_ROOM]]);
-      expect(mapOf(result, 'raw_nuls').examined).toBe(1);
+      expect(routesOf(result, 'raw_nuls').slice(0, 3)).toEqual([['a.txt', ...KEPT], ['b.txt', ...NO_ROOM], ['c.txt', ...NO_ROOM]]);
     }
   });
 
-  it('counts for its rows as every file does, though another file has the same text', async () => {
-    const files = Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [`${name}.txt`, 'same\0']));
-    const result = await staged({ maps: { raw_nuls: {} }, files, over: { rowBytesHeld: 2 * ONE_HIT + 5 } });
-    expect(routesOf(result, 'raw_nuls')).toEqual([['a.txt', ...KEPT], ['b.txt', ...KEPT], ['c.txt', ...NO_ROOM], ['d.txt', ...NO_ROOM]]);
-    expect([rowsOf(result, 'raw_nuls', 'hits').length, mapOf(result, 'raw_nuls').examined]).toEqual([2, 2]);
-    expect(result.noRows.map(({ location }) => location)).toEqual(['c.txt', 'd.txt']);
-    expect(result.noRows[0]?.message).toContain(`made ${String(2 * ONE_HIT)} bytes of rows before it`);
+  it('is counted once for its content, however many files hold it', async () => {
+    const files = { 'a.txt': 'same\0', 'b.txt': 'same\0', 'c.txt': 'same\0', 'd.txt': 'other\0', 'e.txt': 'same\0' };
+    const result = await staged({ maps: { raw_nuls: {} }, files, held: ONE_HIT + 5 });
+    expect(routesOf(result, 'raw_nuls')).toEqual([['a.txt', ...KEPT], ['b.txt', ...KEPT], ['c.txt', ...KEPT], ['d.txt', ...NO_ROOM], ['e.txt', ...KEPT]]);
+    expect([rowsOf(result, 'raw_nuls', 'hits').length, mapOf(result, 'raw_nuls').examined, result.isPastCap]).toEqual([4, 4, true]);
+    expect(result.noRows.map(({ location }) => location)).toEqual(['d.txt']);
+    expect(result.noRows[0]?.message).toContain(`had ${String(ONE_HIT)} bytes of rows before it`);
+  });
+
+  it('is counted after the rows of the other instances, which the same room holds', async () => {
+    const text = '{"name":"a"}';
+    const manifest = extractDataRows({ text, variant: 'json', bom: false }, resolveDataOutputCaps(undefined));
+    const run: Run = { maps: { raw_nuls: {} }, files: { 'a.txt': 'a\0' }, held: (manifest.outcome === 'rows' ? manifest.bytes : 0) + ONE_HIT - 1 };
+    expect(routesOf(await staged(run), 'raw_nuls')).toEqual([['a.txt', ...KEPT]]);
+    const beside = await staged({ ...run, data: [{ path: 'package.json', text }] });
+    expect(routesOf(beside, 'raw_nuls')).toEqual([['a.txt', ...NO_ROOM]]);
   });
 
   it('is counted file by file, and in each file map by map', async () => {
-    const result = await staged({ maps: { raw_nuls: {}, raw_kinds: {} }, files: { 'a.txt': 'a', 'b.txt': 'b' }, over: { rowBytesHeld: bytesOf([]) + bytesOf([{ kind: 'a' }]) + bytesOf([]) } });
+    const result = await staged({ maps: { raw_nuls: {}, raw_kinds: {} }, files: { 'a.txt': 'a', 'b.txt': 'b' }, held: bytesOf([]) + bytesOf([{ kind: 'a' }]) + bytesOf([]) });
     expect([routesOf(result, 'raw_nuls'), routesOf(result, 'raw_kinds')]).toEqual([[['a.txt', ...KEPT], ['b.txt', ...KEPT]], [['a.txt', ...KEPT], ['b.txt', ...NO_ROOM]]]);
     // The first map gets only the later file, which is still counted after the earlier one.
-    const later = await staged({ maps: { raw_nuls: { include: ['b.txt'] }, raw_kinds: {} }, files: { 'a.txt': 'a', 'b.txt': 'b' }, over: { rowBytesHeld: bytesOf([{ kind: 'a' }]) } });
+    const later = await staged({ maps: { raw_nuls: { include: ['b.txt'] }, raw_kinds: {} }, files: { 'a.txt': 'a', 'b.txt': 'b' }, held: bytesOf([{ kind: 'a' }]) });
     expect([routesOf(later, 'raw_nuls'), routesOf(later, 'raw_kinds')]).toEqual([[['b.txt', ...NO_ROOM]], [['a.txt', ...KEPT], ['b.txt', ...NO_ROOM]]]);
+  });
+
+  it('is counted where the first file that holds it comes, though the first map to ask gets a later one', async () => {
+    const result = await staged({
+      maps: { raw_lines: { include: ['z.txt'] }, raw_nuls: {} }, files: { 'a.txt': 'same\0', 'm.txt': 'other\0', 'z.txt': 'same\0' }, held: ONE_HIT + 5,
+      over: { maps: [reached('raw_lines', 'raw_nuls'), reached('raw_nuls', 'raw_nuls')] },
+    });
+    expect([routesOf(result, 'raw_lines'), routesOf(result, 'raw_nuls')]).toEqual([[['z.txt', ...KEPT]], [['a.txt', ...KEPT], ['m.txt', ...NO_ROOM], ['z.txt', ...KEPT]]]);
   });
 
   it('is never a submodule, which has no content', async () => {
@@ -261,16 +325,150 @@ describe('a map no file reaches', () => {
   });
 
   it('is one whose files were all of kinds its module does not take, and they are counted by extension', async () => {
-    const none = { ...loaded.get('raw_nuls') as LoadedMap, kinds: {} };
+    const own = reached('raw_nuls', 'raw_nuls');
+    const none = { ...own, map: { ...own.map, kinds: {} } };
     const files = { 'a.tsx': '', 'b/c.tsx': '', '.env': '', 'Makefile': '' };
-    const refused = await staged({ maps: { raw_nuls: {} }, files, over: { maps: [{ name: 'raw_nuls', map: none }] } });
+    const refused = await staged({ maps: { raw_nuls: {} }, files, over: { maps: [none] } });
     expect(refused.refused.get('raw_nuls')?.message).toContain('.tsx (2)');
-    const allowed = await staged({ maps: { raw_nuls: { allowEmpty: true } }, files, over: { maps: [{ name: 'raw_nuls', map: none }] } });
+    const allowed = await staged({ maps: { raw_nuls: { allowEmpty: true } }, files, over: { maps: [none] } });
     expect(mapOf(allowed, 'raw_nuls').dropped).toEqual({ '.env': 1, '.tsx': 2, 'Makefile': 1 });
   });
 
   it('is one whose only files git ignores', async () => {
     const result = await staged({ maps: { raw_lines: {} }, files: { 'ignored.txt': 'x' }, over: { gitContentPaths: () => new Set() } });
     expect([...result.refused.keys()]).toEqual(['raw_lines']);
+  });
+});
+
+/** A run of `run` with its jobs counted: what it answered, and the maps of each job. */
+async function counted(run: Run): Promise<{ readonly result: Staged; readonly jobs: readonly number[] }> {
+  const jobs: number[] = [];
+  const runJob = jobsHere((job) => jobs.push(job.task === 'raw' ? job.programs.length : 0));
+  return { result: await staged({ ...run, over: { runJob, ...run.over } }), jobs };
+}
+
+describe('the rows a store keeps', () => {
+  const files = { 'a.txt': 'one\ntwo!', 'b.txt': 'made-up', 'c.txt': '', '.env': 'made-up' };
+  const maps = { raw_lines: { exclude: ['.env'] }, raw_nuls: {}, raw_fails: {} };
+  let store: FakeFactStore;
+  beforeEach(() => { store = new FakeFactStore(WIDE_STORE_BUDGETS); });
+  /** All a statement or a report has of a run. */
+  const answerOf = (result: Staged): unknown => [
+    Object.fromEntries((['raw_lines', 'raw_nuls', 'raw_fails'] as const).map((name) => [name, [rowsOf(result, name, 'routes'), rowsOf(result, name, name === 'raw_lines' ? 'lines' : 'hits'), mapOf(result, name).examined]])),
+    result.noRows,
+  ];
+  it('answer as those in hand do, and an unchanged file is not mapped again', async () => {
+    const off = await staged({ maps, files });
+    const cold = await counted({ maps, files, store });
+    const warm = await counted({ maps, files, store });
+    expect([answerOf(cold.result), answerOf(warm.result)]).toEqual([answerOf(off), answerOf(off)]);
+    expect([cold.jobs, warm.jobs]).toEqual([[3, 3, 3], []]);
+    const edited = await counted({ maps, files: { ...files, 'c.txt': 'new' }, store });
+    expect(edited.jobs).toEqual([3]);
+  });
+
+  it('are kept from the eviction of the run\'s own write once they are served, and counted as served', async () => {
+    await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': 'a' }, store });
+    const covered: number[] = [];
+    const write = store.writeRowSets.bind(store);
+    store.writeRowSets = (sets) => {
+      covered.push(sets.coveredAtRead.length);
+      return write(sets);
+    };
+    const before = readWorkCounters()['rowSet.storeServed'];
+    await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': 'a', 'b.txt': 'b' }, store });
+    expect([covered, readWorkCounters()['rowSet.storeServed'] - before]).toEqual([[1], 1]);
+  });
+
+  it('are re-stamped once a run, by its first write, though every write keeps all the run holds', async () => {
+    await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': 'a', 'b.txt': 'b' }, store });
+    const writes: unknown[] = [];
+    const write = store.writeRowSets.bind(store);
+    store.writeRowSets = (sets) => {
+      writes.push([sets.coveredAtRead.length, sets.restampsCovered]);
+      return write(sets);
+    };
+    await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': 'a', 'b.txt': 'b', 'c.txt': 'c', 'd.txt': 'd', 'e.txt': 'e' }, store, held: 1 });
+    expect(writes).toEqual([[2, true], [3, false], [4, false]]);
+  });
+
+  it.each([['rows', 'raw_nuls'], ['failures', 'raw_fails']] as const)('are written as soon as their bytes pass what a run holds: %s', async (_name, name) => {
+    await staged({ maps: { [name]: {} }, files: { 'a.txt': 'made-up a', 'b.txt': 'made-up b', 'c.txt': 'made-up c' }, store, held: 1 });
+    expect(store.writeRowSetsCalls).toBe(3);
+  });
+
+  it('need no code of a map loaded, but for a file they lack: then a map that will not load is refused, whatever they hold of it', async () => {
+    const loads: string[] = [];
+    const load = (): ReturnType<ReachedMap['load']> => {
+      loads.push('raw_nuls');
+      return Promise.resolve({ ok: false, refusal: { code: 'CONFIG_INVALID', message: 'made-up refusal', printed: [] } });
+    };
+    const two = { raw_nuls: {}, raw_lines: { exclude: ['.env'] } };
+    await staged({ maps: two, files, store });
+    const over = { maps: [reached('raw_nuls', 'raw_nuls', load), reached('raw_lines', 'raw_lines')] };
+    expect((await staged({ maps: two, files, store, over })).refused.size).toBe(0);
+    // A file only the other map lacks loads the other alone.
+    const others = await counted({ maps: { ...two, raw_nuls: { exclude: ['e.txt'] } }, files: { ...files, 'e.txt': 'other' }, store, over });
+    expect([others.jobs, others.result.refused.size, loads]).toEqual([[1], 0, []]);
+    const more = { ...files, 'd.txt': 'new' };
+    const refused = await staged({ maps: two, files: more, store, over });
+    expect([[...refused.refused], mapOf(refused, 'raw_lines').examined, refused.noRows]).toEqual([[['raw_nuls', { code: 'CONFIG_INVALID', message: 'made-up refusal' }]], 4, []]);
+    // Nothing was kept of the refusal.
+    expect((await counted({ maps: two, files: more, store })).jobs).toEqual([1]);
+  });
+
+  it('have the code of the maps loaded one map at a time, and few files mapped one at a time, so one thread does it all', async () => {
+    let [running, most] = [0, 0];
+    const alone = async <Answer>(work: () => Promise<Answer>): Promise<Answer> => {
+      most = Math.max(most, ++running);
+      await Promise.resolve();
+      return await work().finally(() => { running -= 1; });
+    };
+    const names = ['raw_lines', 'raw_nuls', 'raw_fails', 'raw_kinds'] as const;
+    const loadOf = (name: Name) => (): ReturnType<ReachedMap['load']> => alone(() => Promise.resolve({ ok: true, map: loaded.get(name) as LoadedMap }));
+    const run = jobsHere();
+    const runJob = ((...job: Parameters<typeof run>) => alone(() => run(...job))) as typeof run;
+    await staged({ maps: { raw_lines: {}, raw_nuls: {}, raw_fails: {}, raw_kinds: {} }, files, store, over: { maps: names.map((name) => reached(name, name, loadOf(name))), runJob } });
+    expect(most).toBe(1);
+  });
+
+  it('are one set for two maps with the same code, tables and parameters', async () => {
+    const over = { maps: [reached('raw_lines', 'raw_nuls'), reached('raw_nuls', 'raw_nuls')] };
+    const { jobs } = await counted({ maps: { raw_lines: {}, raw_nuls: {} }, files: { 'a.txt': '\0' }, store, over });
+    expect([jobs, Object.keys(store.rowSetLedgerBytes()).length]).toEqual([[1], 1]);
+  });
+
+  it.each<readonly [string, () => Error]>([
+    ['time', () => new ParseLimitError('timeMs', 1, 2)],
+    ['memory', () => new ParseLimitError('heapMb', 1, 2)],
+    ['thread', () => new ParseWorkerDiedError({ exitCode: 1 })],
+  ])('never hold a failure of this run\'s %s', async (_name, error) => {
+    const run: Run = { maps: { raw_nuls: {} }, files: { 'a.txt': 'a' }, store };
+    const stopped = await staged({ ...run, over: { runJob: () => Promise.reject(error()) } });
+    expect([routesOf(stopped, 'raw_nuls')[0], store.rowSetLedgerBytes()]).toEqual([['a.txt', 'refused', expect.any(String)], {}]);
+    expect(routesOf(await staged(run), 'raw_nuls')).toEqual([['a.txt', ...KEPT]]);
+  });
+
+  it('never hold a file that could not be read', async () => {
+    const run: Run = { maps: { raw_nuls: {} }, files: { 'a.txt': 'a' }, store };
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
+    const stopped = await staged({ ...run, over: { content: { read: () => Promise.reject(denied), readUnkeyed: () => Promise.reject(denied) } } });
+    expect([routesOf(stopped, 'raw_nuls'), store.rowSetLedgerBytes()]).toEqual([[['a.txt', 'defective', 'BLOB_UNREADABLE']], {}]);
+  });
+
+  it('hold no message for a credential file, and a file of the same text still gets its own', async () => {
+    const keptText = (): string => JSON.stringify(store.copyRowSets(ids, 'mapFailures'));
+    const ids = [{ contentKey: keyContent(TOKEN, 'none').key, instance: 'map', variant: 'raw', ...reached('raw_fails', 'raw_fails').digests }];
+    const said = async (paths: readonly string[]): Promise<{ readonly messages: Record<string, readonly boolean[]>; readonly jobs: number }> => {
+      const { result, jobs } = await counted({ maps: { raw_fails: {} }, files: Object.fromEntries(paths.map((path) => [path, TOKEN])), store });
+      return { messages: Object.fromEntries(result.noRows.map(({ location, message }) => [location, [message.includes('withheld'), message.includes(TOKEN)]])), jobs: jobs.length };
+    };
+    const [withheld, shown] = [[true, false], [false, true]];
+    expect(await said(['.env'])).toEqual({ messages: { '.env': withheld }, jobs: 1 });
+    expect([keptText().includes('MAP_FAILED'), keptText().includes(TOKEN)]).toEqual([true, false]);
+    expect(await said(['.env'])).toEqual({ messages: { '.env': withheld }, jobs: 0 });
+    expect(await said(['.env', 'a.txt'])).toEqual({ messages: { '.env': withheld, 'a.txt': shown }, jobs: 1 });
+    // What a.txt may show is kept now, and serves both.
+    expect(await said(['.env', 'a.txt'])).toEqual({ messages: { '.env': withheld, 'a.txt': shown }, jobs: 0 });
   });
 });

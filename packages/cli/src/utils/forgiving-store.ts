@@ -187,6 +187,7 @@ export function forgivingStore(store: FactStore, loss: StoreLoss, file: StoreFil
     readExtent: (key, request) => held().readExtent(key, request).catch(elseMissed(nothing)),
     writeRowSets: (write) => held().writeRowSets(write).catch(elseLost),
     readRowSets: (ids, request) => held().readRowSets(ids, request).catch(elseLost),
+    readMapRowSets: (groups) => held().readMapRowSets(groups).catch(elseLost),
     readReduces: (subjects, limit) => held().readReduces(subjects, limit).catch(elseMissed(() => new Map())),
     writeReduces: (writes, answers) => held().writeReduces(writes, answers).catch(elseMissed(() => false)),
     readReducedRows: (keys, relation) => held().readReducedRows(keys, relation).catch(elseMissed(() => {
@@ -213,6 +214,7 @@ const EMPTY_STORE: FactStore = {
   readExtent: () => Promise.resolve(undefined),
   writeRowSets: () => Promise.reject(storeLostError()),
   readRowSets: () => Promise.reject(storeLostError()),
+  readMapRowSets: () => Promise.reject(storeLostError()),
   readReduces: () => Promise.resolve(new Map()),
   writeReduces: () => Promise.resolve(false),
   readReducedRows: (keys, relation) => Promise.reject(reducedRowsGone(keys, relation)),

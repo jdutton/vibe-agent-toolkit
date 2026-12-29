@@ -129,6 +129,11 @@ class KeyRecordingStore implements FactStore {
     throw new Error('no arm reads the row-set tier');
   }
 
+  /** @returns Never: no arm here has a map */
+  readMapRowSets(): never {
+    throw new Error('no arm reads the row-set tier');
+  }
+
   /** @returns Never: no arm here writes data rows */
   writeRowSets(): never {
     throw new Error('no arm writes the row-set tier');

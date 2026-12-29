@@ -73,9 +73,10 @@ export async function runMapOnText(options: MapOnText): Promise<RunResult> {
   const absent = absentMapModule({ [name]: config }, configDir);
   if (absent !== undefined) return unusable(absent);
   return withParseDispatcher(async (dispatcher) => {
-    const { loaded: [found], refused } = await loadMaps({ names: [name], maps, configDir, root: runRootOf(configDir), runJob: dispatcher.moduleJob });
-    if (found !== undefined) return mapText(found.map, options, name, dispatcher);
-    const refusal = refused.get(name);
+    const { loaded: [found], refused } = await loadMaps({ names: [name], maps, configDir, root: runRootOf(configDir), runJob: dispatcher.moduleJob, store: undefined });
+    const answer = await found?.load();
+    if (answer?.ok === true) return mapText(answer.map, options, name, dispatcher);
+    const refusal = answer?.refusal ?? refused.get(name);
     if (refusal === undefined) throw new Error(`The map ${name} was neither loaded nor refused.`);
     return unusable(refusal.message, refusal.printed);
   }, { policy: { size: 1 } });

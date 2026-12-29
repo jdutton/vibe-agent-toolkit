@@ -65,9 +65,11 @@ import type {
   ExtentScopedRows,
   ExtentScopedTableName,
   FactStore,
+  MapRowSetsRead,
   ReduceSubjectId,
   ReduceWrite,
   RowSetRead,
+  RowSetGroup,
   RowSetRequest,
   RowSetWrite,
   StoreAttachTarget,
@@ -184,6 +186,11 @@ class BrokenFactStore implements FactStore {
   }
 
   /** @returns Never */
+  async readMapRowSets(): Promise<never> {
+    throw new Error(STORE_FAILURE);
+  }
+
+  /** @returns Never */
   async readReduces(): Promise<never> {
     throw new Error(STORE_FAILURE);
   }
@@ -264,6 +271,14 @@ class HarnesslessFactStore implements FactStore {
    */
   readRowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
     return this.inner.readRowSets(ids, request);
+  }
+
+  /**
+   * @param groups - Passed through
+   * @returns What the inner store holds of them
+   */
+  readMapRowSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]> {
+    return this.inner.readMapRowSets(groups);
   }
 
   /**

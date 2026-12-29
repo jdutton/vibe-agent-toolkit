@@ -1351,8 +1351,12 @@ resources:
   through no symbolic link, and no credential file. To share a module, copy it.
 
 `data.maps` in the report says how many files each map read, and how many config chose whose kind the
-module does not take, by extension. Rows are not kept between runs: a run holds 64 MiB of them, as JSON. They are counted file by file, and in
-each file map by map; a file counts though another has the same text. From the first file and map that pass the 64 MiB on,
+module does not take, by extension. A map's rows are kept in the projection store, as those of
+`data__*` are, so a later run maps only the files that changed, and compiles no map when none did. An edit to a map's module, to what it
+imports, to its tables or to its `parameters` maps that map's files again; so does another version of Node.
+
+With the store off, or in a tree git cannot key, a run holds 64 MiB of rows, as JSON: those of `data__*` and `ts__*` first, then the maps',
+file by file and in each file map by map, each text once however many files have it. From the first file and map that pass the 64 MiB on,
 that file and map and those after them have no rows. `<map>__routes` says `refused` with `PARSE_LIMIT_EXCEEDED` for each that
 would have had some, and with its own code for one refused for another reason; each such file is a `MAP_FILE_NO_ROWS` error, and the check run fails. Have the maps give fewer rows, or route files away.
 

@@ -121,11 +121,14 @@ import {
   type ExtentScopedRows,
   type ExtentScopedTableName,
   type FactStore,
+  type MapFailureRow,
+  type MapRowSetsRead,
+  type RowSetGroup,
   type RowSetId,
   type RowSetIdText,
+  type RowSetInstanceFields,
   type RowSetRead,
   type RowSetRequest,
-  type RowSetTableEntry,
   type ReduceCandidate,
   type ReduceSubjectId,
   type ReduceWrite,
@@ -133,7 +136,9 @@ import {
   type RowSetWrite,
   type WholeRowSet,
   type StoredReduceSpec,
+  type StoredRowSetSpec,
   type StoreAttachTarget,
+  MAP_ROW_SET_TABLES,
   STORE_BOOKKEEPING_TABLES,
   StoredRowsEvictedError,
   assertWholeRowSet,
@@ -144,6 +149,7 @@ import {
   ROW_SET_INSTANCE_FIELDS,
   rowSetKeyRowBytes,
   storedRowBytes,
+  storedRowSetSpecs,
   projectionColumnTypes,
   projectionStoreDirectoryName,
   quoteIdentifier,
@@ -185,13 +191,15 @@ import {
   insertNumberedRowSql,
   insertStoredReduceSql,
   numberedRowTypes,
-  rowSetSpecs,
   selectBlobFactsSql,
   selectBlobFactsWhereSql,
   selectBlobKeysPresentSql,
   selectBlobPartitionSql,
   selectInstanceNumberSql,
-  selectRowSetNumberSql,
+  ROW_SET_MEMBER_COLUMNS,
+  restampRowSetsSql,
+  selectRowSetNumbersSql,
+  selectMissingOrRowSql,
   selectStoredRowSetSql,
   STORED_ROW_SET_PARAMETERS,
   selectStoredReduceSql,
@@ -933,7 +941,7 @@ function createSchema(database: DatabaseSync): void {
   for (const spec of allSpecs()) {
     database.exec(spec.scope === 'extent' ? createGroupRowTableSql(spec) : createNumberedTableSql(spec));
   }
-  for (const spec of rowSetSpecs()) {
+  for (const spec of storedRowSetSpecs()) {
     database.exec(createNumberedTableSql(spec));
   }
   for (const spec of storedReduceSpecs()) {
@@ -971,7 +979,7 @@ interface StoreTier {
  * statement binds one row set by the number its ledger row carries.
  */
 interface RowSetPlan {
-  readonly spec: RowSetTableEntry;
+  readonly spec: StoredRowSetSpec;
   /** Each declared column paired with what it holds, in registry order: a row as it is read. */
   readonly columns: RowColumns;
   /** Those of them a stored row holds, in the order `insert` binds them after the number. */
@@ -1034,14 +1042,16 @@ interface StoreTables {
   /**
    * The row-set tier's ledger statements: see {@link ROW_SET_KEYS_TABLE}. `recordInstance` answers an
    * instance's number, which its ledger rows carry; `recordRowSet` answers the row set's, which the
-   * rows it is recorded ahead of carry; it and `restampRowSet` update a row in place, never by
+   * rows it is recorded ahead of carry; it and `restampRowSets` update rows in place, never by
    * `REPLACE`, which would give the row set another number and orphan its rows. `rowSetLookup` is the
-   * presence lookup ({@link rowSetNumbersOf}); the others bind a number it answered.
+   * presence lookup ({@link rowSetNumbersOf}); `restampRowSets` binds what it does, the others a number it answered.
    */
   readonly recordInstance: StatementSync;
   readonly recordRowSet: StatementSync;
-  readonly restampRowSet: StatementSync;
+  readonly restampRowSets: StatementSync;
   readonly rowSetLookup: RowSetLookup;
+  /** What the ledger lacks of a map's row sets, and each failure those it holds are ({@link selectMissingOrRowSql}). */
+  readonly mapFailures: { readonly plan: { readonly spec: StoredRowSetSpec; readonly columns: RowColumns }; readonly select: StatementSync };
   readonly instanceOfRowSet: StatementSync;
   readonly forgetRowSet: StatementSync;
   readonly forgetUnnamedInstance: StatementSync;
@@ -1127,7 +1137,7 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     forgetBlobKey: database.prepare(
       `DELETE FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?`,
     ),
-    rowSetPlans: rowSetSpecs().map((spec) => ({
+    rowSetPlans: storedRowSetSpecs().map((spec) => ({
       spec,
       columns: projectionColumnTypes(spec),
       storedColumns: numberedRowTypes(spec),
@@ -1138,10 +1148,12 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     // The update changes nothing: it is there for the number an instance already recorded answers.
     recordInstance: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.rowSetInstances, INSTANCE_ID_COLUMN, ['instance'])),
     recordRowSet: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN, LEDGER_STAMP)),
-    restampRowSet: database.prepare(
-      `UPDATE ${quoteIdentifier(ROW_SET_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ? WHERE ${ROW_SET_NUMBER_PREDICATE}`,
-    ),
+    restampRowSets: database.prepare(restampRowSetsSql()),
     rowSetLookup: prepareRowSetLookup(database, 'main'),
+    mapFailures: {
+      plan: { spec: MAP_ROW_SET_TABLES.mapFailures, columns: projectionColumnTypes(MAP_ROW_SET_TABLES.mapFailures) },
+      select: database.prepare(selectMissingOrRowSql(MAP_ROW_SET_TABLES.mapFailures)),
+    },
     instanceOfRowSet: database.prepare(
       `SELECT ${quoteIdentifier(INSTANCE_ID_COLUMN)}, "instance" FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} LEFT JOIN ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)}`
       + ` USING (${quoteIdentifier(INSTANCE_ID_COLUMN)}) WHERE ${ROW_SET_NUMBER_PREDICATE}`,
@@ -1212,7 +1224,7 @@ function prepareTier(database: DatabaseSync, ledger: BookkeepingTable, member: s
 /** The statements that get from a row set's identity to its number, over one connection's ledger. */
 interface RowSetLookup {
   readonly instance: StatementSync;
-  readonly rowSet: StatementSync;
+  readonly rowSets: StatementSync;
 }
 
 /**
@@ -1223,23 +1235,46 @@ interface RowSetLookup {
  * @returns The statements
  */
 export function prepareRowSetLookup(database: DatabaseSync, schema: string): RowSetLookup {
-  return { instance: database.prepare(selectInstanceNumberSql(schema)), rowSet: database.prepare(selectRowSetNumberSql(schema)) };
+  return { instance: database.prepare(selectInstanceNumberSql(schema)), rowSets: database.prepare(selectRowSetNumbersSql(schema)) };
 }
 
 /**
- * The number of each of some row sets, matched on the whole identity, each instance looked up once.
- * Good only in the transaction that read them, as {@link memberNumberOf}'s.
+ * The number of each of some row sets, matched on the whole identity: two statements for each instance they are of,
+ * however many they are. Good only in the transaction that read them, as {@link memberNumberOf}'s.
  *
  * @param lookup - The statements
  * @param ids - The row sets
  * @returns Each one's number, in the order of `ids`; `undefined` for one the ledger does not hold
  */
 export function rowSetNumbersOf(lookup: RowSetLookup, ids: readonly RowSetId[]): readonly (number | undefined)[] {
+  const numbers = Array.from<number | undefined>({ length: ids.length });
+  for (const { indexes, bound } of membersOf(lookup, ids)) {
+    for (const row of lookup.rowSets.all(bound)) numbers[indexes[Number(row['at'])] as number] = memberNumberOf(row, ROW_SET_ID_COLUMN);
+  }
+  return numbers;
+}
+
+/** Some row sets of one instance the ledger has: their places among those asked for, and what a statement over them binds. */
+interface InstanceMembers {
+  readonly indexes: readonly number[];
+  readonly bound: Readonly<Record<string, string | number>>;
+}
+
+/** Some row sets by instance, each instance looked up once. Those of an instance the ledger has never seen are left out. */
+function membersOf(lookup: RowSetLookup, ids: readonly RowSetId[]): readonly InstanceMembers[] {
   const instances = new Map<string, number | undefined>();
-  return ids.map((id) => {
+  const asked = new Map<number, number[]>();
+  for (const [index, id] of ids.entries()) {
     const instance = instanceNumberOf(instances, id, (fields) => memberNumberOf(lookup.instance.get(fields), INSTANCE_ID_COLUMN));
-    return instance === undefined ? undefined : memberNumberOf(lookup.rowSet.get(instance, id.contentKey, id.variant), ROW_SET_ID_COLUMN);
-  });
+    if (instance === undefined) continue;
+    const own = asked.get(instance);
+    if (own === undefined) asked.set(instance, [index]);
+    else own.push(index);
+  }
+  return [...asked].map(([instance, indexes]) => ({
+    indexes,
+    bound: { [INSTANCE_ID_COLUMN]: instance, members: JSON.stringify(indexes.map((index) => ROW_SET_MEMBER_COLUMNS.map((column) => rowSetKeyValue(ids[index] as RowSetId, column)))) },
+  }));
 }
 
 /**
@@ -1254,9 +1289,14 @@ function instanceNumberOf<Answer extends number | undefined>(known: Map<string, 
   const text = ROW_SET_INSTANCE_FIELDS.map((field) => id[field]).join('\0');
   const held = known.get(text);
   if (held !== undefined || known.has(text)) return held as Answer;
-  const answer = ask(Object.fromEntries(ROW_SET_INSTANCE_FIELDS.map((field) => [field, id[field]])));
+  const answer = ask(instanceFieldsOf(id));
   known.set(text, answer);
   return answer;
+}
+
+/** An instance's fields alone, as the ledger's statements bind them. */
+export function instanceFieldsOf(instance: RowSetInstanceFields): Readonly<Record<string, string>> {
+  return Object.fromEntries(ROW_SET_INSTANCE_FIELDS.map((field) => [field, instance[field]]));
 }
 
 /** Those of some numbers a ledger lookup found. */
@@ -1270,8 +1310,7 @@ function heldNumbers(numbers: readonly (number | undefined)[]): readonly number[
  * @throws TypeError When a row-set id carries no such field
  */
 function rowSetKeyValue(id: RowSetId, column: string): string {
-  const fields: Readonly<Record<string, string>> = { ...id };
-  const value = fields[column];
+  const value = (id as unknown as Readonly<Record<string, string | undefined>>)[column];
   if (value === undefined) throw new TypeError(`${ROW_SET_KEYS_TABLE} keys on '${column}', which a row-set id does not carry`);
   return value;
 }
@@ -1439,7 +1478,7 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
  * @returns The row sets it replaced, whose decoded rows the caller forgets, and how many it evicted
  * @throws TypeError When a row set is not whole ({@link assertWholeRowSet}), before anything is written
  */
-function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWrite): { readonly replaced: readonly RowSetIdText[]; readonly evicted: number } {
+function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead, restampsCovered }: RowSetWrite): { readonly replaced: readonly RowSetIdText[]; readonly evicted: number } {
   for (const set of sets) assertWholeRowSet(set, rowSetPlansOf(tables, set.id.instance).map(({ spec }) => spec));
   if (sets.length + coveredAtRead.length === 0) return { replaced: [], evicted: 0 };
   let written = 0;
@@ -1454,12 +1493,10 @@ function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWri
       held.push(replaced.number);
       written += replaced.rows;
     }
-    // EVERY covered row set still in the ledger, AFTER the rows and BEFORE the eviction, as
-    // `writeBlobRows` re-stamps every held key: one left at its old place would be the next
-    // write's victim while this one holds it.
-    const covered = heldNumbers(rowSetNumbersOf(tables.rowSetLookup, coveredAtRead));
-    for (const number of covered) tables.restampRowSet.run(writtenAt, number);
-    evicted = evictPastBudget(tables.rowSetTier, [...held, ...covered], (victims) => {
+    // Before the eviction, as `writeBlobRows` re-stamps every held key: one left at its old place
+    // would be the next run's victim though this one used it. The eviction below spares every covered one, stamped or not.
+    for (const { bound } of membersOf(tables.rowSetLookup, restampsCovered ? coveredAtRead : [])) tables.restampRowSets.run({ ...bound, [WRITTEN_AT_COLUMN]: writtenAt });
+    evicted = evictPastBudget(tables.rowSetTier, () => [...held, ...heldNumbers(rowSetNumbersOf(tables.rowSetLookup, coveredAtRead))], (victims) => {
       forgetRowSets(tables, victims.map(Number));
     });
   });
@@ -1609,6 +1646,33 @@ function readRowSetRows<Table extends string>(
   return { read: read as unknown as RowSetRead<Table>, decoded, slots };
 }
 
+/** What one {@link readMapGroups} read: the answers, and the decode-ledger slot of each failure it decoded. */
+interface MapGroupsRead {
+  readonly reads: readonly MapRowSetsRead[];
+  readonly slots: readonly (readonly [entry: string, slot: string])[];
+}
+
+/** The content keys these rows answer for, as they were asked. */
+const askedIn = (rows: readonly Readonly<Record<string, unknown>>[]): ReadonlySet<unknown> => new Set(rows.map((row) => row['asked']));
+
+/** The reader behind `FactStore.readMapRowSets`: two statements a group, in one snapshot. */
+function readMapGroups(tables: StoreTables, groups: readonly RowSetGroup[]): MapGroupsRead {
+  const slots: (readonly [entry: string, slot: string])[] = [];
+  const { plan, select } = tables.mapFailures;
+  const reads = inReadTransaction(tables.database, () => groups.map(({ instance, variant, contentKeys }): MapRowSetsRead => {
+    const number = memberNumberOf(tables.rowSetLookup.instance.get(instanceFieldsOf(instance)), INSTANCE_ID_COLUMN);
+    if (number === undefined) return { missing: contentKeys, failures: [] };
+    const answered = select.all({ [INSTANCE_ID_COLUMN]: number, variant, contentKeys: JSON.stringify(contentKeys) });
+    const failed = answered.filter((row) => row['missing'] !== 1);
+    const [missingTexts, failedTexts] = [askedIn(answered.filter((row) => row['missing'] === 1)), askedIn(failed)];
+    for (const contentKey of contentKeys) {
+      if (failedTexts.has(contentKey)) slots.push([rowSetLedgerEntry(rowSetIdText({ ...instance, variant, contentKey })), plan.spec.key]);
+    }
+    return { missing: contentKeys.filter((key) => missingTexts.has(key)), failures: decodeRows(plan, failed) as unknown as MapFailureRow[] };
+  }));
+  return { reads, slots };
+}
+
 /**
  * What a test may hang on {@link writeReducesIn}: `afterRows` runs inside the write transaction,
  * after one answer's `stored_*` inserts and before its ledger row. Only `testing.ts` passes any.
@@ -1715,7 +1779,7 @@ function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], hel
       if (tables.reduceKeyPresent.get(key) !== undefined) tables.restampReduceKey.run(writtenAt, key);
     }
     const holding = [...new Set([...writes.map((write) => write.key), ...held])];
-    evicted = evictPastBudget(tables.reduceTier, holding, (victims) => {
+    evicted = evictPastBudget(tables.reduceTier, () => holding, (victims) => {
       forgetReduces(tables, victims.map(String));
     });
   });
@@ -2047,7 +2111,7 @@ function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): vo
  * @returns How many keys were evicted
  */
 function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): number {
-  return evictPastBudget(tables.blobTier, held, (victims) => {
+  return evictPastBudget(tables.blobTier, () => held, (victims) => {
     forgetBlobKeys(tables, victims.map(String));
   });
 }
@@ -2060,17 +2124,17 @@ function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): 
  * most writes are far under it, and the sort is of the whole ledger.
  *
  * @param tier - The tier
- * @param held - The members the calling write holds, each by the tier's `member` column
+ * @param held - The members the calling write holds, each by the tier's `member` column: asked only past the budget
  * @param forget - Deletes some members' rows and ledger rows
  * @returns How many members were evicted
  */
 function evictPastBudget(
   tier: StoreTier,
-  held: readonly (string | number)[],
+  held: () => readonly (string | number)[],
   forget: (victims: readonly SqliteResultValue[]) => void,
 ): number {
   if (Number(tier.bytes.get()?.['bytes'] ?? 0) <= tier.budgetBytes) return 0;
-  const rows = tier.pastBudget.all(JSON.stringify(held), tier.budgetBytes) as Record<string, SqliteResultValue>[];
+  const rows = tier.pastBudget.all(JSON.stringify(held()), tier.budgetBytes) as Record<string, SqliteResultValue>[];
   const victims = rows.map((row) => row[tier.member] ?? null);
   if (victims.length > 0) forget(victims);
   return victims.length;
@@ -2522,9 +2586,18 @@ export class SqliteFactStore implements FactStore {
       this.#assertOpen();
       const observed = workCountsObserved();
       const { read, decoded, slots } = readRowSetRows(this.#tables, ids, request, observed);
-      countWork('rowSet.rows.decoded', decoded);
-      countWork('store.rows.decoded.repeated', observed ? recordDecoded(this.#ledger, slots) : 0);
+      countRowSetRead(decoded, observed ? recordDecoded(this.#ledger, slots) : 0);
       return read;
+    });
+  }
+
+  /** @inheritdoc */
+  readMapRowSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]> {
+    return promised(() => {
+      this.#assertOpen();
+      const { reads, slots } = readMapGroups(this.#tables, groups);
+      countRowSetRead(slots.length, workCountsObserved() ? recordDecoded(this.#ledger, slots) : 0);
+      return reads;
     });
   }
 
@@ -2688,6 +2761,12 @@ export function failAfter(error: unknown, cleanup: () => void): never {
 function countRead(read: 'store.reads.blob' | 'store.reads.extent', decoded: number, repeated: number): void {
   countWork(read, 1);
   countDecoded(decoded, repeated);
+}
+
+/** Count the rows one read of row sets decoded, and those of them this process had decoded before. */
+function countRowSetRead(decoded: number, repeated: number): void {
+  countWork('rowSet.rows.decoded', decoded);
+  countWork('store.rows.decoded.repeated', repeated);
 }
 
 /** Count stored rows decoded: by a port read, or by an extent write reading back the tree it adds to. */

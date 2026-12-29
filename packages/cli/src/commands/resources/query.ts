@@ -72,7 +72,7 @@ import {
   type AskProjection,
   type ColumnsOfStatement,
   type ProjectionProvenance,
-  type RecomputeWatch,
+  type RowsWatch,
 } from '../../utils/projection-query.js';
 import { relationBoundsFor } from '../../utils/relation-limits.js';
 
@@ -83,7 +83,7 @@ import {
   endWhenSupervisorGone,
   letSupervisorLossSurface,
   populationEntry,
-  recomputeWatchOf,
+  rowsWatchOf,
   type ProgressEntry,
 } from './check-progress.js';
 import {
@@ -265,7 +265,7 @@ function runProjectionQuery(options: {
   logger: Logger;
   base: string | undefined;
   onProgress: ((entry: ProgressEntry) => void) | undefined;
-  watched: RecomputeWatch | undefined;
+  watched: RowsWatch | undefined;
 }): Promise<QueryOutcome | QueryRefused> {
   const { root, sql, parameters, logger, base, onProgress, watched } = options;
   // The statement is compiled against the empty schema first, so a typo'd
@@ -403,7 +403,7 @@ export async function queryCommand(
       logger,
       base: options.base,
       onProgress,
-      watched: child === undefined ? undefined : recomputeWatchOf(child),
+      watched: child === undefined ? undefined : rowsWatchOf(child),
     });
     // The statement ran synchronously: a supervisor lost meanwhile ends this child HERE, unpublished.
     if (child !== undefined) await letSupervisorLossSurface();

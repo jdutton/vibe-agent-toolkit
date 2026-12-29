@@ -114,7 +114,7 @@ it('the store double refuses to copy a row set it does not hold', () => {
 it('the store double evicts a row set with no rows once key rows alone pass the budget', async () => {
   const store = new FakeFactStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes: 1 }, [{ instance: 'found-nothing', tables: [ROW_SET_TABLES.dataConditions] }]);
   const [older, newer] = ['older', 'newer'].map((seed) => ({ ...contractRowSetId(seed), instance: 'found-nothing' })) as [RowSetId, RowSetId];
-  for (const id of [older, newer]) await store.writeRowSets({ sets: [{ id, rows: { dataConditions: [] } }], coveredAtRead: [] });
+  for (const id of [older, newer]) await store.writeRowSets({ sets: [{ id, rows: { dataConditions: [] } }], coveredAtRead: [], restampsCovered: true });
   expect([...(await store.readRowSets([older, newer], { tables: [] })).keys()]).toEqual([rowSetIdText(newer)]);
 });
 

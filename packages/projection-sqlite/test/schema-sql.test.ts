@@ -8,7 +8,7 @@
  * a SQLite error message that names none of these decisions.
  */
 
-import { EXTENT_KEY_COLUMNS, PROJECTION_TABLES, ROW_SET_ID_FIELDS, ROW_SET_TABLES, type RowSetTableEntry, STORE_BOOKKEEPING_TABLES } from '@vibe-agent-toolkit/resources';
+import { EXTENT_KEY_COLUMNS, isRowSetTable, PROJECTION_TABLES, ROW_SET_ID_FIELDS, ROW_SET_TABLES, type RowSetTableEntry, STORE_BOOKKEEPING_TABLES, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -24,7 +24,6 @@ import {
   insertNumberedRowSql,
   insertSql,
   queryableSpecs,
-  rowSetSpecs,
   selectBlobFactsSql,
   selectBlobFactsWhereSql,
   selectBlobPartitionSql,
@@ -308,12 +307,6 @@ describe('the registry drives everything', () => {
 });
 
 describe('the row-set tables', () => {
-  it('are every row-set registry entry, in registry order', () => {
-    expect(rowSetSpecs().map((spec) => spec.key)).toEqual([
-      'dataFiles', 'dataDocuments', 'dataNodes', 'dataConditions', 'tsFiles', 'tsImports', 'tsImportNames', 'tsExports',
-    ]);
-  });
-
   it('carry no extent key, and key on the declared primary key', () => {
     const sql = createRowSetTableSql(ROW_SET_TABLES.dataNodes);
     expect(sql).not.toContain('"storeRootId"');
@@ -355,7 +348,7 @@ describe('the row-set tables', () => {
 
   it('are queryable relations with their own DDL and no extent key', () => {
     const byName = new Map(queryableSpecs().map((relation) => [relation.spec.name, relation]));
-    for (const spec of rowSetSpecs()) {
+    for (const spec of storedRelationSpecs().filter(isRowSetTable)) {
       const relation = byName.get(spec.name);
       expect(relation?.createSql, spec.name).toBe(createRowSetTableSql(spec));
       expect(relation?.extentKeyed, spec.name).toBe(false);

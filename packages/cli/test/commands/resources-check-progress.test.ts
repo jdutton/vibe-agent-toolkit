@@ -31,7 +31,7 @@ import {
   endWhenSupervisorGone,
   letSupervisorLossSurface,
   parseProgressLog,
-  recomputeWatchOf,
+  rowsWatchOf,
   unitInFlight,
   type ProgressEntry,
 } from '../../src/commands/resources/check-progress.js';
@@ -216,18 +216,18 @@ function listen(): { stdin: PassThrough; exit: MockInstance; stderr: MockInstanc
   return { stdin, exit, stderr };
 }
 
-describe('recomputeWatchOf', () => {
+describe('rowsWatchOf', () => {
   it('reports each file computed again on a line of its own, and leaves the population in flight', () => {
     const directory = createTestTempDir('vat-check-recompute-');
     try {
       const progressLog = `${directory}/progress.jsonl`;
-      const watch = recomputeWatchOf({ progressLog });
+      const watch = rowsWatchOf({ progressLog });
 
-      watch.recomputedFile();
-      watch.recomputedFile();
+      watch.madeRows();
+      watch.madeRows();
 
       const entries = parseProgressLog(readFileSync(progressLog, 'utf-8'));
-      expect(entries).toEqual([{ kind: 'recomputed' }, { kind: 'recomputed' }]);
+      expect(entries).toEqual([{ kind: 'madeRows' }, { kind: 'madeRows' }]);
       expect(unitInFlight([{ kind: 'started' }, ...entries])).toEqual(unitInFlight([{ kind: 'started' }]));
       expect(watch.directory, 'the directory the supervisor removes').toBe(directory);
     } finally {

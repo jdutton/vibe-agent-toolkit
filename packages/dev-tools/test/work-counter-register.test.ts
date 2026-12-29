@@ -22,7 +22,7 @@ import {
 } from '../src/work-counter-register.js';
 
 /** Every `accepted, counted` row of the register by line number, the ones mapped to counters and the ones mapped to an unbuilt mechanism; a row that moves or is added changes it. */
-const EXPECTED_COUNTED_ROWS = [31, 46, 51, 59, 61, 62, 67, 77, 78, 80, 91, 105, 106, 138, 139, 140, 142, 151, 159, 195, 198];
+const EXPECTED_COUNTED_ROWS = [30, 45, 50, 58, 60, 61, 66, 76, 77, 79, 90, 104, 105, 137, 138, 139, 141, 150, 158, 194, 197];
 
 const register = readFileSync(resolveFromImportMeta(import.meta.url, '..', '..', '..', HAZARD_REGISTER_PATH), 'utf-8');
 

@@ -1,18 +1,24 @@
-/** Loads the maps a run reaches, each from its config: `resources.maps.<map>.module` read as git content, then run once. */
+/**
+ * Reaches the maps of a run, each from its config: `resources.maps.<map>.module` is read as git content, and what it
+ * declares is had from the store, or by compiling and running it once.
+ */
 
-import { countWork, everywhere, relativeEscapesRoot, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { readParameters } from '@vibe-agent-toolkit/schema/module-parameters';
+import { countWork, everywhere, mapWithConcurrency, relativeEscapesRoot, safePath, VatError } from '@vibe-agent-toolkit/utils';
 import { GIT_NO_ANSWER_CODE, gitFindRoot, gitLinksCheckedOutAsFiles } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import { type ModuleFiles, repositoryFiles } from '../modules/files.js';
 import type { RunModuleJob } from '../modules/jobs.js';
-import { loadMap, type ModuleRefusal } from '../modules/load-map.js';
+import { loadMap, type LoadedMap, type ModuleRefusal } from '../modules/load-map.js';
 import type { MapConfig } from '../schemas/project-config.js';
 
 import { snapshotGitContentMembers } from './crawl-source.js';
 import { credentialFileOf } from './data-credential-files.js';
 import { resolveRootPath, type RunRoot, runRootOf } from './identity.js';
-import type { ReachedMap } from './map-stage.js';
+import { digestOf } from './map-declaration-subject.js';
+import { type MapStore, readingOnce, storedDeclarations } from './map-declarations.js';
+import type { RowSetDigests } from './row-set-id.js';
 
 /** A map that cannot be used, in VAT's words and then the module's own. */
 export interface MapRefusal {
@@ -60,6 +66,25 @@ function refusalOf(name: string, { message, thrown, printed }: ModuleRefusal): M
   return { code: 'CONFIG_INVALID', message: `The map \`${name}\` cannot be used. ${message}${own}`, printed };
 }
 
+/** What a map declares, and the parameters it is given. */
+export type DeclaredMap = Pick<LoadedMap, 'kinds' | 'tables' | 'parameters'>;
+
+/** A map a statement of the run reaches. */
+export interface ReachedMap {
+  /** Its name in config. */
+  readonly name: string;
+  readonly map: DeclaredMap;
+  /** What identifies its rows, beside each file. */
+  readonly digests: RowSetDigests;
+  /** Its code, compiled now if the store gave what it declares. */
+  readonly load: () => Promise<{ readonly ok: true; readonly map: LoadedMap } | { readonly ok: false; readonly refusal: MapRefusal }>;
+}
+
+/** Does one thing for each map after another: each thread that compiles loads TypeScript first, which costs more than compiling them all does. */
+export function oneByOne<Each, Answer>(maps: readonly Each[], work: (map: Each) => Promise<Answer>): Promise<Answer[]> {
+  return mapWithConcurrency(maps, work, 1);
+}
+
 interface MapsToLoad {
   /** The names of the maps to load, each a key of {@link maps}. */
   readonly names: readonly string[];
@@ -68,25 +93,50 @@ interface MapsToLoad {
   /** The analysis root. The modules may lie anywhere in the repository it is in. */
   readonly root: RunRoot;
   readonly runJob: RunModuleJob;
+  /** Where what each module declares is kept, or undefined for a run that keeps nothing. */
+  readonly store: MapStore | undefined;
 }
 
 /**
- * Loads each named map. One that cannot be used is refused, and the others still load.
+ * Finds what each named map declares: from the store when it holds that for the module's code as it is, else by loading it.
+ * One that cannot be used is refused, and the others are still reached.
  *
  * @throws The coded error of git when it gives no answer: outside a repository no map can be loaded
  */
-export async function loadMaps({ names, maps, configDir, root, runJob }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
-  const { top, files } = filesAround(root);
+export async function loadMaps({ names, maps, configDir, root, runJob, store }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
+  const { top, files: uncached } = filesAround(root);
+  const files = readingOnce(uncached);
   const from = resolveRootPath(configDir);
-  const loads = await Promise.all(names.flatMap((name) => {
+  const wanted = names.flatMap((name) => {
     const config = maps[name];
-    if (config === undefined) return [];
-    const module = safePath.relative(top, resolveAssetReference(config.module, from));
-    return [loadMap({ files, runJob }, { module, parameters: config.parameters ?? {} }).then((load) => ({ name, load }))];
-  }));
-  countWork('map.modulesLoaded', loads.length);
+    return config === undefined ? [] : [{ name, module: safePath.relative(top, resolveAssetReference(config.module, from)), given: config.parameters ?? {} }];
+  });
+  const declarations = await storedDeclarations([...new Set(wanted.map(({ module }) => module))], files, store);
+  const load = async ({ name, module, given }: (typeof wanted)[number], through = files): ReturnType<ReachedMap['load']> => {
+    countWork('map.modulesLoaded', 1);
+    const answer = await loadMap({ files: through, runJob }, { module, parameters: given });
+    return answer.ok ? answer : { ok: false, refusal: refusalOf(name, answer.refusal) };
+  };
+  const digestsOf = (codeDigest: string, { tables, parameters }: DeclaredMap): RowSetDigests => ({
+    codeDigest, tablesDigest: digestOf(tables), parametersDigest: digestOf(parameters), runtimeDigest: store?.runtimeDigest ?? '', mapsBelowDigest: '',
+  });
+  const reached = await oneByOne(wanted, async (each): Promise<ReachedMap | { readonly name: string; readonly refusal: MapRefusal }> => {
+    const { name, module, given } = each;
+    const stored = declarations.served(module);
+    const read = stored === undefined ? undefined : readParameters(stored.declared.parameters, given);
+    // Parameters that do not fit are refused by the load itself, in its own words.
+    if (stored !== undefined && read?.ok === true) {
+      const map = { kinds: stored.declared.kinds, tables: stored.declared.tables, parameters: read.parameters };
+      return { name, map, digests: digestsOf(stored.codeDigest, map), load: () => load(each) };
+    }
+    const { loaded, codeDigest } = await declarations.load(module, (through) => load(each, through));
+    if (!loaded.ok) return { name, refusal: loaded.refusal };
+    const { map } = loaded;
+    return { name, map, digests: digestsOf(codeDigest, map), load: () => Promise.resolve(loaded) };
+  });
+  await declarations.settle();
   return {
-    loaded: loads.flatMap(({ name, load }) => (load.ok ? [{ name, map: load.map }] : [])),
-    refused: new Map(loads.flatMap(({ name, load }) => (load.ok ? [] : [[name, refusalOf(name, load.refusal)] as const]))),
+    loaded: reached.filter((each): each is ReachedMap => 'load' in each),
+    refused: new Map(reached.flatMap((each) => ('refusal' in each ? [[each.name, each.refusal] as const] : []))),
   };
 }

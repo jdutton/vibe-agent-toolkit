@@ -58,7 +58,6 @@ import {
   ROW_SET_ID_FIELDS,
   ROW_SET_INSTANCE_FIELDS,
   isProjectionTable,
-  isRowSetTable,
   queryableRelationSpecs,
   STORE_BOOKKEEPING_TABLES,
   STORED_ROW_LAYOUTS,
@@ -70,9 +69,9 @@ import {
   type ProjectionTableScope,
   type QueryableRelationSpec,
   type RowSetId,
-  type RowSetTableEntry,
   type StoredReduceSpec,
   type StoredRowLayout,
+  type StoredRowSetSpec,
   projectionColumnTypes,
   quoteIdentifier,
 } from '@vibe-agent-toolkit/resources';
@@ -434,7 +433,7 @@ export function createDerivedTableSql(spec: DerivedTableSpec): string {
  * A row set is a pure function of its bytes and variant, shared by every tree holding the bytes,
  * as a blob fact is; its identity is its own leading key columns (`blob, variant`).
  */
-export function createRowSetTableSql(spec: RowSetTableEntry): string {
+export function createRowSetTableSql(spec: StoredRowSetSpec): string {
   return createTable(spec.name, [], spec, spec.primaryKey);
 }
 
@@ -467,12 +466,12 @@ export function deleteStoredReduceSql(spec: StoredReduceSpec): string {
 }
 
 /** The `INSERT` for one row-set table of the run database, one placeholder per declared column. */
-export function insertRowSetSql(spec: RowSetTableEntry): string {
+export function insertRowSetSql(spec: StoredRowSetSpec): string {
   return insertInto(spec.name, spec.columns);
 }
 
 /** A table whose stored rows carry the number their tier's ledger gave their member: a content key, or a row set. */
-type NumberedTable = StoredTableSpec | RowSetTableEntry;
+type NumberedTable = StoredTableSpec | StoredRowSetSpec;
 
 /** How one tier numbers its members. */
 interface NumberedTier {
@@ -547,7 +546,7 @@ export function deleteNumberedRowsSql(spec: NumberedTable, memberCount: number):
  * Bound by name ({@link STORED_ROW_SET_PARAMETERS}): each column the stored row leaves out is the
  * caller's own value for it, answered back, so a reader gets whole rows and never the number.
  */
-export function selectStoredRowSetSql(spec: RowSetTableEntry): string {
+export function selectStoredRowSetSql(spec: StoredRowSetSpec): string {
   const given = Object.entries(ROW_SET_TIER.layout.inLedger).map(([column, ledgerColumn]) => `$${ledgerColumn} AS ${quoteIdentifier(column)}`);
   const own = heldInRows(ROW_SET_TIER, spec.columns).map((column) => quoteIdentifier(column));
   const order = heldInRows(ROW_SET_TIER, spec.primaryKey);
@@ -575,17 +574,47 @@ export function selectInstanceNumberSql(schema: string): string {
   return selectNumberSql(schema, STORE_BOOKKEEPING_TABLES.rowSetInstances, INSTANCE_ID_COLUMN, named);
 }
 
-/** The order {@link selectRowSetNumberSql} binds the ledger's key in. Not by name: this statement runs once a file, and binding by name took longer than the search. */
-export const ROW_SET_LOOKUP_COLUMNS: readonly string[] = [INSTANCE_ID_COLUMN, 'contentKey', 'variant'];
+/** The ledger's columns that tell the row sets of one instance apart, in the order {@link selectRowSetNumbersSql} is given them. */
+export const ROW_SET_MEMBER_COLUMNS: readonly string[] = STORE_BOOKKEEPING_TABLES.rowSetKeys.unique.filter((column) => column !== INSTANCE_ID_COLUMN);
 
 /**
- * The lookup of a row set's number, bound by position as {@link ROW_SET_LOOKUP_COLUMNS}, whatever
- * order the ledger declares them in.
+ * The lookup of the numbers of one instance's row sets, however many: `instanceId` and `members` bound by name, the
+ * members one JSON array holding, for each row set, an array of its {@link ROW_SET_MEMBER_COLUMNS}. It answers a row for
+ * each one the ledger holds: its place in the array (`at`), and its number.
  *
  * @param schema - The schema the store is open or attached under
  */
-export function selectRowSetNumberSql(schema: string): string {
-  return selectNumberSql(schema, { ...STORE_BOOKKEEPING_TABLES.rowSetKeys, unique: ROW_SET_LOOKUP_COLUMNS }, ROW_SET_ID_COLUMN, () => '?');
+export function selectRowSetNumbersSql(schema: string): string {
+  return `SELECT json_each."key" AS "at", k.${quoteIdentifier(ROW_SET_ID_COLUMN)}${fromMembers(schema)}`;
+}
+
+/** Stamps every one of those row sets the ledger holds, `writtenAt` bound by name beside them. */
+export function restampRowSetsSql(): string {
+  const [table, number, stamp] = [ROW_SET_KEYS_TABLE, ROW_SET_ID_COLUMN, WRITTEN_AT_COLUMN].map((name) => quoteIdentifier(name));
+  return `UPDATE ${String(table)} SET ${String(stamp)} = ${named(WRITTEN_AT_COLUMN)} WHERE ${String(number)} IN (SELECT k.${String(number)}${fromMembers('main')})`;
+}
+
+function fromMembers(schema: string): string {
+  const members = ROW_SET_MEMBER_COLUMNS.map((column, at) => ` AND k.${quoteIdentifier(column)} = json_each."value" ->> ${String(at)}`);
+  return ` FROM json_each(${named('members')}) CROSS JOIN ${quoteIdentifier(schema)}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k`
+    + ` ON k.${quoteIdentifier(INSTANCE_ID_COLUMN)} = ${named(INSTANCE_ID_COLUMN)}${members.join('')}`;
+}
+
+/**
+ * What the ledger lacks of the row sets one instance reads as one variant, and each row those it holds have in `spec`: one
+ * statement, however many content keys. It answers nothing of a row set that is held and has no row.
+ *
+ * @param spec - A table of the instance that has a row for few of its row sets
+ * @returns The `SELECT`: `asked`, the content key; `missing`, 1 for one the ledger lacks; and the row's columns.
+ *   `instanceId`, `variant` and `contentKeys`, one JSON array, are bound by name
+ */
+export function selectMissingOrRowSql(spec: StoredRowSetSpec): string {
+  const [key, number] = ['json_each."value"', quoteIdentifier(ROW_SET_ID_COLUMN)];
+  const columns = spec.columns.map((column) => `${joinedColumn(spec, column)} AS ${quoteIdentifier(column)}`);
+  return `SELECT ${key} AS "asked", k.${number} IS NULL AS "missing", ${columns.join(', ')} FROM json_each(${named('contentKeys')})`
+    + ` LEFT JOIN ${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k ON k.${quoteIdentifier(INSTANCE_ID_COLUMN)} = ${named(INSTANCE_ID_COLUMN)} AND k."contentKey" = ${key} AND k."variant" = ${named('variant')}`
+    + ` LEFT JOIN ${quoteIdentifier(spec.name)} AS n ON n.${number} = k.${number}`
+    + ` WHERE k.${number} IS NULL OR n.${number} IS NOT NULL`;
 }
 
 /** The placeholder binding a column's value by the column's name. */
@@ -956,11 +985,6 @@ export function tierPastBudgetSql(ledger: BookkeepingTable, member: string): str
 /** Every projection table, in registry order, as this module sees them. */
 export function allSpecs(): readonly StoredTableSpec[] {
   return storedRelationSpecs().filter((spec) => isProjectionTable(spec));
-}
-
-/** Every row-set table, in registry order. */
-export function rowSetSpecs(): readonly RowSetTableEntry[] {
-  return storedRelationSpecs().filter((spec) => isRowSetTable(spec));
 }
 
 /**

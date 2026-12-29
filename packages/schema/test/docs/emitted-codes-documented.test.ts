@@ -44,6 +44,9 @@ const UNDOCUMENTED_EMITTED_CODES: Record<string, string> = {
   ERR_FS_FILE_TOO_LARGE:
     'Node\'s own error code, reproduced by the counted reader (io/fs/primitives.ts) so a read past the readFile ceiling '
     + 'refuses exactly as fs.readFile did: a node errno, not a VAT validation code. Remove when the reader stops reproducing it.',
+  ERR_SQLITE_ERROR:
+    'node:sqlite\'s own error code, reproduced by the function that fills a map\'s tables (map-tables.ts) so a statement that calls it '
+    + 'is refused as one that calls any unknown function is. Remove when that function goes.',
   FRONTMATTER_NOT_A_MAPPING:
     'a pipeline-oracle snapshot label (parse-fact-snapshot.ts) compared between lanes, never in a report: users meet the '
     + 'condition as the projection\'s frontmatter error and as OKF_FRONTMATTER_NOT_A_MAPPING. Remove when a report carries it.',

@@ -7,13 +7,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 
-import { type RowSetId, rowSetIdText, type WholeRowSet } from '@vibe-agent-toolkit/resources';
+import { type RowSetId, rowSetIdText, type WholeRowSet, storedRowSetSpecs } from '@vibe-agent-toolkit/resources';
 import { contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { rowSetSpecs } from '../../src/schema-sql.js';
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, evictRowSetForTest, openSqliteFactStore } from '../../src/store.js';
 import { bytesByMember, rowSetLedgerBytes, storedRowSetRows } from '../fixtures.js';
 
@@ -107,7 +106,7 @@ describe('the row-set ledger', () => {
     onFile((database) => { database.exec('DELETE FROM "row_set_instances"'); });
     await onStore(1, (store) => store.writeRowSets(uncoveredRowSetWrite(contractRowSet(contractRowSetId('last')))));
     expect(column('SELECT COUNT(*) FROM "row_set_keys"')).toStrictEqual([1]);
-    const owners = new Set(rowSetSpecs().flatMap(({ name }) => column(`SELECT "rowSetId" FROM "${name}"`)));
+    const owners = new Set(storedRowSetSpecs().flatMap(({ name }) => column(`SELECT "rowSetId" FROM "${name}"`)));
     expect([...owners]).toStrictEqual(column('SELECT "rowSetId" FROM "row_set_keys"'));
   });
 
@@ -135,9 +134,9 @@ describe('the row-set ledger', () => {
   it('is evicted past the budget by its key rows alone', async () => {
     await onStore(DEFAULT_ROW_SET_TIER_BUDGET_BYTES, (store) => store.writeRowSets(uncoveredRowSetWrite(...filesOf(FILES, CUSTOM))));
     // Leave of each row set what one with no rows has: its key row, and the bytes recorded for it.
-    const [ofRows] = Object.values(bytesByMember(directory, (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))));
+    const [ofRows] = Object.values(bytesByMember(directory, (database) => storedRowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))));
     onFile((database) => {
-      for (const { name } of rowSetSpecs()) database.exec(`DELETE FROM "${name}"`);
+      for (const { name } of storedRowSetSpecs()) database.exec(`DELETE FROM "${name}"`);
       database.prepare('UPDATE "row_set_keys" SET "bytes" = "bytes" - ?').run(ofRows ?? 0);
     });
     const [ofKeyRow = 0] = Object.values(rowSetLedgerBytes(directory));

@@ -8,11 +8,18 @@ import { ROOT_PATH_COLUMNS, routeRowSchema } from '../schemas/projection-row-set
 
 import { type ColumnRoles, OTHER, projectionRowShape, ROOT_RELATIVE_PATH } from './column-kinds.js';
 import type { DerivedTableSpec } from './derived-table-registry.js';
+import type { MapRowRow } from './map-row-sets.js';
+import type { RowSetInstanceFields } from './row-set-id.js';
+import type { FactStore } from './store.js';
 
-/** One relation of a map, and its rows for a run. */
-export interface MapRelation {
-  readonly spec: DerivedTableSpec;
-  readonly rows: readonly Readonly<Record<string, unknown>>[];
+/** The relations of one map in a run. The backend makes each table's rows from the routes and the row sets, and no row is read here. */
+export interface MapRelations {
+  /** `<map>__routes`: which files the map was given, the row set of each, and how it stands. */
+  readonly routes: { readonly spec: DerivedTableSpec; readonly rows: readonly Readonly<Record<string, unknown>>[] };
+  /** `<map>__<table>`, in the order the map declares them: a row names its table by its place here. */
+  readonly tables: readonly DerivedTableSpec[];
+  /** The rows of the `map_rows` table of every file in state `facts`: in hand, or in the store, under the instance the map is. */
+  readonly rowSets: { readonly rows: readonly MapRowRow[] } | { readonly stored: { readonly store: FactStore; readonly instance: RowSetInstanceFields } };
 }
 
 const VariantSchema = z.string().describe('The kind the map read the file as');

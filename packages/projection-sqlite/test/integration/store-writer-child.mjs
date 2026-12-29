@@ -204,7 +204,7 @@ async function coveringRowSetWrite() {
     const absent = coverable.filter((id) => !held.has(rowSetIdText(id)));
     writeFileSync(safePath.join(barrier, `${writerId}.ready`), '');
     await awaitPeers(barrier, Number(peers));
-    await store.writeRowSets({ sets: [...absent, ...extracted].map((id) => contractRowSet(id)), coveredAtRead: covered });
+    await store.writeRowSets({ sets: [...absent, ...extracted].map((id) => contractRowSet(id)), coveredAtRead: covered, restampsCovered: true });
   } finally {
     await store.close();
   }
@@ -277,7 +277,7 @@ async function membersKilled(write) {
 }
 
 const writeWideRowSets = (store, seeds) => store.writeRowSets({
-  sets: seeds.map((seed) => wideRowSet(contractRowSetId(seed), iterations)), coveredAtRead: [],
+  sets: seeds.map((seed) => wideRowSet(contractRowSetId(seed), iterations)), coveredAtRead: [], restampsCovered: true,
 });
 
 const writeWideBlobs = (store, seeds) => store.writeBlobFacts({

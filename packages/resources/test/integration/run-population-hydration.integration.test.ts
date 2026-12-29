@@ -275,6 +275,7 @@ function callsFailing(
       readExtent: (key, request) => inner.readExtent(key, request),
       writeRowSets: (write) => failing(faults.write, () => inner.writeRowSets(write)),
       readRowSets: (ids, request) => inner.readRowSets(ids, request),
+      readMapRowSets: (groups) => inner.readMapRowSets(groups),
       readReduces: (subjects, limit) => inner.readReduces(subjects, limit),
       writeReduces: (writes, held) => failing(faults.write, () => inner.writeReduces(writes, held)),
       readReducedRows: (keys, relation) => inner.readReducedRows(keys, relation),

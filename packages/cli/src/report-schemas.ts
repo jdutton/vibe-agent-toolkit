@@ -600,7 +600,7 @@ const EXPORTS: readonly ExportedTypeShape[] = [
   ...exported('rag', ['ChunkingResult', 'DocumentResult', 'IndexResult', 'RAGResult'], LIBRARY_RESULT),
   ...exported('resource-compiler', ['CompileResult', 'ParseResult'], LIBRARY_RESULT),
   ...exported('resources', [
-    'BlobPopulationResult', 'ContentFetchResult', 'DataStageResult', 'MapStageResult', 'OkfBundleReport',
+    'BlobPopulationResult', 'ContentFetchResult', 'DataStageResult', 'OkfBundleReport',
     'ParseResult', 'PopulateResult', 'ProjectionDocument', 'QueryPopulateResult', 'ResolveLocalHrefResult',
     'RunResult', 'ValidationResult',
   ], LIBRARY_RESULT),

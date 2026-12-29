@@ -103,6 +103,8 @@ class RowSetStore implements FactStore {
     return Promise.resolve(new Map(read) as unknown as RowSetRead<Table>);
   }
 
+  readMapRowSets(): Promise<never> { return Promise.reject(this.failure); }
+
   writeRowSets(write: RowSetWrite): Promise<number> {
     for (const { id, rows } of write.sets) this.held.set(rowSetIdText(id), { id, rows: { ...emptyRowSets(), ...rows } });
     return Promise.resolve(0);
@@ -262,7 +264,7 @@ describe('a row set evicted between a head read and a later read', () => {
     store.evict(a.id);
     await reads.rowSets([a.id], { tables: ['dataNodes'] });
     // Another process files it again: the run still holds it absent.
-    await store.writeRowSets({ sets: [a], coveredAtRead: [] });
+    await store.writeRowSets({ sets: [a], coveredAtRead: [], restampsCovered: true });
     const asked = store.asked.length;
 
     expect(await coveredBy(reads, [a.id]), 'absent for the run').toEqual([]);
@@ -275,7 +277,7 @@ describe('a row-set write through the reader', () => {
     const { a, b, store, reads } = twoRowSets();
     await reads.rowSets([a.id, b.id], { tables: ['dataFiles'] });
 
-    await reads.writeSets({ sets: [b], coveredAtRead: [a.id] });
+    await reads.writeSets({ sets: [b], coveredAtRead: [a.id], restampsCovered: true });
     await reads.rowSets([a.id, b.id], { tables: ['dataFiles'] });
 
     expect(store.readsOf(a.id, 'dataFiles'), 'a covered id is not read again').toBe(1);
@@ -293,6 +295,11 @@ describe('the reader holds the port to its answer', () => {
     const retried = await reads.rowSets([a.id], { tables: ['dataNodes'] });
 
     expect(retried.get(rowSetIdText(a.id))?.dataNodes).toEqual(a.rows.dataNodes);
+  });
+
+  it('codes a rejected read of the maps\' row sets as the store\'s too', async () => {
+    const { store, reads } = twoRowSets();
+    await expect(reads.mapSets([])).rejects.toMatchObject({ code: PROJECTION_STORE_READ_FAILED_CODE, cause: store.failure });
   });
 
   it('refuses an answer without presence', async () => {

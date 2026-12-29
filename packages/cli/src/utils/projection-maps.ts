@@ -1,7 +1,7 @@
 /**
- * The maps an adopter wrote (`resources.maps`), in one run of the query lane: which of them its statements reach, those
- * loaded and run over their files, and what refuses a statement that reaches one with no rows to give. A run whose
- * statements reach none does nothing here.
+ * The maps an adopter wrote (`resources.maps`), in one run of the query lane: which of them its statements reach, the row
+ * sets they are asked for, which the row-set stage serves or has made, and what refuses a statement that reaches one with
+ * no rows to give. A run whose statements reach none does nothing here.
  */
 
 import {
@@ -9,16 +9,18 @@ import {
   dataStageContentOf,
   gitContentPathsOf,
   loadMaps,
-  MAP_ROWS_HELD_BYTES,
   mapCtesOf,
-  type MapRelation,
+  type MapRelations,
   mapsReachedBy,
+  type MapStage,
+  type MapStore,
   mapsRoutingFor,
   mapUnusedFindings,
   type PathProjection,
   type PopulationRun,
   type ProjectConfig,
-  runMapStage,
+  type RoutedMaps,
+  routeMaps,
   type StagedMap,
 } from '@vibe-agent-toolkit/resources';
 import { resolveFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -47,7 +49,7 @@ export function mapsField(tallies: MapTallies): { maps?: Record<string, z.infer<
 
 /** What a run's maps gave. */
 export interface RunMaps {
-  readonly relations: readonly MapRelation[];
+  readonly relations: readonly MapRelations[];
   readonly tallies: MapTallies;
   /** By map: why no statement that reaches it is answered. */
   readonly refusals: ReadonlyMap<string, LensRefusal>;
@@ -92,42 +94,62 @@ interface MapsRun {
   readonly statements: readonly string[];
   readonly projection: PathProjection;
   readonly populationRun: PopulationRun;
+  /** Where what each map declares is kept, or undefined for a run that keeps nothing. Asked only by a run that reaches a map. */
+  readonly store: () => Promise<MapStore | undefined>;
   /** The refusal of every map when git gives no answer; throws an error that is not git's. */
   readonly gitNoAnswer: (error: unknown) => LensRefusal;
 }
 
-/** Loads and runs every map the run's statements reach. */
-export async function runMaps(run: MapsRun): Promise<RunMaps> {
+/** The maps a run's statements reach, before any row is served or made. */
+interface ReachedMaps {
+  /** Those the row-set stage is to serve or make, or undefined when there are none. */
+  readonly routed: RoutedMaps | undefined;
+  readonly refusals: RunMaps['refusals'];
+}
+
+const NONE_REACHED: ReachedMaps = { routed: undefined, refusals: new Map() };
+
+/** Finds every map the run's statements reach, and the files of each. */
+export async function reachMaps(run: MapsRun): Promise<ReachedMaps> {
   const names = mapsReachedIn(run.root, run.statements);
-  if (names.length === 0) return NO_MAPS;
+  if (names.length === 0) return NONE_REACHED;
   try {
     return await mapsOver(run, names);
   } catch (error) {
     const refused = run.gitNoAnswer(error);
-    return { ...NO_MAPS, refusals: new Map(names.map((name) => [name, refused])) };
+    return { routed: undefined, refusals: new Map(names.map((name) => [name, refused])) };
   }
 }
 
-async function mapsOver({ root, projection, populationRun }: MapsRun, names: readonly string[]): Promise<RunMaps> {
+async function mapsOver({ root, projection, populationRun, store }: MapsRun, names: readonly string[]): Promise<ReachedMaps> {
   const config = loadConfigCached(root, 'source');
   const runJob = populationRun.dispatcher.moduleJob;
   const settled = populationRun.content.rootOf(root);
-  const { loaded, refused } = await loadMaps({ names, maps: configuredMaps(config), configDir: getConfigDir(configPathFor(root)), root: settled, runJob });
-  const stage = await runMapStage({
+  const { loaded, refused } = await loadMaps({ names, maps: configuredMaps(config), configDir: getConfigDir(configPathFor(root)), root: settled, runJob, store: await store() });
+  const routed = await routeMaps({
     projection: { ...projection, roots: [settled] },
     maps: loaded,
     routing: mapsRoutingFor(config),
     gitContentPaths: gitContentPathsOf,
     content: dataStageContentOf(populationRun.content),
     runJob,
-    rowBytesHeld: MAP_ROWS_HELD_BYTES,
   });
+  return { routed, refusals: lensRefusalsOf(refused) };
+}
+
+const lensRefusalsOf = (refused: ReadonlyMap<string, { readonly code: 'CONFIG_INVALID'; readonly message: string }>): RunMaps['refusals'] =>
+  new Map([...refused].map(([name, { code, message }]) => [name, { refusal: code, refused: message }]));
+
+/** What the run's maps gave, once the row-set stage is done with `stage`, over the store that holds their rows. */
+export function mapsGiven(root: string, { refusals }: ReachedMaps, stage: MapStage | undefined, store: Parameters<MapStage['result']>[0]): RunMaps {
+  if (stage === undefined) return { ...NO_MAPS, refusals };
+  const { staged, refused, noRows, inertGlobs } = stage.result(store);
   return {
-    relations: [...stage.staged.values()].flatMap(({ relations }) => relations),
-    tallies: Object.fromEntries([...stage.staged].map(([name, { examined, dropped }]: [string, StagedMap]) => [name, { files: examined, dropped }])),
-    refusals: new Map([...refused, ...stage.refused].map(([name, { code, message }]) => [name, { refusal: code, refused: message }])),
-    noRows: stage.noRows,
-    inertGlobs: resolveFindings(stage.inertGlobs, config?.resources?.validation ?? {}),
+    relations: [...staged.values()].map(({ relations }) => relations),
+    tallies: Object.fromEntries([...staged].map(([name, { examined, dropped }]: [string, StagedMap]) => [name, { files: examined, dropped }])),
+    refusals: new Map([...refusals, ...lensRefusalsOf(refused)]),
+    noRows,
+    inertGlobs: resolveFindings(inertGlobs, loadConfigCached(root, 'source')?.resources?.validation ?? {}),
   };
 }
 

@@ -76,6 +76,7 @@ import { deepFreeze } from '@vibe-agent-toolkit/utils';
 import type { ZodType } from 'zod';
 
 import type { ContentKey } from '../content-key.js';
+import { MapDeclarationSchema } from '../modules/declaration.js';
 import { schemaShapeSource } from '../schemas/parse-facts.js';
 import type { ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
 import { StoredDataVerdictSchema } from '../schemas/stored-data-verdict.js';
@@ -84,8 +85,9 @@ import { ResolveDocumentSchema, TsconfigDocumentSchema, type RootlessRows } from
 import { projectionColumnTypes, type ProjectionColumnTypeSource } from './column-kinds.js';
 import { allDerivedSpecs, isProjectionTable, storedRelationSpecs, type DerivedTableSpec, type StoredRelationSpec } from './derived-table-registry.js';
 import type { HarnessId } from './harness/profile.js';
+import { type MapFailureRow, type MapRowSetTableEntry, storedRowSetSpecs } from './map-row-sets.js';
 import type { Projection } from './projection.js';
-import type { RowSetId, RowSetIdText } from './row-set-id.js';
+import type { RowSetId, RowSetIdText, RowSetInstanceFields } from './row-set-id.js';
 import type { RowSetRowTypes, RowSetTableName } from './row-set-table-registry.js';
 import {
   BLOB_BYTE_MEASURE,
@@ -200,8 +202,8 @@ export interface BlobFactsRead<Table extends BlobScopedTableName> {
   readonly present: ReadonlySet<ContentKey>;
 }
 
-/** One row of a row-set table: a built-in table's own row type, any other table's as an object. */
-export type RowSetRowOf<Table extends string> = Table extends RowSetTableName ? RowSetRowTypes[Table] : object;
+/** One row of a row-set table: a built-in table's own row type, a map's failure, any other table's as an object. */
+export type RowSetRowOf<Table extends string> = Table extends RowSetTableName ? RowSetRowTypes[Table] : Table extends 'mapFailures' ? MapFailureRow : object;
 
 /** One row set's rows of some tables, each table present, empty when it holds no row of the row set. */
 export type RowSetTables<Table extends string> = { readonly [Name in Table]: readonly RowSetRowOf<Name>[] };
@@ -223,6 +225,22 @@ export interface RowSetRequest<Table extends string> {
  * has. Rows are filed under the id they were read by: a row alone cannot name its row set.
  */
 export type RowSetRead<Table extends string> = ReadonlyMap<RowSetIdText, RowSetTables<Table>>;
+
+/** Row sets of one instance, read as one variant: a map's, whose files differ in nothing else. */
+export interface RowSetGroup {
+  readonly instance: RowSetInstanceFields;
+  readonly variant: string;
+  /** Each file's content key, once. */
+  readonly contentKeys: readonly ContentKey[];
+}
+
+/** What {@link FactStore.readMapRowSets} answers for one group: all it says of any other row set is that the ledger holds it. */
+export interface MapRowSetsRead {
+  /** The content keys whose row set the ledger does not hold. */
+  readonly missing: readonly ContentKey[];
+  /** The failures of those it holds. */
+  readonly failures: readonly MapFailureRow[];
+}
 
 /** One whole row set: its id, and its rows by table key, every table of its instance present. */
 export interface WholeRowSet {
@@ -259,7 +277,7 @@ function isRowOf(id: RowSetId, row: Readonly<{ blob?: unknown; variant?: unknown
 
 /**
  * One {@link FactStore.writeRowSets}: the row sets the run extracted and the ones its read covered,
- * which together are the row sets it holds. Both fields required: an omitted coverage would leave
+ * which together are the row sets it holds. Every field required: an omitted coverage would leave
  * what the run was served open to this write's own eviction.
  */
 export interface RowSetWrite {
@@ -267,13 +285,21 @@ export interface RowSetWrite {
   readonly sets: readonly WholeRowSet[];
   /** The other row sets the run holds: read from the store or written to it earlier in the run. */
   readonly coveredAtRead: readonly RowSetId[];
+  /** Whether to re-stamp the covered ones: once a run, on its first write, since each costs a ledger write. */
+  readonly restampsCovered: boolean;
 }
 
-/** The two reduces whose per-subject answers the reduce tier keeps. */
-export type ReduceName = 'tsconfig' | 'tsResolve';
+/** The reduces of the data stage, which report each subject and count it. */
+export type StepReduceName = 'tsconfig' | 'tsResolve';
 
 /**
- * Every answer the reduce tier keeps: the two reduces, and the validate lane's data-schema verdicts
+ * The reduces whose answers the tier keeps with the calls that made them: the data stage's, and what the module of
+ * each adopter's map declares (`map-declarations.ts`: one document, no rows, a call for each file of its code).
+ */
+export type ReduceName = StepReduceName | 'mapDeclaration';
+
+/**
+ * Every answer the reduce tier keeps: the reduces, and the validate lane's data-schema verdicts
  * (one document per row set and schema set, no rows and no recorded calls).
  */
 export type StoredReduceName = ReduceName | 'dataSchemaVerdict';
@@ -287,6 +313,7 @@ export type StoredReduceName = ReduceName | 'dataSchemaVerdict';
 export const STORED_REDUCE_RELATIONS = {
   tsconfig: [],
   tsResolve: ['ts_import_targets', 'ts_program_files', 'ts_import_conditions'],
+  mapDeclaration: [],
   dataSchemaVerdict: [],
 } as const satisfies Readonly<Record<StoredReduceName, readonly string[]>>;
 
@@ -297,6 +324,7 @@ export const STORED_REDUCE_RELATIONS = {
 export const STORED_REDUCE_DOCUMENTS: Readonly<Record<StoredReduceName, ZodType>> = {
   tsconfig: TsconfigDocumentSchema,
   tsResolve: ResolveDocumentSchema,
+  mapDeclaration: MapDeclarationSchema,
   dataSchemaVerdict: StoredDataVerdictSchema,
 };
 
@@ -589,7 +617,7 @@ export interface FactStore {
    *
    * In one transaction it (1) replaces every row set of `sets` whole (delete, then insert, across
    * every table of its instance), recorded with the `storedRowBytes` of its rows and the
-   * `rowSetKeyRowBytes` of its own ledger row; (2) re-stamps each
+   * `rowSetKeyRowBytes` of its own ledger row; (2) with `restampsCovered`, re-stamps each
    * `coveredAtRead` id still in the ledger, its rows and its recorded bytes kept; one evicted since
    * the read is left absent, since the write carries no row of it; (3) evicts past the row-set
    * budget, newest kept, never an id the write names. An id in both lists is replaced. A row set is
@@ -617,6 +645,14 @@ export interface FactStore {
   ): Promise<RowSetRead<Table>>;
 
   /**
+   * Which of the maps' row sets the ledger holds, and which of those are failures: by group, for a run asks for every file
+   * times every map, and what it costs must grow with the maps. Read in one transaction.
+   *
+   * @returns An answer for each group, in their order
+   */
+  readMapRowSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]>;
+
+  /**
    * Look up the stored answers of some reduce subjects: for each, up to `limit` candidates sharing
    * its reduce, subject and anchor, newest first (`writtenAt`, then `rowid`). Returns the
    * candidates' calls and documents and never their rows: the caller replays the calls, and only a
@@ -630,7 +666,7 @@ export interface FactStore {
    * of them. A key already in the ledger is the same answer, so it inserts nothing and is
    * re-stamped, unless the write `replace`s it: then the held answer is forgotten and the write's
    * filed in its place. Every key in `held` is re-stamped too and never evicted by this write; the tier is
-   * then evicted past its budget, oldest first. Only successes are stored.
+   * then evicted past its budget, oldest first. Only an answer its key decides is stored.
    *
    * With no `writes` it files nothing and only re-stamps `held`: a courtesy to the ledger, so the
    * backend makes it best-effort and resolves `false` when the re-stamp did not land (a busy,
@@ -788,7 +824,7 @@ export interface FactStore {
  * safePath.join(vatCacheNamespaceRoot(), projectionStoreDirectoryName())
  */
 export function projectionShapeDigest(): string {
-  memoizedShapeDigest ??= shapeDigestOf(storedRelationSpecs(), STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
+  memoizedShapeDigest ??= shapeDigestOf([...storedRelationSpecs().filter(isProjectionTable), ...storedRowSetSpecs()], STORE_BOOKKEEPING_TABLES, STORED_ROW_LAYOUTS, BLOB_BYTE_MEASURE, storedReduceSpecs(), STORED_REDUCE_DOCUMENTS);
   return memoizedShapeDigest;
 }
 
@@ -798,7 +834,7 @@ export function projectionShapeDigest(): string {
  * the real ones. Exported so a test can ask what a perturbed declaration hashes to.
  */
 export function shapeDigestOf(
-  specs: readonly StoredRelationSpec[],
+  specs: readonly (StoredRelationSpec | MapRowSetTableEntry)[],
   bookkeeping: StoreBookkeepingTables,
   layouts: StoredRowLayouts,
   measure: BlobByteMeasure,
@@ -838,7 +874,7 @@ export function shapeDigestOf(
  * head and variants), its key, its column kinds (a scalar's companions included, which the JSON
  * Schema of its union cannot show) and its row schema's shape.
  */
-function storedSpecShape(spec: StoredRelationSpec): string {
+function storedSpecShape(spec: StoredRelationSpec | MapRowSetTableEntry): string {
   const placement = spec.kind === 'projection'
     ? `${spec.scope}\0${spec.contextColumn ?? ''}\0${spec.partitionColumn ?? ''}`
     : `${spec.instance}\0${String(spec.head)}\0${spec.variants.join(',')}`;

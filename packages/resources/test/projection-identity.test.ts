@@ -56,6 +56,13 @@ describe('the id of a run\'s root', () => {
   });
 });
 
+describe('a root that is not there', () => {
+  it('is itself, on the drive it names on Windows, whatever the current folder is', () => {
+    const absent = safePath.resolve('/no-such-tree/project');
+    expect(resolveRootPath(absent)).toBe(toForwardSlash(absent));
+  });
+});
+
 describe('a root opened through a link', () => {
   const cap = symlinkCapability();
 

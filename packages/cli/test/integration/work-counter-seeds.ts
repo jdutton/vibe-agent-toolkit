@@ -1303,19 +1303,23 @@ const VALIDATED_SEED: Seed = claimingSeed({
  */
 const MAPPED_SEED: Seed = {
   prepare: async (scope) => {
-    const query = queriedTree(scope, {
+    const { root, query } = queriedTreeAt(scope, {
       'a.txt': 'a',
       'b.txt': 'b',
       'same-as-b.txt': 'b',
       'sizes.ts': "import { defineMap } from 'vibe-agent-toolkit/authoring';\nexport default defineMap({ input: { kinds: ['raw'] }, tables: { sizes: { size: { type: 'integer' } } }, map: ({ text }) => ({ sizes: [{ size: text.length }] }) });\n",
       'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    raw_sizes: { module: ./sizes.ts, include: ["*.txt"] }\n',
-    }, 'SELECT size FROM raw_sizes__sizes JOIN raw_sizes__routes USING (path)');
+    });
+    // The population alone: no statement of it names the map, so the store holds none of its rows.
     await query();
-    return query;
+    return queryOf(root, 'SELECT size FROM raw_sizes__sizes JOIN raw_sizes__routes USING (path)');
   },
   delta: {
     'map.modulesLoaded': 1,
     'map.filesMapped': 2,
+    // A row of each file.
+    'store.rows.written.persistent': 2,
+    'store.writes.persistent': 1,
     // The two files, probed once each and read through one `cat-file --batch`.
     'content.gitRead': 2,
     'content.gitSized': 2,

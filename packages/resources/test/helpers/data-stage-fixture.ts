@@ -156,6 +156,8 @@ export interface StageOptions {
   readonly reads?: ReturnType<typeof runStoredReads>;
   readonly extractor?: DataStageInput['extractor'];
   readonly seams?: DataStageSeams;
+  /** The run's maps; none unless given. */
+  readonly maps?: DataStageInput['maps'];
   /** The `data` instance's routing; the default unless given. */
   readonly routing?: DataStageInput['routing']['data'];
   /** The `ts` instance's routing; the default unless given. */
@@ -184,6 +186,7 @@ export function stageInput(files: readonly Realized[], options: StageOptions): D
     extractor: options.extractor ?? extractorOf(),
     store: store === undefined ? undefined : { store, reads: (options.reads ?? runStoredReads()).of(store) },
     seams: options.seams ?? NO_DATA_STAGE_SEAMS,
+    maps: options.maps,
     repositoryTop: options.repositoryTop ?? (() => null),
     ...(options.tsconfig === undefined ? {} : { tsconfig: options.tsconfig }),
     ...(options.rowBytesHeld === undefined ? {} : { rowBytesHeld: options.rowBytesHeld }),

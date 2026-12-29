@@ -396,6 +396,7 @@ export {
   type RowSetIdOf,
   type RowSetIdText,
   type RowSetInstanceField,
+  type RowSetInstanceFields,
   type RowSetVariants,
 } from './projection/row-set-id.js';
 export type {
@@ -472,6 +473,8 @@ export {
   type HarnessPair,
   type ProjectionTableNamesOfScope,
   type RowSetRead,
+  type MapRowSetsRead,
+  type RowSetGroup,
   type RowSetRequest,
   type RowSetTables,
   type RowSetWrite,
@@ -625,6 +628,7 @@ export {
   gitContentPathsOf,
   instanceDemanded,
   NO_DATA_STAGE_SEAMS,
+  NO_INSTANCE_DEMANDED,
   rowSetDefectIssues,
   rowSetDemandOf,
   runDataStage,
@@ -639,10 +643,12 @@ export type { RowSetDemand } from './projection/row-set-instances.js';
 // running them over the files each one gets. Their relations' specs are made in the run.
 export { mapCtesOf, mapsReachedBy } from './projection/statement-relations.js';
 export { absentMapModule, loadMaps, type MapRefusal } from './projection/map-loading.js';
+export type { MapStore } from './projection/map-declarations.js';
 export { mapsRoutingFor, mapUnusedFindings } from './projection/map-routing.js';
-export type { MapRelation } from './projection/map-relations.js';
+export type { MapRelations } from './projection/map-relations.js';
+export { MAP_ROW_SET_TABLES, type MapFailureRow, type MapRowRow, storedRowSetSpecs, type StoredRowSetSpec } from './projection/map-row-sets.js';
 export { runMapOnText, type RunResult, type SqlRow, type SqlRows } from './projection/run-map-on-text.js';
-export { MAP_ROWS_HELD_BYTES, runMapStage, type MapStageResult, type StagedMap } from './projection/map-stage.js';
+export { MapStage, routeMaps, type RoutedMaps, type StagedMap } from './projection/map-stage.js';
 // The workspace resolve step's answer (`DataStageResult.workspace`).
 export type { WorkspaceAnswer } from './projection/workspace-packages.js';
 // The tsconfig resolve step's answer (`DataStageResult.tsconfig`) and the compiler set a project's

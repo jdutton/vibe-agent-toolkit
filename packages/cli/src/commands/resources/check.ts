@@ -85,7 +85,7 @@ import {
   type ColumnsOfStatement,
   type PopulationExtent,
   type ProjectionProvenance,
-  type RecomputeWatch,
+  type RowsWatch,
 } from '../../utils/projection-query.js';
 import { relationBoundsFor } from '../../utils/relation-limits.js';
 import { RUN_INTEGRITY_CODE, runIntegrityFinding } from '../../utils/run-integrity.js';
@@ -98,7 +98,7 @@ import {
   letSupervisorLossSurface,
   parseProgressLog,
   populationEntry,
-  recomputeWatchOf,
+  rowsWatchOf,
   unitInFlight,
   type ProgressEntry,
   type UnitInFlight,
@@ -1852,7 +1852,7 @@ async function runChecksHere(
     logger,
     validation: config?.resources?.validation,
     onProgress,
-    watched: child === undefined ? undefined : recomputeWatchOf(child),
+    watched: child === undefined ? undefined : rowsWatchOf(child),
   });
   const { issues, costs, ...populated } = outcome;
   // The checks ran synchronously: a supervisor lost meanwhile ends this child HERE, unpublished.
@@ -1909,7 +1909,7 @@ function runOutcome(options: {
   logger: Logger;
   validation: ValidationConfig | undefined;
   onProgress: ProgressSink | undefined;
-  watched: RecomputeWatch | undefined;
+  watched: RowsWatch | undefined;
 }): Promise<CheckOutcome> {
   const { root, checks, only, base, logger, validation, onProgress, watched } = options;
   // 🪤 **No `preflight` here, deliberately.** `withQueriedProjection` can compile

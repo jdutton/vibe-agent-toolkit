@@ -54,10 +54,10 @@
 
 - **The projection store rebuilds once.** Its shape now covers the row-set tables and their ledger
   (`row_set_keys`), so the first run after upgrading starts cold in a new store directory.
-- **Library (`@vibe-agent-toolkit/resources`): `FactStore` requires `readRowSets` and
-  `writeRowSets`**; every implementation and wrapper must provide or forward them.
-  `writeRowSets` takes `{ sets, coveredAtRead }`, whole row sets beside the ids alone of those the
-  store already covers; `readRowSets` answers a map by `rowSetIdText` that holds an entry for exactly
+- **Library (`@vibe-agent-toolkit/resources`): `FactStore` requires `readRowSets`,
+  `readMapRowSets` and `writeRowSets`**; every implementation and wrapper must provide or forward them.
+  `writeRowSets` takes `{ sets, coveredAtRead, restampsCovered }`: whole row sets, the ids alone of those the
+  store already covers, and whether to re-stamp those; `readRowSets` answers a map by `rowSetIdText` that holds an entry for exactly
   the row sets the store has, with the tables asked for and no other.
   An implementation matches a row set by every field in `ROW_SET_ID_FIELDS`, and refuses what `assertWholeRowSet` refuses.
   `blobRowBytes` is renamed `storedRowBytes`. `ProjectionColumnKind` gains `'scalar'` and

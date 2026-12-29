@@ -262,8 +262,8 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * compiled): once per collection per holder of the config (a registry, a MIME resolver, a scoped
  * filter), never once per file matched.
  *
- * `rowSet.*` counts the row-set tier (the `data` instance's stored rows), only in a run whose
- * statements name a row-set relation or a derived relation a row-set instance produces:
+ * `rowSet.*` counts the row-set tier, only in a run whose statements name a row-set relation, a
+ * derived relation a row-set instance produces or a map's table:
  * `rowSet.extracted` one per row set extracted from its bytes; `rowSet.storeServed` one per
  * row set the coverage read found stored (paths with the same bytes and variant share one row set); `rowSet.refused` one per routed pair that is
  * defective or refused; `rowSet.rows.decoded` the row-set rows decoded into JavaScript from the
@@ -272,7 +272,8 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  *
  * `map.modulesLoaded` counts each adopter map whose module a run compiled and ran to read what it
  * declares; `map.filesMapped` each distinct content one map gave rows for. Both are 0 in a run whose
- * statements name no map's table.
+ * statements name no map's table, and in one the store serves all its maps' rows. A row set of a map
+ * the store serves counts in `rowSet.storeServed`; one made anew counts here, never in `rowSet.extracted`.
  *
  * `dataSchema.verdicts.*` counts the validate lane's data-schema verdicts, one per distinct (row
  * set, schema set) pair asked, with the store on or off: `served` from the store, `computed` from

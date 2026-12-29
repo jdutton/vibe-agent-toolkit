@@ -215,6 +215,7 @@ function viewOf(transform: (rows: DamageableRows) => DamageableRows): FactStore 
     },
     writeBlobFacts: (write) => store.writeBlobFacts(write),
     readRowSets: (ids, request) => store.readRowSets(ids, request),
+    readMapRowSets: (groups) => store.readMapRowSets(groups),
     writeRowSets: (write) => store.writeRowSets(write),
     readReduces: (subjects, limit) => store.readReduces(subjects, limit),
     writeReduces: (writes, held) => store.writeReduces(writes, held),

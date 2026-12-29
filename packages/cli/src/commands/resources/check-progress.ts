@@ -50,7 +50,7 @@ import { z } from 'zod';
 import { turnEventLoop } from '../../utils/event-loop.js';
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
 import { mapsField, MapTallySchema } from '../../utils/projection-maps.js';
-import type { PopulationExtent, ProjectionProvenance, RecomputeWatch } from '../../utils/projection-query.js';
+import type { PopulationExtent, ProjectionProvenance, RowsWatch } from '../../utils/projection-query.js';
 
 import { SUPERVISED_RUN_NOUN, type SupervisedChild, type SupervisedVerb } from './check-supervisor.js';
 
@@ -109,13 +109,14 @@ const PopulationEntrySchema = z.strictObject({
 });
 
 /**
- * A run whose store failed, or is too full to keep its rows, has computed one more file. The budget then
- * bounds one file and not the whole: such a run may compute everything twice, or every time, and
- * `vat validate`'s bound cannot be raised. While the store has room without pushing rows out, the budget
- * bounds the population as a whole.
+ * An adopter's maps have run on one more file, or a run whose store failed, or is too full to keep its rows,
+ * has computed one more. The budget then bounds one file and not the whole: how long a first run over every file
+ * takes is the maps' to decide, and a run without a usable store may compute everything twice, or every time, and
+ * `vat validate`'s bound cannot be raised. In a run that maps no file, while the store has room without
+ * pushing rows out, the budget bounds the population as a whole.
  */
-const RecomputedEntrySchema = z.strictObject({
-  kind: z.literal('recomputed'),
+const MadeRowsEntrySchema = z.strictObject({
+  kind: z.literal('madeRows'),
 });
 
 /**
@@ -230,7 +231,7 @@ const StatementsCompleteEntrySchema = z.strictObject({
 
 const ProgressEntrySchema = z.discriminatedUnion('kind', [
   StartedEntrySchema,
-  RecomputedEntrySchema,
+  MadeRowsEntrySchema,
   NotAdmittedEntrySchema,
   PopulationEntrySchema,
   StartEntrySchema,
@@ -406,14 +407,14 @@ export function createProgressWriter(
 }
 
 /**
- * What a supervised child gives the query lane for rows it has to compute again.
+ * What a supervised child gives the query lane for rows it computes again, or by an adopter's maps.
  *
  * @param child - Where the supervisor is watching
  * @returns The directory the supervisor removes, and a report into the progress log for each file
  */
-export function recomputeWatchOf(child: Pick<SupervisedChild, 'progressLog'>): RecomputeWatch {
+export function rowsWatchOf(child: Pick<SupervisedChild, 'progressLog'>): RowsWatch {
   const write = createProgressWriter(child);
-  return { directory: dirname(child.progressLog), recomputedFile: () => { write({ kind: 'recomputed' }); } };
+  return { directory: dirname(child.progressLog), madeRows: () => { write({ kind: 'madeRows' }); } };
 }
 
 /**

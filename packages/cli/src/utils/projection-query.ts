@@ -69,6 +69,8 @@ import {
   instanceDemanded,
   isRowSetTable,
   isStoredRowsEvicted,
+  MapStage,
+  NO_INSTANCE_DEMANDED,
   queryableRelationNames,
   queryableRelationSpecs,
   relationsNamedBy,
@@ -120,8 +122,8 @@ import {
   type LensRefusal,
   type LensRows,
 } from './projection-lenses.js';
-import { mapNamesIn, mapsReachedIn, type MapTallies, refusalByMaps, requireMapModules, runMaps, type RunMaps } from './projection-maps.js';
-import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
+import { mapNamesIn, mapsGiven, mapsReachedIn, type MapTallies, reachMaps, refusalByMaps, requireMapModules, type RunMaps } from './projection-maps.js';
+import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, runtimeDigest, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
 
 /** What SQLite says when a statement names a table the schema does not have, before the name. */
@@ -544,12 +546,12 @@ function blobRowsFor(options: { readonly perFileRows: PerFileRows; readonly stat
   return options.perFileRows === 'as-named' && readsPathsOnly(options.statements) ? 'unread' : 'copy';
 }
 
-/** What a supervised run gives its supervisor when it has to compute rows again. */
-export interface RecomputeWatch {
+/** What a supervised run tells its supervisor of the rows it makes. */
+export interface RowsWatch {
   /** The directory the supervisor removes however the run ends: where the run's private file goes. */
   readonly directory: string;
-  /** Called for each file computed once the store has failed or proved too full to keep the run's rows. */
-  readonly recomputedFile: () => void;
+  /** Called for each file the run makes rows of: of an adopter's maps, always; its own, once the store has failed or proved too full to keep them. */
+  readonly madeRows: () => void;
 }
 
 /**
@@ -587,7 +589,7 @@ export async function withQueriedProjection<T>(
     preflight?: readonly PreflightStatement[];
     statements: readonly string[];
     base: string | undefined;
-    watched: RecomputeWatch | undefined;
+    watched: RowsWatch | undefined;
   },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
@@ -631,7 +633,8 @@ export async function withQueriedProjection<T>(
     const foundTooFull = (): void => { tooFull = true; };
     // Only over a store that failed or is too full, which may have made the run compute these files
     // before: while the store has room without pushing rows out, the budget holds the run as a whole.
-    if (watched !== undefined) populationRun.dispatcher.reportFilesTo(() => { if (tooFull || lost()) watched.recomputedFile(); });
+    // A file an adopter's maps run on is always told: how long a first run over all of them takes is theirs to decide.
+    if (watched !== undefined) populationRun.dispatcher.reportFilesTo((isMapped) => { if (isMapped || tooFull || lost()) watched.madeRows(); });
     const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull };
     // A hit copies `blob_references` inside SQLite. A lens that populates after it reads, through
     // the run's one reader, only the reference forms the query population left out.
@@ -782,19 +785,33 @@ export async function askPopulatedProjection<T>(
   // no listing neither the tsconfig nor the resolve step runs, and their relations are refused with `git_content`.
   const unlisted = listed !== undefined && 'refused' in listed ? listed : undefined;
   const demand = unlisted === undefined ? plan.rowSets : withoutGitContentSteps(plan.rowSets);
-  const { data, runDatabase } = await withRowSetStore(run, demand, async (holding) => {
-    const staged = await stageData({ ...run, ...holding }, demand, gitContent ?? []);
+  const reached = await reachMaps({
+    root,
+    statements: run.statements,
+    projection,
+    populationRun: run.populationRun,
+    store: async () => (cache === undefined ? undefined : { reads: run.populationRun.stored.of(cache.store), runtimeDigest: await runtimeDigest() }),
+    gitNoAnswer: (error) => gitNoAnswerRefusal(root, error),
+  });
+  const { data, runDatabase, maps } = await withRowSetStore(run, demand !== undefined || reached.routed !== undefined, async (holding) => {
+    const mapStage = reached.routed === undefined ? undefined : new MapStage(reached.routed);
+    const staged = await stageData({ ...run, ...holding }, demand, mapStage, gitContent ?? []);
     // The TypeScript that answered, once, a run fact on stderr as in the document (`typescriptVersion`).
     if (staged.typescriptVersion !== undefined) logger.info(`${answeredRelationsOf(plan.rowSets)} answered by VAT's vendored TypeScript ${staged.typescriptVersion}`);
     // ONE tree, in a database nothing else can reach, built fresh for this call
     // from this run's own rows and only the relations the plan names.
     const hydrated = await hydrateRunDatabase({ projection, blobReferences: run.blobReferences, rowSets: staged.sources, ...(staged.dataValues === undefined ? {} : { dataValues: staged.dataValues }) }, plan);
-    return { data: staged, runDatabase: hydrated };
+    const given = mapsGiven(root, reached, mapStage, holding.store);
+    try {
+      if (given.relations.length > 0) await hydrated.writeMaps(given.relations);
+    } catch (error) {
+      await hydrated.close();
+      throw error;
+    }
+    return { data: staged, runDatabase: hydrated, maps: given };
   });
   try {
-    const maps = await runMaps({ root, statements: run.statements, projection, populationRun: run.populationRun, gitNoAnswer: (error) => gitNoAnswerRefusal(root, error) });
-    if (maps.relations.length > 0) await runDatabase.writeRelations(maps.relations);
-    const ofMaps = maps.relations.map(({ spec }) => spec);
+    const ofMaps = maps.relations.flatMap(({ routes, tables }) => [...tables, routes.spec]);
     // 🚨 The population clock STOPS HERE, before the lens runs, so
     // `populationSecs` never contains `lensSecs`: the two are published side by
     // side to compare a served population against a derived one, and must not
@@ -992,16 +1009,16 @@ interface RowSetHolding {
  * when they do not fit there. Nothing reads a row set once `work` is done, so a private one ends with it.
  *
  * @param run - The run's store, or why it has none
- * @param demand - What the statements demand, or undefined when they name no row-set relation
+ * @param keepsRowSets - Whether the statements demand any row set, an instance's or a map's
  * @param work - Given where the row sets are kept; run again from the start when a private store fails
  * @returns What `work` returned
  */
 async function withRowSetStore<T>(
   run: Pick<QueryRun, 'cache' | 'keepsRowSetsPrivately' | 'privateDirectory'>,
-  demand: RowSetDemand | undefined,
+  keepsRowSets: boolean,
   work: (holding: RowSetHolding) => Promise<T>,
 ): Promise<T> {
-  if (demand === undefined || (run.cache === undefined && !run.keepsRowSetsPrivately)) return await work({ store: undefined });
+  if (!keepsRowSets || (run.cache === undefined && !run.keepsRowSetsPrivately)) return await work({ store: undefined });
   if (run.cache === undefined) {
     try {
       return await withPrivateStore({ parent: run.privateDirectory ?? normalizedTmpdir(), open: openPrivateStore }, (store) => work({ store }));
@@ -1022,6 +1039,7 @@ async function withRowSetStore<T>(
  *
  * @param run - The populated run, and where its row sets are kept
  * @param demand - What the statements demand of the instances, or undefined when they name none
+ * @param maps - The run's maps, whose row sets are staged beside the instances', or undefined when none is reached
  * @param gitContent - The run's git content, which the tsconfig step reads (empty when not demanded)
  * @returns Each named relation's source or rows, and one finding per routed file with no rows
  * @throws CommandRefusalError `CONFIG_INVALID` when a declared instance routed nothing and does
@@ -1030,13 +1048,15 @@ async function withRowSetStore<T>(
 async function stageData(
   run: Pick<QueryRun, 'root' | 'cache' | 'populationRun' | 'foundTooFull'> & RowSetHolding & { readonly projection: PathProjection },
   demand: RowSetDemand | undefined,
+  maps: MapStage | undefined,
   gitContent: QueryGitContent,
 ): Promise<StagedData> {
-  if (demand === undefined) return NOTHING_STAGED;
+  if (demand === undefined && maps === undefined) return NOTHING_STAGED;
   const { cache, populationRun, store } = run;
   const config = loadConfigCached(run.root, 'source');
   const staged = await runDataStage({
-    demand,
+    demand: demand ?? NO_INSTANCE_DEMANDED,
+    maps,
     projection: { ...run.projection, roots: [populationRun.content.rootOf(run.root)] },
     routing: { data: dataRoutingFor(config), ts: tsRoutingFor(config) },
     content: dataStageContentOf(populationRun.content),
@@ -1054,7 +1074,7 @@ async function stageData(
     },
   });
   if (staged.outcome === 'examined-nothing') throw new CommandRefusalError('CONFIG_INVALID', staged.message);
-  if (run.pastCap !== undefined && staged.defects.some(({ cause }) => cause === 'held-cap')) throw run.pastCap;
+  if (run.pastCap !== undefined && (maps?.isPastCap === true || staged.defects.some(({ cause }) => cause === 'held-cap'))) throw run.pastCap;
   const workspace = workspaceRelations(staged.workspace);
   const tsconfig = tsconfigRelations(staged.tsconfig);
   const tsResolve = tsResolveRelations(staged.tsResolve);

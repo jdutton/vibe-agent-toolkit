@@ -16,7 +16,7 @@
  * `defective` (the bytes or the file decide it) or `refused` (this run decided it), as the route
  * state schema defines them. A filesystem fault takes its state from the one fault table
  * (`fsFaultRefusal`, a source found as content): the fault is `defective` exactly where that table
- * says `INPUT_UNREADABLE`. Only `facts` are stored. Every relation of an instance answers from its
+ * says `INPUT_UNREADABLE`. Only `facts` of an instance are stored; a map's failures over the bytes are too (`map-stage.ts`). Every relation of an instance answers from its
  * `facts` pairs, and every pair that is not `facts` is a {@link RowSetDefect}: one error finding at
  * its path, its instance's lane-owned code (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`;
  * {@link rowSetDefectIssues}), so one broken file fails the run without blinding a statement over
@@ -100,7 +100,7 @@ import {
 import type { RowSetTableName } from './row-set-table-registry.js';
 import { runContentSource, type RunContentSource } from './run-population.js';
 import { rowSetCoverage } from './store-hydration.js';
-import type { FactStore, RowSetRead, RowSetRequest, WholeRowSet } from './store.js';
+import type { FactStore, MapRowSetsRead, RowSetGroup, RowSetRead, RowSetRequest, WholeRowSet } from './store.js';
 import type { StoreReads } from './stored-reads.js';
 import { flushReduces, reduceStageOf, type ReduceStage, type SubjectOutcomes } from './stored-reduce.js';
 import { tsImportsRows } from './ts-imports.js';
@@ -401,7 +401,7 @@ export function dataStageContentOf(cache: RunContentCache): DataStageContent {
  */
 export interface DataStageSeams {
   /** After the write and its read-back, before any copy, with the run's `facts` row sets in route order. */
-  afterWrite(facts: readonly RowSetId[]): void;
+  afterWrite(facts: () => readonly RowSetId[]): void;
   /** Before a declared read ({@link DeclaredReads}) reads the store, with the row sets it reads. */
   beforeDeclaredRead(ids: readonly RowSetId[]): void;
   /** Before a resolve step reads a stored answer's rows, with the reduce keys it reads. */
@@ -442,6 +442,29 @@ function reduceReadsOf(reads: StoreReads | undefined, seams: DataStageSeams): St
 /** The projection tables the stage routes from. */
 type DataStageProjection = RootedExtents & Pick<QueryProjection, 'resolutionContexts' | 'resourceRealizations'>;
 
+/** Where the rows of a run's maps go: to its store, or in hand, in what the run holds already and may hold. */
+export type MapRowTarget =
+  | { readonly write: (set: WholeRowSet, bytes: number) => Promise<void> }
+  | { readonly held: number; readonly cap: number };
+
+/** The row sets of a run's maps (`map-stage.ts`), as the stage has them served and made. */
+export interface MapRowSets {
+  readonly groups: readonly RowSetGroup[];
+  /** Takes what the store holds of each group. @returns How many row sets it serves the run */
+  serve(read: readonly MapRowSetsRead[]): number;
+  /** Those the store served. */
+  served(): readonly RowSetId[];
+  /** Makes every other one. */
+  mapRest(target: MapRowTarget): Promise<void>;
+  /** Those with rows to read, though they may have none. */
+  held(): readonly RowSetId[];
+}
+
+/** The demand of a run whose statements reach maps and no instance. */
+export const NO_INSTANCE_DEMANDED: RowSetDemand = Object.freeze({
+  tables: [], dataRoutes: false, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false,
+});
+
 /** One row-set stage's inputs. */
 interface DataStageInput {
   readonly demand: RowSetDemand;
@@ -454,6 +477,8 @@ interface DataStageInput {
   /** The run's store and its one reader of it, or `undefined` with the store off. */
   readonly store: { readonly store: FactStore; readonly reads: StoreReads } | undefined;
   readonly seams: DataStageSeams;
+  /** The row sets of the maps the run's statements reach, or undefined when they reach none: kept beside the instances' own. */
+  readonly maps: MapRowSets | undefined;
   /**
    * The most bytes of extracted rows' JSON, as each instance's byte cap counts them, the stage holds
    * at once, of every instance: store on, the most it holds before writing a batch to the store; store
@@ -674,7 +699,7 @@ export async function runDataStageWithReads(input: DataStageInput, descriptors: 
   if (emptiness !== undefined) return { result: { outcome: 'examined-nothing', message: emptiness }, declaredReads: undefined, routes: new Map() };
   const resolved = await Promise.all(routes.map((route) => resolveRoute(route, input.content)));
   const held = await heldRowSets(distinctRowSets(resolved), input);
-  input.seams.afterWrite(held.facts.map(({ id }) => id));
+  input.seams.afterWrite(() => [...held.facts.map(({ id }) => id), ...(input.maps?.held() ?? [])]);
   const states = resolved.map((entry) => routeState(entry, held));
   countRefusedPairs(states);
   const read = heldRead(input, held);
@@ -987,24 +1012,30 @@ function headsOf(reads: StoreReads, rowSets: readonly RoutedRowSet[]): Promise<R
 
 /**
  * Serve what the store covers, extract the rest, and (store on) write what was extracted and read
- * its head rows back through the reader. One writer serves every instance.
+ * its head rows back through the reader. One writer serves every instance and the run's maps, whose
+ * rows are made last: in hand they get what room is left.
+ *
+ * The maps' row sets are not read back: the copy into the run database checks each one's ledger entry.
  */
 async function heldRowSets(rowSets: readonly RoutedRowSet[], input: DataStageInput): Promise<HeldRowSets> {
-  const { store } = input;
+  const { store, maps } = input;
   const descriptorOf = new Map(rowSets.map(({ id, descriptor }) => [rowSetIdText(id), descriptor] as const));
   const headOf = (id: RowSetId): string => headTableOf(descriptorOf.get(rowSetIdText(id)) as RowSetInstanceDescriptor);
   const { covered, uncovered } = rowSetCoverage(store === undefined ? new Map() : await headsOf(store.reads, rowSets), idsOf(rowSets), headOf);
-  if (covered.length > 0) countWork('rowSet.storeServed', covered.length);
+  const served = covered.length + (store === undefined || maps === undefined ? 0 : maps.serve(await store.reads.mapSets(maps.groups)));
+  if (served > 0) countWork('rowSet.storeServed', served);
   const missing = new Set(uncovered.map((id) => rowSetIdText(id)));
   const toExtract = rowSets.filter(({ id }) => missing.has(rowSetIdText(id)));
   const limit = input.rowBytesHeld ?? DATA_OUTPUT_CAPS.outputBytes;
   if (store === undefined) {
     const inHand = new InHandRows(limit);
     const failures = await extractAll(toExtract, input, inHand);
+    await maps?.mapRest({ held: inHand.bytes, cap: limit });
     return { facts: withRows(rowSets, failures), failures, inHand: inHand.rows };
   }
-  const writer = new BatchedRowSetWriter(store.reads, covered, limit);
+  const writer = new BatchedRowSetWriter(store.reads, () => [...covered, ...(maps?.served() ?? [])], limit);
   const failures = await extractAll(toExtract, input, writer);
+  await maps?.mapRest({ write: (set, bytes) => writer.write(set, bytes) });
   await writer.finish();
   const extracted = withRows(toExtract, failures);
   const readBack = rowSetCoverage(await headsOf(store.reads, extracted), idsOf(extracted), headOf);
@@ -1078,6 +1109,11 @@ class InHandRows implements RowHolder {
 
   constructor(private readonly limit: number) {}
 
+  /** The bytes held. */
+  get bytes(): number {
+    return this.#bytes;
+  }
+
   take({ id, descriptor }: RoutedRowSet, extracted: ExtractedRows): Promise<PairFailure | undefined> {
     if (this.#bytes + extracted.bytes > this.limit) {
       return Promise.resolve({
@@ -1108,7 +1144,8 @@ const FIRST_WRITE_ROW_SETS = 16;
  * few would learn too late that its store is full. One writer serves every instance, and each write
  * lists what the run was served and every row set an earlier batch wrote, of every instance, as covered
  * at read: the store rewrites none of them and evicts none of them for this write, as one write of
- * everything would not have, so one instance's batch never evicts another's row sets.
+ * everything would not have, so one instance's batch never evicts another's row sets. The first write
+ * alone re-stamps what the run was served; what a batch wrote it stamped.
  */
 class BatchedRowSetWriter implements RowHolder {
   #batch: WholeRowSet[] = [];
@@ -1118,21 +1155,25 @@ class BatchedRowSetWriter implements RowHolder {
   /** The writes, one after another: each one's covered list names every batch before it. */
   #writing: Promise<void> = Promise.resolve();
   /** What the run holds in the store: what it was served, then every batch written. */
-  readonly #held: RowSetId[];
+  #held: RowSetId[] | undefined;
 
   constructor(
     private readonly reads: StoreReads,
-    covered: readonly RowSetId[],
+    /** What the run was served, asked at the first write: a run with nothing to write names none of it. */
+    private readonly covered: () => RowSetId[],
     private readonly limit: number,
-  ) {
-    this.#held = [...covered];
-  }
+  ) {}
 
   async take({ id, descriptor }: RoutedRowSet, extracted: ExtractedRows): Promise<undefined> {
-    this.#batch.push({ id, rows: wholeRowsOf(id, descriptor, extracted.tables) });
-    this.#batchBytes += extracted.bytes;
-    if (this.#batchBytes >= this.limit || this.#batch.length >= Math.max(FIRST_WRITE_ROW_SETS, this.#written)) await this.#flush();
+    await this.write({ id, rows: wholeRowsOf(id, descriptor, extracted.tables) }, extracted.bytes);
     return undefined;
+  }
+
+  /** Take one whole row set, whose rows came to `bytes` of JSON. */
+  async write(set: WholeRowSet, bytes: number): Promise<void> {
+    this.#batch.push(set);
+    this.#batchBytes += bytes;
+    if (this.#batchBytes >= this.limit || this.#batch.length >= Math.max(FIRST_WRITE_ROW_SETS, this.#written)) await this.#flush();
   }
 
   /** Write what is left, and wait for every write. */
@@ -1151,7 +1192,9 @@ class BatchedRowSetWriter implements RowHolder {
   }
 
   async #write(sets: readonly WholeRowSet[]): Promise<void> {
-    await this.reads.writeSets({ sets, coveredAtRead: [...this.#held] });
+    const isFirst = this.#held === undefined;
+    this.#held ??= this.covered();
+    await this.reads.writeSets({ sets, coveredAtRead: [...this.#held], restampsCovered: isFirst });
     appendAll(this.#held, sets.map(({ id }) => id));
   }
 }

@@ -47,5 +47,6 @@ export function dataStageOverCache(input: {
     extractor: input.extractor,
     store: undefined,
     seams: NO_DATA_STAGE_SEAMS,
+    maps: undefined,
   });
 }

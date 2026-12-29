@@ -20,7 +20,8 @@
  * bytes, so a breach is filed nowhere: no parse-cache entry, no stored failure.
  * The next run re-attempts the pair. Output and input caps ARE functions of the
  * bytes, but storing them under their limit is Deferred in the ADR, so for now
- * they are per-run too — one rule, no second lane. The cost, a key-determined
+ * they are per-run too, except an adopter map's, which are stored under its row
+ * set's key. The cost, a key-determined
  * breach re-attempted every run, is the hazard register's accepted, counted row
  * `Cost: key-determined parse-limit breaches (output and input caps) re-attempted every run`
  * (`docs/architecture/fact-extractors-hazard-register.md`).

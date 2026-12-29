@@ -151,7 +151,7 @@ function identityCase(field: IdField): EntryContractCase {
       const own = await filedAlone(subject, good);
       const twin = twinOf(subject, own, field);
       const { store } = subject.open(WIDE, field === 'instance' ? [{ instance: twin.id.instance, tables: entry.tables }] : []);
-      await store.writeRowSets({ sets: [twin], coveredAtRead: [] });
+      await store.writeRowSets({ sets: [twin], coveredAtRead: [], restampsCovered: true });
 
       const { run, served, extracted } = await countedStage(subject, [good], store);
       deepStrictEqual([served, extracted], [0, 1], `a row set of another ${field} was served`);

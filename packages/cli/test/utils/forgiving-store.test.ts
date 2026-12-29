@@ -21,7 +21,7 @@ const DEFECT = new TypeError('x is not a function');
 const FILE: StoreFile = { path: '/cache/projection.db', lockPath: '/cache/projection.db.lock', faultOf: (error) => (error === FAILED ? 'moment' : undefined) };
 
 /** Every port call an empty store can answer, and its answer. */
-const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'attachedTo' | 'readReducedRows' | 'writeRowSets' | 'readRowSets'>, call: (store: FactStore) => Promise<unknown>, empty: unknown]> = [
+const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'attachedTo' | 'readReducedRows' | 'writeRowSets' | 'readRowSets' | 'readMapRowSets'>, call: (store: FactStore) => Promise<unknown>, empty: unknown]> = [
   ['writeBlobFacts', (store) => store.writeBlobFacts({} as never), undefined],
   ['readBlobFacts', (store) => store.readBlobFacts([], { ...ALL_BLOB_REQUEST, tables: ['blobs'] }), { rows: { blobs: [] }, present: new Set() }],
   ['writeExtent', (store) => store.writeExtent({} as never, {} as never), undefined],
@@ -34,6 +34,7 @@ const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'a
 const UNANSWERED: ReadonlyArray<readonly [name: keyof FactStore, call: (store: FactStore) => unknown]> = [
   ['writeRowSets', (store) => store.writeRowSets({} as never)],
   ['readRowSets', (store) => store.readRowSets([], { tables: ['dataFiles'] })],
+  ['readMapRowSets', (store) => store.readMapRowSets([])],
   ['attachedTo', (store) => store.attachedTo({} as never, 'store', () => undefined)],
 ];
 

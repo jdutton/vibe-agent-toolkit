@@ -70,7 +70,7 @@ it.skipIf(process.platform === 'win32').each([
   expect(asking === running.process.pid, 'the premise: only a supervised run asks in a child').toBe(!supervised);
   expect(privateStores(), 'the premise: the private file exists now').toHaveLength(1);
   // The preload parks the run once its first file is computed again.
-  if (supervised) expect(await within(KILL_BOUND_MS, () => progressSoFar().includes('"recomputed"')), progressSoFar()).toBe(true);
+  if (supervised) expect(await within(KILL_BOUND_MS, () => progressSoFar().includes('"madeRows"')), progressSoFar()).toBe(true);
 
   running.process.kill('SIGTERM');
 

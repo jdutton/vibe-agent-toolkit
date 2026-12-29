@@ -14,11 +14,12 @@ const REFUSED = new Error('refused');
 
 /** A dispatcher whose pool answers every job but a harness read, which it refuses: a run's own when given `content`. */
 function dispatcher(content?: ParsePoolPolicy['content']): ParseDispatcher {
-  const pool: Pick<ParsePool, 'parse' | 'rowSets' | 'harnessFacts' | 'tsconfig'> = {
+  const pool: Pick<ParsePool, 'parse' | 'rowSets' | 'harnessFacts' | 'tsconfig' | 'runModuleJob'> = {
     parse: () => Promise.resolve({} as never),
     rowSets: () => Promise.resolve([]),
     harnessFacts: () => Promise.reject(REFUSED),
     tsconfig: () => Promise.resolve({} as never),
+    runModuleJob: () => Promise.reject(REFUSED),
   };
   return new ParseDispatcher(new ParseCache({ env: { VAT_CACHE: '0' } }), { createPool: () => pool as ParsePool, ...(content === undefined ? {} : { content }) });
 }
@@ -51,6 +52,17 @@ describe('ParseDispatcher.reportFilesTo', () => {
     expect(reported, 'not before it settles').toBe(0);
     await job?.catch((error: unknown) => { expect(error).toBe(REFUSED); });
     expect(reported).toBe(1);
+  });
+
+  it('says which files an adopter\'s maps ran on: a map\'s own load is none', async () => {
+    const parses = dispatcher();
+    const reported: boolean[] = [];
+    parses.reportFilesTo((isMapped) => reported.push(isMapped));
+
+    await parses.rowSets({} as never, FILE);
+    await expect(parses.moduleJob({ task: 'raw' } as never, 2)).rejects.toBe(REFUSED);
+    await expect(parses.moduleJob({ task: 'describe' } as never, 2)).rejects.toBe(REFUSED);
+    expect(reported).toEqual([false, true, false]);
   });
 
   it('reports a document a run asks for twice once', async () => {

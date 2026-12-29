@@ -33,6 +33,7 @@ import {
   STORED_ROW_LAYOUTS,
   storedReduceSpecs,
   withPopulationRun,
+  storedRowSetSpecs,
 } from '@vibe-agent-toolkit/resources';
 import {
   contractRowSet,
@@ -48,7 +49,7 @@ import { __resetWorkCountersForTest, ioBesideProject } from '@vibe-agent-toolkit
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hydrateRunDatabase } from '../src/run-database.js';
-import { EXTENTS_TABLE, allSpecs, blobKeyColumn, rowSetSpecs } from '../src/schema-sql.js';
+import { EXTENTS_TABLE, allSpecs, blobKeyColumn } from '../src/schema-sql.js';
 import { holdLockShared, isStoreInUse, markStoreAfter, settleMarkedStore, storeDatabasePath, storeLockPath } from '../src/store-file.js';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
@@ -1725,7 +1726,7 @@ describe('the stored tables', () => {
     const specs = {
       blob: allSpecs().filter(({ scope }) => scope === 'blob'),
       extent: allSpecs().filter(({ scope }) => scope === 'extent'),
-      rowSet: rowSetSpecs(),
+      rowSet: storedRowSetSpecs(),
       reduce: storedReduceSpecs(),
     }[tier];
     expect(specs).not.toEqual([]);

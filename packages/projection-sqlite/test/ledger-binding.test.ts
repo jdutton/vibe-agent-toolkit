@@ -6,10 +6,9 @@
 import { DatabaseSync } from 'node:sqlite';
 
 import { STORE_BOOKKEEPING_TABLES, type BookkeepingTable } from '@vibe-agent-toolkit/resources';
-import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { createBookkeepingTableSql, named, recordNumberedSql, ROW_SET_LOOKUP_COLUMNS, selectNumberSql, selectRowSetNumberSql } from '../src/schema-sql.js';
+import { createBookkeepingTableSql, named, recordNumberedSql, ROW_SET_MEMBER_COLUMNS, selectNumberSql, selectRowSetNumbersSql } from '../src/schema-sql.js';
 
 const { blobKeys, rowSetInstances, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
 
@@ -33,9 +32,8 @@ describe.each([blobKeys, rowSetInstances, rowSetKeys])('the statements over $nam
       expect({ ...database.prepare(`SELECT * FROM "${table.name}"`).get() }).toEqual({ ...row, ...recorded });
       expect(database.prepare(selectNumberSql('main', table, number, named)).get(identity)).toEqual(recorded);
       if (declared !== rowSetKeys) return;
-      const lookup = database.prepare(selectRowSetNumberSql('main'));
-      expect(ROW_SET_LOOKUP_COLUMNS.toSorted(compareCodeUnits)).toEqual(table.unique.toSorted(compareCodeUnits));
-      expect(lookup.get(...ROW_SET_LOOKUP_COLUMNS.map((name) => row[name] ?? null))).toEqual(recorded);
+      const members = JSON.stringify([ROW_SET_MEMBER_COLUMNS.map(() => 'another'), ROW_SET_MEMBER_COLUMNS.map((name) => row[name] ?? null)]);
+      expect(database.prepare(selectRowSetNumbersSql('main')).all({ instanceId: row['instanceId'] ?? null, members })).toEqual([{ at: 1, ...recorded }]);
     } finally {
       database.close();
     }

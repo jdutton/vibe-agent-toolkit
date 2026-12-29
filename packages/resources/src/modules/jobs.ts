@@ -33,6 +33,10 @@ export interface RawJob {
 }
 
 export type ModuleJob = CompileJob | DescribeJob | RawJob;
+
+/** Whether a job of each task maps a file, which a run reports as its progress: each task says so, or this does not compile. */
+export const MAPS_A_FILE: Readonly<Record<ModuleJob['task'], boolean>> = { compile: false, describe: false, raw: true };
+
 interface Answers {
   readonly compile: CompileAnswer;
   readonly describe: DescribeAnswer;

@@ -28,7 +28,8 @@ import { type ProjectionColumnKind, projectionColumnTypes } from '../src/project
 import { ContributorRegistry } from '../src/projection/contributor.js';
 import { DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor } from '../src/projection/contributors/filesystem-extent.js';
 import { crawlSourceFor } from '../src/projection/crawl-source.js';
-import { isProjectionTable, isRowSetTable, storedRelationSpecs } from '../src/projection/derived-table-registry.js';
+import { isProjectionTable, storedRelationSpecs } from '../src/projection/derived-table-registry.js';
+import { type MapFailureRow, storedRowSetSpecs } from '../src/projection/map-row-sets.js';
 import { populate } from '../src/projection/merge.js';
 import type { Projection } from '../src/projection/projection.js';
 import { StoredRowsEvictedError } from '../src/projection/query-projection.js';
@@ -46,9 +47,11 @@ import type {
   ExtentScopedRows,
   ExtentScopedTableName,
   FactStore,
+  MapRowSetsRead,
   ReduceCandidate,
   ReduceSubjectId,
   ReduceWrite,
+  RowSetGroup,
   RowSetRead,
   RowSetRequest,
   RowSetWrite,
@@ -101,7 +104,7 @@ function rowCountOf(rows: RowBundle): number {
 }
 
 /** The row-set tables, through the registry's one accessor. */
-const ROW_SET_SPECS = storedRelationSpecs().filter((spec) => isRowSetTable(spec));
+const ROW_SET_SPECS = storedRowSetSpecs();
 
 /**
  * The blob-scoped tables, read off the registry rather than written out, so a
@@ -545,7 +548,7 @@ export class FakeFactStore implements FactStore {
       stamp(this.#rowSetLedger, text, this.#rowSetBytes(set));
     }
     const covered = write.coveredAtRead.map((id) => rowSetIdText(id));
-    for (const text of covered) {
+    for (const text of write.restampsCovered ? covered : []) {
       const bytes = this.#rowSetLedger.get(text);
       if (bytes !== undefined) stamp(this.#rowSetLedger, text, bytes);
     }
@@ -615,6 +618,30 @@ export class FakeFactStore implements FactStore {
     countWork('rowSet.rows.decoded', slots.length);
     countWork('store.rows.decoded.repeated', this.#recordDecoded(slots));
     return Promise.resolve(read as unknown as RowSetRead<Table>);
+  }
+
+  /**
+   * By the port's rule: a content key the ledger lacks is missing, and of one it holds only its failures are answered. Counts
+   * what it decoded, as {@link readRowSets}.
+   *
+   * @param groups - The groups to read
+   * @returns An answer for each, in their order
+   */
+  readMapRowSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]> {
+    this.readRowSetsCalls++;
+    const slots: (readonly [string, string])[] = [];
+    const reads = groups.map(({ instance, variant, contentKeys }): MapRowSetsRead => {
+      const textOf = (contentKey: ContentKey): RowSetIdText => rowSetIdText({ ...instance, variant, contentKey });
+      const failures = contentKeys.flatMap((key) => {
+        const own = (this.#rowSets.get(textOf(key))?.rows['mapFailures'] ?? []) as readonly MapFailureRow[];
+        slots.push(...own.map(() => [rowSetEntry(textOf(key)), 'mapFailures'] as const));
+        return own;
+      });
+      return { missing: contentKeys.filter((key) => !this.#rowSetLedger.has(textOf(key))), failures };
+    });
+    countWork('rowSet.rows.decoded', slots.length);
+    countWork('store.rows.decoded.repeated', this.#recordDecoded(slots));
+    return Promise.resolve(reads);
   }
 
   /**

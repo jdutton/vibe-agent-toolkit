@@ -375,6 +375,7 @@ function codingFailures(store: FactStore, coded: (error: unknown) => unknown): F
     readExtent: (key, request) => store.readExtent(key, request).catch(rethrowCoded),
     writeRowSets: (write) => store.writeRowSets(write).catch(rethrowCoded),
     readRowSets: (ids, request) => store.readRowSets(ids, request).catch(rethrowCoded),
+    readMapRowSets: (groups) => store.readMapRowSets(groups).catch(rethrowCoded),
     readReduces: (subjects, limit) => store.readReduces(subjects, limit).catch(rethrowCoded),
     writeReduces: (writes, held) => store.writeReduces(writes, held).catch(rethrowCoded),
     readReducedRows: (keys, relation) => store.readReducedRows(keys, relation).catch(rethrowCoded),
@@ -806,7 +807,7 @@ export async function dataStageSeamsFor(store: FactStore | undefined): Promise<D
     if (first !== undefined) evictRowSetForTest(evictable, first);
   };
   return {
-    afterWrite: afterWrite ? evictFirst : NO_DATA_STAGE_SEAMS.afterWrite,
+    afterWrite: afterWrite ? (facts) => { evictFirst(facts()); } : NO_DATA_STAGE_SEAMS.afterWrite,
     beforeDeclaredRead: beforeDeclaredRead ? evictFirst : NO_DATA_STAGE_SEAMS.beforeDeclaredRead,
     beforeReducedRead: beforeReducedRead
       ? (keys) => {
@@ -847,6 +848,11 @@ export async function openCompileProbe(): Promise<ProjectionSqlite.ProjectionCom
  */
 export async function storeInUse(directory: string): Promise<boolean> {
   return (await loadBackend()).isStoreInUse(directory);
+}
+
+/** The digest of the runtime this process is, SQLite included: part of what identifies a map's rows. */
+export async function runtimeDigest(): Promise<string> {
+  return (await loadBackend()).thisRuntimeDigest();
 }
 
 /**
