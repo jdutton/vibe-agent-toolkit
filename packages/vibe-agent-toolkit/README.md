@@ -42,6 +42,27 @@ vat resources validate docs/
 - **Configurable**: Project-level configuration via YAML
 - **Cross-Platform**: Works on Windows, macOS, Linux
 
+## Writing a map
+
+A map turns one file into rows. `vibe-agent-toolkit/authoring` has `defineMap` and the types of what a map declares,
+receives and returns; VAT does not run maps yet.
+
+```ts
+import { defineMap } from 'vibe-agent-toolkit/authoring';
+
+/** Every line that is too long. */
+export default defineMap({
+  input: { kinds: ['raw'] },
+  tables: { long_lines: { line: { type: 'integer' }, length: { type: 'integer' } } },
+  parameters: { limit: { type: 'integer' } },
+  map: ({ text, parameters }) => ({
+    long_lines: text.split('\n').flatMap(({ length }, at) => (length > parameters.limit ? [{ line: at + 1, length }] : [])),
+  }),
+});
+```
+
+What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
+
 ## Documentation
 
 - [CLI Reference](../cli/docs/index.md) - Complete command documentation (or run `vat --help --verbose`)
@@ -50,7 +71,9 @@ vat resources validate docs/
 
 ## Development
 
-This is the umbrella package that provides the `vat` command. Implementation is in `@vibe-agent-toolkit/cli`.
+This is the umbrella package that provides the `vat` command and the address modules are written against. The command is
+implemented in `@vibe-agent-toolkit/cli`. An addition to the types is first tried in `test/later-types.ts`, a second copy
+of them that every module in `test/modules` must still compile against.
 
 ## License
 

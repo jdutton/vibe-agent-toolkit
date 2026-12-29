@@ -17,14 +17,16 @@ The `vat` CLI provides command-line access to vibe-agent-toolkit capabilities fo
 
 ### Umbrella Package: `vibe-agent-toolkit`
 
-User-facing package that provides the `vat` command.
+User-facing package that provides the `vat` command, and `vibe-agent-toolkit/authoring`, which an
+adopter's modules import: `defineMap` and its types.
 
 **Installation:**
 ```bash
 npm install -g vibe-agent-toolkit
 ```
 
-**Responsibility:** Lightweight delegation to `@vibe-agent-toolkit/cli`
+**Responsibility:** Lightweight delegation to `@vibe-agent-toolkit/cli`, and the published address of the
+authoring types, which live in `@vibe-agent-toolkit/schema`
 
 ### Implementation Package: `@vibe-agent-toolkit/cli`
 

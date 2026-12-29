@@ -293,6 +293,10 @@
         "@vibe-agent-toolkit/schema": "workspace:*",
         "@vibe-agent-toolkit/vat-development-agents": "workspace:*",
       },
+      "devDependencies": {
+        "@vibe-agent-toolkit/utils": "workspace:*",
+        "typescript": "6.0.3",
+      },
     },
   },
   "overrides": {

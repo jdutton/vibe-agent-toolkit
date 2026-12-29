@@ -14,6 +14,14 @@
       "types": "./dist/exit-code.d.ts",
       "import": "./dist/exit-code.js"
     },
+    "./module-parameters": {
+      "types": "./dist/module-parameters.d.ts",
+      "import": "./dist/module-parameters.js"
+    },
+    "./module-types": {
+      "types": "./dist/module-types.d.ts",
+      "import": "./dist/module-types.js"
+    },
     "./schemas/*": "./schemas/*"
   },
   "files": [

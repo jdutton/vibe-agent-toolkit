@@ -162,14 +162,14 @@ const config: KnipConfig = {
       ignoreDependencies: ['eslint'],
     },
 
-    // Umbrella package: re-exports CLI for global install
+    // The launcher `bin/vat` (hand-written, outside src/), and what an adopter's modules import.
     'packages/vibe-agent-toolkit': {
+      entry: sourceEntriesFromExports('vibe-agent-toolkit'),
+      project: [SRC_TS],
       ignoreDependencies: [
         '@vibe-agent-toolkit/cli',
         // Installed so its postinstall hook deploys the vibe-agent-toolkit skill to ~/.claude/skills/
         '@vibe-agent-toolkit/vat-development-agents',
-        // `bin/vat` (hand-written, outside src/) imports it for `installLastResortExit`.
-        '@vibe-agent-toolkit/schema',
       ],
     },
 

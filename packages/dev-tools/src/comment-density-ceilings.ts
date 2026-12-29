@@ -35,4 +35,5 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'resources': 54.8,
   'schema': 42,
   'utils': 51.2,
+  'vibe-agent-toolkit': 11.1,
 };

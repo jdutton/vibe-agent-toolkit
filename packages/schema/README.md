@@ -37,6 +37,15 @@ Available schemas:
 `errorDiagnostics` and `installLastResortExit`. The root exports the same names; import the subpath from a process that
 must start fast, because it does not load Zod.
 
+## Modules an adopter writes
+
+- `@vibe-agent-toolkit/schema/module-types` - types only: the words a module declares its tables and parameters in, the
+  type each declaration stands for, and what a map receives. Modules import them from `vibe-agent-toolkit/authoring`.
+- `@vibe-agent-toolkit/schema/module-parameters` - `AdopterNameSchema` is the rule for every name an adopter writes,
+  `ParameterSpecsSchema` checks what a module declares, and
+  `readParameters` holds the parameters config gives to it: every unknown, missing and misfit one is in one problem,
+  which never quotes a value.
+
 ## Validate package.json VAT metadata
 
 ```typescript

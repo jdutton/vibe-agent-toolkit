@@ -1,0 +1,117 @@
+/** What the types accept and refuse, today and after every addition `later-types.ts` lists. */
+
+import {
+  defineMap, type ColumnSpec, type Defined, type MapInput, type MapKind, type MapSpec, type Parameters, type ParameterSpec, type ParameterSpecs,
+  type Parsed, type ReadColumn, type Row, type Rows, type Source, type TableSpecs,
+} from 'vibe-agent-toolkit/authoring';
+
+declare function take(value: unknown): void;
+
+const raw = { kinds: ['raw'] } as const satisfies MapSpec;
+const one = { a: { n: { type: 'integer' } } } as const satisfies TableSpecs;
+
+// ---- what a declaration may say
+export const everyColumn = {
+  a: {
+    whole: { type: 'integer' }, real: { type: 'real' }, flag: { type: 'boolean', nullable: true },
+    short: { type: 'text', max: 9 }, form: { type: 'text', oneOf: ['x', 'y'], nullable: true },
+  },
+} as const satisfies TableSpecs;
+/** A written column is a readable one. */
+export const readable = (column: ColumnSpec): ReadColumn => column;
+export const free = { type: 'text' } as const satisfies ReadColumn;
+// @ts-expect-error text with neither a length nor a list
+export const unbounded = { a: { s: { type: 'text' } } } as const satisfies TableSpecs;
+// @ts-expect-error a kind VAT does not know
+export const unknownKind = { kinds: ['cobol'] } as const satisfies MapSpec;
+// @ts-expect-error a map that asks for no kind
+export const noKind = { kinds: [] } as const satisfies MapSpec;
+
+// ---- what a declaration stands for
+export function values(row: Row<typeof everyColumn.a>): [whole: number, flag: boolean | null, short: string, form: 'x' | 'y' | null] {
+  // @ts-expect-error a nullable column may be null
+  take(row.form.length);
+  // @ts-expect-error a row is read-only
+  row.whole = 1;
+  return [row.whole, row.flag, row.short, row.form];
+}
+export const rows: Rows<typeof everyColumn> = { a: [{ whole: 1, real: 0.5, flag: null, short: 's', form: 'y' }] };
+
+// Here and for parameters the declaration itself is not read-only: a mapped type would inherit that from it.
+export function fixedRows(rows: Rows<{ t: { n: { type: 'integer' } } }>['t'], row: Row<{ n: { type: 'integer' } }>): void {
+  // @ts-expect-error a table's rows are read-only
+  rows.push(row);
+  // @ts-expect-error and so is a row
+  row.n = 1;
+}
+
+// ---- what a map receives
+export function receives(file: MapInput<typeof raw>): number {
+  const { line, column } = file.positionAt(0);
+  const { text, cut } = file.bounded(file.text, 9);
+  // @ts-expect-error a map is never told the path
+  take(file.path);
+  // @ts-expect-error a map that declares no parameters has none
+  take(file.parameters.client);
+  // @ts-expect-error a file is read-only
+  file.text = '';
+  const kind: MapKind = file.kind;
+  const clipped: boolean = cut;
+  return file.binary || clipped || kind !== 'raw' ? line + column : text.length;
+}
+/** A helper asks for the part it needs. */
+export const lineOf = ({ positionAt }: Source, at: number): number => positionAt(at).line;
+export const isBinary = ({ binary }: Parsed<'raw'>): boolean => binary;
+/** A map may return either object whole as a row, where the compiler lets a field no column declares pass: neither may gain one. */
+export const position: Record<Exclude<keyof ReturnType<MapInput<typeof raw>['positionAt']>, 'line' | 'column'>, never> = {};
+export const bounded: Record<Exclude<keyof ReturnType<MapInput<typeof raw>['bounded']>, 'text' | 'cut'>, never> = {};
+
+// ---- parameters: declared once, the type derived
+export const parameters = defineMap({
+  input: raw,
+  tables: { a: { form: { type: 'text', oneOf: ['x', 'y'] } } },
+  parameters: {
+    client: { type: 'text' }, scopes: { type: 'list', of: { type: 'text' } }, limit: { type: 'integer', nullable: true },
+    form: { type: 'text', oneOf: ['x', 'y'] }, forms: { type: 'list', of: { type: 'text', oneOf: ['x', 'y'] }, nullable: true },
+  },
+  map({ parameters: { client, scopes, limit, form, forms } }) {
+    const all: readonly string[] = [client, ...scopes];
+    // @ts-expect-error may be left out of config
+    take(limit.toFixed());
+    // @ts-expect-error a list is not the module's to change
+    scopes.push('');
+    return { a: all.length > (limit ?? 0) ? [{ form }, ...(forms ?? []).map((each) => ({ form: each }))] : [] };
+  },
+});
+export const undeclared = defineMap({
+  input: raw, tables: one, parameters: { client: { type: 'text' } },
+  // @ts-expect-error not a declared parameter
+  map: ({ parameters: given }) => ({ a: [{ n: given.clinet.length }] }),
+});
+
+/** A readable column is a parameter too. */
+export const single = (column: ReadColumn): ParameterSpec => column;
+export const declared = { scope: { type: 'text' }, limits: { type: 'list', of: { type: 'integer' } } } as const satisfies ParameterSpecs;
+export function fixedParameters(values: Parameters<{ scope: { type: 'text' }; limits: { type: 'list'; of: { type: 'integer' } } }>): void {
+  // @ts-expect-error a parameter is read-only
+  values.scope = '';
+  // @ts-expect-error and so is a list
+  values.limits.push(1);
+}
+
+// ---- only VAT calls a module, so one that answers later can be added
+const defined: Defined = defineMap({ input: raw, tables: one, map: () => ({ a: [{ n: 1 }] }) });
+// @ts-expect-error a map is not called
+take(defined.map);
+
+// ---- what `defineMap` refuses
+export const refused = [
+  // @ts-expect-error a value outside the closed list
+  defineMap({ input: raw, tables: { a: { form: { type: 'text', oneOf: ['x'] } } }, map: () => ({ a: [{ form: 'z' }] }) }),
+  // @ts-expect-error a missing column
+  defineMap({ input: raw, tables: { a: { n: { type: 'integer' }, m: { type: 'integer' } } }, map: () => ({ a: [{ n: 1 }] }) }),
+  // @ts-expect-error a missing table
+  defineMap({ input: raw, tables: one, map: () => ({}) }),
+  // @ts-expect-error a misspelt column type
+  defineMap({ input: raw, tables: { a: { n: { type: 'interger' } } }, map: () => ({ a: [] }) }),
+];
