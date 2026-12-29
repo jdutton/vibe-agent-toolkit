@@ -202,6 +202,8 @@ const PARSE_LIMIT_EXCEEDED = 'PARSE_LIMIT_EXCEEDED';
  */
 export class ParseLimitError extends VatError {
   readonly limit: ParseLimitName;
+  /** The limit's value in force. */
+  readonly value: number;
   /** The bound in its own unit, e.g. `10000 ms wall clock`. */
   readonly bound: string;
 
@@ -216,6 +218,7 @@ export class ParseLimitError extends VatError {
     const clause = limitRefusalClause(limit, bound);
     super(PARSE_LIMIT_EXCEEDED, `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`);
     this.limit = limit;
+    this.value = value;
     this.bound = bound;
   }
 
@@ -815,7 +818,8 @@ export function skillTextHeld(facts: SkillTextFacts): boolean {
  */
 let engineOverflowMessage: string | undefined;
 
-function overflowMessage(): string {
+/** @returns The message of the engine's stack overflow, or `''` when it cannot be told */
+export function overflowMessage(): string {
   if (engineOverflowMessage !== undefined) return engineOverflowMessage;
   const descend = (depth: number): number => (depth < Number.MAX_SAFE_INTEGER ? descend(depth + 1) + 1 : depth);
   try {
@@ -1002,10 +1006,22 @@ export function isParserThrewError(error: unknown): error is Error & { readonly 
 /** Bytes per MiB. */
 const BYTES_PER_MIB = 1_048_576;
 
+/** What a heap sample tells of the memory a thread holds. */
+interface HeldMemory {
+  readonly used_heap_size: number;
+  /** What the heap keeps alive outside itself: the bytes of every `ArrayBuffer`, which no V8 ceiling bounds. */
+  readonly external_memory: number;
+}
+
+/** @returns The bytes a thread holds, in its heap and outside it */
+export function heldBytes(stats: HeldMemory): number {
+  return stats.used_heap_size + stats.external_memory;
+}
+
 /**
- * Whether a worker's heap has passed the limit the pool enforces on it.
+ * Whether what a worker holds has passed the limit the pool enforces on it.
  *
- * The measure is the WHOLE used heap, young generation included. A worker's
+ * The measure is the WHOLE used heap, young generation included, and what it keeps alive outside itself. A worker's
  * own space statistics are out of the parent's reach (`Worker` has
  * `getHeapStatistics` and no `getHeapSpaceStatistics` on Node 26), so the old
  * generation alone cannot be read; subtracting the young generation at its
@@ -1016,10 +1032,10 @@ const BYTES_PER_MIB = 1_048_576;
  *
  * @param stats - `Worker.getHeapStatistics()`
  * @param limitMb - The enforced limit — see {@link heapBounds}
- * @returns True once the used heap is past the limit
+ * @returns True once the memory held is past the limit
  */
-export function exceedsHeapLimit(stats: { readonly used_heap_size: number }, limitMb: number): boolean {
-  return stats.used_heap_size > limitMb * BYTES_PER_MIB;
+export function exceedsHeapLimit(stats: HeldMemory, limitMb: number): boolean {
+  return heldBytes(stats) > limitMb * BYTES_PER_MIB;
 }
 
 /**
@@ -1297,13 +1313,17 @@ function unvouchedStopMb(appliedMb: number, ceilingMb: number, heapMb: number): 
 }
 
 /**
- * The used heap a fresh parse thread holds once its parsers have loaded, in MiB: 24.
+ * What a parse thread that has run nothing holds once every parser has loaded, in MiB: 50.
  *
- * Measured on Node 26 (`used_heap_size`, three runs): 20.7–21.5 MiB after loading the markdown
- * parser, 23.3–24.1 MiB after the HTML one too. What a reused thread is held near before its next
- * job ({@link reusedThreadHeapMb}), and half of what a parked thread may hold.
+ * Measured as {@link heldBytes} counts it, after a full collection (three runs each): 48.2 to 48.6
+ * MiB on Node 24.21 and 26.7, 21.7 of them outside the heap, and 38.2 on Node 22.16. TypeScript is
+ * most of it: 42.3 alone, where the markdown and HTML parsers hold 23.6. What a reused thread is
+ * held near before its next job ({@link reusedThreadHeapMb}), and half of what a parked thread may
+ * hold: a lower figure would retire a thread for the parsers it has loaded.
+ * Held: a thread that has loaded TypeScript is used again at {@link MIN_HEAP_MB}
+ * (`module-limits.system.test.ts`).
  */
-export const FRESH_THREAD_HEAP_MB = 24;
+export const FRESH_THREAD_HEAP_MB = 50;
 
 /**
  * The least `heapMb` a caller may configure, in MiB: 64, the bound seeded clean. A thread that
@@ -1331,7 +1351,7 @@ const REUSED_THREAD_SLACK_SHARE = 8;
 /**
  * The most a reused parse thread may hold as it starts a job, in MiB: what a fresh thread holds
  * once its parsers have loaded ({@link FRESH_THREAD_HEAP_MB}) plus an eighth of the job's applied
- * bound — 152 MiB at the default 1,024, 88 under a 1,024 MiB process flag (applied 512), 56 under
+ * bound — 178 MiB at the default 1,024, 114 under a 1,024 MiB process flag (applied 512), 82 under
  * 512 (applied 256). See {@link settleReusedHeap}.
  *
  * It is what keeps every job on one stop and one bound: a document on a reused thread starts with
@@ -1410,7 +1430,7 @@ export function settleReusedHeap(
  * to its limit. A used heap past the bound is therefore a breach only once an
  * old-generation collection has run: a sample that fell from its predecessor
  * by more than the young generation can hold (a scavenge frees at most that),
- * so what it still reads is held. A heap that rises past {@link HeapBounds.stopMb}
+ * so what it still reads is held. Only the heap's own fall tells that: a scavenge may free any amount outside it. A heap that rises past {@link HeapBounds.stopMb}
  * with no such collection is stopped there anyway, so V8's ceiling, which can
  * kill the whole process, is never left to stop a job. A young generation of
  * unknown size makes any fall a collection: the pool refuses sooner, never later.
@@ -1422,7 +1442,7 @@ export function settleReusedHeap(
  * @returns True when the job is to be stopped at its heap limit
  */
 export function heapBreached(
-  stats: { readonly used_heap_size: number },
+  stats: HeldMemory,
   previousUsedBytes: number | undefined,
   bounds: HeapBounds,
   youngGenerationMb: number,

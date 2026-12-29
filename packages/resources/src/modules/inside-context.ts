@@ -1,0 +1,560 @@
+/**
+ * The code that runs inside a module's context, compiled into it before any module runs.
+ *
+ * THE BOUNDARY: only code of this function touches a value that a module made or could have made. Whatever reads a
+ * property of one, tests it, walks it, calls it or converts it may run the module's own code (a getter, a proxy), which
+ * then runs in the middle of VAT's and may throw. So all of that happens here, under one `try`, and the host is
+ * handed JSON text. The host hands over text, numbers, and functions the engine has just compiled. The host's own code
+ * holds a module's value in one place, a late failure's reason, and passes it on unread.
+ *
+ * `insideContext` is taken as text, so it can name nothing outside itself: what it needs, it is given.
+ */
+
+import type { ProgramFile } from './program.js';
+
+/** What the context asks of its host, which answers with numbers. */
+export interface ContextHost {
+  /** Where a valid offset into the file's text lies. */
+  readonly locate: (offset: number) => readonly [line: number, column: number];
+}
+
+/** Values of the host's that {@link insideContext} works to. */
+export interface InsideOptions {
+  /** What the engine says when a stack is full, or nothing if VAT could not find out. */
+  readonly overflow: string;
+  readonly bufferBytesMax: number;
+  /** The most of a module's own words that VAT keeps, in UTF-16 units. */
+  readonly wordsMax: number;
+  /** The most that VAT keeps of what a module prints, in UTF-16 units. */
+  readonly printedMax: number;
+  /** How many containers deep a declaration goes. */
+  readonly declarationDepth: number;
+}
+
+/** What the context is told of a program: how its files are tied, and not their code. */
+export interface InsideProgram {
+  readonly entry: string;
+  readonly files: readonly (Extract<ProgramFile, { kind: 'json' }> | Pick<Extract<ProgramFile, { kind: 'code' }>, 'kind' | 'path' | 'dependencies' | 'exports'>)[];
+  /** The columns of each declared table. */
+  readonly tables: Readonly<Record<string, readonly string[]>>;
+  /** The longest text that any of them can hold. */
+  readonly textMax: number;
+  readonly parameters: object;
+}
+
+/** Why a module stopped, before the host has found the author's line. */
+export type InsideStop =
+  | { readonly outcome: 'over-stack' }
+  /** VAT's own finding, about the whole of a file or of none. */
+  | { readonly outcome: 'problem'; readonly problem: string; readonly path: string | null }
+  | {
+    readonly outcome: 'threw';
+    readonly isError: boolean;
+    readonly words: string | null;
+    /** The places the throw passed, the innermost first. */
+    readonly frames: readonly (readonly [path: string, line: number, column: number])[];
+  };
+export type InsideDeclared = { readonly outcome: 'declared'; readonly declaration: unknown } | InsideStop;
+export type InsideMapped =
+  /** What the map returned, with an object in place of any value no column can hold, and null in place of what is not declared. */
+  | { readonly outcome: 'returned'; readonly returned: unknown }
+  | { readonly outcome: 'over-rows'; readonly found: number }
+  | InsideStop;
+
+/** What the host may ask of the context. Every answer is JSON text. */
+export interface Inside {
+  /** @param program - An {@link InsideProgram}, as JSON */
+  readonly open: (program: string) => void;
+  /** @param factory - The engine's own function for a file's code, which no module has met */
+  readonly take: (path: string, factory: unknown) => void;
+  /** @returns An {@link InsideDeclared} */
+  readonly describe: () => string;
+  /** @returns An {@link InsideMapped} */
+  readonly raw: (text: string, binary: boolean, rowsMax: number) => string;
+  /** @returns The {@link InsideStop} of what a promise failed with */
+  readonly late: (reason: unknown) => string;
+  /** @returns The lines printed since it was last asked */
+  readonly printed: () => string;
+}
+
+/** What {@link insideContext} leaves for the host to prune and freeze. */
+export interface Made {
+  readonly inside: Inside;
+  /** Does what must wait until nothing more is taken away. */
+  readonly lift: () => void;
+  /** Shared functions that no property of a global leads to. */
+  readonly hidden: readonly unknown[];
+}
+
+/**
+ * Runs before anything is pruned or frozen; the functions it returns run after.
+ *
+ * @param global - The context's own global object
+ */
+export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth }: InsideOptions): Made {
+  type Loose = Record<PropertyKey, unknown>;
+  type Callable = (...given: unknown[]) => unknown;
+  type Read = () => unknown;
+  type Getters = Record<string, Read>;
+  type Body = (imports: object) => Generator<Getters, void>;
+  const { create, defineProperty, freeze, isFrozen, keys } = Object;
+  const { apply, construct } = Reflect;
+  const isObject = (value: unknown): value is Loose => typeof value === 'object' && value !== null;
+  /** Whether JSON spells a value that is no object as it is. */
+  const isJson = (value: unknown): boolean => typeof value === 'string' || typeof value === 'boolean' || value === null || Number.isFinite(value);
+  const isCallable = (value: unknown): value is Callable => typeof value === 'function';
+  const promises = (global['Promise'] as PromiseConstructor).prototype;
+
+  // --- A full stack, which no module may hide.
+
+  /** Whether `thrown` is the engine's stack overflow, or a failed release that holds one. What cannot be read is not. */
+  const isOverflow = (thrown: unknown): boolean => {
+    if (!isObject(thrown) || overflow === '') return false;
+    const found = new Set<unknown>([thrown]);
+    for (const each of found) {
+      if (!isObject(each)) continue;
+      try {
+        const { name, message } = each;
+        if (name === 'RangeError' && message === overflow) return true;
+        if (name === 'SuppressedError') found.add(each['error']).add(each['suppressed']);
+      } catch (again) {
+        found.add(again);
+      }
+    }
+    return false;
+  };
+  const passOn = (thrown: unknown): void => { if (isOverflow(thrown)) throw thrown; };
+
+  // `catch`, `finally` and the functions of `Promise` all go through `then`; `await` is behind the module's own `catch`.
+  const { then: plainThen } = promises;
+  const { then: guardedThen } = {
+    then(this: unknown, onFulfilled: unknown, onRejected: unknown): unknown {
+      const guarded = isCallable(onRejected) ? (reason: unknown) => { passOn(reason); return onRejected(reason); } : onRejected;
+      return apply(plainThen, this, [onFulfilled, guarded]);
+    },
+  };
+  Reflect.defineProperty(promises, 'then', { value: guardedThen });
+
+  // --- What a module threw.
+
+  const vatProblems = new WeakMap<object, InsideStop>();
+  /** Stops the program with a finding of VAT's own, known again by its identity alone. */
+  const stop = (problem: string, path: string | null): never => {
+    const found = new Error(problem);
+    vatProblems.set(found, { outcome: 'problem', problem, path });
+    throw found;
+  };
+  const framesOf = new WeakMap<object, [string, number, number][]>();
+  Error.stackTraceLimit = 100;
+  // A module may call it itself, with anything.
+  Error.prepareStackTrace = (error: unknown, frames: unknown) => {
+    const places: [string, number, number][] = [];
+    if (Array.isArray(frames)) {
+      for (let index = 0; index < frames.length && index < 100; index += 1) {
+        const frame = frames[index] as NodeJS.CallSite;
+        const [path, line, column] = [frame.getFileName(), frame.getLineNumber(), frame.getColumnNumber()];
+        if (typeof path === 'string' && typeof line === 'number' && typeof column === 'number') places.push([path, line, column]);
+      }
+    }
+    if (isObject(error)) framesOf.set(error, places);
+    const { name, message } = error as Error;
+    return `${String(name)}: ${String(message)}`;
+  };
+  /** What `read` gives, or `instead` if a module's code throws in it. A full stack is thrown on. */
+  const reading = <Value>(read: () => Value, instead: Value): Value => {
+    try {
+      return read();
+    } catch (thrown) {
+      passOn(thrown);
+      return instead;
+    }
+  };
+  const wordsOf = (thrown: unknown, isError: boolean): string | null => {
+    if (!isError && (isObject(thrown) || isCallable(thrown))) return null;
+    const words = isError ? `${String((thrown as Error).name)}: ${String((thrown as Error).message)}` : String(thrown);
+    return words.slice(0, wordsMax).toWellFormed();
+  };
+  const stopOf = (thrown: unknown): InsideStop => {
+    const problem = vatProblems.get(thrown as object);
+    if (problem !== undefined) return problem;
+    try {
+      passOn(thrown);
+      return threwOf(thrown);
+    } catch (again) {
+      if (isOverflow(again)) return { outcome: 'over-stack' };
+      throw again;
+    }
+  };
+  const threwOf = (thrown: unknown): InsideStop => {
+    const isError = reading(() => thrown instanceof Error, false);
+    // Reading `stack` for the first time is what has the engine hand over the frames.
+    if (isError) reading(() => (thrown as Error).stack, undefined);
+    return { outcome: 'threw', isError, words: reading(() => wordsOf(thrown, isError), null), frames: framesOf.get(thrown as object) ?? [] };
+  };
+  const answer = (work: () => InsideDeclared | InsideMapped): string => {
+    try {
+      return JSON.stringify(work());
+    } catch (thrown) {
+      return JSON.stringify(stopOf(thrown));
+    }
+  };
+
+  // --- What a module prints. It is worked out whether it is kept or not, because reading it may run the module's code.
+
+  let lines: string[] = [];
+  let room = printedMax;
+  const DEEPEST = 20;
+  /** What shows a value that holds no others. */
+  const shownAlone = (value: unknown): unknown => {
+    if (isCallable(value)) {
+      const { name } = value;
+      return typeof name === 'string' && name !== '' ? `[Function ${name}]` : '[Function]';
+    }
+    return isJson(value) ? value : String(value);
+  };
+  /** A copy that JSON can spell. `budget.left` is how many values, and characters of texts, it may still have. */
+  const shownIn = (value: unknown, holders: readonly unknown[], budget: { left: number }): unknown => {
+    const whole = budget.left;
+    budget.left -= 1 + (typeof value === 'string' ? value.length : 0);
+    if (typeof value === 'string') return value.slice(0, whole);
+    if (!isObject(value) || value instanceof RegExp) return shownAlone(value);
+    if (value instanceof Error) return wordsOf(value, true);
+    if (holders.includes(value)) return '[circular]';
+    if (holders.length === DEEPEST) return '[...]';
+    const inner = [...holders, value];
+    if (value instanceof Map || value instanceof Set) return shownList([...value] as unknown[], inner, budget);
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return shownList(value as unknown as ArrayLike<unknown>, inner, budget);
+    const shown = create(null) as Loose;
+    for (const key of keys(value)) {
+      if (budget.left <= 0) break;
+      shown[key] = shownIn(value[key], inner, budget);
+    }
+    return shown;
+  };
+  function shownList(list: ArrayLike<unknown>, holders: readonly unknown[], budget: { left: number }): unknown[] {
+    const shown: unknown[] = [];
+    for (let index = 0; index < list.length && budget.left > 0; index += 1) shown.push(shownIn(list[index], holders, budget));
+    return shown;
+  }
+  const shownWord = (value: unknown): string => reading(() => {
+    const shown = shownIn(value, [], { left: room });
+    // What no other value holds is spelled as it is, not as JSON.
+    return typeof shown === 'string' ? shown : JSON.stringify(shown);
+  }, '[unreadable]');
+  const print = (...said: unknown[]): void => {
+    if (room <= 0) return;
+    const words: string[] = [];
+    for (let index = 0; index < said.length; index += 1) words.push(shownWord(said[index]).slice(0, room + 1));
+    const line = words.join(' ');
+    lines.push(line.slice(0, room).toWellFormed());
+    // Each line counts one more, so that empty ones have an end too.
+    room -= line.length + 1;
+    if (room <= 0) lines.push(`VAT keeps the first ${String(printedMax)} characters that a module prints`);
+  };
+  global['console'] ??= {};
+  const methods = global['console'] as Loose;
+  for (const name of ['debug', 'error', 'info', 'log', 'warn']) methods[name] = (...said: unknown[]) => { print(...said); };
+
+  // --- Buffers, whose sizes the engine cannot always refuse. Each is converted once, and the engine is given the number.
+
+  type Buffers = new (...given: unknown[]) => object;
+  const PlainBuffer = global['ArrayBuffer'] as Buffers;
+  const TypedArray = Object.getPrototypeOf(Uint8Array) as { prototype: object };
+  const getterOf = (holder: object, key: PropertyKey): Callable => Object.getOwnPropertyDescriptor(holder, key)?.get as Callable;
+  const bufferLength = getterOf(PlainBuffer.prototype as object, 'byteLength');
+  const typedName = getterOf(TypedArray.prototype, Symbol.toStringTag);
+  const tooLarge = (): never => { throw new RangeError(`A buffer may hold at most ${String(bufferBytesMax)} bytes`); };
+  /** `size` as a number, which is no more than fits. */
+  const sized = (size: unknown, each = 1): number => {
+    const count = +(size as number);
+    return count * each > bufferBytesMax ? tooLarge() : count;
+  };
+  const isBuffer = (value: object): boolean => reading(() => apply(bufferLength, value, []) !== undefined, false);
+  /** What an object lists, read once, so that what was measured is what the engine is given. */
+  const listed = (from: Loose, each: number): unknown[] => {
+    const list: unknown[] = [];
+    const add = (item: unknown): void => { if (list.push(item) * each > bufferBytesMax) tooLarge(); };
+    const iterator = from[Symbol.iterator];
+    if (iterator === undefined || iterator === null) {
+      const length = sized(from['length'], each);
+      for (let index = 0; index + 1 <= length; index += 1) add(from[index]);
+    } else {
+      for (const item of { [Symbol.iterator]: () => apply(iterator as Callable, from, []) as Iterator<unknown> }) add(item);
+    }
+    return list;
+  };
+  const replace = (name: string, make: (given: readonly unknown[]) => unknown[]): void => {
+    const plain = global[name] as Buffers;
+    const replaced = new Proxy(plain, { construct: (target, given, as) => construct(target, make(given), as as Callable) as object });
+    global[name] = replaced;
+    defineProperty(plain.prototype, 'constructor', { value: replaced });
+  };
+  for (const name of Object.getOwnPropertyNames(global)) {
+    const plain = global[name] as Buffers & { BYTES_PER_ELEMENT: number };
+    if (!isCallable(plain) || Object.getPrototypeOf(plain) !== TypedArray) continue;
+    const { BYTES_PER_ELEMENT: each } = plain;
+    replace(name, (given) => {
+      const [from] = given;
+      if (!isObject(from) && !isCallable(from)) return [sized(from, each)];
+      if (isBuffer(from)) return [...given];
+      if (apply(typedName, from, []) !== undefined) {
+        sized((from as unknown as Uint8Array).length, each);
+        return [from];
+      }
+      return [listed(from as Loose, each)];
+    });
+  }
+  for (const name of ['transfer', 'transferToFixedLength']) {
+    const plain = (PlainBuffer.prototype as Loose)[name] as Callable;
+    defineProperty(PlainBuffer.prototype, name, { value: new Proxy(plain, { apply: (target, self, [size]) => apply(target, self, size === undefined ? [] : [sized(size)]) as unknown }) });
+  }
+  replace('ArrayBuffer', ([size, options]) => {
+    const length = sized(size);
+    const most = isObject(options) ? options['maxByteLength'] : undefined;
+    return most === undefined ? [length] : [length, { maxByteLength: sized(most) }];
+  });
+
+  // --- Built-ins that stay usable once they are frozen.
+
+  // An engine with no `using` has no `SuppressedError`.
+  const errors = [Error, AggregateError, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError, global['SuppressedError']].filter((each) => each !== undefined) as { readonly prototype: object }[];
+
+  /**
+   * An inherited read-only property blocks a plain assignment on the heir, so these names become accessors that
+   * define the property on the heir: `error.name = 'X'` still works.
+   */
+  const lift = (proto: object, names: readonly PropertyKey[]): void => {
+    for (const name of names) {
+      const { value, enumerable = false } = (Object.getOwnPropertyDescriptor(proto, name) ?? {}) as { value?: unknown; enumerable?: boolean };
+      if (value === undefined) continue;
+      // The getter keeps it from the walk that freezes the rest.
+      freeze(value);
+      const get = (): unknown => value;
+      const set = function (this: object, given: unknown): void {
+        if (this === proto || isFrozen(this)) throw new TypeError(`Cannot assign to ${String(name)} of a built-in or frozen object`);
+        defineProperty(this, name, { value: given, writable: true, enumerable: true, configurable: true });
+      };
+      defineProperty(proto, name, { get, set, enumerable, configurable: false });
+    }
+  };
+
+  // --- What a module is given.
+
+  /** A copy of plain data, `depth` containers deep: what is deeper, or is no data, becomes null. */
+  const dataOf = (value: unknown, depth: number): unknown => {
+    if (!isObject(value)) return ['function', 'symbol', 'bigint'].includes(typeof value) ? null : value;
+    if (depth === 0) return null;
+    if (Array.isArray(value)) {
+      const list: unknown[] = [];
+      for (let index = 0; index < value.length; index += 1) list.push(dataOf(value[index], depth - 1));
+      return freeze(list);
+    }
+    const copy = {};
+    for (const key of keys(value)) defineProperty(copy, key, { value: dataOf(value[key], depth - 1), enumerable: true });
+    return freeze(copy);
+  };
+  const frozenJson = (text: string): unknown => {
+    const deepFreeze = (value: unknown): unknown => {
+      if (isObject(value)) {
+        for (const each of Object.values(value)) deepFreeze(each);
+        freeze(value);
+      }
+      return value;
+    };
+    return deepFreeze(JSON.parse(text));
+  };
+  /** What each token that `defineMap` returned stands for. */
+  const defined = new WeakMap<object, unknown>();
+  const defineMap = (module: unknown): object => {
+    let tables: unknown;
+    const token = {
+      // Few modules read it, and every file mapped makes a token.
+      get tables(): unknown {
+        tables ??= isObject(module) ? dataOf(module['tables'], declarationDepth - 1) : undefined;
+        return tables;
+      },
+    };
+    defined.set(token, module);
+    return freeze(token);
+  };
+  const authoring = freeze({ defineMap });
+  const bounded = (given: unknown, max: unknown): object => {
+    if (typeof given !== 'string' || typeof max !== 'number' || !Number.isInteger(max) || max < 0) throw new TypeError('bounded takes a text and the most UTF-16 units it may have');
+    if (given.length <= max) return freeze({ text: given, cut: false });
+    const splits = (given.codePointAt(max - 1) ?? 0) > 0xffff;
+    return freeze({ text: given.slice(0, splits ? max - 1 : max), cut: true });
+  };
+  const inputOf = (text: string, binary: boolean, parameters: unknown): object => freeze({
+    kind: 'raw', binary, text, parameters, bounded,
+    positionAt: freeze((offset: unknown) => {
+      if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > text.length) throw new RangeError('positionAt takes an offset into the text');
+      let place: readonly [number, number];
+      try {
+        place = host.locate(offset);
+      } catch {
+        // The host's error is of its own realm. All it can run out of is stack.
+        throw new RangeError(overflow);
+      }
+      return freeze({ line: place[0], column: place[1] });
+    }),
+  });
+
+  // --- The program.
+
+  let program: InsideProgram = { entry: '', files: [], tables: {}, textMax: 0, parameters: {} };
+  let parameters: unknown;
+  const bodies = new Map<string, Body>();
+  const json = new Map<string, object>();
+  /** The namespaces of a module that imports no code of this program, which are the same for every file. */
+  const fixedImports = new Map<string, object>();
+  /** The modules another one imports, or passes on whole. */
+  const imported = new Set<string>();
+
+  const expose = (namespace: object, names: readonly (readonly [string, Read])[]): object => {
+    for (const [name, get] of names) defineProperty(namespace, name, { get, enumerable: true });
+    return freeze(namespace);
+  };
+  const always = (value: unknown): Read => freeze(() => value);
+  /** A JSON file's namespace, whose one export is its value. It is frozen, so every file mapped shares it. */
+  const openJson = (path: string): object => {
+    const held = json.get(path);
+    if (held !== undefined) return held;
+    const file = program.files.find((each) => each.path === path);
+    let value: unknown;
+    try {
+      value = frozenJson(file?.kind === 'json' ? file.text : '');
+    } catch (thrown) {
+      passOn(thrown);
+      stop('It is not valid JSON', path);
+    }
+    const opened = expose(create(null) as object, [['default', always(value)]]);
+    json.set(path, opened);
+    return opened;
+  };
+  const namespaceOf = (path: string | null, namespaces: ReadonlyMap<string, object>): object => (path === null ? authoring : namespaces.get(path) ?? openJson(path));
+  const importsOf = (path: string, dependencies: readonly (readonly [string, string | null])[], namespaces: ReadonlyMap<string, object>): object => {
+    const held = fixedImports.get(path);
+    if (held !== undefined) return held;
+    const imports = create(null) as Record<string, object>;
+    for (const [specifier, from] of dependencies) imports[specifier] = namespaceOf(from, namespaces);
+    if (!dependencies.some(([, from]) => from !== null && bodies.has(from))) fixedImports.set(path, imports);
+    return freeze(imports);
+  };
+  /**
+   * Ties every module to what it imports, then runs their top levels in the program's order. It runs for every file
+   * mapped, so what no module reads is not made: most maps are one module that nothing imports.
+   */
+  const run = (): Getters | undefined => {
+    const own = new Map<string, Getters>();
+    const namespaces = new Map<string, object>();
+    for (const path of imported) namespaces.set(path, create(null) as object);
+    const running: Generator<Getters, void>[] = [];
+    for (const file of program.files) {
+      if (file.kind === 'json') continue;
+      const body = (bodies.get(file.path) as Body)(importsOf(file.path, file.dependencies, namespaces));
+      own.set(file.path, body.next().value as Getters);
+      running.push(body);
+    }
+    for (const file of program.files) {
+      const namespace = namespaces.get(file.path);
+      if (namespace === undefined || file.kind === 'json') continue;
+      expose(namespace, file.exports.map(([name, { path, as }]) => {
+        const getters = path === null ? undefined : own.get(path);
+        if (as !== '*' && getters !== undefined) return [name, getters[as] as Read];
+        const from = namespaceOf(path, namespaces);
+        return [name, always(as === '*' ? from : (from as Loose)[as])];
+      }));
+    }
+    for (const body of running) body.next();
+    return own.get(program.entry);
+  };
+  /** Runs every module of the program afresh and returns what the entry gave `defineMap`, with its `map`, read once. */
+  const entryModule = (): { module: Loose; map: Callable } => {
+    const { entry } = program;
+    const token = run()?.['default']?.();
+    if (!defined.has(token as object)) stop('Its default export is not what `defineMap` returns', entry);
+    const module = defined.get(token as object);
+    const map = isObject(module) ? module['map'] : undefined;
+    return isCallable(map) ? { module: module as Loose, map } : stop('It gives `defineMap` no `map` function', entry);
+  };
+
+  // --- What a map returned.
+
+  /**
+   * A value a column could hold, or an object in its place, which none can. A longer text than any can hold is cut to one
+   * unit too many, so that a map that gives its whole file in every row is told so before the copies fill the memory.
+   */
+  const cellOf = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.slice(0, program.textMax + 1);
+    return isJson(value) ? value : {};
+  };
+  /** The columns of `row`, each read once, and one more, which no table declares, if it has any other key. */
+  const rowOf = (row: unknown, columns: readonly string[]): unknown => {
+    if (!isObject(row) || Array.isArray(row)) return null;
+    const copy = create(null) as Loose;
+    for (const column of columns) copy[column] = cellOf(row[column]);
+    if (keys(row).some((key) => !(key in copy))) copy[''] = null;
+    return copy;
+  };
+  const returnedOf = (returned: unknown, rowsMax: number): InsideMapped => {
+    if (!isObject(returned) || Array.isArray(returned)) return { outcome: 'returned', returned: null };
+    const copy = create(null) as Loose;
+    const lists: [string, unknown[], number][] = [];
+    let found = 0;
+    for (const table of keys(program.tables)) {
+      const list = returned[table];
+      copy[table] = null;
+      const length = Array.isArray(list) ? +(list.length) : -1;
+      if (!Number.isInteger(length) || length < 0) continue;
+      lists.push([table, list as unknown[], length]);
+      found += length;
+    }
+    for (const key of keys(returned)) if (!(key in copy)) copy[key] = null;
+    if (found > rowsMax) return { outcome: 'over-rows', found };
+    for (const [table, list, length] of lists) {
+      const rows: unknown[] = [];
+      for (let index = 0; index < length; index += 1) rows.push(rowOf(list[index], program.tables[table] as string[]));
+      copy[table] = rows;
+    }
+    return { outcome: 'returned', returned: copy };
+  };
+
+  return {
+    inside: {
+      open: (text) => {
+        program = JSON.parse(text) as InsideProgram;
+        parameters = frozenJson(JSON.stringify(program.parameters));
+        for (const file of program.files) if (file.kind === 'code') for (const [, path] of file.dependencies) if (path !== null) imported.add(path);
+        for (const { kind, path } of program.files) if (kind === 'json') imported.delete(path);
+      },
+      take: (path, factory) => {
+        const named = freeze((nameless: object) => { defineProperty(nameless, 'name', { value: 'default' }); });
+        bodies.set(path, (factory as Callable)(passOn, named) as Body);
+      },
+      describe: () => answer(() => {
+        const { module } = entryModule();
+        const declaration = create(null) as Loose;
+        for (const key of keys(module)) if (key !== 'map') declaration[key] = dataOf(module[key], declarationDepth - 1);
+        return { outcome: 'declared', declaration };
+      }),
+      raw: (text, binary, rowsMax) => answer(() => {
+        const { module, map } = entryModule();
+        const returned = apply(map, module, [inputOf(text, binary, parameters)]);
+        if (isObject(returned) && isCallable(returned['then'])) stop('It returned a promise: a map is synchronous', null);
+        return returnedOf(returned, rowsMax);
+      }),
+      late: (reason) => answer(() => stopOf(reason)),
+      printed: () => {
+        const said = JSON.stringify(lines);
+        lines = [];
+        room = printedMax;
+        return said;
+      },
+    },
+    lift: () => {
+      lift(Object.prototype, Reflect.ownKeys(Object.prototype));
+      for (const kind of errors) lift(kind.prototype, ['name', 'message', 'toString', 'constructor']);
+    },
+    hidden: [passOn, defineMap, authoring, bounded, ...Object.values(Object.getOwnPropertyDescriptor(new Error(''), 'stack') ?? {}) as unknown[]],
+  };
+}

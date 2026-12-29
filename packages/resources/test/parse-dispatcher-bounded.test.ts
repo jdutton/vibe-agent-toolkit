@@ -65,6 +65,7 @@ function recordingPool(answer: () => Promise<ParseResult>): {
         harnessFacts: () => Promise.reject(new Error('not used')),
         rowSets: () => Promise.reject(new Error('not used')),
         tsconfig: () => Promise.reject(new Error('not used')),
+        runModuleJob: () => Promise.reject(new Error('not used')),
         affordableWidth: () => 1,
         shutdown: () => Promise.resolve(),
       };

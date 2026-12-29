@@ -183,6 +183,8 @@ export function fakePool(
     rowSets: (): Promise<never> => Promise.reject(new Error('row-set extractions are not exercised by these suites')),
     // Nor a tsconfig parse.
     tsconfig: (): Promise<never> => Promise.reject(new Error('tsconfig parses are not exercised by these suites')),
+    // Nor an adopter's module.
+    runModuleJob: (): Promise<never> => Promise.reject(new Error('adopter modules are not exercised by these suites')),
     shutdown: (): Promise<void> => {
       record.shutdowns += 1;
       return Promise.resolve();

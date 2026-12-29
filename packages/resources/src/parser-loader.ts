@@ -11,8 +11,9 @@
  * reader (`projection/claude-memory.js`, the `marked` lexer and a frontmatter
  * decode), and of the `data` instance's extractor (`projection/data-extractor.js`,
  * which loads `jsonc-parser`), and of the tsconfig parse (`projection/tsconfig-parse.js`)
- * and the `ts` instance's extractor (`projection/ts-extractor.js`), each of which loads
- * the vendored TypeScript; `parse-worker.ts` is its only importer. `packages/dev-tools/test/parser-import-boundary.test.ts` holds that
+ * and the `ts` instance's extractor (`projection/ts-extractor.js`) and the compiler of an adopter's module
+ * (`modules/compile.js`), each of which loads the vendored TypeScript, and of what runs such a module
+ * (`modules/run-program.js`); `parse-worker.ts` is its only importer. `packages/dev-tools/test/parser-import-boundary.test.ts` holds that
  * from the tree, both ways.
  *
  * ## Why the load is DEFERRED
@@ -38,6 +39,8 @@
 import type { ParseResult } from './link-parser.js';
 import { memoizedLoad } from './memoized-load.js';
 import type { DocumentParserKind } from './mime-type.js';
+import type { CompileModule } from './modules/compile.js';
+import type { runProgramJob } from './modules/run-program.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
 import type { OutputLimitName, ParseLimits } from './parse-limits.js';
 import type { DataExtractInput } from './projection/data-extractor.js';
@@ -100,6 +103,7 @@ const PARSER_MODULE_SPECIFIERS: Record<Exclude<ParserModuleKind, 'typescript'>, 
   'claude-code': './projection/claude-memory.js',
   data: './projection/data-extractor.js',
   ts: './projection/ts-extractor.js',
+  maps: './modules/run-program.js',
 };
 
 /**
@@ -164,6 +168,33 @@ export function loadTsconfigParser(): Promise<TsconfigParse> {
  */
 export function loadTsExtractor(): Promise<TsExtract> {
   return memoizedLoad(tsExtractorLoads, 'ts', importTsExtractor);
+}
+
+/** The in-flight or settled loads of what compiles an adopter's module and what runs it, on {@link parserLoads}' terms. */
+const moduleCompilerLoads = new Map<'typescript', Promise<CompileModule>>();
+const moduleRunnerLoads = new Map<'maps', Promise<typeof runProgramJob>>();
+
+/**
+ * Load the compiler of an adopter's module with the vendored TypeScript under it, once per thread.
+ *
+ * @throws {ParserUnavailableError} If its module or the vendored TypeScript cannot be loaded
+ */
+export function loadModuleCompiler(): Promise<CompileModule> {
+  return memoizedLoad(moduleCompilerLoads, 'typescript', () =>
+    importThenLoad('typescript', './modules/compile.js', async () => (await import('./modules/compile.js')).loadCompileModule));
+}
+
+/**
+ * Load what runs an adopter's compiled module, once per thread. It loads no TypeScript.
+ *
+ * @throws {ParserUnavailableError} If its module cannot be imported
+ */
+export function loadModuleRunner(): Promise<typeof runProgramJob> {
+  return memoizedLoad(moduleRunnerLoads, 'maps', () =>
+    importThenLoad('maps', PARSER_MODULE_SPECIFIERS.maps, async () => {
+      const { runProgramJob: run } = await import('./modules/run-program.js');
+      return () => Promise.resolve(run);
+    }));
 }
 
 /**

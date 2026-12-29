@@ -54,6 +54,7 @@ import { readEnv } from '@vibe-agent-toolkit/utils/io';
 import { deferWorkerIo, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
 import type { ParseResult } from './link-parser.js';
+import { LateFailures } from './modules/late-failures.js';
 import { ParseCache, persistFromWorker, type ParserModuleKind } from './parse-cache.js';
 import { acquireCollector } from './parse-collector.js';
 import {
@@ -62,6 +63,7 @@ import {
   factsOutputBreach,
   factsOutputSize,
   heapBounds,
+  heldBytes,
   isStackOverflow,
   OUTPUT_LIMIT_NAMES,
   outputBreach,
@@ -91,7 +93,7 @@ import {
   recordTierPass,
   TierPass,
 } from './parse-timing.js';
-import { loadDataExtractor, loadHarnessReader, loadParser, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
+import { loadDataExtractor, loadHarnessReader, loadModuleCompiler, loadModuleRunner, loadParser, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
 import type { ExtractedDataRows } from './projection/data-extractor.js';
 import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 
@@ -112,6 +114,10 @@ forbidWorkCounting((workerData as ParseWorkerData).forbiddenCount);
 // This thread's io is still the run's: every reply hands it to the parent ({@link reply}), never to
 // counters no dump reads.
 deferWorkerIo((workerData as ParseWorkerData).timeIo);
+
+/** Keeps what an adopter's promises fail with, for the job that made them; any other failure still ends the thread. */
+const lateFailures = new LateFailures();
+process.on('unhandledRejection', lateFailures.keep);
 
 /**
  * Post one reply to the parent, with the io this thread made since its last reply: the one way
@@ -160,7 +166,7 @@ const heapGeometry = workerHeapGeometry(resourceLimits, v8HeapFlags(readEnv('NOD
  */
 function settledForJob(id: number): boolean {
   const { appliedMb } = heapBounds(v8.getHeapStatistics(), heapGeometry, workerLimits().heapMb);
-  const read = (): number => v8.getHeapStatistics().used_heap_size;
+  const read = (): number => heldBytes(v8.getHeapStatistics());
   // With no collector, a thread past the bound is retired rather than collected: a thread start,
   // never a verdict decided by what earlier jobs left.
   const check = settleReusedHeap(reusedThreadHeapMb(appliedMb), read, collectGarbage, () => performance.now());
@@ -231,7 +237,7 @@ function ranMs(): number | null {
   return jobClock.loadedAt === null ? null : performance.now() - jobClock.loadedAt;
 }
 
-/** A job this thread runs: a document parse, a harness's memory-file read, a data or ts extraction or a tsconfig parse. */
+/** A job this thread runs: a document parse, a harness's memory-file read, a data or ts extraction, a tsconfig parse or a step of an adopter's module. */
 type JobRequest = Exclude<ParseWorkerRequest, { type: 'shutdown' }>;
 
 /**
@@ -291,10 +297,11 @@ async function respond(request: JobRequest): Promise<void> {
  *
  * @param request - The job
  * @returns Its parser kind, `data`, `ts` or `harness`; `undefined` for a tsconfig parse, whose answer is
- *   bounded by construction rather than held to the output caps, so it has no output record
+ *   bounded by construction rather than held to the output caps, and for an adopter's module, whose sizes say nothing
+ *   of VAT's parsers: neither has an output record
  */
 function outputJobOf(request: JobRequest): OutputJobName | undefined {
-  if (request.type === 'tsconfig') return undefined;
+  if (request.type === 'tsconfig' || request.type === 'module') return undefined;
   return request.type === 'parse' ? request.kind : request.type;
 }
 
@@ -345,7 +352,26 @@ function answerJob(request: JobRequest): Promise<Answered> {
       return answerTs(request);
     case 'tsconfig':
       return answerTsconfig(request);
+    case 'module':
+      return answerModule(request);
   }
+}
+
+/**
+ * Run one step of an adopter's module. What the module does wrong is in the answer; it never throws here.
+ *
+ * @param request - The step
+ * @returns The answer
+ */
+async function answerModule({ id, job }: Extract<JobRequest, { type: 'module' }>): Promise<Answered> {
+  if (job.task === 'compile') {
+    const compile = await loadModuleCompiler();
+    announceLoaded('typescript', id);
+    return { response: { id, module: compile(job.path, job.content) }, measures: [] };
+  }
+  const run = await loadModuleRunner();
+  announceLoaded('maps', id);
+  return { response: { id, module: await run(job, workerLimits(), lateFailures.next) }, measures: [] };
 }
 
 /**

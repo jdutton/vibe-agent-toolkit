@@ -48,12 +48,13 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   declares the kind and turns the bytes into a tree. Any number of **consumer maps** of that kind
   run on that tree, as the built-in maps run on VAT's own parse: only the parse is shared. Each
   consumer is cached under its own [row-set identity](#row-set-identity), which holds its parser
-  map's, and fails alone; a parser map that fails on a file fails its consumers for that file. The `bytes` kind needs no
-  parser: a consumer of `bytes` receives the file's bytes, so a pattern scan over every text file is
-  one map. Planned.
+  map's, and fails alone; a parser map that fails on a file fails its consumers for that file. The `raw` kind needs no
+  parser: a consumer of `raw` receives the file's decoded text, so a pattern scan over every text file is
+  one map. Built: running a `raw` map on one file's text (`modules/map-raw.ts`), which nothing in a run
+  calls yet. The rest is planned.
 - **Input.** A map receives the file in memory, never its path: its kind's tree (the parser map's
-  tree for an adopter kind, the bytes for `bytes`), its parameters, VAT's line helper,
-  start-position helper and parent-walk helper as capabilities, and, for a TypeScript kind, a
+  tree for an adopter kind, the text for `raw`), its parameters, VAT's line helper and
+  start-position helper as capabilities, and, for a TypeScript kind, a
   [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute). Nothing else. Paths join the rows at copy time through the extent, as the
   built-in row sets do, so identical bytes at two paths share one row set and a rename with
   unchanged bytes moves no row (I2; settled: TypeScript facts come from per-file syntax). A map never
@@ -72,11 +73,10 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   (`ts-extractor.ts`): the vendored TypeScript's AST (the 6.0.x line, whatever version the project
   compiles with), under the variant's synthetic file name (`SYNTHETIC_NAMES`), JSDoc parsed for type
   errors (`JSDocParsingMode.ParseForTypeErrors`), and no parent links (`setParentNodes` off). A map
-  that needs a node's ancestors uses the parent-walk helper it receives, which never writes to the
-  tree.
+  that needs a node's ancestors keeps them as it walks down.
 - **TypeScript and line positions.** A map of a TypeScript kind receives VAT's TypeScript only as
   the [facade](#soundness-a-served-answer-equals-a-cold-recompute), never the module, which reads
-  the disk and the environment through its own `sys` and so would fail the import ban below. A map
+  the disk and the environment through its own `sys`, which the purity guards below keep out. A map
   takes line and column from the line helper it receives, under VAT's line rule: 1-based,
   the column in UTF-16 code units, CR, LF and CRLF one break each, and U+2028 and U+2029 not
   breaks. It takes a node's start without leading trivia from the start-position helper, since
@@ -134,49 +134,57 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   names its tables. VAT's built-in TypeScript facts stop at syntax and module resolution:
   declaration rows with their literal initializer, and reference and call rows for imported symbols,
   are adopter maps until a second project needs the same fact. Planned: the adopter map contract.
-- **Loading an adopter map.** Only a named map is imported (I9), through the registry's allowlisted
-  dynamic import (I11). A map may be TypeScript, loaded by Node's type stripping with no build step:
-  erasable syntax only (no enums, namespaces or parameter properties), and relative imports spelled
-  with their `.ts` extension. On a Node without unflagged type stripping, a `.ts` map is refused at
-  load with a code naming the remedy (ship it as `.js`, or upgrade Node); VAT never passes the flag.
-  Node does not strip types under `node_modules`, so a map published as an npm package ships
-  JavaScript. npm dependencies are allowed, and each resolved file enters the code digest by its
-  content hash. A map's function is synchronous: it returns its rows, never a promise. Planned.
+- **Loading an adopter map.** Only a named map is loaded (I9). A map is a TypeScript or JavaScript
+  module of the repository. VAT compiles it with its vendored TypeScript on a parse thread, one file
+  at a time and with no type check, so it needs no build step, no installed package and no Node flag.
+  It may import other modules and JSON files of the repository by relative path with their extension,
+  types from anywhere if they are marked `type`, and as a value only `defineMap` of
+  `vibe-agent-toolkit/authoring` (`defineReduce` is refused as not built). A declaration file is refused. Every
+  other import is refused by name, npm packages and Node's built-ins included, and so is a module or
+  import that is not git content, lies outside the repository, is reached through a symbolic link or
+  is a credential file. Modules run as the language says: a name imported stays live, `const` stays constant, and
+  reading an export before it is set throws, in a circle of imports too. A name bound twice, a second export of a name,
+  an export of nothing and a name that begins `vat$` (VAT's own) are refused. What `defineMap` returns carries the
+  map's `tables`, frozen, for another map to share. Loading answers which kinds a map reads, and a caller must ask
+  (`reads` in `modules/load-map.ts`) before it hands the map a file of one. A map's function is synchronous: a
+  returned promise is a failure, and so is a promise it left running that fails. Built
+  (`modules/load-map.ts`), called by nothing in a run yet; config that names a map is planned.
 - **Purity guards protect the cache, not the machine.** A hidden input (a file read, an environment
   variable, the network, the clock) makes a stored row wrong for the next tree that shares the key.
   The guards exist only to keep caching correct; they are not a security sandbox, and adopter code
-  keeps the user's rights (register: plugin trust). Planned, all from the first adopter map:
-  - a static admission check over the map's import closure that refuses a built-in module import, a
-    computed load (a non-literal `import()` or `require`), a native addon (a `.node` file, which
-    loads through `process.dlopen`), and a module under gitignored build output, a workspace package's `dist/` reached through `node_modules` included; at load, the
-    loader's actual resolve and load events are compared with that closure, and a mismatch refuses;
-  - an import ban, by in-thread loader hook (`module.registerHooks`, from Node 22.15, under VAT's
-    22.16 floor, registered in each map-running worker), on `node:fs`, `node:child_process`,
-    `node:net`, `node:worker_threads` and their kin;
-  - for the life of every map-running worker, `process.getBuiltinModule`, `process.binding` and
-    `process.dlopen` blocked, so no built-in is reached without an import, `process.report` and
-    `process.cwd` blocked, the network globals (`fetch`, `WebSocket`, `EventSource`) removed, and
-    the clock, randomness, time-zone and locale globals replaced (a fixed locale, with `Intl`
-    defaulting to it);
-  - the [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute) and a tree whose
-    methods throw, so no map reaches `sys` or a default host, or mutates the tree observably;
-  - an empty, frozen environment;
-  - a determinism conformance run per map over its routed files, in one worker: a fresh instance
-    of the map's modules for each file against a warmed instance that has already run over other
-    files, in shuffled order, on a fresh copy of the tree, compared output for output, which also
-    catches module-level state carried from one file to the next; and the same run a second time at
-    a relocated root of a different depth, so output that depends on where the map or the tree
-    sits (its own module location, the process invocation) differs, with no list of such inputs.
-    A pass is recorded in the store outside its evictable tiers, so a restored store carries it; a
-    run that finds none records it first;
-  - an output size cap relative to the source (I12);
-  - a seeded backstop that counts `node:fs` calls at the boundary during map jobs and must read
-    zero, in the pattern of `work-counters-validate-edit.system.test.ts`.
+  keeps the user's rights (register: plugin trust). Built for `raw` maps, on the parse pool's threads:
+  - **a context of its own** (`node:vm`, `modules/frozen-context.ts`), which holds no Node global and
+    no importer. Its globals are a fixed list (`modules/listed-globals.ts`): the language's own, without
+    those that read a clock, randomness, the host's locale or the garbage collector, that share memory,
+    that schedule work or that compile text, and of `console` five methods: `debug`, `error`, `info`, `log` and
+    `warn`. A test compares the list with a real context both ways. So only the keyword `async` makes a promise, and
+    VAT waits for late failures only after a map whose code has it;
+  - **one boundary** (`modules/inside-context.ts` states it): only code compiled into that context before any module
+    runs reads, tests, walks, calls or converts a value a module made, since any of these may run the module's code. The
+    host is handed JSON text, and holds one such value, unread: what a promise failed with. `module-boundary.test.ts`
+    runs each way in with values that report who touched them. Node itself reads a promise that failed before VAT is
+    told, so a module that gives one a prototype that throws ends its thread, and that map alone is refused;
+  - **printing changes no row**: what a module prints is worked out whether or not it is kept, up to 65,536
+    characters for a file, and a last line says when that was passed;
+  - **everything shared frozen**: what a global or a piece of syntax leads to (an async function's `Promise`, a
+    generator's prototype, the error that `using` throws, the accessors of `error.stack`), so nothing written there outlives a file. A test walks a
+    context from one instance of each kind of object that syntax makes;
+  - **fresh modules for every file.** The compiled code is kept and each module's top level runs again,
+    so a counter, a `/g` regular expression or a cache in a module starts afresh;
+  - **frozen input**, and rows copied out of the context and checked against the declared tables;
+  - **the parse pool's limits** of time, heap, stack and output, and a cap on free text relative to the
+    source (I12). The heap limit counts the bytes of buffers, and one buffer holds at most 64 MiB. Every `catch` a
+    module writes passes a stack overflow on, and so does every handler of a promise, one inside a `SuppressedError`
+    included.
+    Three gaps are known. The language itself hides an overflow in three places, so there a row can depend on where
+    the stack ended: in a `finally` that returns, throws, breaks or continues, in the function given to a promise once it has resolved it, and in
+    an iterator's `return()` while another error is thrown. The time limit stops a thread only between the engine's own steps, so one long call, such as a sort,
+    ends late. And the engine can still end the whole process: at its own ceiling, when a thread takes memory
+    faster than the pool samples it, and on a regular expression nested many thousands deep;
+  - **no path**: `error.stack` holds a name and message only, and VAT names the module's own line.
 
-  The guards that close a channel are structural: the admission check, the import ban, the blocked
-  and replaced globals, the environment, the facade and the throwing tree. Determinism conformance
-  and the backstop only detect: conformance cannot see a hidden file read that answers the same
-  both times, nor module-level state no corpus order exposes. Later and optional: a
+  The [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute) and a tree whose methods
+  throw are planned with the maps that receive a tree. Later and optional: a
   process fence (a child process under Node's permission model, reads allowed only of the map's
   code), needed only if VAT ever loads maps the adopter did not write. The parse pool is worker
   threads (`parse-pool.ts`), and the permission model is process-wide, so it cannot fence one thread.
@@ -319,9 +327,9 @@ depth. This changes today's host, whose directory index records every ancestor o
 stored reduce, every recorded call, question and answer alike, depend only on the tree below the
 root, never on where the root sits. A subject whose stored output names a path outside the root
 (`..`, or another drive) is not stored: it recomputes on every run, as today, and is counted. A
-map's rows hold no path: adopter-map determinism conformance runs a second time at a relocated root
-of a different depth ([map](#map-per-file-facts-from-one-parse)), so a row that depends on where the
-map or the tree sits fails it.
+map's rows hold no path of the host: its context has none to give and its errors carry none
+([map](#map-per-file-facts-from-one-parse)). `module-pool.integration.test.ts` runs one map in repositories of
+two depths, and `module-limits.system.test.ts` under two time zones and locales, and its rows are the same.
 
 **The enforcer is structural**, so that no list of inputs, members or columns has to be complete:
 
@@ -529,7 +537,7 @@ replay: it keeps the 50 commits with headroom, and a run needs the live set only
   digest and miss every row of every tier.
 - **Raw text tables**, so a reduce can regex a file. They bypass the no-raw-text rule and make the
   store a copy of the repository.
-- **A security sandbox for maps** (`vm`, which is not a boundary; ShadowRealm, not stable;
+- **A security sandbox for maps** (`vm`, which is not a boundary, and which VAT uses for purity alone; ShadowRealm, not stable;
   `isolated-vm`, a native dependency; QuickJS or WASM, which would need the tree serialized at a cost
   above the parse). The threat is an honest hidden input, which the purity guards close.
 - **A native query engine** (DuckDB over JSON or Parquet). Fast for large scans, but a native
@@ -573,8 +581,7 @@ ways; a containment regression shows a statement counts only its own tree.
 **I2. One keying rule: a key covers its observed inputs.** Every stored key (extent, row set,
 memo) covers bytes, code, config, options, declared inputs and
 runtime (node, v8, unicode, icu, platform, arch); a child process's inputs as declared inputs, or the
-artifact is uncacheable; exempt: the plugin conformance record's runtime tuple
-([register](./fact-extractors-hazard-register.md)). *Fails:* a hit served after an input moved.
+artifact is uncacheable. *Fails:* a hit served after an input moved.
 *Enforcer:* an observed-inputs instrument shows every input is in the key or the
 stored trace; moving each input class alone must miss.
 
@@ -637,7 +644,7 @@ built from that listing, the link table and the output map.
 *Amended 2026-11-28 (built for the tsconfig and resolve subjects):* a stored reduce is pure over its recorded calls: its stored output may be served
 for any tree on which every recorded call answers the same, under
 [soundness](#soundness-a-served-answer-equals-a-cold-recompute) (I0). An adopter map is a pure function of (its kind's
-tree, or the bytes for `bytes`; its parameters, stated or resolved from a relation; its code; and, for a consumer
+tree, or the text for `raw`; its parameters, stated or resolved from a relation; its code; and, for a consumer
 map, its parser map's code, parameters and variant), and never sees the file's path; its purity guards are in
 [map and reduce](#map-per-file-facts-from-one-parse).
 
@@ -662,7 +669,7 @@ stopped by killing a thread, the fixture proves the thread is gone.
 
 **I9. Trust is explicit.** A plugin loads only because config names it (rejected: auto-discovery). *Fails:* unchosen code runs. *Enforcer:* an installed but
 unnamed extractor is never imported. The vendored TypeScript loads only when a statement demands a relation that needs
-it: in the parse worker for the `tsconfig_*` family's config parse (which a resolved import graph relation also
+it: in the parse worker to compile an adopter's module, and for the `tsconfig_*` family's config parse (which a resolved import graph relation also
 demands), and on the main thread only for the resolved import graph (`ts_import_targets`, `ts_program_files`,
 `ts_import_conditions`), where it runs resolution and the parse of stand-ins built from a closed template set, never a
 document's bytes, and for the write scan of a cold store-on run (it loads the path functions to scan the computed answers
@@ -694,8 +701,9 @@ path until its migration deletes it. The `data` instance's parsers are loaded on
 worker: `jsonc-parser` by a static import in `data-extractor.ts`, and `yaml` through
 `data-yaml.ts`, whose one importer is `data-extractor.ts`. VAT's vendored TypeScript
 (`resources`' `vendor/typescript.cjs`) is loaded only by the literal `import()` inside its loader,
-`vendored-typescript.ts`, whose three importers are the tsconfig parse job (`projection/tsconfig-parse.ts`)
-and the `ts` extraction job (`projection/ts-extractor.ts`), each imported only by `parser-loader.ts`, and the
+`vendored-typescript.ts`, whose four importers are the tsconfig parse job (`projection/tsconfig-parse.ts`),
+the `ts` extraction job (`projection/ts-extractor.ts`) and the compile of an adopter's module
+(`modules/compile.ts`), each imported only by `parser-loader.ts`, and the
 TypeScript resolve step (`projection/ts-resolve-step.ts`), the one main-thread importer, imported only by
 `data-stage.ts`; the step's other modules take TypeScript as a parameter and import no file-system module.
 The `ts` job's two walks, `ts-import-rows.ts` and `ts-export-rows.ts`, are imported only by the
@@ -715,9 +723,10 @@ map's declared column limits) and where, never lines or surrounding text, and it
 relative to the source.
 Built-in maps are bounded by their kind's schema instead
 ([what VAT deliberately does not do](#what-vat-deliberately-does-not-do)). *Fails:* the store becomes
-a copy of the repository, and the no-raw-text rule is bypassed through a map. *Enforcer (planned):*
-the output size cap, refused at map time, which a copy of the file fails. Bound: a partial copy under
-the cap passes. Determinism conformance is no enforcer here, since a copy is deterministic.
+a copy of the repository, and the no-raw-text rule is bypassed through a map. *Enforcer:*
+the output size cap, refused at map time (`modules/rows.ts`): text in columns with no fixed set of values may
+take half of the file's bytes and 256 more. Bound: a partial copy under the cap passes, and so does a whole copy
+of a file of up to 512 bytes.
 
 ## Hazard register
 
@@ -851,7 +860,7 @@ By owner ruling, the fact store is stated as a map and a reduce
 ([The shape: map and reduce](#the-shape-map-and-reduce)). The clauses it changes, each amended in
 place: the vocabulary (a row set's identity for an adopter map), P4 (the adopter map contract is the
 real second extractor, built after the stored reduces), I5 (a stored reduce is pure over its recorded
-calls; an adopter map is pure over its tree or bytes, its parameters, stated or from a relation, and
+calls; an adopter map is pure over its tree or text, its parameters, stated or from a relation, and
 its code, never its path), I6 (a stored reduce persists rows and key-determined refusals only), I9
 (adopter maps and code reduces load only when named and demanded; a stored hit, validation included,
 loads no TypeScript), I10 (derived relations come under it as stored reduces), I11 (the extractor

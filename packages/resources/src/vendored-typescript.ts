@@ -30,8 +30,8 @@
  * Importing this module loads no TypeScript (it imports only `cache-namespace.js`,
  * `memoized-load.js`, `parse-cache.js` and `node:url`): the `import()` is inside
  * {@link loadVendoredTypeScript}, so a run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
- * tsconfig parse (`projection/tsconfig-parse.ts`) and the `ts` extractor (`projection/ts-extractor.ts`),
- * which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
+ * tsconfig parse (`projection/tsconfig-parse.ts`), the `ts` extractor (`projection/ts-extractor.ts`) and the compile
+ * of an adopter's module (`modules/compile.ts`), which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
  * (`projection/ts-resolve-step.ts`), which loads it only when a statement names a resolved-graph
  * relation; and the TypeScript facade (`ts-facade.ts`), which takes its refusal for a missing member from here.
  * `parser-import-boundary.test.ts` holds that list, both ways.

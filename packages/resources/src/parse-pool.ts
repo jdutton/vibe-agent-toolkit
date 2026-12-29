@@ -119,6 +119,7 @@ import { type ContentKey, DOCUMENT_PARSER_KINDS } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
+import type { ModuleJob, ModuleJobAnswer, RunModuleJob } from './modules/jobs.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
 import {
   exceedsHeapLimit,
@@ -382,17 +383,35 @@ interface ParseWorkerTsconfigRequest {
   input: TsconfigJobInput;
 }
 
-/** A job a worker runs: a document parse, a harness's memory-file read, a data or ts extraction, or a tsconfig parse. */
+/**
+ * One step of an adopter's module (`modules/jobs.ts`): compile a file, read what a module declares,
+ * or map one file's text by several of them.
+ */
+interface ParseWorkerModuleRequest {
+  type: 'module';
+  /** Correlates the response. Unique within one pool. */
+  id: number;
+  job: ModuleJob;
+  /** Bytes of the text the job carries, 0 for none; held to the input cap before dispatch. */
+  byteLength: number;
+}
+
+/**
+ * A job a worker runs: a document parse, a harness's memory-file read, a data or ts extraction, a tsconfig parse, or a
+ * step of an adopter's module.
+ */
 type ParseWorkerJobRequest =
   | ParseWorkerParseRequest
   | ParseWorkerHarnessRequest
   | ParseWorkerDataRequest
   | ParseWorkerTsRequest
-  | ParseWorkerTsconfigRequest;
+  | ParseWorkerTsconfigRequest
+  | ParseWorkerModuleRequest;
 
 /**
  * The module a job needs loaded on its worker before it runs: its parser kind,
- * its harness, the data or ts extractor, or the tsconfig parse's TypeScript.
+ * its harness, the data or ts extractor, the tsconfig parse's TypeScript, or what
+ * compiles or runs an adopter's module.
  *
  * @param request - The job
  * @returns What {@link ParseWorkerParserLoaded} names once that module is loaded
@@ -409,6 +428,8 @@ function moduleKindOf(request: ParseWorkerJobRequest): ParserModuleKind {
       return 'ts';
     case 'tsconfig':
       return 'typescript';
+    case 'module':
+      return request.job.task === 'compile' ? 'typescript' : 'maps';
   }
 }
 
@@ -532,6 +553,7 @@ export type ParseWorkerAnswerBody =
   | { id: number; harnessFacts: HarnessContentFacts }
   | { id: number; rowSets: readonly ConsumerExtraction[] }
   | { id: number; tsconfig: TsconfigJobAnswer }
+  | { id: number; module: ModuleJobAnswer }
   | { id: number; failure: ParseWorkerFailure }
   | { id: number; breach: ParseLimitName; found?: number };
 
@@ -775,6 +797,13 @@ export interface ParsePool {
    */
   tsconfig(input: TsconfigJobInput): Promise<TsconfigJobAnswer>;
   /**
+   * Run one step of an adopter's module off-thread, under the pool's limits. Each map's rows are held to
+   * the output caps on the thread, so one map past them leaves the others in its job their rows.
+   *
+   * @throws On the same conditions {@link ParsePool.parse} throws on
+   */
+  readonly runModuleJob: RunModuleJob;
+  /**
    * Close the pool. Queued and in-flight work is awaited first; then each
    * healthy idle thread is parked for the next pool of the same shape (never
    * while parse timing is recorded, nor from a pool judged broken, nor past the
@@ -1013,13 +1042,14 @@ function reviveFailure(failure: ParseWorkerFailure): Error {
 /**
  * What a job settles to: a parse (`null` for a cache-transport job the worker
  * stored — see {@link ParsePool.parseIntoCache}), a harness's facts, a data or
- * ts extraction, or a tsconfig parse.
+ * ts extraction, a tsconfig parse, or a step of an adopter's module.
  */
 type JobAnswer =
   | { readonly type: 'parse'; readonly result: ParseResult | null }
   | { readonly type: 'harness'; readonly facts: HarnessContentFacts }
   | { readonly type: 'rowSets'; readonly answers: readonly RowSetJobAnswer[] }
-  | { readonly type: 'tsconfig'; readonly answer: TsconfigJobAnswer };
+  | { readonly type: 'tsconfig'; readonly answer: TsconfigJobAnswer }
+  | { readonly type: 'module'; readonly answer: ModuleJobAnswer };
 
 /** One queued or in-flight job. */
 interface PendingJob {
@@ -1271,6 +1301,14 @@ class WorkerParsePool implements ParsePool {
     if (answer.type !== 'tsconfig') throw protocolMismatch(answer.type, 'tsconfig');
     return answer.answer;
   }
+
+  /** @inheritdoc */
+  readonly runModuleJob = async <Job extends ModuleJob>(job: Job, byteLength: number): Promise<ModuleJobAnswer<Job>> => {
+    const answer = await this.#enqueue({ type: 'module', job, byteLength });
+    if (answer.type !== 'module') throw protocolMismatch(answer.type, 'module');
+    // The worker answers a job by its task, which the answer does not repeat.
+    return answer.answer as ModuleJobAnswer<Job>;
+  };
 
   /** @inheritdoc */
   affordableWidth(remaining: ParsableRemainder, width: number): number {
@@ -2279,10 +2317,16 @@ function settleJob(
     return;
   }
 
+  if ('module' in response) {
+    // Plain data: what a map returned was copied out of its context on the thread.
+    job.resolve({ type: 'module', answer: response.module });
+    return;
+  }
+
   const { request } = job;
-  if (request.type === 'tsconfig') {
-    // Facts carry no content of their own, and a tsconfig job has none to attach them to.
-    job.reject(protocolMismatch('parse', 'tsconfig'));
+  if (request.type === 'tsconfig' || request.type === 'module') {
+    // Facts carry no content of their own, and neither job has a document to attach them to.
+    job.reject(protocolMismatch('parse', request.type));
     return;
   }
   const attachStartedAt = parseTimingStart();
@@ -2385,7 +2429,7 @@ async function closeWorker(worker: Worker): Promise<void> {
 }
 
 /**
- * The most used heap a thread may hold and still be parked, in MiB: 48, twice
+ * The most a thread may hold and still be parked, in MiB: 100, twice
  * {@link FRESH_THREAD_HEAP_MB}.
  *
  * A parked thread carries whatever its last jobs left on its heap, and holds it while it waits.

@@ -371,8 +371,13 @@ describe('the heap measure', () => {
   it('is the whole used heap, so it never understates the old generation', () => {
     // Young-generation bytes count: subtracting the young generation at its
     // 96 MiB ceiling left a worker's old generation unseen up to V8's ceiling.
-    expect(exceedsHeapLimit({ used_heap_size: 33 * MIB }, 32)).toBe(true);
-    expect(exceedsHeapLimit({ used_heap_size: 32 * MIB }, 32)).toBe(false);
+    expect(exceedsHeapLimit({ used_heap_size: 33 * MIB, external_memory: 0 }, 32)).toBe(true);
+    expect(exceedsHeapLimit({ used_heap_size: 32 * MIB, external_memory: 0 }, 32)).toBe(false);
+  });
+
+  it('counts what the heap keeps alive outside itself, such as the bytes of a buffer', () => {
+    expect(exceedsHeapLimit({ used_heap_size: 16 * MIB, external_memory: 17 * MIB }, 32)).toBe(true);
+    expect(exceedsHeapLimit({ used_heap_size: 16 * MIB, external_memory: 16 * MIB }, 32)).toBe(false);
   });
 
   it('sets V8\'s own ceiling well above heapMb, so the sampler always stops a job first', () => {
@@ -486,7 +491,7 @@ describe('the V8 heap flags a process runs under', () => {
 describe('a heap breach', () => {
   // Defaults: the bound 1,024 MiB, the stop 1,536, V8's ceiling 2,048, a 96 MiB young generation.
   const bounds = { appliedMb: 1024, ceilingMb: 2048, stopMb: 1536 };
-  const sample = (mb: number) => ({ used_heap_size: mb * MIB });
+  const sample = (mb: number, outsideMb = 0) => ({ used_heap_size: mb * MIB, external_memory: outsideMb * MIB });
 
   it('is never declared at or below the bound, whatever came before', () => {
     expect(heapBreached(sample(1024), 1600 * MIB, bounds, 96)).toBe(false);
@@ -515,6 +520,12 @@ describe('a heap breach', () => {
     expect(heapBreached(sample(1537), 1500 * MIB, bounds, 96)).toBe(true);
     expect(heapBreached(sample(1537), undefined, bounds, 96)).toBe(true);
     expect(heapBreached(sample(1536), 1500 * MIB, bounds, 96)).toBe(false);
+  });
+
+  it('counts what lies outside the heap, and reads no collection from a fall of that alone', () => {
+    expect(heapBreached(sample(100, 1437), undefined, bounds, 96)).toBe(true);
+    // Up to 1,436 MiB outside the heap, which held 100 before and holds 100 now.
+    expect(heapBreached(sample(100, 1000), 100 * MIB, bounds, 96)).toBe(false);
   });
 
   it('reads any drop as an old-generation collection when the young generation is unknown, so it refuses sooner, never later', () => {

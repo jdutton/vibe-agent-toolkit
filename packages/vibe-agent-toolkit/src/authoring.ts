@@ -14,7 +14,7 @@ interface MapModule<I extends MapSpec, S extends TableSpecs, P extends Parameter
   readonly input: I;
   map(input: MapInput<I, P>): Rows<NoInfer<S>>;
 }
-/** Defines a map. A module's default export is what this returns. */
+/** Defines a map: a module's default export is what this returns. It may print with `console.debug`, `error`, `info`, `log` and `warn` alone. */
 export function defineMap<const I extends MapSpec, const S extends TableSpecs, const P extends ParameterSpecs = NoParameters>(
   module: MapModule<I, S, P>): Defined {
   return module;

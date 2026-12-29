@@ -26,6 +26,7 @@ export function delegatingParsePool(real: ParsePool, overrides: ParsePoolOverrid
     harnessFacts: (harness, content, byteLength) => real.harnessFacts(harness, content, byteLength),
     rowSets: (job, content, byteLength, bom) => real.rowSets(job, content, byteLength, bom),
     tsconfig: (input) => real.tsconfig(input),
+    runModuleJob: (job, byteLength) => real.runModuleJob(job, byteLength),
     affordableWidth: (remaining, width) => real.affordableWidth(remaining, width),
     shutdown: () => real.shutdown(),
     ...overrides,

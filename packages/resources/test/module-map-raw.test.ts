@@ -1,0 +1,196 @@
+/** One file through its maps: what each made of it, whose doing a failure is, and what VAT says of it. */
+
+import vm from 'node:vm';
+
+import { describe, expect, it, vi } from 'vitest';
+
+import type { ModuleJob, RunModuleJob } from '../src/modules/jobs.js';
+import { loadMap, type LoadedMap, reads } from '../src/modules/load-map.js';
+import { type MapOutcome, mapRaw } from '../src/modules/map-raw.js';
+import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
+
+import { answering, ENTRY, filesOf, jobsHere, programOf, withLateFailures } from './helpers/map-modules.js';
+
+async function loaded(source: string): Promise<LoadedMap<'raw'>> {
+  const load = await loadMap({ files: filesOf({ [ENTRY]: source }), runJob: jobsHere() }, { module: ENTRY, parameters: {} });
+  if (!load.ok || !reads(load.map, 'raw')) throw new Error(load.ok ? 'It reads no raw' : load.refusal.message);
+  return load.map;
+}
+const map = async (maps: readonly LoadedMap<'raw'>[], text = 'SECRET', runJob = jobsHere(), keepPrinted = false): Promise<readonly MapOutcome[]> =>
+  mapRaw(runJob, maps, { text, byteLength: Buffer.byteLength(text) }, { keepPrinted });
+const failed = (state: string, code: string, message: string, rest: object = {}): object => ({ state, code, message, at: null, thrown: null, printed: [], ...rest });
+
+const LENGTH = await loaded(answering('return text.length;'));
+const STOPPING = await loaded(answering('return 0;'));
+const FACTS = { state: 'facts', rows: { answers: [{ value: '6' }] }, printed: [] };
+
+describe('a file through its maps', () => {
+  it('is one job, however many read it', async () => {
+    const jobs: ModuleJob[] = [];
+    expect(await map([LENGTH, LENGTH], undefined, jobsHere((job) => { jobs.push(job); }))).toStrictEqual([FACTS, FACTS]);
+    expect(jobs).toHaveLength(1);
+  });
+
+  it('is no job when none do', async () => {
+    const jobs: ModuleJob[] = [];
+    expect(await map([], undefined, jobsHere((job) => { jobs.push(job); }))).toStrictEqual([]);
+    expect(jobs).toStrictEqual([]);
+  });
+
+  it('gives what they printed only when asked', async () => {
+    const prints = await loaded(answering("console.log('a'); return 6;"));
+    expect(await map([prints])).toStrictEqual([FACTS]);
+    expect(await map([prints], undefined, undefined, true)).toStrictEqual([{ ...FACTS, printed: ['a'] }]);
+  });
+});
+
+describe('an open program', () => {
+  /** How many contexts mapping `maps` over two files opens, on top of any opened before. */
+  const opened = async (maps: readonly LoadedMap<'raw'>[]): Promise<number> => {
+    const spy = vi.spyOn(vm, 'createContext');
+    try {
+      await map(maps, 'one');
+      await map(maps, 'two');
+      return spy.mock.calls.length;
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const some = (count: number, name: string): Promise<LoadedMap<'raw'>[]> => Promise.all(Array.from({ length: count }, (_, index) => loaded(answering(`return '${name}${String(index)}';`))));
+
+  it('maps every file: one context for each map, however many there are', async () => {
+    expect(await opened(await some(40, 'many'))).toBe(40);
+  });
+});
+
+describe('what a promise of a map throws once the map has returned', () => {
+  const mapped = async (...bodies: string[]): Promise<readonly MapOutcome[]> => {
+    const maps = await Promise.all(bodies.map((body) => loaded(answering(body))));
+    return withLateFailures((next) => map(maps, undefined, jobsHere(undefined, next)));
+  };
+  const fails = (reason: string): string => `const late = async (e) => { await null; throw new Error(e); }; late('${reason}');`;
+
+  it('fails the file as a throw does', async () => {
+    expect(await mapped(`${fails('late')} return 6;`)).toStrictEqual([failed('defective', 'MAP_FAILED', 'tools/rule.ts:2: It threw an error', { at: { path: ENTRY, line: 2 }, thrown: 'Error: late' })]);
+  });
+
+  it('is a full stack if it says so', async () => {
+    expect(await mapped('const deep = () => deep() + 1; const late = async () => { await null; deep(); }; late(); return 6;')).toStrictEqual([failed('refused', 'PARSE_LIMIT_EXCEEDED', 'The map ran out of its 4 MiB of stack: it called itself too deep, or passed too many arguments at once')]);
+  });
+
+  it("is one map's failure, never another's of the same job", async () => {
+    expect(await mapped(`${fails('A late')} throw new Error('A');`, "const quiet = async () => {}; quiet(); return 'B';", `${fails('C late')} return 'C';`))
+      .toMatchObject([{ thrown: 'Error: A' }, { rows: { answers: [{ value: 'B' }] } }, { thrown: 'Error: C late' }]);
+  });
+});
+
+/** Fails a promise with an error that, as VAT reads its message, prints, fails another and leaves one to print later. */
+const ODD = "class Odd extends Error { get message() { console.log('x'.repeat(70000)); note(); (async () => { await null; console.log('leaked'); })(); return 'odd'; } } const note = async () => { throw new Error('about ' + text); }; if (text === 'a') (async () => { throw new Odd(); })();";
+
+describe('what a promise throws as VAT reads what another threw', () => {
+  type Run = (maps: readonly LoadedMap<'raw'>[], text: string) => Promise<readonly MapOutcome[]>;
+  const inTurn = async <Answer>(steps: (run: Run, runJob: RunModuleJob) => Promise<Answer>): Promise<Answer> => withLateFailures((next) => {
+    const runJob = jobsHere(undefined, next);
+    return steps((maps, text) => map(maps, text, runJob, true), runJob);
+  });
+  const odd = loaded(answering(`${ODD} console.log('mine'); return 'fine';`));
+  const own = failed('defective', 'MAP_FAILED', 'tools/rule.ts:2: It threw an error', { at: { path: ENTRY, line: 2 }, thrown: 'Error: odd', printed: ['mine'] });
+  const fine = { state: 'facts', rows: { answers: [{ value: 'fine' }] }, printed: ['mine'] };
+  const helped = loaded(answering('(async () => 1)(); return 1;'));
+  const ONE = { state: 'facts', rows: { answers: [{ value: '1' }] }, printed: [] };
+
+  it('is not the failure of the next map of its file', async () => {
+    expect(await inTurn(async (run) => run([await odd, await helped], 'a'))).toStrictEqual([own, ONE]);
+  });
+
+  it('is not the failure of another map on the next file', async () => {
+    expect(await inTurn(async (run) => [...await run([await odd], 'a'), ...await run([await helped], 'b')])).toStrictEqual([own, ONE]);
+  });
+
+  it.each([['a', 'b'], ['b', 'a']])('is not the failure of its own map on the next file, in the order %s, %s', async (...texts) => {
+    const outcomes = await inTurn(async (run) => [...await run([await odd], texts[0] as string), ...await run([await odd], texts[1] as string)]);
+    expect(outcomes).toStrictEqual(texts.map((text) => (text === 'a' ? own : fine)));
+  });
+
+  it('is not the failure of a module that loads next', async () => {
+    expect(await inTurn(async (run, runJob) => {
+      await run([await odd], 'a');
+      return loadMap({ files: filesOf({ [ENTRY]: answering('return 2;', '(async () => 1)();') }), runJob }, { module: ENTRY, parameters: {} });
+    })).toMatchObject({ ok: true });
+  });
+
+  it.each<readonly [string, number, string, Readonly<Record<string, string>>]>([
+    ['has no `async`', 0, answering('return 1;'), {}],
+    ['has it', 1, answering('(async () => 1)(); return 1;'), {}],
+    ['imports what has it', 1, answering('return one();', "import { one } from './one.ts';"), { 'one.ts': 'export const one = () => { (async () => 1)(); return 1; };' }],
+  ])('is waited for after a program that %s: %i', async (_what, waits, source, others) => {
+    const late = vi.fn(() => Promise.resolve([]));
+    expect(await jobsHere(undefined, late)({ task: 'raw', programs: [programOf(source, others)], content: 'SECRET', keepPrinted: false }, 6)).toMatchObject([{ outcome: 'rows' }]);
+    expect(late).toHaveBeenCalledTimes(waits);
+  });
+});
+
+it.each(['Array.fromAsync', String.raw`Array['from\u0041sync']`])("%s, which makes a promise without `async`, is not there: using it is the language's own error", async (spelled) => {
+  expect(await map([await loaded(answering(`${spelled}([1], () => { throw new Error('late'); }); return 1;`))])).toStrictEqual([failed('defective', 'MAP_FAILED', 'tools/rule.ts:2: It threw an error', { at: { path: ENTRY, line: 2 }, thrown: 'TypeError: Array.fromAsync is not a function' })]);
+});
+
+describe("a failure of one map leaves the next one's rows alone", () => {
+  it.each<readonly [string, string, object]>([
+    ['a throw', answering('\nthrow new Error(text);'), failed('defective', 'MAP_FAILED', 'tools/rule.ts:3: It threw an error', { at: { path: ENTRY, line: 3 }, thrown: 'Error: SECRET' })],
+    ['a promise', answering('return 1;').replace('map: (', 'map: async ('), failed('defective', 'MAP_FAILED', 'It returned a promise: a map is synchronous')],
+    ['a revoked proxy thrown', answering('const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); throw proxy;'), failed('defective', 'MAP_FAILED', 'It threw a value that is no `Error`, so VAT cannot tell its line')],
+    ['a list with an iterator of its own', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new (class extends Array { *[Symbol.iterator]() { for (;;) yield { value: '' }; } })(1).fill({ value: 'one' })"), { state: 'facts', rows: { answers: [{ value: 'one' }] }, printed: [] }],
+    ['a bad row', answering(String.raw`return text + '\0';`), failed('defective', 'MAP_FAILED', '`answers[0].value` holds a NUL, which SQLite would cut the text at')],
+    ['a copy of the file', answering("return 'x'.repeat(400);"), failed('defective', 'PARSE_LIMIT_EXCEEDED', 'It returned 400 bytes of free text, more than the 259 it may for this file: half of the file and 256')],
+    ['a list that lies about its length', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new Proxy([], { get: (list, key) => (key === 'length' ? Infinity : list[key]) })"), failed('defective', 'MAP_FAILED', expect.stringContaining('answers') as string)],
+    ['too many rows', answering('return 1;').replace('[{ value: String(answer(text)) }]', "Array(16385).fill({ value: '' })"), failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned 16385 rows, and may return at most 16384')],
+    ['a full stack', answering('const f = () => f() + 1; return f();'), failed('refused', 'PARSE_LIMIT_EXCEEDED', 'The map ran out of its 4 MiB of stack: it called itself too deep, or passed too many arguments at once')],
+  ])('%s', async (_what, source, outcome) => {
+    expect(await map([await loaded(source), LENGTH])).toStrictEqual([outcome, FACTS]);
+  });
+});
+
+it('is refused past the bytes of rows it may return', async () => {
+  const wide = await loaded(answering('return 1;').replace(JSON.stringify({ type: 'text', max: 1024 }), "{ type: 'text', oneOf: ['x'.repeat(50)] }").replace('String(answer(text))', "'x'.repeat(50)"));
+  const runJob = jobsHere(undefined, undefined, { outputBytes: 60 });
+  expect(await map([wide, LENGTH], undefined, runJob)).toStrictEqual([failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned 76 bytes of rows, and may return at most 60'), FACTS]);
+});
+
+describe('a job that is stopped', () => {
+  /** Stops every job that holds STOPPING, as a pool stops the job of a map that never returns. */
+  const stopping = (error: Error, jobs: number[] = []): RunModuleJob => {
+    const here = jobsHere();
+    return (job, byteLength) => {
+      if (job.task !== 'raw') return here(job, byteLength);
+      jobs.push(job.programs.length);
+      return job.programs.includes(STOPPING.program) ? Promise.reject(error) : here(job, byteLength);
+    };
+  };
+
+  it.each([
+    ['time', new ParseLimitError('timeMs', 5), 'PARSE_LIMIT_EXCEEDED', 'The map ran longer than 0.005 s'],
+    ['heap', new ParseLimitError('heapMb', 5), 'PARSE_LIMIT_EXCEEDED', 'The map used more than 5 MiB of memory'],
+    ['its thread', new ParseWorkerDiedError({ cause: new Error('/Users/host/secret') }), 'PARSE_WORKER_DIED', 'The thread that mapped it died'],
+  ])('by %s is run again a map at a time, so only the one that stopped it is refused', async (_what, error, code, message) => {
+    const jobs: number[] = [];
+    expect(await map([LENGTH, STOPPING, LENGTH], undefined, stopping(error, jobs))).toStrictEqual([FACTS, failed('refused', code, message), FACTS]);
+    expect(jobs).toStrictEqual([3, 1, 1, 1]);
+  });
+
+  it('is not run again when it held one map', async () => {
+    const jobs: number[] = [];
+    expect(await map([STOPPING], undefined, stopping(new ParseLimitError('timeMs', 5), jobs))).toMatchObject([{ state: 'refused' }]);
+    expect(jobs).toStrictEqual([1]);
+  });
+
+  it("is every map's failure, and no second job, when the file is too large", async () => {
+    const jobs: number[] = [];
+    const error = new ParseLimitError('inputBytes', 5, 6);
+    expect(await map([STOPPING, LENGTH], undefined, stopping(error, jobs))).toStrictEqual(Array(2).fill(failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The file is larger than the 5 bytes VAT reads')));
+    expect(jobs).toStrictEqual([2]);
+  });
+
+  it('by a fault of VAT stays an error', async () => {
+    await expect(map([STOPPING], undefined, stopping(new Error('broken install')))).rejects.toThrow('broken install');
+  });
+});

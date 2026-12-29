@@ -69,6 +69,7 @@ const PARSER_MODULES: ReadonlySet<string> = new Set([
   'ts-extractor',
   'ts-import-rows',
   'ts-export-rows',
+  'compile',
 ]);
 
 /** A module specifier's base name without its runtime extension (`.js` or `.cjs`). */
@@ -259,6 +260,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
     'NOT a parse: the frozen view of the vendored TypeScript the stored-reduce steps are given. It wraps a module its caller loaded and imports the loader only for the refusal of a member the module lacks (`vendoredTypeScriptLacks`); it loads nothing and imports the vendored file as a type alone.',
   'packages/resources/src/projection/ts-export-rows.ts':
     'the ts extractor\'s `ts__import_names` and `ts__exports` walk, which reads the import walk\'s rows from `ts-import-rows` (worker closure); imported by the ts extractor alone.',
+  'packages/resources/src/modules/compile.ts':
+    'compiles one module an adopter wrote, on a parse thread (worker closure); imported by the parser loader alone.',
   'packages/resource-compiler/src/transformer/ast-helpers.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/import-detector.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/module-generator.ts': PROJECT_TYPESCRIPT,
@@ -326,10 +329,11 @@ describe('only the parse worker\'s closure imports a parser', () => {
     expect(importersOf(/^ini$/)).toEqual(['packages/resources/src/projection/data-ini.ts']);
   });
 
-  it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the tsconfig parse, the ts extractor, the resolve step, the tsconfig step (for the version alone) and the TypeScript facade, nor either job but the parser loader, nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
+  it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the compiler of an adopter\'s module, the tsconfig parse, the ts extractor, the resolve step, the tsconfig step (for the version alone) and the TypeScript facade, nor any of those jobs but the parser loader, nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
     const vendored = [...importers].filter(([file, found]) => found.some((specifier) => isVendoredTypeScript(specifier, file)));
     expect(vendored.map(([file]) => file)).toEqual(['packages/resources/src/vendored-typescript.ts']);
     expect(importersOf(/vendored-typescript(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
+      'packages/resources/src/modules/compile.ts',
       'packages/resources/src/projection/ts-extractor.ts',
       RESOLVE_STEP,
       'packages/resources/src/projection/tsconfig-parse.ts',
@@ -338,6 +342,7 @@ describe('only the parse worker\'s closure imports a parser', () => {
     ]);
     expect(importersOf(/tsconfig-parse(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
     expect(importersOf(/ts-extractor(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
+    expect(importersOf(/modules\/compile(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
     expect(importersOf(/ts-import-rows(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
       'packages/resources/src/projection/ts-export-rows.ts',
       'packages/resources/src/projection/ts-extractor.ts',

@@ -228,9 +228,11 @@ Peak RSS of the cold run was 1.17 GiB, worker threads included.
 
 ## The heap under a small flag
 
-One-off probes, not a lab facet (darwin/arm64, Node 26.7.0). The pool's sampler counts a worker's
-whole used heap, young generation included, so its applied bound must sit above what an ordinary
-parse holds in garbage alone.
+One-off probes, not a lab facet (darwin/arm64, Node 26.7.0), made when the pool's sampler counted
+used heap alone. It counts a worker's whole used heap, young generation included, and the buffers it
+keeps alive outside it, so its applied bound must sit above what an ordinary parse holds in garbage
+alone. At `heapMb` 64, the least a pool takes, counting the buffers can refuse a few more documents:
+of VAT's own files, 1, 1 and 1 were refused in three runs before, and 2, 3 and 1 since (Node 24.21.0).
 
 - **An ordinary document.** A cold worker that loads the parser and parses a 34,469-byte document
   of 400 headed sections peaks at 54 to 68 MiB of used heap, sampled every 5 ms (20 runs at each
@@ -301,10 +303,10 @@ before the job (`settleReusedHeap` in `parse-limits.ts`):
 
 - **The bound** is `reusedThreadHeapMb(appliedMb)` = `FRESH_THREAD_HEAP_MB` + B, with
   **B = ⌊appliedMb / 8⌋**, the thread's own applied bound read as the pool reads it. A fresh thread
-  holds 23.3 to 24.1 MiB of used heap once both parsers have loaded (Node 26.7.0), so
-  `FRESH_THREAD_HEAP_MB` is 24, and the bound is 152 MiB at the default applied 1,024 MiB, 88 under
-  a 1,024 MiB process flag (applied 512), 72 under 768 (applied 384) and 56 under 512 (applied
-  256). The worst-case difference between a job's verdict on a fresh and on a reused thread is B:
+  holds 48.2 to 48.6 MiB, in its heap and outside it, once every parser has loaded and a full
+  collection has run (Node 24.21.0 and 26.7.0; TypeScript alone is 42.3), so `FRESH_THREAD_HEAP_MB`
+  is 50, and the bound is 178 MiB at the default applied 1,024 MiB, 114 under a 1,024 MiB process
+  flag (applied 512), 98 under 768 (applied 384) and 82 under 512 (applied 256). The worst-case difference between a job's verdict on a fresh and on a reused thread is B:
   an eighth of the room, at every bound.
 - **Over the bound**, the thread forces a full collection of its own heap (V8's `gc`, taken once as
   the worker loads, under a lock, with `--expose-gc` cleared again — `parse-collector.ts` says why)
@@ -330,7 +332,8 @@ against the workers' `worker-job` time:
 | adopter | 1,024 | 512 | 64 | 3,175 | 13 (0.4%) | 4.3 ms | 58.9 / 27,697 ms (0.21%) | 0 | 39.2 / 86.2 MiB |
 | adopter | 768 | 384 | 48 | 3,175 | 35 (1.1%) | 4.7 ms | 166.7 / 30,846 ms (0.54%) | 0 | 35.8 / 71.9 MiB |
 
-Every settled maximum is within its bound, so the measured difference from a fresh thread (the
+These runs counted the used heap alone, against a fresh thread's 24 MiB. Every settled maximum is
+within its bound, so the measured difference from a fresh thread (the
 maximum less 24 MiB) is 63.5, 30.0, 62.2 and 47.9 MiB against B of 64, 32, 64 and 48.
 
 **Why an eighth.** What a job leaves behind is garbage of a size set by the document, not by the

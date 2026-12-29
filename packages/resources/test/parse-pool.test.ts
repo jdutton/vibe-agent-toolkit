@@ -1242,7 +1242,7 @@ function scriptedHeap(script: (bounds: HeapBounds, youngMb: number) => number[],
       const geometry = workerHeapGeometry(this.resourceLimits, v8HeapFlags(process.env['NODE_OPTIONS'], process.execArgv));
       const youngMb = geometry.youngMb;
       const limitBytes = ceiling === 'as-read' ? stats.heap_size_limit : (ceiling.ceilingMb + youngMb) * BYTES_PER_MIB;
-      if (loading(this)) return { ...stats, heap_size_limit: limitBytes, used_heap_size: 0 };
+      if (loading(this)) return { ...stats, heap_size_limit: limitBytes, used_heap_size: 0, external_memory: 0 };
       if (read === undefined) {
         read = heapBounds({ heap_size_limit: limitBytes }, geometry, resolveParseLimits(undefined).heapMb);
         try {
@@ -1256,7 +1256,7 @@ function scriptedHeap(script: (bounds: HeapBounds, youngMb: number) => number[],
       }
       const usedBytes = undecided === undefined ? (usedMb[Math.min(served, usedMb.length - 1)] ?? 0) * BYTES_PER_MIB : limitBytes;
       served += 1;
-      return { ...stats, heap_size_limit: limitBytes, used_heap_size: usedBytes };
+      return { ...stats, heap_size_limit: limitBytes, used_heap_size: usedBytes, external_memory: 0 };
     });
   });
   return { served: () => served, bounds: () => read, undecided: () => undecided };
@@ -1683,7 +1683,7 @@ async function seedScriptedHeapEntry(preamble: readonly string[] = []): Promise<
     'const read = v8.getHeapStatistics;',
     `const ceilingBytes = (${String(UNFLAGGED.ceilingMb)} + (resourceLimits.maxYoungGenerationSizeMb ?? 0)) * ${String(BYTES_PER_MIB)};`,
     'let usedBytes;',
-    'v8.getHeapStatistics = () => ({ ...read(), heap_size_limit: ceilingBytes, ...(usedBytes === undefined ? {} : { used_heap_size: usedBytes }) });',
+    'v8.getHeapStatistics = () => ({ ...read(), heap_size_limit: ceilingBytes, ...(usedBytes === undefined ? {} : { used_heap_size: usedBytes, external_memory: 0 }) });',
     'const held = new Set();',
     'const checkHeld = new Set();',
     'const answerLate = new Set();',
@@ -2711,7 +2711,7 @@ describe('a thread that dies uncontrolled', () => {
 });
 
 /** A heap read small enough that the thread it is taken from may be parked. */
-const PARKABLE_HEAP_READ = { ...getHeapStatistics(), used_heap_size: BYTES_PER_MIB };
+const PARKABLE_HEAP_READ = { ...getHeapStatistics(), used_heap_size: BYTES_PER_MIB, external_memory: 0 };
 
 /**
  * Shut a pool down while a dead thread's `exit` is held, and count what it parked by the time it
