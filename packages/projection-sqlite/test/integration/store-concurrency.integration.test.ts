@@ -41,7 +41,7 @@ import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-ag
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
-import { sampleExtentRows, storedBlobRows, storedRowSetRows, storedRowSetText } from '../fixtures.js';
+import { sampleExtentRows, ROW_SET_LEDGER, storedBlobRows, storedRowSetRows, storedRowSetText } from '../fixtures.js';
 
 import { expectKilled, runWriterChild } from './run-writer-child.js';
 
@@ -284,7 +284,7 @@ function readLedgerAndRows(
 ): LedgerAndRows {
   const database = storeFile(true);
   try {
-    const tracked = (database.prepare(`SELECT * FROM "${ledger}"`).all() as Record<string, string | number>[]).map((row) => ({ text: textOf(row), row }));
+    const tracked = (database.prepare(`SELECT * FROM ${ledger}`).all() as Record<string, string | number>[]).map((row) => ({ text: textOf(row), row }));
     const rows = new Map<string, Map<string, number>>();
     for (const [table, held] of rowsOf(database)) {
       const counted = new Map<string, number>();
@@ -304,13 +304,13 @@ function readLedgerAndRows(
 /** @returns The blob tier's ledger and rows, each content key as itself */
 function blobLedgerAndRows(): LedgerAndRows {
   const tables = storedRelationSpecs().filter((spec) => isProjectionTable(spec)).filter(({ scope }) => scope === 'blob');
-  return readLedgerAndRows('blob_keys', 'blobId', (row) => String(row['contentKey']), (database) =>
+  return readLedgerAndRows('"blob_keys"', 'blobId', (row) => String(row['contentKey']), (database) =>
     tables.map(({ name }) => [name, storedBlobRows(database, name)] as const));
 }
 
 /** @returns The row-set tier's ledger and rows, each row set as its text */
 function rowSetLedgerAndRows(): LedgerAndRows {
-  return readLedgerAndRows('row_set_keys', 'rowSetId', (row) => storedRowSetText(row), (database) =>
+  return readLedgerAndRows(ROW_SET_LEDGER, 'rowSetId', (row) => storedRowSetText(row), (database) =>
     storedRelationSpecs().filter((spec) => isRowSetTable(spec)).map((spec) => [spec.name, storedRowSetRows(database, spec)] as const));
 }
 

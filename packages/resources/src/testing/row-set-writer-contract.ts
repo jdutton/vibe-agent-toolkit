@@ -19,7 +19,7 @@ import { deepStrictEqual, ok, rejects, strictEqual } from 'node:assert/strict';
 import { compareCodeUnits, forEachInOrder, readWorkCounters } from '@vibe-agent-toolkit/utils';
 
 import { emptyRowSetRows, rowSetTableNames } from '../projection/derived-table-registry.js';
-import { ROW_SET_ID_FIELDS, rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdOf, type RowSetInstanceId } from '../projection/row-set-id.js';
+import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdOf, type RowSetInstanceId } from '../projection/row-set-id.js';
 import type { RowSetRows, RowSetTableName } from '../projection/row-set-table-registry.js';
 import type { FactStore, RowSetRead, RowSetRequest, RowSetWrite, WholeRowSet } from '../projection/store.js';
 import type { DataVariant } from '../schemas/projection-data.js';
@@ -44,8 +44,8 @@ export interface RowSetWriterContractSubject extends StampAging {
    */
   ledgerBytes(): Promise<Readonly<Record<string, number>>>;
   /**
-   * `storedRowBytes` summed over each row set's STORED rows, measured from the rows themselves and
-   * not from the ledger, by `rowSetIdText`: what the ledger must equal.
+   * `storedRowBytes` summed over each row set's STORED rows and its own ledger row, measured from
+   * what is stored and not from what the ledger records, by `rowSetIdText`: what the ledger must equal.
    */
   storedBytes(): Promise<Readonly<Record<string, number>>>;
 }
@@ -262,6 +262,8 @@ const TWINS: Readonly<Record<keyof RowSetId, WholeRowSet>> = {
   parametersDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, parametersDigest: 'another' } },
   codeDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, codeDigest: 'another' } },
   tablesDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, tablesDigest: 'another' } },
+  runtimeDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, runtimeDigest: 'another' } },
+  mapsBelowDigest: { ...contractRowSet(TWINNED.id, 9, 2), id: { ...TWINNED.id, mapsBelowDigest: 'another' } },
 };
 
 /** Each row set's id, in order. */
@@ -356,7 +358,7 @@ function malformedRowSets(): readonly (readonly [fault: string, set: WholeRowSet
 
 /** The writer cases, in the order the port's steps run, then the ledger's and the reader's. */
 export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
-  ...ROW_SET_ID_FIELDS.map((field) => twinCase(field)),
+  ...(Object.keys(TWINS) as (keyof RowSetId)[]).map((field) => twinCase(field)),
   {
     name: 'a row set that is not whole, or holds another\'s row, is refused and nothing of the write is stored',
     mutant: 'file a row set without checking its tables against its instance and its rows against its id',

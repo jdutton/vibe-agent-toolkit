@@ -3,54 +3,82 @@
  *
  * Reds, each planted once and seen failing:
  *
- * - the membership read as a value (`(ids) IN (...) AS "held"`), or asked of the bound JSON again for
- *   each ledger row (`EXISTS`): the cost case, on every tier;
- * - the membership left out or inverted, or taken from the first identity column alone: the victims
- *   case.
+ * - the membership asked of the bound JSON again for each ledger row (`EXISTS`): the cost case, on
+ *   every tier;
+ * - the membership left out or inverted, a tie broken by the row set's number, or by the ledger's own
+ *   columns without its instance's: the victims case.
  */
 
 import { DatabaseSync } from 'node:sqlite';
 
-import { STORE_BOOKKEEPING_TABLES } from '@vibe-agent-toolkit/resources';
+import { STORE_BOOKKEEPING_TABLES, type BookkeepingTable } from '@vibe-agent-toolkit/resources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createBookkeepingTableSql, tierPastBudgetSql } from '../src/schema-sql.js';
 
-const { blobKeys, rowSetKeys, reduceKeys } = STORE_BOOKKEEPING_TABLES;
+const { blobKeys, rowSetInstances, rowSetKeys, reduceKeys } = STORE_BOOKKEEPING_TABLES;
 
-/** Each tier as the store prepares it, and the columns its ledger requires beside a member's own. */
-const TIERS = [
-  { ledger: blobKeys, identity: blobKeys.unique, tieBreak: 'identity', others: [] },
-  { ledger: rowSetKeys, identity: rowSetKeys.unique, tieBreak: 'identity', others: [] },
-  { ledger: reduceKeys, identity: reduceKeys.primaryKey, tieBreak: 'insertion', others: ['reduce', 'subject', 'anchor'] },
-] as const;
+/** One tier's ledger as the store prepares it. */
+interface Tier {
+  readonly ledger: BookkeepingTable;
+  /** The column naming a member. */
+  readonly member: string;
+  /** File one member called `name`. */
+  readonly file: (database: DatabaseSync, name: string, writtenAt: string) => void;
+  /** What names a filed member in the statement, by its name. */
+  readonly named: (database: DatabaseSync, name: string) => string | number;
+}
+
+const TIERS: readonly Tier[] = [
+  {
+    ledger: blobKeys,
+    member: 'contentKey',
+    file: (database, name, writtenAt) => { database.prepare('INSERT INTO "blob_keys" ("contentKey", "writtenAt", "bytes") VALUES (?, ?, 1)').run(name, writtenAt); },
+    named: (_database, name) => name,
+  },
+  {
+    // Members alike in every part but the last of their instance's.
+    ledger: rowSetKeys,
+    member: 'rowSetId',
+    file: (database, name, writtenAt) => {
+      const { lastInsertRowid } = database.prepare(`INSERT INTO "row_set_instances" (${rowSetInstances.unique.join(', ')}) VALUES (${rowSetInstances.unique.map(() => '?').join(', ')})`)
+        .run(...rowSetInstances.unique.map((_, index) => (index === rowSetInstances.unique.length - 1 ? name : 'same')));
+      database.prepare('INSERT INTO "row_set_keys" ("instanceId", "contentKey", "variant", "writtenAt", "bytes") VALUES (?, \'same\', \'same\', ?, 1)').run(lastInsertRowid, writtenAt);
+    },
+    named: (database, name) => Number(database.prepare(`SELECT "rowSetId" FROM "row_set_keys" JOIN "row_set_instances" USING ("instanceId") WHERE "${rowSetInstances.unique.at(-1) ?? ''}" = ?`).get(name)?.['rowSetId'] ?? -1),
+  },
+  {
+    ledger: reduceKeys,
+    member: 'reduceKey',
+    file: (database, name, writtenAt) => { database.prepare('INSERT INTO "reduce_keys" VALUES (?, \'\', \'\', \'\', ?, 1)').run(name, writtenAt); },
+    named: (_database, name) => name,
+  },
+];
 
 /** Members of one byte each, in filing order: `c`, `b` and `d` share a stamp, and `a` is the oldest. */
 const FILED = [['a', '1'], ['c', '2'], ['b', '2'], ['d', '2'], ['e', '3']] as const;
 
-describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, identity, tieBreak, others }) => {
-  const sql = tierPastBudgetSql(ledger, identity, tieBreak);
-  /** A member differing from every other in its last identity column only. */
-  const member = (name: string): readonly string[] => identity.map((_, index) => (index === identity.length - 1 ? name : 'same'));
+describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, member, file, named }) => {
+  const sql = tierPastBudgetSql(ledger, member);
   let database: DatabaseSync;
 
   beforeEach(() => {
     database = new DatabaseSync(':memory:');
-    database.exec(createBookkeepingTableSql(ledger));
-    const columns = [...identity, ...others, 'writtenAt', 'bytes'];
-    const insert = database.prepare(`INSERT INTO "${ledger.name}" (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`);
-    for (const [name, writtenAt] of FILED) insert.run(...member(name), ...others.map(() => ''), writtenAt, 1);
+    for (const table of [ledger, rowSetInstances]) database.exec(createBookkeepingTableSql(table));
+    for (const [name, writtenAt] of FILED) file(database, name, writtenAt);
   });
 
   afterEach(() => {
     database.close();
   });
 
-  const victims = (held: readonly string[], budget: number): unknown[] =>
-    database.prepare(sql).all(JSON.stringify(held.map((name) => member(name))), budget).map((row) => row[identity.at(-1) ?? '']);
+  const victims = (held: readonly string[], budget: number): unknown[] => {
+    const nameOf = new Map(FILED.map(([name]) => [named(database, name), name]));
+    return database.prepare(sql).all(JSON.stringify(held.map((name) => named(database, name))), budget).map((row) => nameOf.get(row[member] as string | number));
+  };
 
   it('names the members past the budget, newest first, and never a held one', () => {
-    const tied = tieBreak === 'identity' ? ['b', 'c', 'd'] : ['d', 'b', 'c'];
+    const tied = ledger.autoIncrement ? ['b', 'c', 'd'] : ['d', 'b', 'c'];
     // `a` is held and counts first though it is the oldest; `absent` is in no ledger row.
     expect(victims(['a', 'absent'], 3)).toEqual(tied.slice(1));
     expect(victims(['a', 'absent'], 0)).toEqual(['e', ...tied]);

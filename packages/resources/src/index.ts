@@ -388,12 +388,14 @@ export {
   BUILT_IN_DIGESTS,
   compareRowSetIds,
   ROW_SET_ID_FIELDS,
+  ROW_SET_INSTANCE_FIELDS,
   rowSetIdOf,
   rowSetIdText,
   type RowSetDigests,
   type RowSetId,
   type RowSetIdOf,
   type RowSetIdText,
+  type RowSetInstanceField,
   type RowSetVariants,
 } from './projection/row-set-id.js';
 export type {
@@ -504,6 +506,7 @@ export {
   STORE_BOOKKEEPING_TABLES,
   STORED_ROW_LAYOUTS,
   type StoredRowLayout,
+  rowSetKeyRowBytes,
   storedRowBytes,
 } from './projection/store-bookkeeping.js';
 

@@ -32,7 +32,7 @@ import {
   type FactStore,
   isStoredRowsEvicted,
   orderContentKeys,
-  ROW_SET_ID_FIELDS,
+  ROW_SET_INSTANCE_FIELDS,
   type RowSetId,
   type RowSetIdOf,
   rowSetIdText,
@@ -54,7 +54,7 @@ import {
   evictRowSetForTest,
   openSqliteFactStore,
 } from '../../src/store.js';
-import { contentKey, sampleBlobRows, storedBlobRows, storedRowSetRows, storedRowSetText, LEDGER_IDENTITY } from '../fixtures.js';
+import { contentKey, sampleBlobRows, storedBlobRows, storedRowSetRows, storedRowSetText, ROW_SET_LEDGER } from '../fixtures.js';
 
 /** Every row-set table: what a whole read names. */
 const TABLES = rowSetSpecs().map((spec) => spec.key);
@@ -110,11 +110,13 @@ function onFile<T>({ at }: OpenStore, use: (database: DatabaseSync) => T): T {
 /** One tier whose ledger numbers its members, and what a case does with it. */
 interface NumberedTier<Member> {
   readonly ledger: 'row_set_keys' | 'blob_keys';
+  /** The ledger as {@link NumberedTier.tracked} reads its rows. */
+  readonly readAs: string;
   /** The tables whose rows it numbers. */
   readonly tables: readonly string[];
   /** The number's column. */
   readonly number: string;
-  /** The ledger columns its searches by identity name, as a query plan prints them. */
+  /** The ledger columns its searches by member name, as a query plan prints them. */
   readonly searchedBy: string;
   readonly budget: 'blobTierBudgetBytes' | 'rowSetTierBudgetBytes';
   /** Members in identity order. */
@@ -184,9 +186,10 @@ const TS_IDS: readonly RowSetId[] = Array.from({ length: 6 }, (_, index) => cont
 /** The row-set tier: data row sets in two variants, and ts row sets. */
 const ROW_SETS: NumberedTier<RowSetId> = {
   ledger: 'row_set_keys',
+  readAs: ROW_SET_LEDGER,
   tables: rowSetSpecs().map(({ name }) => name),
   number: ROW_SET_ID_COLUMN,
-  searchedBy: ROW_SET_ID_FIELDS.map((field) => `${field}=?`).join(' AND '),
+  searchedBy: 'instanceId=? AND contentKey=? AND variant=?',
   budget: 'rowSetTierBudgetBytes',
   members: [...DATA_IDS, ...TS_IDS].sort(compareRowSetIds),
   alike: DATA_IDS,
@@ -226,6 +229,7 @@ function resizedBlobRows(key: ContentKey): BlobScopedRows {
 /** The blob tier: content keys with a row in every table, one condition's key column null. */
 const BLOBS: NumberedTier<ContentKey> = {
   ledger: 'blob_keys',
+  readAs: '"blob_keys"',
   tables: BLOB_TABLES,
   number: BLOB_ID_COLUMN,
   searchedBy: 'contentKey=?',
@@ -272,8 +276,8 @@ async function plansOver(tables: readonly string[], work: () => Promise<void>): 
   const plans: string[] = [];
   const prepare = DatabaseSync.prototype.prepare;
   const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function planned(this: DatabaseSync, sql: string) {
-    // The eviction's own statement is one pass over the ledger, by design.
-    const judged = tables.some((name) => sql.includes(`"${name}"`)) && !sql.includes(' OVER (');
+    // The eviction's own two, the sum and the choice, are each one pass over the ledger, by design.
+    const judged = tables.some((name) => sql.includes(`"${name}"`)) && !sql.includes(' OVER (') && !sql.startsWith('SELECT SUM(');
     if (/^(?:SELECT|DELETE|UPDATE|INSERT INTO .* SELECT) /u.test(sql) && judged) {
       plans.push(prepare.call(this, `EXPLAIN QUERY PLAN ${sql}`).all().map((row) => String(row['detail'])).join('\n'));
     }
@@ -301,7 +305,7 @@ function numberedTierCases<Member>(tier: NumberedTier<Member>): void {
   };
   /** Each member the ledger tracks, by text, with its number. */
   const numbers = (of: OpenStore): Map<string, number> => onFile(of, (database) =>
-    new Map((database.prepare(`SELECT * FROM "${tier.ledger}"`).all() as Record<string, string | number>[]).map((row) => [tier.tracked(row), Number(row[tier.number])])));
+    new Map((database.prepare(`SELECT * FROM ${tier.readAs}`).all() as Record<string, string | number>[]).map((row) => [tier.tracked(row), Number(row[tier.number])])));
   const trackedTexts = (of: OpenStore): string[] => [...numbers(of).keys()].sort(compareCodeUnits);
   /** The members the stored rows belong to, by text, in order. */
   const membersWithRows = (of: OpenStore): string[] => [...new Set(onFile(of, tier.owners))].sort(compareCodeUnits);
@@ -311,7 +315,7 @@ function numberedTierCases<Member>(tier: NumberedTier<Member>): void {
   const survivors = async (name: string, file: (store: FactStore) => Promise<void>): Promise<string[]> => {
     const at = openAt(name);
     await file(at.store);
-    const { bytes } = onFile(at, (database) => database.prepare(`SELECT "bytes" FROM "${tier.ledger}" LIMIT 1`).get()) as { bytes: number };
+    const { bytes } = onFile(at, (database) => database.prepare(`SELECT MAX("bytes") AS "bytes" FROM "${tier.ledger}"`).get()) as { bytes: number };
     const small = openAt(name, { [tier.budget]: KEPT * bytes });
     await tier.write(small.store, [tier.member('last')]);
     expect(membersWithRows(small), 'an eviction left rows, or a member without them').toEqual(trackedTexts(small));
@@ -366,10 +370,11 @@ function numberedTierCases<Member>(tier: NumberedTier<Member>): void {
     // Each relation's copy, with its ledger check ahead of it.
     expect(copies).toHaveLength(2 * sources.reduce((total, relations) => total + relations.size, 0));
     for (const plan of copies) {
-      expect(plan).toMatch(/SEARCH \S+ USING (?:COVERING )?INDEX sqlite_autoindex_/u);
-      expect(plan).toContain(`sqlite_autoindex_${tier.ledger}_1 (${tier.searchedBy})`);
+      expect(plan).toMatch(/SEARCH \S+ USING (?:(?:COVERING )?INDEX sqlite_autoindex_|INTEGER PRIMARY KEY)/u);
       expect(tablesScanned(plan)).toEqual([]);
     }
+    // Every relation's check at least gets from the identity to the ledger row by its unique key.
+    expect(copies.filter((plan) => plan.includes(`sqlite_autoindex_${tier.ledger}_1 (${tier.searchedBy})`)).length).toBeGreaterThanOrEqual(copies.length / 2);
   });
 
   it('is kept by a re-stamp and by a replace, whose rows stay reachable', async () => {
@@ -450,8 +455,10 @@ describe('a row set\'s number', () => {
     const [copied, values] = [await scanned([tableSources(at.store, [a])]), await scanned([valuesSource(at.store, [a])])];
     // No two instances share a variant today, so the foreign row set is planted: ts by its ledger row, its rows in the data tables.
     onFile(at, (database) => {
-      const { id } = database.prepare(`INSERT INTO "row_set_keys" (${LEDGER_IDENTITY}, "writtenAt", "bytes") VALUES (?, ?, ?, ?, ?, ?, '2026-01-01', 1) RETURNING "rowSetId" AS id`)
-        .get(...ROW_SET_ID_FIELDS.map((field) => (field === 'instance' ? 'ts' : a[field]))) as { id: number };
+      const instance = database.prepare(`INSERT INTO "row_set_instances" (${ROW_SET_INSTANCE_FIELDS.join(', ')}) VALUES (${ROW_SET_INSTANCE_FIELDS.map(() => '?').join(', ')})`)
+        .run(...ROW_SET_INSTANCE_FIELDS.map((field) => (field === 'instance' ? 'ts' : a[field]))).lastInsertRowid;
+      const id = database.prepare('INSERT INTO "row_set_keys" ("instanceId", "contentKey", "variant", "writtenAt", "bytes") VALUES (?, ?, ?, \'2026-01-01\', 1)')
+        .run(instance, a.contentKey, a.variant).lastInsertRowid;
       for (const spec of rowSetSpecs().filter((each) => each.instance === 'data')) {
         const own = spec.columns.filter((column) => column !== 'blob' && column !== 'variant').map((column) => `"${column}"`).join(', ');
         database.prepare(`INSERT INTO "${spec.name}" ("rowSetId", ${own}) SELECT ?, ${own} FROM "${spec.name}"`).run(id);

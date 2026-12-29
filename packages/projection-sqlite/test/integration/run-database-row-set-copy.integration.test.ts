@@ -45,7 +45,7 @@ import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { hydrateRunDatabase, type RelationSource } from '../../src/run-database.js';
-import { contentKey, LEDGER_IDENTITY } from '../fixtures.js';
+import { contentKey, LEDGER_IDENTITY, ROW_SET_LEDGER } from '../fixtures.js';
 
 const A = contentKey('a');
 const B = contentKey('b');
@@ -210,8 +210,9 @@ function storedSource(ids: readonly RowSetId[]): RelationSource {
 function evictFromAnotherConnection(id: RowSetId, options: { readonly keepRows: boolean }): void {
   const evictor = new DatabaseSync(safePath.join(directory, 'projection.db'));
   try {
-    const gone = evictor.prepare(`DELETE FROM "row_set_keys" WHERE (${LEDGER_IDENTITY}) = (?, ?, ?, ?, ?, ?) RETURNING "rowSetId"`)
+    const gone = evictor.prepare(`SELECT "rowSetId" FROM ${ROW_SET_LEDGER} WHERE (${LEDGER_IDENTITY}) = (${ROW_SET_ID_FIELDS.map(() => '?').join(', ')})`)
       .get(...ROW_SET_ID_FIELDS.map((field) => id[field])) as { rowSetId: number };
+    evictor.prepare('DELETE FROM "row_set_keys" WHERE "rowSetId" = ?').run(gone.rowSetId);
     if (!options.keepRows) {
       for (const relation of ROW_SET_RELATIONS) evictor.prepare(`DELETE FROM "${relation}" WHERE "rowSetId" = ?`).run(gone.rowSetId);
     }
@@ -306,6 +307,7 @@ describe('copying a row-set table from the store', () => {
   it('refuses a source of the wrong tier for the relation', () => {
     expect(thrownBy(new Map([['data__nodes', { stored: { tier: 'blob', store, contentKeys: [A] } }]]))).toBeInstanceOf(TypeError);
     expect(thrownBy(new Map([['blob_references', storedSource(ROUTED)]]))).toBeInstanceOf(TypeError);
+    expect(thrownBy(new Map([['data__nodes', storedSource([contractTsRowSetId('of-another-instance')])]]))).toBeInstanceOf(TypeError);
   });
 
   it('refuses a stored source for a partitioned table, which is not copy-eligible', () => {
@@ -406,12 +408,16 @@ describe('data__values, joined from the routes and the nodes', () => {
     }
   });
 
-  it.each(DIGESTS)('joins no node of a row set that differs from the routed one in %s alone', async (field) => {
-    const before = await valuesOf(ROUTES, IDS);
-    const twin = { ...idOf(A, 'json'), [field]: 'another' };
+  // One digest stands for all: the join takes the ledger's numbers of the ids, whose match on every
+  // field the copy's cases hold.
+  it('joins the nodes of the ids it was given, digests and all, and no twin\'s', async () => {
+    const twin = { ...idOf(A, 'json'), codeDigest: 'c1' };
     await store.writeRowSets({ sets: [{ id: twin, rows: rowSetOf(A, 'json', seedsFor('jsonc')) }], coveredAtRead: [] });
-    expect(await valuesOf(ROUTES, IDS)).toStrictEqual(before);
-    expect(before).toHaveLength(EXPECTED.length);
+    const joined = async (...ids: RowSetId[]): Promise<unknown[]> => (await valuesOf([routeOf('a.json', A, 'json')], ids)).map((row) => row['value']);
+    expect(await joined(idOf(A, 'json'))).toStrictEqual([null, 'json-value', 1]);
+    expect(await joined(twin)).toStrictEqual([null, 'jsonc-value', 2]);
+    // Another row set of the first one's instance beside it does not let the first one in.
+    expect(await joined(twin, idOf(SCALARS_BLOB, 'json'))).toStrictEqual([null, 'jsonc-value', 2]);
   });
 
   it('refuses, naming data__values and the evicted id, when a routed row set left the ledger before the join', () => {

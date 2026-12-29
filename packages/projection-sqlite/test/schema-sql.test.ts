@@ -116,10 +116,9 @@ describe('createTableSql', () => {
 describe('createBookkeepingTableSql', () => {
   it('numbers the row-set ledger without ever reusing a number, and keeps its identity unique', () => {
     expect(createBookkeepingTableSql(STORE_BOOKKEEPING_TABLES.rowSetKeys)).toBe(
-      'CREATE TABLE IF NOT EXISTS "row_set_keys" ("rowSetId" INTEGER PRIMARY KEY AUTOINCREMENT, "contentKey" TEXT NOT NULL,'
-      + ' "instance" TEXT NOT NULL, "variant" TEXT NOT NULL, "parametersDigest" TEXT NOT NULL, "codeDigest" TEXT NOT NULL,'
-      + ' "tablesDigest" TEXT NOT NULL, "writtenAt" TEXT NOT NULL, "bytes" INTEGER NOT NULL,'
-      + ' UNIQUE ("contentKey", "instance", "variant", "parametersDigest", "codeDigest", "tablesDigest"))',
+      'CREATE TABLE IF NOT EXISTS "row_set_keys" ("rowSetId" INTEGER PRIMARY KEY AUTOINCREMENT, "instanceId" INTEGER NOT NULL,'
+      + ' "contentKey" TEXT NOT NULL, "variant" TEXT NOT NULL, "writtenAt" TEXT NOT NULL, "bytes" INTEGER NOT NULL,'
+      + ' UNIQUE ("instanceId", "contentKey", "variant"))',
     );
   });
 
@@ -365,32 +364,21 @@ describe('the row-set tables', () => {
 });
 
 describe('a tier\'s past-budget statement', () => {
-  it('names held members by every identity column, as a tuple bound in one JSON array', () => {
-    const identity = STORE_BOOKKEEPING_TABLES.rowSetKeys.unique;
-    const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, identity, 'identity');
-    expect(identity).toEqual(ROW_SET_ID_FIELDS);
-    const columns = identity.map((column) => `"${column}"`).join(', ');
-    const bound = identity.map((_, index) => `json_extract("value", '$[${String(index)}]')`).join(', ');
-    expect(sql).toContain(`(${columns}) IN (SELECT ${bound} FROM json_each(?))`);
-    expect(sql).toContain('FROM "row_set_keys"');
+  it('binds the held members as one JSON array, and the budget', () => {
+    const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, 'rowSetId');
+    expect(sql).toContain('"rowSetId" IN (SELECT "value" FROM json_each(?))');
     expect(occurrences(sql, '?')).toBe(2);
   });
 
-  it('breaks a tie by insertion or by identity, as its tier asks', () => {
-    const { reduceKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
-    expect(tierPastBudgetSql(reduceKeys, ['reduceKey'], 'insertion')).toContain('"writtenAt" DESC, "position" DESC ROWS');
-    const byIdentity = tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'identity');
-    expect(byIdentity).toContain('"writtenAt" DESC, "contentKey", "instance", "variant", "parametersDigest", "codeDigest", "tablesDigest" ROWS');
-    expect(byIdentity).not.toMatch(/rowid|rowSetId/u);
+  it('breaks a tie by the latest row only where a re-stamp moves the row, else by the whole identity and never a number', () => {
+    const { blobKeys, reduceKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    const tiesOf = (sql: string): string => sql.slice(sql.indexOf('"writtenAt" DESC, ') + '"writtenAt" DESC, '.length, sql.indexOf(' ROWS'));
+    expect(tiesOf(tierPastBudgetSql(reduceKeys, 'reduceKey'))).toBe('k."rowid" DESC');
+    expect(tiesOf(tierPastBudgetSql(blobKeys, 'contentKey'))).toBe('k."contentKey"');
+    expect(tiesOf(tierPastBudgetSql(rowSetKeys, 'rowSetId')).split(', ').map((column) => column.slice(3, -1))).toEqual(ROW_SET_ID_FIELDS);
   });
 
-  it('refuses to break a tie by insertion where the rowid is the ledger\'s declared number', () => {
-    const { blobKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
-    expect(() => tierPastBudgetSql(rowSetKeys, rowSetKeys.unique, 'insertion')).toThrow(/"row_set_keys" numbers its rows/u);
-    expect(() => tierPastBudgetSql(blobKeys, blobKeys.unique, 'insertion')).toThrow(/"blob_keys" numbers its rows/u);
-  });
-
-  it('refuses an identity column its ledger does not declare', () => {
-    expect(() => tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, ['contentKey', 'variant'], 'identity')).toThrow(/declares no "variant" column/u);
+  it('refuses a member column its ledger does not declare', () => {
+    expect(() => tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, 'variant')).toThrow(/declares no "variant" column/u);
   });
 });

@@ -45,10 +45,8 @@ import {
   projectionColumnTypes,
   projectionRowShape,
   quoteIdentifier,
-  ROW_SET_ID_FIELDS,
   ROW_SET_TABLES,
   rowSetIdText,
-  STORE_BOOKKEEPING_TABLES,
   StoredRowsEvictedError,
 } from '@vibe-agent-toolkit/resources';
 import { countWork, promised } from '@vibe-agent-toolkit/utils';
@@ -65,10 +63,11 @@ import {
   numberedJoinSql,
   type QueryableRelation,
   queryableSpecs,
+  ROW_SET_ID_COLUMN,
   type StoredTableSpec,
 } from './schema-sql.js';
 import { type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
-import { failAfter, inTransaction } from './store.js';
+import { failAfter, inTransaction, prepareRowSetLookup, rowSetNumbersOf } from './store.js';
 import { encodeRow, type RowColumns, type SqliteValue } from './values.js';
 
 /** One relation's rows, as a projection or a lens holds them. */
@@ -101,8 +100,8 @@ export type StoredRows =
     /** The store the run's row sets were written to and read from, attached as for the blob tier. */
     readonly store: FactStore;
     /**
-     * The run's routed row sets, and only those: each `(content key, variant)` is matched as a
-     * pair, never as two independent sets, so a foreign variant of the same bytes is never copied.
+     * The run's routed row sets, and only those: each is matched by its whole identity, so neither
+     * another variant of the same bytes nor another version of its instance is ever copied.
      */
     readonly ids: readonly RowSetId[];
   };
@@ -554,9 +553,9 @@ function copyStoredRelation(database: DatabaseSync, relation: QueryableRelation,
   const from = names.map((column) => filter.column(column)).join(', ');
   const order = relation.spec.primaryKey.map((column) => filter.column(column)).join(', ');
   database.exec(relation.createSql);
-  return insertFromStore(database, stored.store, filter, () => database
+  return insertFromStore(database, stored.store, filter, (held) => database
     .prepare(`INSERT INTO main.${table} (${columns}) SELECT ${from} FROM ${filter.from} WHERE ${filter.where} ORDER BY ${order}`)
-    .run(...filter.parameters));
+    .run(held));
 }
 
 /**
@@ -592,10 +591,10 @@ function joinDataValues(database: DatabaseSync, source: DataValuesSource, relati
     database.exec(values.createSql);
     for (const { relation, rows } of scratch) written += insertRelation(database, relation, [], rows);
   });
-  const joinFrom = (at: DataNodesAt) => (): StatementResultingChanges => database.prepare(insertDataValuesSql(at)).run();
+  const joinFrom = (at: DataNodesAt, ...bound: readonly string[]): StatementResultingChanges => database.prepare(insertDataValuesSql(at)).run(...bound);
   const joined = hydratedNodes === undefined && 'stored' in nodes
-    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name), joinFrom({ in: 'store', schema: STORE_SCHEMA }))
-    : Number(joinFrom({ in: 'run' })().changes);
+    ? insertFromStore(database, nodes.stored.store, rowSetCopyFilter(ROW_SET_TABLES.dataNodes, nodes.stored.ids, values.spec.name), (held) => joinFrom({ in: 'store', schema: STORE_SCHEMA }, held))
+    : Number(joinFrom({ in: 'run' }).changes);
   for (const { relation } of scratch) database.exec(`DROP TABLE main.${quoteIdentifier(relation.spec.name)}`);
   return { written, joined };
 }
@@ -615,17 +614,16 @@ function joinDataValues(database: DatabaseSync, source: DataValuesSource, relati
  * @param database - The run database, outside any transaction (`ATTACH` cannot run inside one)
  * @param store - The store the identities were read from
  * @param filter - The identities' ledger check
- * @param insert - Runs the statement, reading the store under {@link STORE_SCHEMA}
+ * @param insert - Runs the statement, reading the store under {@link STORE_SCHEMA}, given what the check answered
  * @returns How many rows it inserted
  * @throws {@link StoredRowsEvictedError} When an identity left the tier's ledger, naming it by tier
  * @throws Error When the store has no file to attach, or is closed
  */
-function insertFromStore(database: DatabaseSync, store: FactStore, filter: Pick<CopyFilter, 'assertHeld'>, insert: () => StatementResultingChanges): number {
+function insertFromStore(database: DatabaseSync, store: FactStore, filter: Pick<CopyFilter, 'assertHeld'>, insert: (held: string) => StatementResultingChanges): number {
   return store.attachedTo(database, STORE_SCHEMA, () => {
     database.exec('BEGIN');
     try {
-      filter.assertHeld(database);
-      const { changes } = insert();
+      const { changes } = insert(filter.assertHeld(database));
       database.exec('COMMIT');
       return Number(changes);
     } catch (error) {
@@ -639,17 +637,16 @@ interface CopyFilter {
   /**
    * Refuse, inside the copy's transaction, when an identity left the tier's ledger.
    *
+   * @returns What {@link CopyFilter.where}'s placeholder is bound to, good only in that transaction
    * @throws {@link StoredRowsEvictedError} Naming what left, by tier
    */
-  readonly assertHeld: (database: DatabaseSync) => void;
+  readonly assertHeld: (database: DatabaseSync) => string;
   /** What the copy reads: the relation's stored table, joined to its ledger where that holds some of its columns. */
   readonly from: string;
   /** One of the relation's columns as {@link CopyFilter.from} spells it. */
   readonly column: (name: string) => string;
-  /** The copy's `WHERE` over the relation's identity columns. */
+  /** The copy's `WHERE` over the ledger rows, with one placeholder. */
   readonly where: string;
-  /** What {@link CopyFilter.where}'s placeholders are bound to, in order. */
-  readonly parameters: readonly string[];
 }
 
 /**
@@ -687,35 +684,20 @@ function blobCopyFilter(spec: StoredTableSpec, contentKeys: readonly ContentKey[
     from: numberedJoinSql(spec, STORE_SCHEMA),
     column: (column) => joinedColumn(spec, column),
     where: `k.${quoteIdentifier(BLOB_KEY_COLUMN)} ${admitted}`,
-    parameters: [parameter],
     assertHeld: (database) => {
       const { held } = database
         .prepare(`SELECT COUNT(*) AS held FROM ${STORE_SCHEMA}.${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} ${admitted}`)
         .get(parameter) as { held: number };
       if (held !== keys.length) throw new StoredRowsEvictedError({ tier: 'blob', relation: spec.name, missing: keys.length - held });
+      return parameter;
     },
   };
 }
 
-/** The row-set ledger, by its attached name. */
-const ROW_SET_LEDGER = `${STORE_SCHEMA}.${quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetKeys.name)}`;
-
-/** @returns A row set's identity columns, `of` the ledger's alias, in the order {@link boundIdentity} answers them */
-function ledgerIdentity(of: string): string {
-  return ROW_SET_ID_FIELDS.map((field) => `${of}.${quoteIdentifier(field)}`).join(', ');
-}
-
-/** @returns The fields of one bound id, `source` its JSON array, in {@link ROW_SET_ID_FIELDS} order */
-function boundIdentity(source: string): string {
-  return ROW_SET_ID_FIELDS.map((_, index) => `json_extract(${source}, '$[${String(index)}]')`).join(', ');
-}
-
 /**
- * The row-set tier's filter: the ledger's rows of the run's ids, and each one's stored rows found by
- * its number. The number only joins: the copy orders by the relation's own key.
- *
- * ⛔ The WHOLE identity, as one row value, never field by field: with `(A, json)` and `(B, jsonc)`
- * routed, `contentKey IN (...) AND variant IN (...)` admits the store's `(A, jsonc)`.
+ * The row-set tier's filter: the run's ids as the ledger's numbers ({@link rowSetNumbersOf}), read by
+ * the check and bound to the copy beside it, so each identity is matched once. The numbers only
+ * select and join: the copy orders by the relation's own key.
  *
  * @param spec - The row-set table being copied
  * @param ids - The run's row sets; an id named twice is one
@@ -729,20 +711,15 @@ function rowSetCopyFilter(spec: RowSetTableEntry, ids: readonly RowSetId[], rela
     throw new TypeError(`"${spec.name}" holds the "${spec.instance}" instance's row sets, not "${foreign.instance}"'s.`);
   }
   const unique = [...new Map(ids.map((id) => [rowSetIdText(id), id])).values()].sort(compareRowSetIds);
-  const parameter = JSON.stringify(unique.map((id) => ROW_SET_ID_FIELDS.map((field) => id[field])));
   return {
     from: numberedJoinSql(spec, STORE_SCHEMA),
     column: (column) => joinedColumn(spec, column),
-    where: `(${ledgerIdentity('k')}) IN (SELECT ${boundIdentity('value')} FROM json_each(?))`,
-    parameters: [parameter],
+    where: `k.${quoteIdentifier(ROW_SET_ID_COLUMN)} IN (SELECT value FROM json_each(?))`,
     assertHeld: (database) => {
-      // Which ids the ledger does NOT hold, by their position in the bound array: exactly the
-      // evicted ids, with no text form of an id rebuilt from a row.
-      const gone = database
-        .prepare(`SELECT ids.key AS position FROM json_each(?) AS ids WHERE NOT EXISTS (SELECT 1 FROM ${ROW_SET_LEDGER} AS k WHERE (${ledgerIdentity('k')}) = (${boundIdentity('ids.value')})) ORDER BY ids.key`)
-        .all(parameter) as { position: number }[];
-      const missing = gone.flatMap(({ position }) => unique.slice(position, position + 1));
+      const numbers = rowSetNumbersOf(prepareRowSetLookup(database, STORE_SCHEMA), unique);
+      const missing = unique.filter((_, index) => numbers[index] === undefined);
       if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation, ids: missing });
+      return JSON.stringify(numbers);
     },
   };
 }

@@ -4,6 +4,8 @@
  * make one job and one read. The second consumer is a synthetic one; the production lists hold one each.
  */
 
+import { inspect } from 'node:util';
+
 import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import jsonc from 'jsonc-parser';
 import type ts from 'typescript';
@@ -87,6 +89,19 @@ describe('a job of two consumers makes each parse once', () => {
     expect([whole?.outcome, breached]).toStrictEqual(['rows', breach]);
   });
 
+  it.each<[DataVariant, string]>([
+    ['ini', '//registry.example/:_authToken=made-up-token\nengine-strict=true\n'],
+    ['yarnrc', 'npmAuthToken: made-up-token\nnodeLinker: node-modules\n'],
+  ])('and hands no consumer of an %s file more than the rows kept of it', (variant, text) => {
+    const handed: unknown[] = [];
+    const [rows] = extractDataRowSets({ text, variant, bom: false }, CAPS, ['data', 'nosy'], { ...DATA, nosy: (parse) => {
+      handed.push(parse, ...Object.values(parse).flatMap((member: unknown) => (typeof member === 'function' && member.length === 0 ? [member() as unknown] : [])));
+      return { outcome: 'rows', rows: {}, bytes: 2 };
+    } });
+    expect(rows?.outcome).toBe('rows');
+    expect(inspect(handed, { depth: Infinity })).not.toContain('made-up-token');
+  });
+
   it('and refuses a consumer the parse has none of', () => {
     expect(() => extractDataRowSets({ text: '{}', variant: 'json', bom: false }, CAPS, ['data', 'absent'], DATA)).toThrow(/names the consumer "absent"/u);
   });
@@ -138,8 +153,8 @@ function findingsOf(result: Extract<DataStageResult, { outcome: 'staged' }>): re
 }
 
 describe('two instances that read one file by one parser, as one variant', () => {
-  it.each([['store off', undefined], ['store on', new FakeFactStore(WIDE_STORE_BUDGETS, [OUTLINE])]] as const)('make one job, one read and one parse of it, %s', async (_arm, store) => {
-    const { result, jobs, reads, parses } = await stagedTogether(store === undefined ? {} : { store });
+  it.each([['store off', () => ({})], ['store on', () => ({ store: new FakeFactStore(WIDE_STORE_BUDGETS, [OUTLINE]) })]] as const)('make one job, one read and one parse of it, %s', async (_arm, stored) => {
+    const { result, jobs, reads, parses } = await stagedTogether(stored());
     expect(result.defects).toStrictEqual([]);
     // package.json is strict JSON to both; tsconfig.json is JSONC, which the second instance does not read.
     expect(jobs).toStrictEqual([

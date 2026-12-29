@@ -11,6 +11,9 @@
  *   vendored file in that thread and redirects the built loader's `import()` of it to the wrapped
  *   module with a module load hook, then runs the built worker unchanged.
  *
+ * The worker's entry also records the data extractor's `parseTree`, so a job's parses are counted
+ * where they run: one for two consumers, of either parser.
+ *
  * The stage then runs over the resolved-import-graph corpus (store off, so every `ts` pair and every
  * config is parsed) once demanding the three resolved-import relations and once demanding the `tsconfig_*`
  * family. The stage's thread may call only `createSourceFile`, and only over a stand-in (a text of
@@ -38,7 +41,7 @@ import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
-import { __setParseWorkerEntryForTest, createParsePool, type ParsePool } from '../../src/parse-pool.js';
+import { __setParseWorkerEntryForTest, createParsePool, type ParsePool, type RowSetJob } from '../../src/parse-pool.js';
 import { rowSetDemandOf, type DataStageResult } from '../../src/projection/data-stage.js';
 import { allDerivedSpecs } from '../../src/projection/derived-table-registry.js';
 import type { RowSetExtractor } from '../../src/projection/row-set-instances.js';
@@ -129,9 +132,14 @@ beforeAll(() => {
     `const log = ${JSON.stringify(workerLog)};`,
     `const wrap = (${String(wrapTypeScript)});`,
     // The text's length only: what the worker parses is document bytes by design, and only its thread matters.
-    `globalThis.__vatThreadHookTypeScript = wrap(createRequire(import.meta.url)(vendored), ${JSON.stringify(HOOKED)}, (fn, text) => {`,
+    'const record = (fn, text) => {',
     String.raw`  appendFileSync(log, JSON.stringify({ fn, thread: threadId, text: text === null ? null : String(text.length) }) + '\n');`,
-    '});',
+    '};',
+    `globalThis.__vatThreadHookTypeScript = wrap(createRequire(import.meta.url)(vendored), ${JSON.stringify(HOOKED)}, record);`,
+    // The one object the data extractor's `import` of the library answers.
+    `const jsonc = createRequire(${JSON.stringify(BUILT_WORKER)})('jsonc-parser');`,
+    'const { parseTree } = jsonc;',
+    "jsonc.parseTree = (text, ...rest) => { record('parseTree', text); return parseTree(text, ...rest); };",
     'const url = pathToFileURL(vendored).href;',
     'registerHooks({',
     "  load: (specifier, context, next) => (specifier === url ? { format: 'module', source: 'export default globalThis.__vatThreadHookTypeScript;', shortCircuit: true } : next(specifier, context)),",
@@ -213,7 +221,7 @@ describe('the thread hook over a full run (integration)', () => {
 
     // Positive control, worker: the hook saw the `ts` extraction and the tsconfig parse, on another thread.
     const worker = workerCalls();
-    expect(functionsOf(worker)).toEqual(['createScanner', 'createSourceFile', 'matchFiles', 'parseJsonSourceFileConfigFileContent', 'parseJsonText']);
+    expect(functionsOf(worker)).toEqual(['createScanner', 'createSourceFile', 'matchFiles', 'parseJsonSourceFileConfigFileContent', 'parseJsonText', 'parseTree']);
     expect(worker.filter((call) => call.thread === threadId)).toEqual([]);
   });
 
@@ -225,7 +233,7 @@ describe('the thread hook over a full run (integration)', () => {
     expect(stageThread.calls).toEqual([]);
 
     const worker = workerCalls();
-    expect(functionsOf(worker)).toEqual(['matchFiles', 'parseJsonSourceFileConfigFileContent', 'parseJsonText']);
+    expect(functionsOf(worker)).toEqual(['matchFiles', 'parseJsonSourceFileConfigFileContent', 'parseJsonText', 'parseTree']);
     expect(worker.filter((call) => call.thread === threadId)).toEqual([]);
   });
 
@@ -243,6 +251,21 @@ describe('the thread hook over a full run (integration)', () => {
     const corpusTexts = new Set(Object.values(TS_RESOLVE_WORKSPACE));
     expect(stray.some((call) => call.fn === 'createSourceFile' && call.text !== null && corpusTexts.has(call.text)), 'a document parsed on the stage thread').toBe(true);
     expect(workerCalls()).toEqual([]);
+  });
+});
+
+describe('a job of two consumers in the parse worker (integration)', () => {
+  // The production lists hold one consumer each, so the job names it twice.
+  it.each<[RowSetJob, string, string]>([
+    [{ parser: 'ts', variant: 'ts', consumers: ['ts', 'ts'] }, 'createSourceFile', 'import a from \'./a.js\';\nexport const counted = a;\n'],
+    [{ parser: 'data', variant: 'json', consumers: ['data', 'data'] }, 'parseTree', '{"counted":[1,2]}'],
+  ])('parses the file once: %o', async (job, parser, text) => {
+    const pool = createParsePool({ size: 1 });
+    pools.push(pool);
+    const answers = await pool.rowSets(job, text, Buffer.byteLength(text), false);
+    expect(answers.map(({ outcome }) => outcome)).toEqual(['rows', 'rows']);
+    // By length: the parser's own check parses another text, once a thread.
+    expect(workerCalls().filter((call) => call.fn === parser && call.text === String(text.length))).toHaveLength(1);
   });
 });
 

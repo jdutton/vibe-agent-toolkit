@@ -1,12 +1,14 @@
 /**
  * The identity of one row set: the content key of its bytes, the instance that read them, the
- * variant it read them as, and three digests of what the instance was when it read them (its
- * parameters, its code with everything it imports, its tables). The ledger (`row_set_keys`) holds
- * these fields as columns, unique together; there is no hash of them. The number a stored row carries
- * for its row set is the store's own and no part of the identity.
+ * variant it read them as, and digests of what the instance was when it read them (its parameters,
+ * its code with everything it imports, its tables, the runtime it ran on, the maps below it). The
+ * store holds these fields as columns; there is no hash of them all. The instance's own
+ * ({@link ROW_SET_INSTANCE_FIELDS}) are held once for the instance (`row_set_instances`), and the
+ * ledger (`row_set_keys`) names that row by its number. A number is the store's own and no part of
+ * the identity.
  *
- * {@link ROW_SET_ID_FIELDS} is the one list of the fields: the text, the order, the ledger's unique
- * key and every statement that matches a row set read it, so none of them can leave a field out.
+ * {@link ROW_SET_ID_FIELDS} is the one list of the fields: the text, the order, both tables' unique
+ * keys and every statement that matches a row set read it, so none of them can leave a field out.
  *
  * A row says less than an id: it holds `blob` and `variant` and nothing else of it. So no reader
  * rebuilds an id from a row; rows travel beside the id they belong to.
@@ -28,8 +30,8 @@ export interface RowSetVariants {
 export type RowSetInstanceId = keyof RowSetVariants;
 
 /**
- * What an instance was when it read a row set, beyond its name. All three are required: an identity
- * without one would answer for rows other code, other parameters or other tables made.
+ * What an instance was when it read a row set, beyond its name. All are required: an identity without
+ * one would answer for rows that other code, parameters, tables, runtime or lower maps made.
  */
 export interface RowSetDigests {
   /** Of the parameters the instance ran under. */
@@ -38,13 +40,20 @@ export interface RowSetDigests {
   readonly codeDigest: string;
   /** Of the declaration of its tables. */
   readonly tablesDigest: string;
+  /** Of the runtime it ran on: Node, V8, Unicode, ICU, platform, architecture and SQLite. */
+  readonly runtimeDigest: string;
+  /** Of the identities of the maps whose rows it reads. */
+  readonly mapsBelowDigest: string;
 }
 
 /**
  * The digests of a built-in instance: empty. Its code is the VAT version's, which names the store's
- * directory; its tables are in the store's shape digest; and it takes no parameter that changes a row.
+ * directory; its tables are in the store's shape digest; it takes no parameter that changes a row and
+ * reads no map's rows; and it names no runtime, so a Node upgrade misses none of its row sets.
  */
-export const BUILT_IN_DIGESTS: RowSetDigests = Object.freeze({ parametersDigest: '', codeDigest: '', tablesDigest: '' });
+export const BUILT_IN_DIGESTS: RowSetDigests = Object.freeze({
+  parametersDigest: '', codeDigest: '', tablesDigest: '', runtimeDigest: '', mapsBelowDigest: '',
+});
 
 /** One row set's identity. */
 export interface RowSetId extends RowSetDigests {
@@ -62,10 +71,16 @@ export interface RowSetIdOf<Instance extends RowSetInstanceId> extends RowSetId 
   readonly variant: RowSetVariants[Instance];
 }
 
-/** Every field of an identity, in the ledger's key order. */
-export const ROW_SET_ID_FIELDS = [
-  'contentKey', 'instance', 'variant', 'parametersDigest', 'codeDigest', 'tablesDigest',
+/** The fields that are the instance's, alike for every file it reads. */
+export const ROW_SET_INSTANCE_FIELDS = [
+  'instance', 'parametersDigest', 'codeDigest', 'tablesDigest', 'runtimeDigest', 'mapsBelowDigest',
 ] as const satisfies readonly (keyof RowSetId)[];
+
+/** One of {@link ROW_SET_INSTANCE_FIELDS}. */
+export type RowSetInstanceField = (typeof ROW_SET_INSTANCE_FIELDS)[number];
+
+/** Every field of an identity, in its order: the file's bytes, the instance's fields, how it read them. */
+export const ROW_SET_ID_FIELDS = ['contentKey', ...ROW_SET_INSTANCE_FIELDS, 'variant'] as const satisfies readonly (keyof RowSetId)[];
 
 /** Every field but the content key, which has an order of its own. */
 const [, ...FIELDS_AFTER_CONTENT_KEY] = ROW_SET_ID_FIELDS;

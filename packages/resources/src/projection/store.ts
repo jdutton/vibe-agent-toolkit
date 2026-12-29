@@ -588,7 +588,8 @@ export interface FactStore {
    * ledger (`row_set_keys`) and its own byte budget.
    *
    * In one transaction it (1) replaces every row set of `sets` whole (delete, then insert, across
-   * every table of its instance), recorded with the `storedRowBytes` of its rows; (2) re-stamps each
+   * every table of its instance), recorded with the `storedRowBytes` of its rows and the
+   * `rowSetKeyRowBytes` of its own ledger row; (2) re-stamps each
    * `coveredAtRead` id still in the ledger, its rows and its recorded bytes kept; one evicted since
    * the read is left absent, since the write carries no row of it; (3) evicts past the row-set
    * budget, newest kept, never an id the write names. An id in both lists is replaced. A row set is
@@ -606,6 +607,8 @@ export interface FactStore {
    *
    * Reads exactly the requested tables: the port adds none. An id the ledger does not hold is absent
    * from the answer; presence is the ledger's, read in the rows' transaction.
+   *
+   * @throws TypeError When a requested table is none the store holds: its rows would be answered empty
    */
   readRowSets<Table extends string>(
     ids: readonly RowSetId[],
@@ -758,7 +761,7 @@ export interface FactStore {
  * - its **partition column** (the harness tables' `harness`), which decides
  *   what a lazy blob-tier write replaces, for the same reason;
  * - the store's **bookkeeping tables** (`STORE_BOOKKEEPING_TABLES`: `extents`,
- *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key,
+ *   `extent_groups`, `extent_tree_groups`, `blob_keys`, `row_set_instances`, `row_set_keys`, `reduce_keys` and `reduce_documents`, each column's name and type, the primary key,
  *   whether SQLite assigns it, the unique columns and the indexes), which a
  *   backend builds its DDL from. A store written before a bookkeeping column
  *   existed cannot be written by a build that records it, so it must be cold

@@ -22,6 +22,8 @@ export const OUTLINE: RowSetInstanceDescriptor = {
   parametersDigest: 'parameters-1',
   codeDigest: 'code-1',
   tablesDigest: 'tables-1',
+  runtimeDigest: 'runtime-1',
+  mapsBelowDigest: 'maps-below-1',
   parser: 'data',
   tables: [
     table('outlineFiles', 'outline__files', { keyCount: z.number().int() }, true, ['blob', 'variant']),
@@ -41,6 +43,7 @@ export const OUTLINE: RowSetInstanceDescriptor = {
 
 /** The entry's rows of one parsed JSON file, as a job's consumer of that parse answers them. */
 export const outlineOf: FixtureConsumers['data'][string] = (parse) => {
+  if (parse.variant !== 'json') throw new TypeError(`The outline reads strict JSON, not ${parse.variant}.`);
   const tree = parse.json(parse.input.text, 'json', { doc: 0, base: 0, starts: [0] });
   if (tree.outcome !== 'tree') return tree;
   const keys = (tree.root.children ?? []).map((member, ordinal) => ({ ordinal, key: String(member.children?.[0]?.value) }));

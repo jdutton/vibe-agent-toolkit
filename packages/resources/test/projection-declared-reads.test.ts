@@ -12,7 +12,7 @@ import { NO_DATA_STAGE_SEAMS, runDataStageWithReads, type DataStageSeams } from 
 import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor } from '../src/projection/router.js';
-import type { RowSetId } from '../src/projection/row-set-id.js';
+import { BUILT_IN_DIGESTS, type RowSetId } from '../src/projection/row-set-id.js';
 import { ROW_SET_INSTANCES, type RowSetDemand } from '../src/projection/row-set-instances.js';
 import type { RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
@@ -356,7 +356,7 @@ describe('declared reads: a file a collection claims', () => {
 const WITH_TS: readonly Realized[] = [...FILES, { path: 'src/a.ts', text: 'import \'./b.js\';\n' }, { path: 'src/deep/a.ts', text: 'import \'./b.js\';\n' }];
 
 /** The digests of the one run below whose instances are not the built-in ones. */
-const OTHER_DIGESTS = { parametersDigest: 'p', codeDigest: 'c', tablesDigest: 't' };
+const OTHER_DIGESTS = { parametersDigest: 'p', codeDigest: 'c', tablesDigest: 't', runtimeDigest: 'r', mapsBelowDigest: 'm' };
 
 describe.each([
   ['store off', () => ({})],
@@ -372,13 +372,13 @@ describe.each([
       return {
         imports: staged(run.result).derived.tsImports,
         read: await handle?.read(declared, { tables: ['dataFiles', 'tsFiles'] }),
-        identities: [...await handle?.identify(declared) ?? []].map(([, identity]) => identity.split('\0').slice(3)),
+        identities: [...await handle?.identify(declared) ?? []].map(([, identity]) => identity.split('\0').slice(2, -1)),
       };
     };
-    const [builtIn, other] = [await answersUnder({ parametersDigest: '', codeDigest: '', tablesDigest: '' }), await answersUnder(OTHER_DIGESTS)];
+    const [builtIn, other] = [await answersUnder(BUILT_IN_DIGESTS), await answersUnder(OTHER_DIGESTS)];
     expect(builtIn.imports?.map(({ path, lexicalTarget }) => [path, lexicalTarget])).toStrictEqual([['src/a.ts', 'src/b.js'], ['src/deep/a.ts', 'src/deep/b.js']]);
     expect(other.imports).toStrictEqual(builtIn.imports);
     expect(other.read).toStrictEqual(builtIn.read);
-    expect(other.identities).toStrictEqual(declared.map(() => ['p', 'c', 't']));
+    expect(other.identities).toStrictEqual(declared.map(() => Object.values(OTHER_DIGESTS)));
   });
 });

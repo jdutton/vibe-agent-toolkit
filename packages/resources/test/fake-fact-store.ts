@@ -34,7 +34,7 @@ import type { Projection } from '../src/projection/projection.js';
 import { StoredRowsEvictedError } from '../src/projection/query-projection.js';
 import { compareRowSetIds, rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projection/row-set-id.js';
 import type { RowSetInstanceDescriptor } from '../src/projection/row-set-instances.js';
-import { storedRowBytes, type EncodedStoreValue } from '../src/projection/store-bookkeeping.js';
+import { rowSetKeyRowBytes, storedRowBytes, type EncodedStoreValue } from '../src/projection/store-bookkeeping.js';
 import type {
   BlobFactsRead,
   BlobFactsWrite,
@@ -517,7 +517,7 @@ export class FakeFactStore implements FactStore {
     return Object.fromEntries(this.#rowSetLedger);
   }
 
-  /** `storedRowBytes` over each held row set's rows, measured from the rows. */
+  /** `storedRowBytes` over each held row set's key row and rows, measured from them. */
   rowSetStoredBytes(): Readonly<Record<string, number>> {
     return Object.fromEntries([...this.#rowSets].map(([text, set]) => [text, this.#rowSetBytes(set)]));
   }
@@ -560,9 +560,9 @@ export class FakeFactStore implements FactStore {
     return this.#instances.find((candidate) => candidate.instance === instance)?.tables ?? [];
   }
 
-  /** The `storedRowBytes` of a row set's rows. */
+  /** The `storedRowBytes` of a row set's key row and rows. */
   #rowSetBytes({ id, rows }: WholeRowSet): number {
-    return this.#tablesOf(id.instance).reduce((total, table) => total + tableBytes(projectionColumnTypes(table), (rows as RowBundle)[table.key] ?? []), 0);
+    return this.#tablesOf(id.instance).reduce((total, table) => total + tableBytes(projectionColumnTypes(table), (rows as RowBundle)[table.key] ?? []), rowSetKeyRowBytes(id, new Date().toISOString()));
   }
 
   /**

@@ -17,7 +17,7 @@
  * (`autoIncrement`): SQLite never leaves that one null, and declares it by its own spelling.
  */
 
-import { ROW_SET_ID_FIELDS } from './row-set-id.js';
+import { ROW_SET_INSTANCE_FIELDS, type RowSetId } from './row-set-id.js';
 
 /** A bookkeeping column's storage type: the two SQLite affinities these tables use. */
 export type BookkeepingColumnType = 'TEXT' | 'INTEGER';
@@ -71,13 +71,13 @@ export interface StoredRowLayout {
 export type StoredRowLayouts = Readonly<Record<'blob' | 'extent' | 'rowSet' | 'reduce', StoredRowLayout>>;
 
 /**
- * The bookkeeping tables, by role: the extent ledger, the two tables its trees share rows through, one ledger per stored tier, and the reduce
+ * The bookkeeping tables, by role: the extent ledger, the two tables its trees share rows through, one ledger per stored tier, the instances the row-set ledger names, and the reduce
  * tier's documents, kept apart from its ledger so an eviction scan never reads them. A record type
  * rather than an interface so `Object.values` of it is typed: every consumer that walks the tables
  * walks this one list.
  */
 export type StoreBookkeepingTables = Readonly<
-  Record<'extents' | 'extentGroups' | 'extentTreeGroups' | 'blobKeys' | 'rowSetKeys' | 'reduceKeys' | 'reduceDocuments', BookkeepingTable>
+  Record<'extents' | 'extentGroups' | 'extentTreeGroups' | 'blobKeys' | 'rowSetInstances' | 'rowSetKeys' | 'reduceKeys' | 'reduceDocuments', BookkeepingTable>
 >;
 
 /**
@@ -140,7 +140,8 @@ export const BLOB_BYTE_MEASURE: BlobByteMeasure = { nullBytes: 0, numberBytes: 8
  * out of the count, and a backend's default budget is set from a measured ratio
  * of the two. Measured over ENCODED values, so a row read back from storage
  * measures exactly what the row written did, which is what keeps each ledger
- * equal to the measure of its stored rows.
+ * equal to the measure of what it counts: a tier's stored rows, and in `row_set_keys` the ledger row
+ * too ({@link rowSetKeyRowBytes}).
  *
  * @param values - The row's encoded values, in any order
  * @returns The row's logical bytes
@@ -164,13 +165,32 @@ function valueBytes(value: EncodedStoreValue): number {
   return value.byteLength;
 }
 
-/** The column every bookkeeping table stamps on a write; the two tier ledgers order eviction by it. */
+/**
+ * The logical bytes of one row set's own ledger row, which `row_set_keys.bytes` counts with those of
+ * its stored rows: a row set with no rows still costs its key. Every column the ledger declares is
+ * counted; its numbers measure alike whatever they are.
+ *
+ * @param id - The row set
+ * @param writtenAt - The row's stamp; every stamp has one length, so a re-stamp changes no bytes
+ * @returns The ledger row's bytes, by {@link storedRowBytes}
+ * @throws TypeError When the ledger declares a text column a row set gives no value for
+ */
+export function rowSetKeyRowBytes({ contentKey, variant }: RowSetId, writtenAt: string): number {
+  const texts = new Map([[CONTENT_KEY.name, contentKey], [VARIANT.name, variant], [WRITTEN_AT.name, writtenAt]]);
+  return storedRowBytes(STORE_BOOKKEEPING_TABLES.rowSetKeys.columns.map(({ name, type }) => {
+    const value = type === 'INTEGER' ? 0 : texts.get(name);
+    if (value === undefined) throw new TypeError(`A row set's ledger row has no value for "${name}"`);
+    return value;
+  }));
+}
+
+/** The column a ledger stamps on a write; the tier ledgers order eviction by it. */
 const WRITTEN_AT: BookkeepingColumn = { name: 'writtenAt', type: 'TEXT' };
 
 /** The column `extents` orders eviction by: stamped on a write and on every served read. */
 const USED_AT: BookkeepingColumn = { name: 'usedAt', type: 'TEXT' };
 
-/** The column a tier's ledger records its stored rows' logical bytes in ({@link storedRowBytes}). */
+/** The column a tier's ledger records a member's logical bytes in ({@link storedRowBytes}): its stored rows', and a row set's ledger row's. */
 const BYTES: BookkeepingColumn = { name: 'bytes', type: 'INTEGER' };
 
 /** The column naming a content key, in both tier ledgers. */
@@ -181,6 +201,12 @@ const BLOB_ID: BookkeepingColumn = { name: 'blobId', type: 'INTEGER' };
 
 /** The column numbering a row set, in its ledger and ahead of each of its stored rows. */
 const ROW_SET_ID: BookkeepingColumn = { name: 'rowSetId', type: 'INTEGER' };
+
+/** The column numbering a row set's instance, in the instances table and in each of its ledger rows. */
+const INSTANCE_ID: BookkeepingColumn = { name: 'instanceId', type: 'INTEGER' };
+
+/** The column naming how an instance read the bytes. */
+const VARIANT: BookkeepingColumn = { name: 'variant', type: 'TEXT' };
 
 /** The column a stored reduce row set is filed under, in the ledger, its documents and its rows. */
 const REDUCE_KEY: BookkeepingColumn = { name: 'reduceKey', type: 'TEXT' };
@@ -217,8 +243,15 @@ const RELATION: BookkeepingColumn = { name: 'relation', type: 'TEXT' };
  *   content key. It means nothing outside this file: it is read and used inside one transaction and
  *   orders nothing. It is never assigned twice, as defence in depth: a write clears a number's rows
  *   before it files its own under it.
+ * - `row_set_instances` holds the part of a row set's identity that is its instance's
+ *   (`ROW_SET_INSTANCE_FIELDS`), once for each instance with a row set, under a number its ledger rows
+ *   carry: a digest repeated for every file would be most of the store. Its rows are in no budget;
+ *   one leaves with the last ledger row naming it.
  * - `row_set_keys` is the row-set tier's own ledger, the same record per row set
- *   (every field of a `RowSetId`, `ROW_SET_ID_FIELDS`, never a hash of them), against its own budget. Presence is read from it;
+ *   (`contentKey`, its instance's number and `variant`: with `row_set_instances`, every field of a
+ *   `RowSetId`, never a hash of them), against its own budget, which its own bytes count towards
+ *   ({@link rowSetKeyRowBytes}). Unique by the instance first, so an instance's rows are found by
+ *   its number alone. Presence is read from it;
  *   one ledger per tier, so a large data corpus never evicts blob facts. `rowSetId` is the number its
  *   stored rows carry in place of the content key and the variant (the instance is the table's own),
  *   on `blobId`'s terms. Every read and join matches the whole identity too, so no row left behind could be
@@ -260,12 +293,19 @@ export const STORE_BOOKKEEPING_TABLES: StoreBookkeepingTables = {
     autoIncrement: true,
     unique: [CONTENT_KEY.name],
   },
+  rowSetInstances: {
+    name: 'row_set_instances',
+    columns: [INSTANCE_ID, ...ROW_SET_INSTANCE_FIELDS.map((name) => ({ name, type: 'TEXT' as const }))],
+    primaryKey: [INSTANCE_ID.name],
+    autoIncrement: true,
+    unique: [...ROW_SET_INSTANCE_FIELDS],
+  },
   rowSetKeys: {
     name: 'row_set_keys',
-    columns: [ROW_SET_ID, ...ROW_SET_ID_FIELDS.map((name) => ({ name, type: 'TEXT' as const })), WRITTEN_AT, BYTES],
+    columns: [ROW_SET_ID, INSTANCE_ID, CONTENT_KEY, VARIANT, WRITTEN_AT, BYTES],
     primaryKey: [ROW_SET_ID.name],
     autoIncrement: true,
-    unique: [...ROW_SET_ID_FIELDS],
+    unique: [INSTANCE_ID.name, CONTENT_KEY.name, VARIANT.name],
   },
   reduceKeys: {
     name: 'reduce_keys',
@@ -307,6 +347,6 @@ const GROUP_ORDINAL: BookkeepingColumn = { name: 'groupOrdinal', type: 'INTEGER'
 export const STORED_ROW_LAYOUTS: StoredRowLayouts = {
   blob: { leading: [BLOB_ID], inLedger: { contentKey: CONTENT_KEY.name, blob: CONTENT_KEY.name }, key: 'leading-then-own', withoutRowid: true },
   extent: { leading: [GROUP_ID, GROUP_ORDINAL], inLedger: {}, key: 'leading', withoutRowid: true },
-  rowSet: { leading: [ROW_SET_ID], inLedger: { blob: CONTENT_KEY.name, variant: 'variant' }, key: 'leading-then-own', withoutRowid: true },
+  rowSet: { leading: [ROW_SET_ID], inLedger: { blob: CONTENT_KEY.name, variant: VARIANT.name }, key: 'leading-then-own', withoutRowid: true },
   reduce: { leading: [REDUCE_KEY, REDUCE_ORDINAL], inLedger: {}, key: 'leading', withoutRowid: false },
 };

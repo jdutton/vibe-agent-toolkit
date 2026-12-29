@@ -55,6 +55,8 @@
 
 import {
   EXTENT_KEY_COLUMNS,
+  ROW_SET_ID_FIELDS,
+  ROW_SET_INSTANCE_FIELDS,
   isProjectionTable,
   isRowSetTable,
   queryableRelationSpecs,
@@ -67,6 +69,7 @@ import {
   type ProjectionColumnTypeSource,
   type ProjectionTableScope,
   type QueryableRelationSpec,
+  type RowSetId,
   type RowSetTableEntry,
   type StoredReduceSpec,
   type StoredRowLayout,
@@ -178,15 +181,17 @@ export const BLOB_KEY_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys,
 export const BLOB_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.blobKeys, 'blobId');
 
 /**
- * The row-set tier's ledger: per row set (every field of a `RowSetId`), when a write last held it and
- * its stored rows' logical bytes. What {@link BLOB_KEYS_TABLE} is for the blob tier, against its own
- * budget; a row set's presence is read from it, in the rows' transaction.
+ * The row-set tier's ledger: per row set, when a write last held it and the logical bytes of its rows
+ * and of this row. What {@link BLOB_KEYS_TABLE} is for the blob tier, against its own budget; a row
+ * set's presence is read from it, in the rows' transaction. It names the row set's instance by number.
  */
 export const ROW_SET_KEYS_TABLE = STORE_BOOKKEEPING_TABLES.rowSetKeys.name;
 
-/** The columns naming one row set in {@link ROW_SET_KEYS_TABLE}: its unique columns, in order. */
-export const ROW_SET_KEY_COLUMNS = STORE_BOOKKEEPING_TABLES.rowSetKeys.unique
-  .map((column) => declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, column));
+/** The instances {@link ROW_SET_KEYS_TABLE} names: what of a row set's identity is alike for every file. */
+export const ROW_SET_INSTANCES_TABLE = STORE_BOOKKEEPING_TABLES.rowSetInstances.name;
+
+/** The column numbering an instance, in both tables. Good only inside the transaction that read it. */
+export const INSTANCE_ID_COLUMN = declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetKeys, declaredColumn(STORE_BOOKKEEPING_TABLES.rowSetInstances, 'instanceId'));
 
 /**
  * The column numbering a row set, in {@link ROW_SET_KEYS_TABLE} and ahead of each of its stored rows.
@@ -554,10 +559,82 @@ export function selectStoredRowSetSql(spec: RowSetTableEntry): string {
 export const STORED_ROW_SET_PARAMETERS: readonly string[] = Object.values(ROW_SET_TIER.layout.inLedger)
   .map((column) => declaredColumn(ROW_SET_TIER.ledger, column));
 
+/** Where a row set's ledger row `k`, or its instance `i`, holds one field of its identity. */
+function identityColumn(field: keyof RowSetId): string {
+  const ofInstance = (ROW_SET_INSTANCE_FIELDS as readonly string[]).includes(field);
+  const table = ofInstance ? STORE_BOOKKEEPING_TABLES.rowSetInstances : STORE_BOOKKEEPING_TABLES.rowSetKeys;
+  return `${ofInstance ? 'i' : 'k'}.${quoteIdentifier(declaredColumn(table, field))}`;
+}
+
+/**
+ * The lookup of an instance's number, bound as {@link ROW_SET_INSTANCE_FIELDS}.
+ *
+ * @param schema - The schema the store is open or attached under
+ */
+export function selectInstanceNumberSql(schema: string): string {
+  return selectNumberSql(schema, STORE_BOOKKEEPING_TABLES.rowSetInstances, INSTANCE_ID_COLUMN, named);
+}
+
+/** Where each part of a row set's ledger key is bound. Not by name: this statement runs once a file, and binding by name took longer than the search. */
+const ROW_SET_LOOKUP_PLACEHOLDERS: ReadonlyMap<string, string> = new Map([[INSTANCE_ID_COLUMN, '?1'], ['contentKey', '?2'], ['variant', '?3']]);
+
+/**
+ * The placeholder {@link selectRowSetNumberSql} binds a column at.
+ *
+ * @throws TypeError When it binds no such column
+ */
+export function rowSetLookupPlaceholder(column: string): string {
+  const placeholder = ROW_SET_LOOKUP_PLACEHOLDERS.get(column);
+  if (placeholder === undefined) throw new TypeError(`The row-set lookup binds no "${column}"`);
+  return placeholder;
+}
+
+/**
+ * The lookup of a row set's number, bound as its instance's number, its content key and its variant,
+ * whatever order the ledger declares them in.
+ *
+ * @param schema - The schema the store is open or attached under
+ */
+export function selectRowSetNumberSql(schema: string): string {
+  return selectNumberSql(schema, STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN, rowSetLookupPlaceholder);
+}
+
+/** The placeholder binding a column's value by the column's name. */
+export function named(column: string): string {
+  return `$${column}`;
+}
+
+/** The number of the one row of a table whose identity columns equal the bound values, each at its column's placeholder. */
+export function selectNumberSql(schema: string, { name, unique }: BookkeepingTable, number: string, placeholderOf: (column: string) => string): string {
+  return `SELECT ${quoteIdentifier(number)} FROM ${quoteIdentifier(schema)}.${quoteIdentifier(name)}`
+    + ' WHERE ' + unique.map((column) => `${quoteIdentifier(column)} = ${placeholderOf(column)}`).join(' AND ');
+}
+
+/**
+ * Record one row of a table that numbers its rows, each value bound by its column's name: a new row,
+ * or the one it has updated in place, its number kept.
+ *
+ * @param table - The table
+ * @param number - Its number column, which the statement answers
+ * @param updated - The columns a row it has takes from the new one
+ * @returns The statement
+ */
+export function recordNumberedSql(table: BookkeepingTable, number: string, updated: readonly string[]): string {
+  const columns = [...new Set([...table.unique, ...updated])];
+  return `INSERT INTO ${quoteIdentifier(table.name)} (${columns.map((column) => quoteIdentifier(column)).join(', ')}) VALUES (${columns.map((column) => named(column)).join(', ')})`
+    + ` ON CONFLICT (${table.unique.map((column) => quoteIdentifier(column)).join(', ')}) DO UPDATE SET `
+    + updated.map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')
+    + ` RETURNING ${quoteIdentifier(number)}`;
+}
+
+/** Forgets one instance, bound by its number, once no ledger row names it: found by searching the ledger. */
+export const FORGET_UNNAMED_INSTANCE_SQL = `DELETE FROM ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)} WHERE ${quoteIdentifier(INSTANCE_ID_COLUMN)} = ?1`
+  + ` AND NOT EXISTS (SELECT 1 FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${quoteIdentifier(INSTANCE_ID_COLUMN)} = ?1)`;
+
 /**
  * The ledger's rows `k` joined to one numbered table's stored rows `n` by number: the one way a
- * statement reaches stored rows and the columns the ledger holds for them. For a row-set table `k` is
- * narrowed to the table's instance here, so no caller can leave that out. Both are searched, never
+ * statement reaches stored rows and the columns the ledger holds for them. It joins every member of
+ * the tier: a caller narrows `k` to its own. Both are searched, never
  * scanned (the plans case of `row-set-numbers.integration.test.ts`). SQLite plans a plain join alike
  * today; `CROSS JOIN`, which it never reorders, keeps the ledger first without resting on that.
  *
@@ -570,8 +647,7 @@ export function numberedJoinSql(spec: NumberedTable, schema: string): string {
   const store = quoteIdentifier(schema);
   const number = quoteIdentifier(tier.number);
   return `${store}.${quoteIdentifier(tier.ledger.name)} AS k CROSS JOIN ${store}.${quoteIdentifier(spec.name)} AS n`
-    + ` ON n.${number} = k.${number}`
-    + ('instance' in spec ? ` AND k."instance" = '${spec.instance}'` : '');
+    + ` ON n.${number} = k.${number}`;
 }
 
 /** Where {@link numberedJoinSql} holds a column of the relation: the ledger row for one the stored row leaves out, else the row. */
@@ -836,58 +912,55 @@ export function selectBlobKeysPresentSql(keyCount: number): string {
   return `SELECT ${column} FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${memberInPredicate(column, keyCount)}`;
 }
 
-/**
- * How a tier's eviction orders members of one `writtenAt`: a whole write shares one stamp, so when
- * part of a write goes, this alone picks which.
- *
- * - `insertion`: the latest ledger row stays. Only for a ledger whose every stamp moves its `rowid`,
- *   so never for one whose `rowid` is a number it declares.
- * - `identity`: by the identity columns, so which members of one stamp go does not follow the order
- *   they were filed in.
- */
-type TierTieBreak = 'insertion' | 'identity';
+/** The bytes a tier's ledger records in all: one pass and no sort, unlike {@link tierPastBudgetSql}'s. NULL for an empty ledger. */
+export function tierBytesSql(ledger: BookkeepingTable): string {
+  return `SELECT SUM(${quoteIdentifier(TIER_BYTES_COLUMN)}) AS "bytes" FROM ${quoteIdentifier(ledger.name)}`;
+}
 
 /**
  * The members of one stored tier past its byte budget: the one eviction statement of every
  * byte-budgeted tier.
  *
- * The members the calling write holds are named BY IDENTITY, a tuple of the ledger's identity
- * columns bound as one JSON array of arrays (`[["k","data","json","","",""], …]` for the row-set tier) and read through
- * `json_each`, and are never selected; their bytes count first. The rest follow newest first
- * (`writtenAt`, then `tieBreak`), and one goes once the running sum of recorded bytes up to and
- * including it passes the budget. Bound as `(heldJson, budget)`.
+ * The members the calling write holds are named by `member`, the one ledger column that is unique to
+ * each, bound as one JSON array and read through `json_each`, and are never selected; their bytes
+ * count first. The rest follow newest first (`writtenAt`, then the tie-break below), and one goes once
+ * the running sum of recorded bytes up to and including it passes the budget. Bound as
+ * `(heldJson, budget)`.
  *
- * By identity and not by place in the order: a store restored from a runner whose clock ran ahead
+ * By name and not by place in the order: a store restored from a runner whose clock ran ahead
  * holds `writtenAt` values later than this write's stamp, so the newest rows are not always the
  * write's own. The running sum only grows, so the kept members are exactly a newest prefix: one
  * cut, never a knapsack. One pass over the ledger, never over the stored rows.
  *
- * ⛔ The membership is a `CASE` condition, never a value: as a value, SQLite tells a tuple's miss from
- * NULL by walking every held member, so the cost is held times unheld. No identity is NULL.
+ * A whole write shares one stamp, so when part of a write goes, the tie-break alone picks which. A
+ * ledger that numbers its rows breaks it by identity, so the pick does not follow the order they were
+ * filed in, nor the number, which says nothing of recency: a re-stamp keeps it. For the row-set tier
+ * that is every field, its instance's read beside each ledger row, and a ledger row whose instance is
+ * gone is a member like any other. A ledger with no number gives a
+ * re-stamped row a new `rowid`, so its latest row stays.
+ *
+ * ⛔ The membership is a `CASE` condition, never a value: a value must tell a miss from NULL, which
+ * can cost a walk of every held member for each unheld one.
  *
  * @param ledger - The tier's ledger
- * @param identity - The columns naming a member
- * @param tieBreak - Which of the members one write stamped goes first
- * @throws TypeError When the ledger declares no such identity column, or `insertion` is asked of one
- *   whose rows it numbers: a re-stamp keeps the number, so the number says nothing of recency
+ * @param member - The column naming a member
+ * @throws TypeError When the ledger declares no such column
  */
-export function tierPastBudgetSql(ledger: BookkeepingTable, identity: readonly string[], tieBreak: TierTieBreak): string {
-  if (tieBreak === 'insertion' && ledger.autoIncrement) {
-    throw new TypeError(`The ledger "${ledger.name}" numbers its rows, so a tie cannot be broken by insertion`);
-  }
-  const ids = identity.map((column) => quoteIdentifier(declaredColumn(ledger, column))).join(', ');
-  const tuple = identity.map((_, index) => `json_extract("value", '$[${index}]')`).join(', ');
+export function tierPastBudgetSql(ledger: BookkeepingTable, member: string): string {
+  const name = quoteIdentifier(declaredColumn(ledger, member));
   const bytes = quoteIdentifier(TIER_BYTES_COLUMN);
   const writtenAt = quoteIdentifier(WRITTEN_AT_COLUMN);
-  const position = tieBreak === 'insertion' ? ', "rowid" AS "position"' : '';
-  const ties = tieBreak === 'insertion' ? '"position" DESC' : ids;
-  return `SELECT ${ids} FROM (`
-    + `SELECT ${ids}, "held",`
-    + ` SUM(${bytes}) OVER (ORDER BY "held" DESC, ${writtenAt} DESC, ${ties}`
+  const ofRowSets = ledger.name === ROW_SET_KEYS_TABLE;
+  const identity = ofRowSets ? ROW_SET_ID_FIELDS.map((field) => identityColumn(field)) : ledger.unique.map((column) => `k.${quoteIdentifier(column)}`);
+  const ties = ledger.autoIncrement ? identity : ['k."rowid" DESC'];
+  const number = quoteIdentifier(INSTANCE_ID_COLUMN);
+  const instances = ofRowSets ? ` LEFT JOIN ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)} AS i ON i.${number} = k.${number}` : '';
+  return `SELECT ${name} FROM (`
+    + `SELECT k.${name}, k."held",`
+    + ` SUM(k.${bytes}) OVER (ORDER BY k."held" DESC, k.${writtenAt} DESC, ${ties.join(', ')}`
     + ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "running"'
-    + ` FROM (SELECT ${ids}, ${bytes}, ${writtenAt}${position},`
-    + ` CASE WHEN (${ids}) IN (SELECT ${tuple} FROM json_each(?)) THEN 1 ELSE 0 END AS "held"`
-    + ` FROM ${quoteIdentifier(ledger.name)})`
+    + ` FROM (SELECT *, "rowid", CASE WHEN ${name} IN (SELECT "value" FROM json_each(?)) THEN 1 ELSE 0 END AS "held"`
+    + ` FROM ${quoteIdentifier(ledger.name)}) AS k${instances}`
     + ') WHERE NOT "held" AND "running" > ?';
 }
 
@@ -918,8 +991,8 @@ export interface QueryableRelation {
 
 /**
  * Every relation a statement can name — every projection table, then every row-set table, then
- * every derived relation — and nothing else: no `extents`, `blob_keys` or `row_set_keys`, which
- * are the fact store's bookkeeping.
+ * every derived relation — and nothing else: no `extents`, `blob_keys` or `row_set_keys`, nor any
+ * other of the fact store's bookkeeping.
  *
  * 🔑 Read off `queryableRelationSpecs()` — the one list the planner and the SQL gate read too —
  * and the ONE source the compile probe and hydration create tables from, so the probe holds exactly

@@ -20,7 +20,7 @@ import { DERIVED_TABLES, isRowSetTable, storedRelationSpecs, type RowSetTableEnt
 import type { RowOrderSource } from './export.js';
 import type { QueryProjection } from './query-projection.js';
 import { dataCredentialFileFindings, dataRouteFor, routingEmptiness, tsRouteDecision, type DataRouting, type TsRouting } from './router.js';
-import { BUILT_IN_DIGESTS, rowSetIdOf, type RowSetDigests, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
+import { BUILT_IN_DIGESTS, ROW_SET_INSTANCE_FIELDS, rowSetIdOf, type RowSetInstanceField, type RowSetDigests, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetRowTypes, RowSetTableName } from './row-set-table-registry.js';
 import type { ExtractedTsRows } from './ts-extractor.js';
 
@@ -229,6 +229,6 @@ export function headTableOf(descriptor: RowSetInstanceDescriptor): string {
  * @throws TypeError When its parser has no such variant
  */
 export function rowSetIdFor(descriptor: RowSetInstanceDescriptor, contentKey: ContentKey, variant: string): RowSetId {
-  const { instance, parametersDigest, codeDigest, tablesDigest } = descriptor;
-  return { ...rowSetIdOf(contentKey, descriptor.parser, variant), instance, parametersDigest, codeDigest, tablesDigest };
+  const own = Object.fromEntries(ROW_SET_INSTANCE_FIELDS.map((field) => [field, descriptor[field]])) as Pick<RowSetId, RowSetInstanceField>;
+  return { ...rowSetIdOf(contentKey, descriptor.parser, variant), ...own };
 }

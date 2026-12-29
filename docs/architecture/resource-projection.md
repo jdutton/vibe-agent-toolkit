@@ -92,7 +92,7 @@ generated JSON Schema — `packages/resources/src/schemas/projection-blobs.ts` a
 digest of the row schemas' shape instead (`projectionShapeDigest()` in `projection/store.ts`), over
 every stored relation (`storedRelationSpecs()`: the projection tables and the row-set tables, each
 with its column kinds, a `scalar` column's companions included). The
-digest also covers the store's bookkeeping tables (`extents`, `blob_keys`, `row_set_keys` and the rest) and
+digest also covers the store's bookkeeping tables (`extents`, `blob_keys`, `row_set_instances`, `row_set_keys` and the rest) and
 the layout each tier's rows are stored in (`STORED_ROW_LAYOUTS`), declared as data in
 `projection/store-bookkeeping.ts` and built into SQL from that declaration, so a change to either
 moves the store to a new directory too.
@@ -428,7 +428,7 @@ Extent derivation stays full until the incremental extent lands, its design blin
 🎯 **Target, per [fact-extractors.md](./fact-extractors.md): the namespace and eviction.** The
 namespace isolates the shapes of the core and store-protocol tables and the code identity of the
 store-protocol implementation, and only those. Instance schemas and extractor and resolve code
-identity belong in the row-set key (each a further `row_set_keys` column) and the resolve memo key, never in the namespace, so an extractor edit
+identity belong in the row-set key (each a field of the instance's `row_set_instances` row) and the resolve memo key, never in the namespace, so an extractor edit
 misses only what changed. The package version leaves the namespace once every stored tier carries
 code identity; until then the version-only namespacing below is what ships. Eviction
 covers every tier, extents included, and never makes a running answer read facts as absent (I7). A
@@ -732,9 +732,9 @@ parse worker, routed by extension over git content only (`resources.extractors.t
 and the config of both are in
 [`packages/cli/docs/resources.md`](../../packages/cli/docs/resources.md).
 
-- **Identity.** A row set's [identity](./fact-extractors.md#row-set-identity) is six key columns and
-  no hash over them (`RowSetId`, `row-set-id.ts`): the content key, the instance, the variant, and
-  three digests that are empty for `data` and `ts`. Its tables are a registry of their own, `ROW_SET_TABLES`
+- **Identity.** A row set's [identity](./fact-extractors.md#row-set-identity) is eight key columns
+  and no hash over them (`RowSetId`, `row-set-id.ts`): the content key, the instance, the variant, and
+  five digests that are empty for `data` and `ts`. Its tables are a registry of their own, `ROW_SET_TABLES`
   (`row-set-table-registry.ts`), each belonging to one instance and carrying `blob` and `variant` at
   the head of its primary key. The store keeps neither in a row: a stored row leads with the number of
   its `row_set_keys` row, in a `WITHOUT ROWID` table, and a read or a copy answers the two columns
@@ -744,14 +744,15 @@ and the config of both are in
   registries (`local/registry-iteration`). Rejected: row sets as partitioned blob tables, which
   would share the blob tier's ledger and budget, so one large data corpus would evict markdown
   facts and the blob coverage predicate would have to read them.
-- **Ledger and budget.** `row_set_keys` (`rowSetId`, `contentKey`, `instance`, `variant`,
-  `parametersDigest`, `codeDigest`, `tablesDigest`, `writtenAt`, `bytes`), its bytes measured by `storedRowBytes`, the measure `blob_keys` uses, over every value of the stored
-  rows, their number included (8 bytes a row). The identity, held once in the ledger row
-  itself, is not counted. The budget is
+- **Ledger and budget.** `row_set_keys` (`rowSetId`, `instanceId`, `contentKey`, `variant`, `writtenAt`,
+  `bytes`), its bytes measured by `storedRowBytes`, the measure `blob_keys` uses, over every value of the
+  stored rows, their number included (8 bytes a row), and of the ledger row itself, so a row set with no
+  rows still has a cost. `instanceId` names a row of `row_set_instances`, which holds the instance and its
+  digests once for all its files, is in no budget, and leaves with the instance's last ledger row. The budget is
   `openSqliteFactStore`'s required `rowSetTierBudgetBytes` (the CLI passes
   `DEFAULT_ROW_SET_TIER_BUDGET_BYTES`), independent of the blob tier's: filling either tier evicts
   nothing from the other. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
-  tables, budget and identity columns); a row set leaves every table of its instance together with
+  budget and the column naming a member); a row set leaves every table of its instance together with
   its ledger row, in one transaction.
 - **Writer.** `FactStore.writeRowSets({ sets, coveredAtRead })`, both required. `sets` carries the
   complete row sets the run extracted, each beside its id; `coveredAtRead` the ids of the others it

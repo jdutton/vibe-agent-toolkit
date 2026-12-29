@@ -31,7 +31,7 @@
   `rowSet.rows.decoded`**, all zero in a run that names no `data__*` relation.
 - **Library (`@vibe-agent-toolkit/resources`): the row-set tier.** `ROW_SET_TABLES`,
   `storedRelationSpecs()`, `isRowSetTable`, `RowSetId` (`rowSetIdText`,
-  `compareRowSetIds`, `ROW_SET_ID_FIELDS`; its three digests are `BUILT_IN_DIGESTS` for `data` and `ts`), the
+  `compareRowSetIds`, `ROW_SET_ID_FIELDS`; its digests are `BUILT_IN_DIGESTS` for `data` and `ts`), the
   `data__*` row types, `StoredRowsEvictedError` with `isStoredRowsEvicted`, and in
   `@vibe-agent-toolkit/resources/testing` the row-set writer contract (`ROW_SET_WRITER_CONTRACT`).
 - **Library (`@vibe-agent-toolkit/resources`): the row-set stage.** `runDataStage`,
@@ -59,7 +59,7 @@
   `writeRowSets` takes `{ sets, coveredAtRead }`, whole row sets beside the ids alone of those the
   store already covers; `readRowSets` answers a map by `rowSetIdText` that holds an entry for exactly
   the row sets the store has, with the tables asked for and no other.
-  An implementation matches a row set by all six `RowSetId` fields, and refuses what `assertWholeRowSet` refuses.
+  An implementation matches a row set by every field in `ROW_SET_ID_FIELDS`, and refuses what `assertWholeRowSet` refuses.
   `blobRowBytes` is renamed `storedRowBytes`. `ProjectionColumnKind` gains `'scalar'` and
   `ProjectionColumnType` is a union: a `scalar` column also carries `companions`. A
   `QueryableRelationSpec` carries a required `kind` (`projection`, `rowSet`, `derived`), and

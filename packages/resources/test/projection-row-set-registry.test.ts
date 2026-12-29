@@ -200,13 +200,15 @@ describe('row-set ids', () => {
     }
   });
 
-  it('keys the ledger on every field of an id, in their order', () => {
-    expect(ROW_SET_ID_FIELDS).toStrictEqual(Object.keys(id(keyA, 'json')));
-    expect(STORE_BOOKKEEPING_TABLES.rowSetKeys.unique).toStrictEqual(ROW_SET_ID_FIELDS);
+  it('keys the ledger and its instances on every field of an id between them', () => {
+    const { rowSetInstances, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    const every = Object.keys(id(keyA, 'json')).toSorted(compareCodeUnits);
+    expect([...ROW_SET_ID_FIELDS].toSorted(compareCodeUnits)).toStrictEqual(every);
+    expect([...rowSetInstances.unique, ...rowSetKeys.unique.filter((column) => column !== 'instanceId')].toSorted(compareCodeUnits)).toStrictEqual(every);
   });
 
   it('gives a built-in instance empty digests', () => {
-    expect(id(keyA, 'json')).toMatchObject({ parametersDigest: '', codeDigest: '', tablesDigest: '' });
+    expect(id(keyA, 'json')).toMatchObject({ parametersDigest: '', codeDigest: '', tablesDigest: '', runtimeDigest: '', mapsBelowDigest: '' });
   });
 
   it('pairs each instance with its own variants only', () => {

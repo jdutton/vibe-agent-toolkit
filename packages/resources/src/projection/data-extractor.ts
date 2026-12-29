@@ -16,8 +16,8 @@
  *
  * What the parsers build is a {@link DataParse}, and the rows are made from it by a consumer
  * ({@link DATA_CONSUMERS}). A job with several consumers of one file makes each parse once
- * ({@link extractDataRowSets}). An `.npmrc` has no such parse: `data-ini.ts` decodes it line by line
- * as it drops what may be a credential, so no consumer is handed the rest.
+ * ({@link extractDataRowSets}). An `.npmrc` and a `.yarnrc.yml` may hold credentials, so a consumer of
+ * one is handed the rows `data-ini.ts` or `data-yarnrc.ts` kept, never its text or its whole parse.
  *
  * ## Structure before the parse
  *
@@ -180,8 +180,15 @@ interface JsonTree {
   readonly depth: number;
 }
 
-/** One file as every consumer of it reads it: its text, and each parse of it made at most once. */
-interface DataParse {
+/** The variants whose files may hold credentials: read through a list of the keys kept. */
+type KeptVariant = 'ini' | 'yarnrc';
+
+/** One file as every consumer of it reads it, each parse of it made at most once. */
+type DataParse = OpenParse | KeptParse;
+
+/** A file whose text a consumer may read. */
+interface OpenParse {
+  readonly variant: Exclude<DataVariant, KeptVariant>;
   readonly input: DataExtractInput;
   /** The output caps the job runs under. */
   readonly limits: Limits;
@@ -189,6 +196,12 @@ interface DataParse {
   readonly yaml: () => ComposedYaml | Unparsed;
   /** One JSON text of the file, the text `placement` starts, as a tree. */
   readonly json: (text: string, variant: JsonVariant, placement: TextPlacement) => JsonTree | Unparsed;
+}
+
+/** A file that may hold credentials: the rows kept of it, and nothing they were read from. */
+interface KeptParse {
+  readonly variant: KeptVariant;
+  readonly rows: () => DataExtraction;
 }
 
 /**
@@ -201,13 +214,17 @@ interface DataParse {
  * @returns The parses
  */
 function dataParseOf(input: DataExtractInput, limits: Limits, consumers: number): DataParse {
+  const { text, variant } = input;
+  if (variant === 'ini') return { variant, rows: once(() => extractIniRows(text, input.bom, limits)) };
+  if (variant === 'yarnrc') return { variant, rows: once(() => keptYarnrcRows(extractYamlRows(input, composeYaml(text, limits), limits), text, limits)) };
   const trees = new Map<number, JsonTree | Unparsed>();
   return {
+    variant,
     input,
     limits,
-    yaml: once(() => composeYaml(input.text, limits)),
-    json: (text, variant, placement) => {
-      const tree = trees.get(placement.base) ?? jsonTree(text, variant, limits, placement);
+    yaml: once(() => composeYaml(text, limits)),
+    json: (record, options, placement) => {
+      const tree = trees.get(placement.base) ?? jsonTree(record, options, limits, placement);
       if (consumers > 1) trees.set(placement.base, tree);
       return tree;
     },
@@ -232,12 +249,10 @@ export function extractDataRowSets(input: DataExtractInput, limits: Limits, name
 
 /** The `data` instance's rows of one parsed file. */
 function dataRowsOf(parse: DataParse): DataExtraction {
-  const { input, limits } = parse;
-  if (input.variant === 'yaml') return extractYamlRows(input, parse.yaml(), limits);
-  if (input.variant === 'yarnrc') return keptYarnrcRows(extractYamlRows(input, parse.yaml(), limits), input.text, limits);
-  if (input.variant === 'ini') return extractIniRows(input.text, input.bom, limits);
-  if (input.variant === 'jsonl') return extractJsonlRows(parse);
-  return extractJsonRows(parse, input.variant);
+  if ('rows' in parse) return parse.rows();
+  if (parse.variant === 'yaml') return extractYamlRows(parse.input, parse.yaml(), parse.limits);
+  if (parse.variant === 'jsonl') return extractJsonlRows(parse);
+  return extractJsonRows(parse, parse.variant);
 }
 
 /**
@@ -289,7 +304,7 @@ function jsonTree(text: string, variant: JsonVariant, limits: Limits, placement:
  * @param placement - Where the text sits in its file
  * @returns The document's rows, a defect, or the `outputDepth` breach
  */
-function jsonDocument(parse: DataParse, text: string, variant: JsonVariant, placement: TextPlacement): JsonDocumentRows | Unparsed {
+function jsonDocument(parse: OpenParse, text: string, variant: JsonVariant, placement: TextPlacement): JsonDocumentRows | Unparsed {
   const tree = parse.json(text, variant, placement);
   if (tree.outcome !== 'tree') return tree;
   const { root, depth } = tree;
@@ -306,7 +321,7 @@ function jsonDocument(parse: DataParse, text: string, variant: JsonVariant, plac
  * @param variant - Which of the two it is
  * @returns The rows, a defect, or the output cap breached
  */
-function extractJsonRows(parse: DataParse, variant: JsonVariant): DataExtraction {
+function extractJsonRows(parse: OpenParse, variant: JsonVariant): DataExtraction {
   const { input, limits } = parse;
   const read = jsonDocument(parse, input.text, variant, { doc: DOC, base: 0, starts: lineStarts(input.text) });
   if (read.outcome !== 'document') return read;
@@ -361,7 +376,7 @@ function jsonLines(text: string): JsonLine[] {
  * @param parse - The file's parses
  * @returns The rows, the first record's defect, or the output cap breached
  */
-function extractJsonlRows(parse: DataParse): DataExtraction {
+function extractJsonlRows(parse: OpenParse): DataExtraction {
   const { input: { text, bom }, limits } = parse;
   const starts = lineStarts(text);
   const documents: ExtractedDataDocument[] = [];

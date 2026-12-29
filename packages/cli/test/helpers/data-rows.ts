@@ -393,6 +393,9 @@ function storeFileUnder(cacheDir: string): string {
   return file;
 }
 
+/** The row-set ledger, each row beside its instance. */
+const ROW_SET_LEDGER = `${quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetKeys.name)} JOIN ${quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetInstances.name)} USING ("instanceId")`;
+
 /**
  * Every row set the store holds of the `data` instance, by its ledger rows, sorted.
  *
@@ -402,7 +405,7 @@ function storeFileUnder(cacheDir: string): string {
 export function storedDataRowSets(cacheDir: string): RowSetId[] {
   const database = new DatabaseSync(storeFileUnder(cacheDir));
   try {
-    const rows = database.prepare(`SELECT "contentKey" AS "blob", "variant" FROM "row_set_keys" WHERE "instance" = 'data' ORDER BY "contentKey", "variant"`).all() as unknown as Array<{ blob: string; variant: string }>;
+    const rows = database.prepare(`SELECT "contentKey" AS "blob", "variant" FROM ${ROW_SET_LEDGER} WHERE "instance" = 'data' ORDER BY "contentKey", "variant"`).all() as unknown as Array<{ blob: string; variant: string }>;
     return rows.map((row) => {
       const contentKey = parseContentKey(row.blob);
       if (contentKey === undefined) throw new Error(`not a content key: ${row.blob}`);
@@ -430,8 +433,7 @@ interface LedgerShare {
 export function rowSetLedgerByInstance(cacheDir: string): Record<string, LedgerShare> {
   const database = new DatabaseSync(storeFileUnder(cacheDir));
   try {
-    const table = quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetKeys.name);
-    const rows = database.prepare(`SELECT "instance", COUNT(*) AS "sets", SUM("bytes") AS "bytes" FROM ${table} GROUP BY "instance" ORDER BY "instance"`).all() as unknown as Array<{ instance: string; sets: number; bytes: number }>;
+    const rows = database.prepare(`SELECT "instance", COUNT(*) AS "sets", SUM("bytes") AS "bytes" FROM ${ROW_SET_LEDGER} GROUP BY "instance" ORDER BY "instance"`).all() as unknown as Array<{ instance: string; sets: number; bytes: number }>;
     return Object.fromEntries(rows.map((row) => [row.instance, { sets: Number(row.sets), bytes: Number(row.bytes) }]));
   } finally {
     database.close();

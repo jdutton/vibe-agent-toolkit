@@ -47,6 +47,9 @@ export function contentKey(seed: string): ContentKey {
   return testContentKey('markdown', seed);
 }
 
+/** The row-set ledger as a statement reads it, every field of the identity a column. */
+export const ROW_SET_LEDGER = '"row_set_keys" JOIN "row_set_instances" USING ("instanceId")';
+
 /** Every field of a row set's identity, as the select list of a statement over the ledger. */
 export const LEDGER_IDENTITY = ROW_SET_ID_FIELDS.map((field) => `"${field}"`).join(', ');
 
@@ -66,10 +69,8 @@ export function storedRowSetText(ledger: Readonly<Record<string, unknown>>): Row
   };
   const contentKey = parseContentKey(field('contentKey'));
   if (contentKey === undefined) throw new TypeError(`a stored row set names no content key: ${JSON.stringify(ledger['contentKey'])}`);
-  return rowSetIdText({
-    contentKey, instance: field('instance'), variant: field('variant'),
-    parametersDigest: field('parametersDigest'), codeDigest: field('codeDigest'), tablesDigest: field('tablesDigest'),
-  });
+  const others = Object.fromEntries(ROW_SET_ID_FIELDS.filter((name) => name !== 'contentKey').map((name) => [name, field(name)])) as unknown as Omit<RowSetId, 'contentKey'>;
+  return rowSetIdText({ ...others, contentKey });
 }
 
 /**
@@ -83,11 +84,17 @@ export function storedRowSetText(ledger: Readonly<Record<string, unknown>>): Row
 export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): StoredMemberRow<RowSetIdText>[] {
   const owned = ROW_SET_ID_FIELDS.map((field) => [field, `ledger.${field}`] as const);
   return storedRowsOf(database, spec.name, {
-    ledger: 'row_set_keys', number: 'rowSetId', owner: owned.map(([field, as]) => `k."${field}" AS "${as}"`).join(', '), also: ` AND k."instance" = '${spec.instance}'`,
+    ledger: `(SELECT * FROM ${ROW_SET_LEDGER})`, number: 'rowSetId', owner: owned.map(([field, as]) => `k."${field}" AS "${as}"`).join(', '), also: ` AND k."instance" = '${spec.instance}'`,
   }).map(({ ledgerKey: _key, ...stored }) => ({
     text: storedRowSetText(Object.fromEntries(owned.map(([field, as]) => [field, stored[as]]))),
     row: Object.fromEntries(Object.entries(stored).filter(([column]) => !column.startsWith('ledger.'))),
   }));
+}
+
+/** Each ledger row of the row-set tier as the file holds it, beside its row set. */
+function storedKeyRows(database: DatabaseSync): StoredMemberRow<RowSetIdText>[] {
+  const texts = new Map(database.prepare(`SELECT ${LEDGER_IDENTITY}, "rowSetId" FROM ${ROW_SET_LEDGER}`).all().map((row) => [row['rowSetId'], storedRowSetText(row)]));
+  return database.prepare('SELECT * FROM "row_set_keys"').all().map((row) => ({ text: texts.get(row['rowSetId']) as RowSetIdText, row }));
 }
 
 /**
@@ -99,7 +106,7 @@ export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry)
  * @throws TypeError When a row's number names no ledger row: an orphan
  */
 export function storedBlobRows(database: DatabaseSync, table: string): StoredMemberRow<ContentKey>[] {
-  return storedRowsOf(database, table, { ledger: 'blob_keys', number: 'blobId', owner: 'NULL AS "ledgerVariant"', also: '' })
+  return storedRowsOf(database, table, { ledger: '"blob_keys"', number: 'blobId', owner: 'NULL AS "ledgerVariant"', also: '' })
     .map(({ ledgerKey, ledgerVariant: _none, ...row }) => {
       const text = typeof ledgerKey === 'string' ? parseContentKey(ledgerKey) : undefined;
       if (text === undefined) throw new TypeError(`a stored row of ${table} names no content key: ${JSON.stringify(ledgerKey)}`);
@@ -133,7 +140,7 @@ export function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => re
 export function rowSetLedgerBytes(at: string): Record<string, number> {
   const database = openStoreFile(at);
   try {
-    const rows = database.prepare(`SELECT ${LEDGER_IDENTITY}, "bytes" FROM "row_set_keys"`).all() as Record<string, string | number>[];
+    const rows = database.prepare(`SELECT ${LEDGER_IDENTITY}, "bytes" FROM ${ROW_SET_LEDGER}`).all() as Record<string, string | number>[];
     return Object.fromEntries(rows.map((row) => [storedRowSetText(row), Number(row['bytes'])]));
   } finally {
     database.close();
@@ -141,13 +148,13 @@ export function rowSetLedgerBytes(at: string): Record<string, number> {
 }
 
 /**
- * `storedRowBytes` over each row set's stored rows in every row-set table, read from the file.
+ * `storedRowBytes` over each row set's ledger row and its stored rows in every row-set table, read from the file.
  *
  * @param at - The store directory
- * @returns Each row set's text and the bytes its rows measure
+ * @returns Each row set's text and the bytes its key row and rows measure
  */
 export function rowSetStoredBytes(at: string): Record<string, number> {
-  return bytesByMember(at, (database) => rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec)));
+  return bytesByMember(at, (database) => [...storedKeyRows(database), ...rowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))]);
 }
 
 /** One stored row as the file holds it, number included, with the ledger member its number names. */
@@ -164,7 +171,7 @@ function storedRowsOf(
 ): Record<string, SqliteResultValue>[] {
   return database.prepare(
     `SELECT k."contentKey" AS "ledgerKey", ${tier.owner}, r.* FROM "${table}" AS r`
-    + ` LEFT JOIN "${tier.ledger}" AS k ON k."${tier.number}" = r."${tier.number}"${tier.also}`,
+    + ` LEFT JOIN ${tier.ledger} AS k ON k."${tier.number}" = r."${tier.number}"${tier.also}`,
   ).all() as Record<string, SqliteResultValue>[];
 }
 

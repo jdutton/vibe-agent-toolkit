@@ -141,6 +141,8 @@ import {
   reduceSubjectText,
   rowSetIdText,
   storedReduceSpecs,
+  ROW_SET_INSTANCE_FIELDS,
+  rowSetKeyRowBytes,
   storedRowBytes,
   projectionColumnTypes,
   projectionStoreDirectoryName,
@@ -157,13 +159,15 @@ import {
   BLOB_KEYS_TABLE,
   BLOB_KEY_COLUMN,
   EXTENTS_TABLE,
+  FORGET_UNNAMED_INSTANCE_SQL,
+  INSTANCE_ID_COLUMN,
   REDUCE_DOCUMENTS_TABLE,
   REDUCE_KEYS_TABLE,
   REDUCE_LEDGER_KEY_COLUMN,
   REDUCE_LOOKUP_COLUMNS,
   ROW_SET_ID_COLUMN,
   ROW_SET_KEYS_TABLE,
-  ROW_SET_KEY_COLUMNS,
+  ROW_SET_INSTANCES_TABLE,
   TIER_BYTES_COLUMN,
   USED_AT_COLUMN,
   WRITTEN_AT_COLUMN,
@@ -178,7 +182,6 @@ import {
   deleteBlobPartitionSql,
   deleteNumberedRowsSql,
   deleteStoredReduceSql,
-  insertInto,
   insertNumberedRowSql,
   insertStoredReduceSql,
   numberedRowTypes,
@@ -187,9 +190,13 @@ import {
   selectBlobFactsWhereSql,
   selectBlobKeysPresentSql,
   selectBlobPartitionSql,
+  selectInstanceNumberSql,
+  selectRowSetNumberSql,
   selectStoredRowSetSql,
   STORED_ROW_SET_PARAMETERS,
   selectStoredReduceSql,
+  recordNumberedSql,
+  tierBytesSql,
   tierPastBudgetSql,
 } from './schema-sql.js';
 import { readOnlyDatabaseUri } from './sqlite-uri.js';
@@ -288,18 +295,18 @@ export const DEFAULT_BLOB_TIER_BUDGET_BYTES = 190_000_000;
  * `row_set_keys.bytes`), as the CLI opens the store.
  *
  * Set equal to {@link DEFAULT_BLOB_TIER_BUDGET_BYTES}. The bytes are those of
- * the stored rows, each row set's number included (8 a row); the content key
- * and variant sit once in the ledger row and are not counted, so the budget
- * admits more row sets than one counting them in every row.
+ * the stored rows, each row set's number included (8 a row), and of the row
+ * set's own ledger row, about 110, so one with no rows is bounded too.
  *
  * Measured on a store one cold `vat resources check` of this repository filled,
- * after `wal_checkpoint(TRUNCATE)`: 3,924 row sets of 81,116 rows, 7,382,699
- * ledger bytes; `dbstat` put the eight tables and `row_set_keys`, its index
- * included, at 5,562,368 bytes, 0.75 file bytes per ledger byte; a store about
- * 14 times larger measured 0.79. Below one, because a small integer takes a
- * byte or two on disk and is counted as 8. At 0.79 a full tier is about 150 MB
- * of pages. A measured ratio and not a bound: a ledger row and its index entry
- * are not counted, so a tier of many tiny row sets can exceed it.
+ * after `wal_checkpoint(TRUNCATE)`: 3,947 row sets, 7,866,776 ledger bytes;
+ * `dbstat` put the eight tables, `row_set_keys` and `row_set_instances`, their
+ * indexes included, at 5,599,232 bytes, 0.71 file bytes per ledger byte. Below
+ * one, because a small integer takes a byte or two on disk and is counted as 8.
+ * At 0.71 a full tier is about 135 MB of pages. A measured ratio and not a
+ * bound: a ledger row's index entry is not counted, so ledger rows alone take
+ * about 1.6 file bytes a byte, and a tier of nothing else about 300 MB. The rows of
+ * `row_set_instances`, one an instance, are in no budget and come on top.
  *
  * ⚠️ A SECOND budget on top of the blob tier's, not a share of it.
  *
@@ -379,8 +386,8 @@ export interface SqliteStoreOptions {
   readonly blobTierBudgetBytes: number;
   /**
    * The row-set tier's budget, in the same logical bytes, over its own ledger
-   * (`row_set_keys`): a write keeps the newest row sets that fit and evicts the
-   * rest, never a row set the write holds.
+   * (`row_set_keys`), whose own rows it counts too: a write keeps the newest row sets
+   * that fit and evicts the rest, never a row set the write holds.
    *
    * Required, with no default here: the CLI passes
    * {@link DEFAULT_ROW_SET_TIER_BUDGET_BYTES}. A budget that is not a positive
@@ -947,13 +954,15 @@ interface Retention {
 }
 
 /**
- * One byte-budgeted tier: its ledger's past-budget statement ({@link tierPastBudgetSql}), the
- * ledger columns naming a member in the order a held tuple lists them, and its budget. The blob,
+ * One byte-budgeted tier: what its ledger holds in all ({@link tierBytesSql}), its past-budget
+ * statement ({@link tierPastBudgetSql}), the
+ * ledger column naming a member, and its budget. The blob,
  * row-set and reduce tiers are these, evicted by the one {@link evictPastBudget}.
  */
 interface StoreTier {
+  readonly bytes: StatementSync;
   readonly pastBudget: StatementSync;
-  readonly identity: readonly string[];
+  readonly member: string;
   readonly budgetBytes: number;
 }
 
@@ -1023,16 +1032,19 @@ interface StoreTables {
   /** The row-set tables' statements, in registry order. */
   readonly rowSetPlans: readonly RowSetPlan[];
   /**
-   * The row-set tier's ledger statements — see {@link ROW_SET_KEYS_TABLE}, each binding the row
-   * set by {@link ROW_SET_KEY_COLUMNS}. `recordRowSet` answers the row set's number, which the rows it
-   * is recorded ahead of carry; it and `restampRowSet` update a row in place, never by `REPLACE`,
-   * which would give the row set another number and orphan its rows. A re-stamp of a row set gone
-   * from the ledger changes nothing. `rowSetNumber` is the presence lookup.
+   * The row-set tier's ledger statements: see {@link ROW_SET_KEYS_TABLE}. `recordInstance` answers an
+   * instance's number, which its ledger rows carry; `recordRowSet` answers the row set's, which the
+   * rows it is recorded ahead of carry; it and `restampRowSet` update a row in place, never by
+   * `REPLACE`, which would give the row set another number and orphan its rows. `rowSetLookup` is the
+   * presence lookup ({@link rowSetNumbersOf}); the others bind a number it answered.
    */
+  readonly recordInstance: StatementSync;
   readonly recordRowSet: StatementSync;
   readonly restampRowSet: StatementSync;
-  readonly rowSetNumber: StatementSync;
+  readonly rowSetLookup: RowSetLookup;
+  readonly instanceOfRowSet: StatementSync;
   readonly forgetRowSet: StatementSync;
+  readonly forgetUnnamedInstance: StatementSync;
   readonly rowSetTier: StoreTier;
   /** The stored reduce relations' statements, in {@link STORED_REDUCE_RELATIONS} order. */
   readonly reducePlans: readonly ReducePlan[];
@@ -1103,7 +1115,7 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     forgetExtent: database.prepare(
       `DELETE FROM "${EXTENTS_TABLE}" WHERE "storeRootId" = ? AND "storeTreeHash" = ?`,
     ),
-    recordBlobKey: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.blobKeys, BLOB_ID_COLUMN)),
+    recordBlobKey: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.blobKeys, BLOB_ID_COLUMN, LEDGER_STAMP)),
     restampBlobKey: database.prepare(
       `UPDATE ${quoteIdentifier(BLOB_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ?,`
       + ` ${quoteIdentifier(TIER_BYTES_COLUMN)} = ${quoteIdentifier(TIER_BYTES_COLUMN)} + ? WHERE ${quoteIdentifier(BLOB_ID_COLUMN)} = ?`,
@@ -1111,11 +1123,7 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     blobNumber: database.prepare(
       `SELECT ${quoteIdentifier(BLOB_ID_COLUMN)} FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?`,
     ),
-    blobTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.blobKeys, [BLOB_KEY_COLUMN], 'identity')),
-      identity: [BLOB_KEY_COLUMN],
-      budgetBytes: retention.blobTierBudgetBytes,
-    },
+    blobTier: prepareTier(database, STORE_BOOKKEEPING_TABLES.blobKeys, BLOB_KEY_COLUMN, retention.blobTierBudgetBytes),
     forgetBlobKey: database.prepare(
       `DELETE FROM ${quoteIdentifier(BLOB_KEYS_TABLE)} WHERE ${quoteIdentifier(BLOB_KEY_COLUMN)} = ?`,
     ),
@@ -1127,19 +1135,20 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
       select: database.prepare(selectStoredRowSetSql(spec)),
       remove: database.prepare(deleteNumberedRowsSql(spec, 1)),
     })),
-    recordRowSet: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN)),
+    // The update changes nothing: it is there for the number an instance already recorded answers.
+    recordInstance: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.rowSetInstances, INSTANCE_ID_COLUMN, ['instance'])),
+    recordRowSet: database.prepare(recordNumberedSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN, LEDGER_STAMP)),
     restampRowSet: database.prepare(
-      `UPDATE ${quoteIdentifier(ROW_SET_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ? WHERE ${ROW_SET_KEY_PREDICATE}`,
+      `UPDATE ${quoteIdentifier(ROW_SET_KEYS_TABLE)} SET ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ? WHERE ${ROW_SET_NUMBER_PREDICATE}`,
     ),
-    rowSetNumber: database.prepare(
-      `SELECT ${quoteIdentifier(ROW_SET_ID_COLUMN)} FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_KEY_PREDICATE}`,
+    rowSetLookup: prepareRowSetLookup(database, 'main'),
+    instanceOfRowSet: database.prepare(
+      `SELECT ${quoteIdentifier(INSTANCE_ID_COLUMN)}, "instance" FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} LEFT JOIN ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)}`
+      + ` USING (${quoteIdentifier(INSTANCE_ID_COLUMN)}) WHERE ${ROW_SET_NUMBER_PREDICATE}`,
     ),
-    forgetRowSet: database.prepare(`DELETE FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_KEY_PREDICATE}`),
-    rowSetTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_KEY_COLUMNS, 'identity')),
-      identity: ROW_SET_KEY_COLUMNS,
-      budgetBytes: retention.rowSetTierBudgetBytes,
-    },
+    forgetRowSet: database.prepare(`DELETE FROM ${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${ROW_SET_NUMBER_PREDICATE}`),
+    forgetUnnamedInstance: database.prepare(FORGET_UNNAMED_INSTANCE_SQL),
+    rowSetTier: prepareTier(database, STORE_BOOKKEEPING_TABLES.rowSetKeys, ROW_SET_ID_COLUMN, retention.rowSetTierBudgetBytes),
     reducePlans: storedReduceSpecs().map((spec) => ({
       spec,
       columns: projectionColumnTypes(spec),
@@ -1168,11 +1177,7 @@ function prepareStoreTables(database: DatabaseSync, retention: Retention): Store
     ),
     forgetReduceKey: database.prepare(`DELETE FROM ${quoteIdentifier(REDUCE_KEYS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
     forgetReduceDocument: database.prepare(`DELETE FROM ${quoteIdentifier(REDUCE_DOCUMENTS_TABLE)} WHERE ${REDUCE_KEY_PREDICATE}`),
-    reduceTier: {
-      pastBudget: database.prepare(tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.reduceKeys, [REDUCE_LEDGER_KEY_COLUMN], 'insertion')),
-      identity: [REDUCE_LEDGER_KEY_COLUMN],
-      budgetBytes: retention.reduceTierBudgetBytes,
-    },
+    reduceTier: prepareTier(database, STORE_BOOKKEEPING_TABLES.reduceKeys, REDUCE_LEDGER_KEY_COLUMN, retention.reduceTierBudgetBytes),
     blobStatements: new Map<string, StatementSync>(),
   };
 }
@@ -1193,38 +1198,74 @@ const REDUCE_KEY_PREDICATE = `${REDUCE_KEY_LIST} = ?`;
 const RECORD_REDUCE_KEY_SQL = `INSERT OR REPLACE INTO ${quoteIdentifier(REDUCE_KEYS_TABLE)}`
   + ` (${[REDUCE_LEDGER_KEY_COLUMN, ...REDUCE_LOOKUP_COLUMNS, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => quoteIdentifier(column)).join(', ')})`;
 
-/**
- * Record one member of a tier whose ledger numbers its members, bound as the ledger's identity
- * columns, `writtenAt` and `bytes`: a new row, or the one it has updated in place, its number kept.
- *
- * @param ledger - The tier's ledger
- * @param number - The ledger's number column, which the statement answers
- * @returns The statement
- */
-function recordNumberedSql(ledger: BookkeepingTable, number: string): string {
-  return `${insertInto(ledger.name, [...ledger.unique, WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN])}`
-    + ` ON CONFLICT (${ledger.unique.map((column) => quoteIdentifier(column)).join(', ')}) DO UPDATE SET `
-    + [WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN].map((column) => `${quoteIdentifier(column)} = excluded.${quoteIdentifier(column)}`).join(', ')
-    + ` RETURNING ${quoteIdentifier(number)}`;
+/** What a write stamps on a member's ledger row, a new one or one it has. */
+const LEDGER_STAMP = [WRITTEN_AT_COLUMN, TIER_BYTES_COLUMN];
+
+/** One row set's ledger row by its number. */
+const ROW_SET_NUMBER_PREDICATE = `${quoteIdentifier(ROW_SET_ID_COLUMN)} = ?`;
+
+/** Prepare one {@link StoreTier} over its ledger. */
+function prepareTier(database: DatabaseSync, ledger: BookkeepingTable, member: string, budgetBytes: number): StoreTier {
+  return { bytes: database.prepare(tierBytesSql(ledger)), pastBudget: database.prepare(tierPastBudgetSql(ledger, member)), member, budgetBytes };
 }
 
-/** One row set's ledger row by its identity, bound as {@link rowSetKeyValues}. */
-const ROW_SET_KEY_PREDICATE = ROW_SET_KEY_COLUMNS.map((column) => `${quoteIdentifier(column)} = ?`).join(' AND ');
+/** The statements that get from a row set's identity to its number, over one connection's ledger. */
+interface RowSetLookup {
+  readonly instance: StatementSync;
+  readonly rowSet: StatementSync;
+}
 
 /**
- * One row set's ledger key, in {@link ROW_SET_KEY_COLUMNS} order: read off the ledger's declared
- * identity, so a reordered declaration reorders every binding with it.
+ * Prepare {@link RowSetLookup}.
  *
+ * @param database - A connection the store is open on or attached to
+ * @param schema - The schema it has there
+ * @returns The statements
+ */
+export function prepareRowSetLookup(database: DatabaseSync, schema: string): RowSetLookup {
+  return { instance: database.prepare(selectInstanceNumberSql(schema)), rowSet: database.prepare(selectRowSetNumberSql(schema)) };
+}
+
+/**
+ * The number of each of some row sets, matched on the whole identity, each instance looked up once.
+ * Good only in the transaction that read them, as {@link memberNumberOf}'s.
+ *
+ * @param lookup - The statements
+ * @param ids - The row sets
+ * @returns Each one's number, in the order of `ids`; `undefined` for one the ledger does not hold
+ */
+export function rowSetNumbersOf(lookup: RowSetLookup, ids: readonly RowSetId[]): readonly (number | undefined)[] {
+  const instances = new Map<string, number | undefined>();
+  return ids.map((id) => {
+    const instance = instanceNumberOf(instances, id, (fields) => memberNumberOf(lookup.instance.get(fields), INSTANCE_ID_COLUMN));
+    return instance === undefined ? undefined : memberNumberOf(lookup.rowSet.get(instance, id.contentKey, id.variant), ROW_SET_ID_COLUMN);
+  });
+}
+
+/**
+ * The number of a row set's instance, asked of the store once for each instance.
+ *
+ * @param known - The answers so far, which this adds to
  * @param id - The row set
- * @returns Its key values
- * @throws TypeError When the ledger's key names a column a row-set id does not carry
+ * @param ask - Asks the store, given the instance's fields by name
+ * @returns What `ask` answered for the instance
  */
-function rowSetKeyValues(id: RowSetId): readonly string[] {
-  return ROW_SET_KEY_COLUMNS.map((column) => rowSetKeyValue(id, column));
+function instanceNumberOf<Answer extends number | undefined>(known: Map<string, Answer>, id: RowSetId, ask: (fields: Readonly<Record<string, string>>) => Answer): Answer {
+  const text = ROW_SET_INSTANCE_FIELDS.map((field) => id[field]).join('\0');
+  const held = known.get(text);
+  if (held !== undefined || known.has(text)) return held as Answer;
+  const answer = ask(Object.fromEntries(ROW_SET_INSTANCE_FIELDS.map((field) => [field, id[field]])));
+  known.set(text, answer);
+  return answer;
+}
+
+/** Those of some numbers a ledger lookup found. */
+function heldNumbers(numbers: readonly (number | undefined)[]): readonly number[] {
+  return numbers.filter((number) => number !== undefined);
 }
 
 /**
- * One identity column of a row set's ledger row, by the column's name.
+ * One field of a row set's identity, by the name of the ledger column holding it.
  *
  * @throws TypeError When a row-set id carries no such field
  */
@@ -1356,7 +1397,7 @@ function holdBlobKeys(tables: StoreTables, named: readonly string[], write: Blob
     if (kept !== undefined) {
       held.set(key, kept);
     } else if (!narrow.has(key)) {
-      held.set(key, recordedNumberOf(tables.recordBlobKey.get(key, writtenAt, 0), BLOB_ID_COLUMN));
+      held.set(key, recordedNumberOf(tables.recordBlobKey.get({ [BLOB_KEY_COLUMN]: key, [WRITTEN_AT_COLUMN]: writtenAt, [TIER_BYTES_COLUMN]: 0 }), BLOB_ID_COLUMN));
       replaced.add(key);
     }
   }
@@ -1401,18 +1442,25 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
 function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWrite): readonly RowSetIdText[] {
   for (const set of sets) assertWholeRowSet(set, rowSetPlansOf(tables, set.id.instance).map(({ spec }) => spec));
   if (sets.length + coveredAtRead.length === 0) return [];
-  const covered = coveredAtRead.map((id) => rowSetKeyValues(id));
   let written = 0;
   let evicted = 0;
   inTransaction(tables.database, () => {
     const writtenAt = new Date().toISOString();
-    for (const set of sets) written += replaceRowSet(tables, set, writtenAt);
+    const instances = new Map<string, number>();
+    const record = (fields: Readonly<Record<string, string>>): number => recordedNumberOf(tables.recordInstance.get(fields), INSTANCE_ID_COLUMN);
+    const held: number[] = [];
+    for (const set of sets) {
+      const replaced = replaceRowSet(tables, set, instanceNumberOf(instances, set.id, record), writtenAt);
+      held.push(replaced.number);
+      written += replaced.rows;
+    }
     // EVERY covered row set still in the ledger, AFTER the rows and BEFORE the eviction, as
     // `writeBlobRows` re-stamps every held key: one left at its old place would be the next
     // write's victim while this one holds it.
-    for (const key of covered) tables.restampRowSet.run(writtenAt, ...key);
-    evicted = evictPastBudget(tables.rowSetTier, [...sets.map(({ id }) => rowSetKeyValues(id)), ...covered], (victims) => {
-      forgetRowSets(tables, victims);
+    const covered = heldNumbers(rowSetNumbersOf(tables.rowSetLookup, coveredAtRead));
+    for (const number of covered) tables.restampRowSet.run(writtenAt, number);
+    evicted = evictPastBudget(tables.rowSetTier, [...held, ...covered], (victims) => {
+      forgetRowSets(tables, victims.map(Number));
     });
   });
   countWrite(written);
@@ -1422,32 +1470,34 @@ function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead }: RowSetWri
 }
 
 /**
- * Replace one row set: record it with the bytes of the write's rows, delete the rows it had from
+ * Replace one row set: record it with the bytes of its ledger row and of the write's rows, delete the rows it had from
  * every table of its instance, and insert the write's under its number. The rows are encoded and
  * measured first, because the ledger row must exist, bytes and all, before a row can carry its number.
  *
  * @param tables - The connection's statements
  * @param set - The row set, whole
+ * @param instanceId - Its instance's number
  * @param writtenAt - The write's stamp
- * @returns How many rows it inserted
+ * @returns Its number, and how many rows it inserted
  * @throws Error When recording it answered no number
  */
-function replaceRowSet(tables: StoreTables, set: WholeRowSet, writtenAt: string): number {
+function replaceRowSet(tables: StoreTables, set: WholeRowSet, instanceId: number, writtenAt: string): { readonly number: number; readonly rows: number } {
   const source = set.rows as RowBundle;
   const plans = rowSetPlansOf(tables, set.id.instance).map((plan) => ({
     plan,
     encoded: (source[plan.spec.key] ?? []).map((row) => encodeRow(plan.storedColumns, row)),
   }));
   const rows = plans.flatMap(({ encoded }) => encoded);
-  let bytes = 0;
+  let bytes = rowSetKeyRowBytes(set.id, writtenAt);
   // The 0 stands for the row set's number, which is not known yet: every number measures alike.
   for (const values of rows) bytes += storedRowBytes([0, ...values]);
-  const number = recordedNumberOf(tables.recordRowSet.get(...rowSetKeyValues(set.id), writtenAt, bytes), ROW_SET_ID_COLUMN);
+  const { contentKey, variant } = set.id;
+  const number = recordedNumberOf(tables.recordRowSet.get({ [INSTANCE_ID_COLUMN]: instanceId, contentKey, variant, [WRITTEN_AT_COLUMN]: writtenAt, [TIER_BYTES_COLUMN]: bytes }), ROW_SET_ID_COLUMN);
   for (const { plan, encoded } of plans) {
     plan.remove.run(number);
     for (const values of encoded) plan.insert.run(number, ...values);
   }
-  return rows.length;
+  return { number, rows: rows.length };
 }
 
 /**
@@ -1463,30 +1513,34 @@ function memberNumberOf(row: Record<string, SqliteResultValue> | undefined, colu
 }
 
 /**
- * {@link memberNumberOf} for a statement that recorded the member, which always answers one.
+ * {@link memberNumberOf} for a statement that recorded the member, or reads one just found, which always answers one.
  *
  * @throws Error When it answered none
  */
 function recordedNumberOf(row: Record<string, SqliteResultValue> | undefined, column: string): number {
   const number = memberNumberOf(row, column);
-  if (number === undefined) throw new Error(`A ledger recorded a member and answered no "${column}"`);
+  if (number === undefined) throw new Error(`A ledger holds a member and answered no "${column}"`);
   return number;
 }
 
 /**
- * Delete some row sets' rows from every table of their instance, and their ledger rows: what an
- * eviction reclaims and {@link evictRowSetForTest} removes.
+ * Delete some row sets' rows from every table of their instance, their ledger rows, and each instance
+ * left with none: what an eviction reclaims and {@link evictRowSetForTest} removes. Where the store
+ * lost the instance's row, nothing says whose tables hold the rows, so every table is cleared.
  *
  * @param tables - The connection's statements
- * @param keys - Each row set's ledger key, in {@link ROW_SET_KEY_COLUMNS} order
+ * @param numbers - The row sets' numbers
  */
-function forgetRowSets(tables: StoreTables, keys: readonly (readonly string[])[]): void {
-  for (const key of keys) {
-    const number = memberNumberOf(tables.rowSetNumber.get(...key), ROW_SET_ID_COLUMN);
-    if (number === undefined) continue;
-    for (const plan of rowSetPlansOf(tables, String(key[ROW_SET_KEY_COLUMNS.indexOf('instance')]))) plan.remove.run(number);
-    tables.forgetRowSet.run(...key);
+function forgetRowSets(tables: StoreTables, numbers: readonly number[]): void {
+  const instances = new Set<number>();
+  for (const number of numbers) {
+    const row = tables.instanceOfRowSet.get(number);
+    instances.add(recordedNumberOf(row, INSTANCE_ID_COLUMN));
+    const instance = row?.['instance'];
+    for (const plan of typeof instance === 'string' ? rowSetPlansOf(tables, instance) : tables.rowSetPlans) plan.remove.run(number);
+    tables.forgetRowSet.run(number);
   }
+  for (const instance of instances) tables.forgetUnnamedInstance.run(instance);
 }
 
 /** @returns The plans of one instance's row-set tables, in registry order */
@@ -1534,8 +1588,10 @@ function readRowSetRows<Table extends string>(
   const slots: (readonly [entry: string, slot: string])[] = [];
   let decoded = 0;
   inReadTransaction(tables.database, () => {
-    for (const id of [...unique.values()].sort(compareRowSetIds)) {
-      const number = memberNumberOf(tables.rowSetNumber.get(...rowSetKeyValues(id)), ROW_SET_ID_COLUMN);
+    const sorted = [...unique.values()].sort(compareRowSetIds);
+    const numbers = rowSetNumbersOf(tables.rowSetLookup, sorted);
+    for (const [index, id] of sorted.entries()) {
+      const number = numbers[index];
       if (number === undefined) continue;
       const text = rowSetIdText(id);
       const bound: Record<string, string | number> = { [ROW_SET_ID_COLUMN]: number };
@@ -1659,8 +1715,8 @@ function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], hel
       if (tables.reduceKeyPresent.get(key) !== undefined) tables.restampReduceKey.run(writtenAt, key);
     }
     const holding = [...new Set([...writes.map((write) => write.key), ...held])];
-    evicted = evictPastBudget(tables.reduceTier, holding.map((key) => [key]), (victims) => {
-      forgetReduces(tables, victims.map(([key]) => String(key)));
+    evicted = evictPastBudget(tables.reduceTier, holding, (victims) => {
+      forgetReduces(tables, victims.map(String));
     });
   });
   if (written > 0) countWrite(written);
@@ -1991,29 +2047,31 @@ function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): vo
  * @returns How many keys were evicted
  */
 function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): number {
-  return evictPastBudget(tables.blobTier, held.map((key) => [key]), (victims) => {
-    forgetBlobKeys(tables, victims.map(([key]) => String(key)));
+  return evictPastBudget(tables.blobTier, held, (victims) => {
+    forgetBlobKeys(tables, victims.map(String));
   });
 }
 
 /**
  * Drop the members of one tier past its budget: the one eviction routine of every
- * byte-budgeted tier. The members the write holds are named by identity and never selected —
- * see {@link tierPastBudgetSql} — and `forget` deletes each victim's rows and ledger row, inside
- * the write's transaction.
+ * byte-budgeted tier. The members the write holds are never selected
+ * (see {@link tierPastBudgetSql}), and `forget` deletes each victim's rows and ledger row, inside
+ * the write's transaction. The ledger is summed first and sorted only when it is over the budget:
+ * most writes are far under it, and the sort is of the whole ledger.
  *
  * @param tier - The tier
- * @param held - The members the calling write holds, each as its identity tuple
+ * @param held - The members the calling write holds, each by the tier's `member` column
  * @param forget - Deletes some members' rows and ledger rows
  * @returns How many members were evicted
  */
 function evictPastBudget(
   tier: StoreTier,
-  held: readonly (readonly string[])[],
-  forget: (victims: readonly (readonly string[])[]) => void,
+  held: readonly (string | number)[],
+  forget: (victims: readonly SqliteResultValue[]) => void,
 ): number {
+  if (Number(tier.bytes.get()?.['bytes'] ?? 0) <= tier.budgetBytes) return 0;
   const rows = tier.pastBudget.all(JSON.stringify(held), tier.budgetBytes) as Record<string, SqliteResultValue>[];
-  const victims = rows.map((row) => tier.identity.map((column) => String(row[column])));
+  const victims = rows.map((row) => row[tier.member] ?? null);
   if (victims.length > 0) forget(victims);
   return victims.length;
 }
@@ -2342,7 +2400,7 @@ export function evictRowSetForTest(store: FactStore, id: RowSetId): void {
   if (!(store instanceof SqliteFactStore)) throw new TypeError('evictRowSetForTest evicts from a SQLite fact store only');
   const tables = tablesOfStore(store);
   inTransaction(tables.database, () => {
-    forgetRowSets(tables, [rowSetKeyValues(id)]);
+    forgetRowSets(tables, heldNumbers(rowSetNumbersOf(tables.rowSetLookup, [id])));
   });
 }
 
