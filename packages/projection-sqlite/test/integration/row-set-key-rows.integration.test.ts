@@ -123,6 +123,15 @@ describe('the row-set ledger', () => {
     }
   });
 
+  it.each([['at', 0, FILES], ['one byte over', 1, FILES - 1]] as const)('keeps every row set it can %s the budget', async (_which, over, kept) => {
+    const files = filesOf(FILES);
+    await onStore(DEFAULT_ROW_SET_TIER_BUDGET_BYTES, (store) => store.writeRowSets(uncoveredRowSetWrite(...files.slice(1))));
+    // The files' row sets are all one size, so the last one written adds the mean of the others.
+    const [size] = column('SELECT AVG("bytes") FROM "row_set_keys"') as [number];
+    await onStore(FILES * size - over, (store) => store.writeRowSets(uncoveredRowSetWrite(...files.slice(0, 1))));
+    expect(Object.keys(rowSetLedgerBytes(directory))).toHaveLength(kept);
+  });
+
   it('is evicted past the budget by its key rows alone', async () => {
     await onStore(DEFAULT_ROW_SET_TIER_BUDGET_BYTES, (store) => store.writeRowSets(uncoveredRowSetWrite(...filesOf(FILES, CUSTOM))));
     // Leave of each row set what one with no rows has: its key row, and the bytes recorded for it.

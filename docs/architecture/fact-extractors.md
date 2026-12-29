@@ -199,8 +199,9 @@ are alike for every file, so the store holds them once, in a `row_set_instances`
 Whatever keys, covers, ledgers, evicts or copies a row set uses this identity
 whole, never a part of it: one field list (`ROW_SET_ID_FIELDS`) gives the two
 tables their keys and every statement its match. Rows carry only `blob` and `variant`, so they travel beside the id they belong
-to and no reader rebuilds an id from a row. Planned: an adopter map fills the digests and adds the
-kind it ran on; a map that reads another's rows fills `mapsBelowDigest`, empty until then.
+to and no reader rebuilds an id from a row. Planned: an adopter map fills the digests and
+carries the kind it ran on in `variant`, so it needs no further field; a map that reads another's rows
+fills `mapsBelowDigest`, empty until then.
 
 ### Reduce: judging across files
 
