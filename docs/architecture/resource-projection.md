@@ -41,8 +41,8 @@ say where content lives in one tree, including which instances read each path. *
 (resolve outputs and core producers) are computed per run or read from a memo.
 
 🎯 **Target, per [fact-extractors.md](./fact-extractors.md#the-shape-map-and-reduce): a map and a
-reduce.** Per-file facts are map output (the extractor instances are maps VAT ships; an adopter's maps
-of the `raw` kind are built), and every check, query and resolve step is a reduce over them. The tsconfig and TypeScript
+reduce.** Per-file facts are map output (the extractor instances are maps VAT ships, and an adopter names
+[maps of its own](./fact-extractors.md#the-shape-map-and-reduce)), and every check, query and resolve step is a reduce over them. The tsconfig and TypeScript
 resolve steps below are **stored reduces**: their output stored per demanded config under the calls the computation made,
 each recorded with its answer, re-validated against the tree on a warm run, and recomputed only for the subjects whose calls changed
 (measured in the [evidence](./fact-extractors.md#evidence-stored-resolution-on-an-adopter-monorepo)).

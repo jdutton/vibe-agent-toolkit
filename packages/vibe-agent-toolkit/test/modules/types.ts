@@ -1,7 +1,7 @@
 /** What the types accept and refuse, today and after every addition `later-types.ts` lists. */
 
 import {
-  defineMap, type ColumnSpec, type Defined, type MapInput, type MapKind, type MapSpec, type Parameters, type ParameterSpec, type ParameterSpecs,
+  defineMap, type ColumnSpec, type DataKind, type DataNode, type DataTree, type Defined, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
   type Parsed, type ReadColumn, type Row, type Rows, type Source, type TableSpecs,
 } from 'vibe-agent-toolkit/authoring';
 
@@ -58,6 +58,31 @@ export function receives(file: MapInput<typeof raw>): number {
   const kind: MapKind = file.kind;
   const clipped: boolean = cut;
   return file.binary || clipped || kind !== 'raw' ? line + column : text.length;
+}
+/** `kind` tells a parsed file from one that arrives as it is. */
+export function receivesData(file: MapInput<{ readonly kinds: readonly ['json', 'yaml', 'raw'] }>): number {
+  // @ts-expect-error only a parsed file has a tree
+  take(file.tree);
+  if (file.kind === 'raw') return file.binary ? 0 : file.text.length;
+  const kind: DataKind = file.kind;
+  const { documents: [first] }: DataTree = file.tree;
+  return kind === 'yaml' && first !== undefined ? portOf(first, file.nodeAt) : 0;
+}
+/** By name and by number, to a node or to nothing. */
+export function portOf(document: DataNode, nodeAt: NodeAt): number {
+  const at = nodeAt(document, 'ports', 443);
+  // @ts-expect-error there may be none
+  take(at.start);
+  const value: Json | undefined = at?.value;
+  return typeof value === 'number' ? value : 0;
+}
+export function fixedNodes(node: DataNode): void {
+  // @ts-expect-error a node is read-only
+  node.start = 0;
+  // @ts-expect-error and so is a list in a value
+  if (node.type === 'array') node.value.push(1);
+  // @ts-expect-error and a list of nodes
+  if (node.type === 'array') node.items.push(node);
 }
 /** A helper asks for the part it needs. */
 export const lineOf = ({ positionAt }: Source, at: number): number => positionAt(at).line;

@@ -5,30 +5,42 @@ import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ModuleJob, RunModuleJob } from '../src/modules/jobs.js';
-import { loadMap, type LoadedMap, reads } from '../src/modules/load-map.js';
-import { type MapOutcome, mapRaw } from '../src/modules/map-raw.js';
-import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
+import { loadMap, type LoadedMap } from '../src/modules/load-map.js';
+import { mapFile, type MapOutcome } from '../src/modules/map-file.js';
+import { type ReadTree, runProgramJob } from '../src/modules/run-program.js';
+import { DEFAULT_PARSE_LIMITS, ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
+import { readDataTree } from '../src/projection/data-extractor.js';
 
-import { answering, ENTRY, factsOf, filesOf, jobsHere, programOf, withLateFailures } from './helpers/map-modules.js';
+import { answering, dataAnswering, ENTRY, factsOf, filesOf, jobsHere, loadedAs, programOf, withLateFailures } from './helpers/map-modules.js';
 
-async function loaded(source: string): Promise<LoadedMap<'raw'>> {
-  const load = await loadMap({ files: filesOf({ [ENTRY]: source }), runJob: jobsHere() }, { module: ENTRY, parameters: {} });
-  if (!load.ok || !reads(load.map, 'raw')) throw new Error(load.ok ? 'It reads no raw' : load.refusal.message);
-  return load.map;
-}
+const loaded = (source: string): Promise<LoadedMap<'raw'>> => loadedAs('raw', source);
 const map = async (maps: readonly LoadedMap<'raw'>[], text = 'SECRET', runJob = jobsHere(), keepPrinted = false): Promise<readonly MapOutcome[]> =>
-  mapRaw(runJob, maps, { text, byteLength: Buffer.byteLength(text) }, { keepPrinted });
+  mapFile(runJob, maps, { kind: 'raw', text, byteLength: Buffer.byteLength(text) }, { keepPrinted });
 const failed = (state: string, code: string, message: string, rest: object = {}): object => ({ state, code, message, at: null, thrown: null, printed: [], ...rest });
 
 const LENGTH = await loaded(answering('return text.length;'));
 const STOPPING = await loaded(answering('return 0;'));
 const FACTS = factsOf('6');
+const DATA_LENGTH = await loadedAs('json', dataAnswering('String(file.text.length)', ['json']));
+const DATA_STOPPING = await loadedAs('json', dataAnswering("'stops'", ['json']));
 
 describe('a file through its maps', () => {
   it('is one job, however many read it', async () => {
     const jobs: ModuleJob[] = [];
     expect(await map([LENGTH, LENGTH], undefined, jobsHere((job) => { jobs.push(job); }))).toStrictEqual([FACTS, FACTS]);
     expect(jobs).toHaveLength(1);
+  });
+
+  it('is parsed once, however many read it as data', async () => {
+    const parsed: string[] = [];
+    const readTree: ReadTree = (text, kind) => {
+      parsed.push(`${kind} ${text}`);
+      return readDataTree(text, kind, DEFAULT_PARSE_LIMITS);
+    };
+    const programs = [DATA_LENGTH, DATA_STOPPING].map(({ program }) => program);
+    const answers = await runProgramJob({ task: 'data', kind: 'json', programs, content: '[1]', keepPrinted: false }, DEFAULT_PARSE_LIMITS, () => Promise.resolve([]), readTree);
+    expect(answers).toMatchObject([{ outcome: 'rows' }, { outcome: 'rows' }]);
+    expect(parsed).toEqual(['json [1]']);
   });
 
   it('is no job when none do', async () => {
@@ -161,13 +173,14 @@ it('is refused past the bytes of rows it may return', async () => {
 });
 
 describe('a job that is stopped', () => {
-  /** Stops every job that holds STOPPING, as a pool stops the job of a map that never returns. */
+  const stops = new Set([STOPPING, DATA_STOPPING].map(({ program: { id } }) => id));
+  /** Stops every job that holds one of {@link stops}, as a pool stops the job of a map that never returns. */
   const stopping = (error: Error, jobs: number[] = []): RunModuleJob => {
     const here = jobsHere();
     return (job, byteLength) => {
-      if (job.task !== 'raw') return here(job, byteLength);
+      if (job.task !== 'raw' && job.task !== 'data') return here(job, byteLength);
       jobs.push(job.programs.length);
-      return job.programs.includes(STOPPING.program) ? Promise.reject(error) : here(job, byteLength);
+      return job.programs.some(({ id }) => stops.has(id)) ? Promise.reject(error) : here(job, byteLength);
     };
   };
 
@@ -179,6 +192,19 @@ describe('a job that is stopped', () => {
     const jobs: number[] = [];
     expect(await map([LENGTH, STOPPING, LENGTH], undefined, stopping(error, jobs))).toStrictEqual([FACTS, failed('refused', code, message), FACTS]);
     expect(jobs).toStrictEqual([3, 1, 1, 1]);
+  });
+
+  it.each([
+    ['timeMs', 'Reading the file or mapping it ran longer than 0.005 s'],
+    ['heapMb', 'Reading the file or mapping it used more than 5 MiB of memory'],
+    ['stackMb', 'Reading the file or mapping it ran out of its 5 MiB of stack'],
+    ['loadMs', 'The map had no thread ready to run it within 0.005 s'],
+    ['inputBytes', 'The file is larger than the 5 bytes VAT reads'],
+  ] as const)('for a file it reads as data may have been stopped by that: %s', async (limit, message) => {
+    const file = { kind: 'json', text: '[1, 2]', byteLength: 6 } as const;
+    const outcomes = await mapFile(stopping(new ParseLimitError(limit, 5)), [DATA_LENGTH, DATA_STOPPING], file, { keepPrinted: false });
+    expect(outcomes[1]).toMatchObject({ code: 'PARSE_LIMIT_EXCEEDED', message });
+    expect(outcomes[0]).toStrictEqual(limit === 'inputBytes' ? outcomes[1] : FACTS);
   });
 
   it('is not run again when it held one map', async () => {

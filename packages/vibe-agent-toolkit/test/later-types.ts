@@ -26,12 +26,15 @@ const IMPORT = "import { defineMap } from 'vibe-agent-toolkit/authoring';\n";
 /** A `map` that answers later. Only an opaque `Defined` lets it be added. */
 export const ASYNC_MAP: Change = ['authoring', '): Rows<NoInfer<S>>;', '): Rows<NoInfer<S>> | Promise<Rows<NoInfer<S>>>;'];
 
+/** A new type of node, which is no addition: a module that names every type stops compiling. */
+export const NEW_NODE: Change = ['module-types', '| DataScalar | DataAlias;', "| DataScalar | DataAlias | (Spanned & { readonly type: 'timestamp'; readonly value: string });"];
+
 export const ADDITIONS: readonly Addition[] = [
   {
     name: 'a new kind',
     changes: [
-      ['module-types', "export type MapKind = 'raw';", "export type MapKind = 'raw' | 'css';"],
-      ['module-types', "K extends 'raw' ? {", "K extends 'css' ? { readonly kind: K; readonly tree: { readonly rules: readonly string[] } } : K extends 'raw' ? {"],
+      ['module-types', "export type MapKind = DataKind | 'raw';", "export type MapKind = DataKind | 'raw' | 'css';"],
+      ['module-types', ": K extends 'raw' ? {", ": K extends 'css' ? { readonly kind: K; readonly tree: { readonly rules: readonly string[] } } : K extends 'raw' ? {"],
     ],
     use: `${IMPORT}export default defineMap({ input: { kinds: ['css', 'raw'] }, tables: { t: { n: { type: 'integer' } } },
       map: (file) => ({ t: [{ n: file.kind === 'css' ? file.tree.rules.length : file.text.length }] }) });`,
@@ -45,7 +48,7 @@ export const ADDITIONS: readonly Addition[] = [
   {
     name: 'a parser the adopter brings, and the rows of other maps',
     changes: [
-      ['authoring', '  ColumnSpec, Defined,', '  ColumnSpec, Parser, Defined,'],
+      ['authoring', '  ColumnSpec, DataAlias,', '  ColumnSpec, Parser, DataAlias,'],
       ['module-types', '  readonly kinds: readonly [MapKind, ...MapKind[]];\n', `  readonly kinds: readonly [MapKind, ...MapKind[]];
   readonly rows?: Readonly<Record<string, Readonly<Record<string, ReadColumn>>>>;
   readonly trees?: Readonly<Record<string, Parser<unknown>>>;\n`],

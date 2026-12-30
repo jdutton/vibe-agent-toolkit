@@ -2,17 +2,19 @@
 
 import vm from 'node:vm';
 
-import type { TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
+import type { MapKind, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 
 import { compileModule } from '../../src/modules/compile.js';
 import type { ModuleFiles } from '../../src/modules/files.js';
 import type { MapAnswer, ModuleJob, RunModuleJob } from '../../src/modules/jobs.js';
 import { LateFailures } from '../../src/modules/late-failures.js';
 import { Linker, type ModuleFile } from '../../src/modules/link.js';
-import type { MapOutcome } from '../../src/modules/map-raw.js';
+import { loadMap, type LoadedMap, reads } from '../../src/modules/load-map.js';
+import type { MapOutcome } from '../../src/modules/map-file.js';
 import { AUTHORING_SPECIFIER, type CompiledModule, packProgram, type PackedProgram } from '../../src/modules/program.js';
 import { mappedFile, OpenProgram, runProgramJob } from '../../src/modules/run-program.js';
 import { DEFAULT_PARSE_LIMITS, type ParseLimits } from '../../src/parse-limits.js';
+import { readDataTree } from '../../src/projection/data-extractor.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 
 const typescript = await loadVendoredTypeScript();
@@ -28,6 +30,20 @@ export function answering(body: string, head = ''): string {
   return `import { defineMap } from '${AUTHORING_SPECIFIER}'; ${head}
 const answer = (text) => {${body}};
 export default defineMap({ input: { kinds: ['raw'] }, tables: ${JSON.stringify(ANSWERS)}, map: ({ text }) => ({ answers: [{ value: String(answer(text)) }] }) });`;
+}
+
+/** As {@link answering}, but `body` is an expression over the `file` a map of these kinds is given. */
+export function dataAnswering(body: string, kinds: readonly MapKind[]): string {
+  return `import { defineMap } from '${AUTHORING_SPECIFIER}';
+export default defineMap({ input: { kinds: ${JSON.stringify(kinds)} }, tables: ${JSON.stringify(ANSWERS)}, map: (file) => ({ answers: [{ value: ${body} }] }) });`;
+}
+
+/** @throws When it does not load, or does not list `kind` */
+export async function loadedAs<Kind extends MapKind>(kind: Kind, source: string): Promise<LoadedMap<Kind>> {
+  const load = await loadMap({ files: filesOf({ [ENTRY]: source }), runJob: jobsHere() }, { module: ENTRY, parameters: {} });
+  if (!load.ok) throw new Error(load.refusal.message);
+  if (!reads(load.map, kind)) throw new Error(`It reads no ${kind}`);
+  return load.map;
 }
 
 /** What each file compiled to, by its path and text, which are all that a compile reads: many programs share a file. */
@@ -68,7 +84,7 @@ export function said(answer: MapAnswer): string {
 /** @returns A function that maps one text after another in one open program, as a parse thread does */
 export function mappingBy(packed: PackedProgram): (text: string) => string {
   const program = new OpenProgram(packed);
-  return (text) => said(program.raw(mappedFile(text), DEFAULT_PARSE_LIMITS, false));
+  return (text) => said(program.map(mappedFile(text), DEFAULT_PARSE_LIMITS, false));
 }
 export function mapping(source: string, others: Readonly<Record<string, string>> = {}): (text: string) => string {
   return mappingBy(programOf(source, others));
@@ -82,9 +98,10 @@ export function mapping(source: string, others: Readonly<Record<string, string>>
  * @param limits - What a program is held to, over the defaults
  */
 export function jobsHere(seen: (job: ModuleJob) => void = () => undefined, late: LateFailures['next'] = () => Promise.resolve([]), limits: Partial<ParseLimits> = {}): RunModuleJob {
+  const held = { ...DEFAULT_PARSE_LIMITS, ...limits };
   const run = (job: ModuleJob): Promise<unknown> => {
     seen(job);
-    return job.task === 'compile' ? Promise.resolve(compileModule(typescript, job.path, job.content)) : runProgramJob(job, { ...DEFAULT_PARSE_LIMITS, ...limits }, late);
+    return job.task === 'compile' ? Promise.resolve(compileModule(typescript, job.path, job.content)) : runProgramJob(job, held, late, (text, kind) => readDataTree(text, kind, held));
   };
   return run as RunModuleJob;
 }

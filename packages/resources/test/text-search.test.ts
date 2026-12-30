@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
 import { loadMap, type LoadedMap } from '../src/modules/load-map.js';
-import { mapRaw, type MapOutcome } from '../src/modules/map-raw.js';
+import { mapFile, type MapOutcome } from '../src/modules/map-file.js';
 import { type SearchPatterns, TEXT_SEARCH, textSearchModule } from '../src/modules/text-search.js';
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import { ProjectConfigSchema } from '../src/schemas/project-config.js';
@@ -20,7 +20,7 @@ async function searchFor(patterns: SearchPatterns): Promise<LoadedMap<'raw'>> {
 }
 
 async function searched(patterns: SearchPatterns, text: string): Promise<MapOutcome> {
-  const [outcome] = await mapRaw(jobsHere(), [await searchFor(patterns)], { text, byteLength: Buffer.byteLength(text) }, { keepPrinted: false });
+  const [outcome] = await mapFile(jobsHere(), [await searchFor(patterns)], { kind: 'raw', text, byteLength: Buffer.byteLength(text) }, { keepPrinted: false });
   if (outcome === undefined) throw new Error('no outcome');
   return outcome;
 }

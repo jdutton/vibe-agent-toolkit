@@ -1,4 +1,4 @@
-/** Says which limit a map or a module passed, in words about it: a map parses nothing. */
+/** Says which limit a map or a module passed, in words about it, not about a parse. */
 
 import type { ParseLimitName } from '../parse-limits.js';
 
@@ -16,7 +16,7 @@ const WORDS: Readonly<Record<ParseLimitName, (value: number, found?: number) => 
   timeMs: (value) => `ran longer than ${String(value / 1000)} s`,
   loadMs: (value) => `had no thread ready to run it within ${String(value / 1000)} s`,
   heapMb: (value) => `used more than ${String(value)} MiB of memory`,
-  stackMb: (value) => `ran out of its ${String(value)} MiB of stack: it called itself too deep, or passed too many arguments at once`,
+  stackMb: (value) => `ran out of its ${String(value)} MiB of stack`,
   outputRows: most('rows'),
   outputBytes: most('bytes of rows'),
   outputDepth: most('levels of nesting'),
@@ -24,6 +24,20 @@ const WORDS: Readonly<Record<ParseLimitName, (value: number, found?: number) => 
 };
 
 /** @returns What to say after the name of whatever passed it, e.g. `ran longer than 30 s` */
-export function pastLimitWords({ limit, value, found }: PastLimit): string {
-  return WORDS[limit](value, found);
+export function pastLimitWords(past: PastLimit): string {
+  const cause = past.limit === 'stackMb' ? ': it called itself too deep, or passed too many arguments at once' : '';
+  return `${WORDS[past.limit](past.value, past.found)}${cause}`;
+}
+
+/** The limits that reading a data file and mapping it are held to together: the job that passes one does not say in which. */
+const SHARED_WITH_READING: ReadonlySet<ParseLimitName> = new Set(['timeMs', 'heapMb', 'stackMb']);
+
+/** @returns A sentence, without its full stop, on what stopped a job that reads a data file, then maps it */
+export function pastLimitOfDataJob(past: PastLimit): string {
+  return SHARED_WITH_READING.has(past.limit) ? `Reading the file or mapping it ${WORDS[past.limit](past.value, past.found)}` : pastLimitOfMap(past);
+}
+
+/** @returns As {@link pastLimitOfDataJob}, on what a map alone did, or on a file too large for any */
+export function pastLimitOfMap(past: PastLimit): string {
+  return `The ${past.limit === 'inputBytes' ? 'file' : 'map'} ${pastLimitWords(past)}`;
 }

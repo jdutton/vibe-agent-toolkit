@@ -61,6 +61,34 @@ export default defineMap({
 });
 ```
 
+A map of JSON or YAML is given the file parsed, by the parser VAT's own `data` rows come from:
+
+```ts
+import { type DataNode, defineMap } from 'vibe-agent-toolkit/authoring';
+
+/** The node an alias names, or the node itself. */
+const named = (node: DataNode | null) => (node?.type === 'alias' ? node.target : node);
+
+/** Every port the services of a compose file list in its short form, and where it is written. */
+export default defineMap({
+  input: { kinds: ['json', 'yaml'] },
+  tables: { ports: { line: { type: 'integer' }, port: { type: 'text', max: 40 } } },
+  map: ({ tree, nodeAt, positionAt }) => ({
+    ports: tree.documents.flatMap((document) => {
+      const services = named(nodeAt(document, 'services'));
+      if (services?.type !== 'object') return [];
+      return services.entries.flatMap(({ value: service }) => {
+        const ports = named(nodeAt(service, 'ports'));
+        if (ports?.type !== 'array') return [];
+        return ports.items.flatMap(({ start, value }) => (typeof value === 'object' ? [] : [{ line: positionAt(start).line, port: String(value) }]));
+      });
+    }),
+  }),
+});
+```
+
+`value` is a node's plain meaning; `entries` and `items` are the nodes as written, so a repeated key and an alias still show.
+
 What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
 Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, and its tables are SQL relations
 ([how](../cli/docs/resources.md#maps-rows-of-your-own)).
@@ -75,7 +103,7 @@ const result = await runMapOnText({ config, map: 'long_lines_raw', kind: 'raw', 
 // { outcome: 'rows', tables: { long_lines: [] }, printed: [] }, or { outcome: 'failed', code, message, printed }
 ```
 
-It has no path, so it withholds nothing: test with made-up tokens.
+`kind` is the kind to read the text as, one the map lists. It has no path, so it withholds nothing: test with made-up tokens.
 
 ### Testing a check
 

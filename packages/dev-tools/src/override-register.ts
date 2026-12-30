@@ -46,7 +46,7 @@ const ESLINT_MINIMATCH_3 = 'outside GHSA-g3hv-75wg-m249 (introduced 7.0.0); OSV 
 /** One row per root `overrides` key. */
 export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
   'fast-uri': { reach: 'published', reason: 'GHSA-333x-w4r6-6crp, GHSA-w74x-v6f9-j3xg, GHSA-wjr9-j795-jxcr and GHSA-xhq7-xmqj-769h, fixed in 3.1.9', outsideRanges: {} },
-  tar: { reach: 'published', reason: 'GHSA-r292-9mhp-454m (fixed in 7.5.21), GHSA-23hp-3jrh-7fpw (7.5.19) and the 23 node-tar advisories OSV published from 1 to 7 December 2026, fixed in 8.0.0 (GHSA-7c32-79xj-j3jp in 8.0.2); 7.x has no release past them, so the pin is the 8.x line. utils declares ^8.1.2, the first release tested to give the verdicts the archive reader pins: 8.0.2 and 8.0.3 skip an oversized metadata record without an event and accept a volume header with a body, and 8.0.4 to 8.1.0 list a PAX GNU sparse file as a regular file', outsideRanges: { 'onnxruntime-node ^7.0.1': 'onnxruntime-node 1.19.2 (the copy @huggingface/transformers pins) uses tar only in its install script, to unpack the binary archive it downloads from its own release host, never on adopter-supplied archives; its newest release, 1.31.1, no longer depends on tar' } },
+  tar: { reach: 'published', reason: 'GHSA-r292-9mhp-454m (fixed in 7.5.21), GHSA-23hp-3jrh-7fpw (7.5.19) and the 23 node-tar advisories OSV published from 1 to 7 December 2026, fixed in 8.0.0 (GHSA-7c32-79xj-j3jp in 8.0.2), and GHSA-q375-c72j-q2hj, fixed in 8.2.1; 7.x has no release past them, so the pin is the 8.x line. utils declares ^8.2.1, which is past the releases that do not give the verdicts the archive reader pins: 8.0.2 and 8.0.3 skip an oversized metadata record without an event and accept a volume header with a body, and 8.0.4 to 8.1.0 list a PAX GNU sparse file as a regular file', outsideRanges: { 'onnxruntime-node ^7.0.1': 'onnxruntime-node 1.19.2 (the copy @huggingface/transformers pins) uses tar only in its install script, to unpack the binary archive it downloads from its own release host, never on adopter-supplied archives; its newest release, 1.31.1, no longer depends on tar' } },
   'js-yaml': { reach: 'published', reason: 'GHSA-2883-xcg3-v3hh, fixed in 4.3.2', outsideRanges: {} },
   'ip-address': { reach: 'published', reason: 'GHSA-rxp7-6hxx-x8q5, fixed in 10.7.4', outsideRanges: {} },
   'form-data': { reach: 'published', reason: 'GHSA-hmw2-7cc7-3qxx, fixed in 4.0.6', outsideRanges: {} },
@@ -65,7 +65,7 @@ export const OVERRIDE_REGISTER: Readonly<Record<string, OverrideRow>> = {
   glob: { reach: 'published', reason: 'GHSA-3g3m-2fjr-6pw4 (fixed in 14.0.2), GHSA-c6wh-w8c3-cv3g and GHSA-qxr8-q827-836c (fixed in 14.0.6); held at 14.0.9, the newest 14.x', outsideRanges: {} },
   minimatch: {
     reach: 'published',
-    reason: 'GHSA-g3hv-75wg-m249 (fixed in 11.0.1), GHSA-cf2h-pxjq-68xw (11.0.7), GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 (11.0.8), GHSA-3924-r96c-gp9w (11.0.10); held at 11.0.13, the newest 11.x',
+    reason: 'GHSA-g3hv-75wg-m249 (fixed in 11.0.1), GHSA-cf2h-pxjq-68xw (11.0.7), GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 (11.0.8), GHSA-3924-r96c-gp9w (11.0.10), GHSA-p9q2-3w37-w9wr (11.0.25); held at 11.0.25',
     outsideRanges: {
       'eslint ^3.1.5': ESLINT_MINIMATCH_3,
       '@eslint/eslintrc ^3.1.5': ESLINT_MINIMATCH_3,

@@ -2,16 +2,17 @@
 
 import vm from 'node:vm';
 
-import type { ColumnSpec } from '@vibe-agent-toolkit/schema/module-types';
+import type { ColumnSpec, DataKind } from '@vibe-agent-toolkit/schema/module-types';
 
 import { type OutputLimitName, overflowMessage, type ParseLimits } from '../parse-limits.js';
+import type { DataTreeRead } from '../projection/data-extractor.js';
 import { looksBinary } from '../projection/document-facts.js';
 import { lineStarts, positionOf } from '../projection/line-index.js';
 import { once } from '../projection/row-set-consumers.js';
 
 import { type ModuleContext, openModuleContext, settlePromises } from './frozen-context.js';
 import type { InsideDeclared, InsideMapped, InsideProgram, InsideStop } from './inside-context.js';
-import type { DescribeAnswer, DescribeJob, MapAnswer, RawJob, Stopped } from './jobs.js';
+import type { DataJob, DescribeAnswer, DescribeJob, MapAnswer, ModuleJobAnswer, RawJob, Stopped } from './jobs.js';
 import type { LateFailure } from './late-failures.js';
 import { DEFAULT_NAME, type ModulePlace, NAMED, PASS_ON, type PackedProgram, type Program, type ProgramFile, unpackProgram } from './program.js';
 import { checkRows, type OverLimit } from './rows.js';
@@ -24,16 +25,25 @@ type CodeFile = Extract<ProgramFile, { kind: 'code' }>;
 type WhyStopped = Stopped | OverLimit;
 /** Gives what the thread's promises failed with since it was last asked, once those due have failed. */
 type TakeLate = () => Promise<readonly LateFailure[]>;
+/** Parses a data file, or says why it cannot be read. */
+export type ReadTree = (text: string, kind: DataKind) => DataTreeRead;
 
 /** A file to map, with what every map of it would otherwise work out again. */
 interface MappedFile {
   readonly text: string;
-  readonly binary: boolean;
   readonly starts: () => readonly number[];
+  /** Has an open program map it as its kind, and answer with an {@link InsideMapped}. */
+  readonly ask: (given: ModuleContext['given'], rowsMax: number) => string;
 }
 
+/** A file that arrives as it is. */
 export function mappedFile(text: string): MappedFile {
-  return { text, binary: looksBinary(text), starts: once(() => lineStarts(text)) };
+  const binary = looksBinary(text);
+  return { text, starts: once(() => lineStarts(text)), ask: ({ raw }, rowsMax) => raw(text, binary, rowsMax) };
+}
+/** @param tree - What {@link ReadTree} made of `text` */
+function mappedData(text: string, kind: DataKind, tree: string): MappedFile {
+  return { text, starts: once(() => lineStarts(text)), ask: ({ data }, rowsMax) => data(kind, text, tree, rowsMax) };
 }
 
 const stoppedBy = (problem: string, at: ModulePlace | null, words: string | null = null): Stopped => ({ outcome: 'stopped', problem, at, words });
@@ -98,9 +108,9 @@ export class OpenProgram {
   }
 
   /** Maps one file in modules run afresh. */
-  raw({ text, binary, starts }: MappedFile, limits: ModuleLimits, keepPrinted: boolean): MapAnswer {
+  map({ text, starts, ask }: MappedFile, limits: ModuleLimits, keepPrinted: boolean): MapAnswer {
     this.#starts = starts;
-    const { said, printed } = this.#ask<InsideMapped>(limits, ({ raw }) => raw(text, binary, limits.outputRows));
+    const { said, printed } = this.#ask<InsideMapped>(limits, (given) => ask(given, limits.outputRows));
     const answer = said.outcome === 'returned' ? checkRows(this.#program.tables, said.returned, text, limits) : this.#whyStopped(said, limits);
     return { ...answer, printed: keepPrinted ? printed : [] };
   }
@@ -182,17 +192,22 @@ function opened(packed: PackedProgram): OpenProgram {
 }
 
 /** Runs a job that needs no TypeScript, on the thread that calls it. */
-export async function runProgramJob(job: DescribeJob | RawJob, limits: ModuleLimits, late: TakeLate): Promise<DescribeAnswer | readonly MapAnswer[]> {
+export async function runProgramJob(job: DescribeJob | RawJob | DataJob, limits: ModuleLimits, late: TakeLate, readTree: ReadTree): Promise<ModuleJobAnswer<typeof job>> {
   if (job.task === 'describe') {
     const program = new OpenProgram(job.program);
     return program.settled(program.describe(limits), late, limits);
   }
-  const file = mappedFile(job.content);
+  let file: MappedFile;
+  if (job.task === 'data') {
+    const read = readTree(job.content, job.kind);
+    if (read.outcome !== 'tree') return read;
+    file = mappedData(job.content, job.kind, read.packed);
+  } else file = mappedFile(job.content);
   // One after the other: each is settled before the next runs.
   return await job.programs.reduce<Promise<MapAnswer[]>>(async (before, packed) => {
     const answers = await before;
     const program = opened(packed);
-    answers.push(await program.settled(program.raw(file, limits, job.keepPrinted), late, limits));
+    answers.push(await program.settled(program.map(file, limits, job.keepPrinted), late, limits));
     return answers;
   }, Promise.resolve([]));
 }

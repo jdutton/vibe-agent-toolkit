@@ -31,6 +31,7 @@ const MAPS = {
   raw_lines: own('lines'),
   raw_throws: own('throws', { include: ['**/*.txt', '**/.*', 'nowhere/**'] }),
   raw_broken: own('broken'),
+  setting_names: own('settings', { include: ['**/*.json', '**/*.yml'] }),
 };
 const CHECKS = Object.fromEntries(Object.entries({
   'option-name-home': { sql: `SELECT path, line AS finding_line, 'named outside its home' AS problem FROM repo_text__option_name
@@ -44,6 +45,7 @@ const CHECKS = Object.fromEntries(Object.entries({
     UNION ALL SELECT path, line, line FROM text_perhaps__any_match
     UNION ALL SELECT path, NULL, NULL FROM raw_lines__lines
     UNION ALL SELECT path, line, line FROM raw_throws__places` },
+  settings: { sql: 'SELECT path, name FROM setting_names__settings ORDER BY path' },
   misspelt: { sql: `${EVERY} repo_text__home_paths` },
   anything: { sql: 'SELECT path FROM git_content' },
   broken: { sql: 'SELECT path FROM raw_broken__lines' },
@@ -54,6 +56,7 @@ const PROJECT = {
   [CONFIG]: JSON.stringify({ resources: { maps: MAPS, checks: CHECKS, unmapped: ['vendor/**'] } }),
   'tools/bad.yaml': 'resources: { maps: { repo_text: { module: vat:text-search, include: ["**"] } } }\n',
   'tools/lines.ts': moduleOf(LINES, "console.log('read', text.length, text); return { lines: [{ text }] };"),
+  'tools/settings.ts': moduleOf("{ settings: { name: { type: 'text', max: 40 } } }", 'return { settings: tree.documents.flatMap(({ value }) => Object.keys(value as object).map((name) => ({ name }))) };').replace("['raw']", "['jsonc', 'yaml']").replace('{ text }', '{ tree }'),
   'tools/throws.ts': moduleOf("{ places: { line: { type: 'integer' } } }", 'console.log(text); throw new Error(text);'),
   'tools/gitconfig': '[core]\n\tautocrlf = true\n\tsafecrlf = true\n',
   'tools/broken.ts': "console.log('loading'); throw new Error('no');\n",
@@ -101,6 +104,14 @@ describe('a check over a few files', () => {
 
   it('is broken by a map that cannot be used, and gives what its module printed first', async () => {
     expect(await run('broken', { 'a.txt': 'one' })).toMatchObject({ outcome: 'broken', findings: [{ severity: 'error', code: 'CONFIG_INVALID', path: null, message: expect.stringContaining('raw_broken') }], examined: null, printed: ['loading'] });
+  });
+
+  it('gives a map of data its files by the kind a run gives them, a credential file and one that does not parse among them', async () => {
+    const files = { 'tsconfig.json': '{ // a comment\n  "files": [], }', 'a.yml': 'one: 1\n---\ntwo: 2\n', 'package.json': '{}', 'b.yml': '[', '.yarnrc.yml': `npmAuthToken: ${TOKEN}\n` };
+    const result = await run('settings', files);
+    expect(result.rows).toEqual([{ path: 'a.yml', name: 'one' }, { path: 'a.yml', name: 'two' }, { path: 'tsconfig.json', name: 'files' }]);
+    expect(result.findings.map(({ code, path }) => [code, path])).toEqual([['MAP_FILE_NO_ROWS', '.yarnrc.yml'], ['MAP_FILE_NO_ROWS', 'b.yml']]);
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
   });
 
   it('is broken by a mistake in config, and by a name config has no check by', async () => {

@@ -48,7 +48,7 @@ const ROWS = "({ answers: [{ value: 'a' }] })";
 interface Ran { readonly answers: readonly string[]; readonly program: OpenProgram }
 function ran(source: string): Ran {
   const program = new OpenProgram(programOf(source));
-  return { program, answers: [program.describe(DEFAULT_PARSE_LIMITS).outcome, program.raw(mappedFile('text'), DEFAULT_PARSE_LIMITS, true).outcome] };
+  return { program, answers: [program.describe(DEFAULT_PARSE_LIMITS).outcome, program.map(mappedFile('text'), DEFAULT_PARSE_LIMITS, true).outcome] };
 }
 
 describe('no code of the host touches', () => {
@@ -79,7 +79,7 @@ describe('no code of the host touches', () => {
     const [reason, promise] = given;
     const failures = new LateFailures();
     failures.keep(reason, promise);
-    expect(await program.settled(program.raw(mappedFile('text'), DEFAULT_PARSE_LIMITS, false), failures.next, DEFAULT_PARSE_LIMITS)).toMatchObject({ outcome: 'stopped', words: 'Error: x' });
+    expect(await program.settled(program.map(mappedFile('text'), DEFAULT_PARSE_LIMITS, false), failures.next, DEFAULT_PARSE_LIMITS)).toMatchObject({ outcome: 'stopped', words: 'Error: x' });
     expect(visits).toContain('inside');
     expect(visits.filter((visit) => visit !== 'inside')).toStrictEqual([]);
   });

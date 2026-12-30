@@ -3,7 +3,8 @@
 import type { Defined, MapInput, MapSpec, NoParameters, ParameterSpecs, Rows, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 
 export type {
-  ColumnSpec, Defined, MapInput, MapKind, MapSpec, Parameters, ParameterSpec, ParameterSpecs, Parsed, ReadColumn, Row, Rows, Source, TableSpecs,
+  ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, Json, MapInput, MapKind, MapSpec, NodeAt, Parameters,
+  ParameterSpec, ParameterSpecs, Parsed, ReadColumn, Row, Rows, Source, TableSpecs,
 } from '@vibe-agent-toolkit/schema/module-types';
 
 interface Module<S extends TableSpecs, P extends ParameterSpecs> {

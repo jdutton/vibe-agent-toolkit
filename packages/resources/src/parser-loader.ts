@@ -10,7 +10,7 @@
  * `link-parser.js` and `html-link-parser.js`, and of each harness's memory-file
  * reader (`projection/claude-memory.js`, the `marked` lexer and a frontmatter
  * decode), and of the `data` instance's extractor (`projection/data-extractor.js`,
- * which loads `jsonc-parser`), and of the tsconfig parse (`projection/tsconfig-parse.js`)
+ * which loads `jsonc-parser`, and reads the tree a map of a data file is given), and of the tsconfig parse (`projection/tsconfig-parse.js`)
  * and the `ts` instance's extractor (`projection/ts-extractor.js`) and the compiler of an adopter's module
  * (`modules/compile.js`), each of which loads the vendored TypeScript, and of what runs such a module
  * (`modules/run-program.js`); `parse-worker.ts` is its only importer. `packages/dev-tools/test/parser-import-boundary.test.ts` holds that
@@ -43,7 +43,7 @@ import type { CompileModule } from './modules/compile.js';
 import type { runProgramJob } from './modules/run-program.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
 import type { OutputLimitName, ParseLimits } from './parse-limits.js';
-import type { DataExtractInput } from './projection/data-extractor.js';
+import type { DataExtractInput, readDataTree } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
 import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 import type { TsExtract } from './projection/ts-extractor.js';
@@ -80,6 +80,9 @@ type DataExtractor = (input: DataExtractInput, limits: Pick<ParseLimits, OutputL
 
 /** The in-flight or settled extractor load, on {@link parserLoads}' terms. */
 const dataExtractorLoads = new Map<'data', Promise<DataExtractor>>();
+
+/** The in-flight or settled load of what reads a data file for the maps, on {@link parserLoads}' terms. */
+const dataTreeReaderLoads = new Map<'data', Promise<typeof readDataTree>>();
 
 /** The in-flight or settled tsconfig parse load, on {@link parserLoads}' terms. */
 const tsconfigParseLoads = new Map<'typescript', Promise<TsconfigParse>>();
@@ -144,6 +147,18 @@ export function loadHarnessReader(harness: HarnessId): Promise<HarnessReader> {
  */
 export function loadDataExtractor(): Promise<DataExtractor> {
   return memoizedLoad(dataExtractorLoads, 'data', importDataExtractor);
+}
+
+/**
+ * Load what reads a data file for the maps, once per thread: the extractor's own module.
+ *
+ * @throws {ParserUnavailableError} As {@link loadDataExtractor}
+ */
+export function loadDataTreeReader(): Promise<typeof readDataTree> {
+  return memoizedLoad(dataTreeReaderLoads, 'data', () => importThenLoad('data', PARSER_MODULE_SPECIFIERS.data, async () => {
+    const { readDataTree: read } = await import('./projection/data-extractor.js');
+    return () => Promise.resolve(read);
+  }));
 }
 
 /**

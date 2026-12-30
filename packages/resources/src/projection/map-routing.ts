@@ -11,7 +11,7 @@ import type { ProjectConfig } from '../schemas/project-config.js';
 
 import { credentialFileOf } from './data-credential-files.js';
 import type { PlacedPath } from './extent-roots.js';
-import { compileGlobs, IN_NODE_MODULES, type PathMatcher } from './router.js';
+import { compileGlobs, dataKindFor, IN_NODE_MODULES, type PathMatcher } from './router.js';
 import { mapsReachedBy } from './statement-relations.js';
 
 interface NamedGlob { readonly glob: string; readonly matches: PathMatcher }
@@ -28,6 +28,8 @@ export interface MapsRouting {
   readonly maps: ReadonlyMap<string, MapGlobs>;
   readonly unmapped: PathMatcher;
   readonly unmappedGlobs: readonly NamedGlob[];
+  /** The `data` instance's list of files that are `jsonc`. */
+  readonly jsonc: PathMatcher;
 }
 
 const named = (globs: readonly string[] | undefined): readonly NamedGlob[] => (globs ?? []).map((glob) => ({ glob, matches: compileGlobs([glob]) }));
@@ -39,7 +41,7 @@ export function mapsRoutingFor(config: ProjectConfig | undefined): MapsRouting {
     includeGlobs: named(map.include),
     exclude: compileGlobs(map.exclude),
   }] as const);
-  return { maps: new Map(maps), unmapped: compileGlobs(config?.resources?.unmapped), unmappedGlobs: named(config?.resources?.unmapped) };
+  return { maps: new Map(maps), unmapped: compileGlobs(config?.resources?.unmapped), unmappedGlobs: named(config?.resources?.unmapped), jsonc: compileGlobs(config?.resources?.extractors?.data?.jsonc) };
 }
 
 /** What to look at when a glob matches nothing. */
@@ -57,16 +59,26 @@ type MapRoute =
   | { readonly became: 'not chosen' }
   /** Its config chose the file, and its module takes no file of this kind. */
   | { readonly became: 'dropped' }
-  /** A credential file, and the map keeps free text: the file gives no rows. */
-  | { readonly became: 'withheld'; readonly kind: MapKind }
+  /** A credential file, and the map keeps free text or takes it only parsed: the file gives no rows. */
+  | { readonly became: 'withheld'; readonly kind: MapKind; readonly why: 'keeps text' | 'not raw' }
   | { readonly became: 'mapped'; readonly kind: MapKind };
 
-export function routeForMap(file: PlacedPath, map: string, reads: MapReads, routing: MapsRouting): MapRoute {
+/**
+ * A credential file reaches a map only as `raw`: `data` reads two of them through a list of keys, and a tree would hold all.
+ *
+ * @param mime - The type of the file's realization
+ */
+export function routeForMap(file: PlacedPath, mime: string | null, map: string, { kinds, keepsText }: MapReads, routing: MapsRouting): MapRoute {
   const { path } = file;
   const globs = routing.maps.get(map);
   if (globs === undefined || IN_NODE_MODULES(path) || routing.unmapped(path) || globs.exclude(path) || !globs.include(path)) return { became: 'not chosen' };
-  if (reads.kinds.raw !== true) return { became: 'dropped' };
-  return { became: reads.keepsText && credentialFileOf(file) !== undefined ? 'withheld' : 'mapped', kind: 'raw' };
+  const own = dataKindFor(path, mime, routing.jsonc);
+  const parsed = own !== undefined && kinds[own] === true ? own : undefined;
+  const kind = parsed ?? (kinds.raw === true ? 'raw' : undefined);
+  if (kind === undefined) return { became: 'dropped' };
+  if ((parsed === undefined && !keepsText) || credentialFileOf(file) === undefined) return { became: 'mapped', kind };
+  if (kinds.raw !== true) return { became: 'withheld', kind, why: 'not raw' };
+  return keepsText ? { became: 'withheld', kind: 'raw', why: 'keeps text' } : { became: 'mapped', kind: 'raw' };
 }
 
 /**
@@ -77,8 +89,7 @@ export function routeForMap(file: PlacedPath, map: string, reads: MapReads, rout
  */
 export function mapGlobInertFindings(paths: readonly string[], reached: readonly string[], routing: MapsRouting): ValidationIssue[] {
   if (reached.length === 0) return [];
-  const candidates = paths.filter((path) => !IN_NODE_MODULES(path));
-  const inert = (globs: readonly NamedGlob[]): readonly NamedGlob[] => globs.filter(({ matches }) => !candidates.some(matches));
+  const inert = (globs: readonly NamedGlob[]): readonly NamedGlob[] => globs.filter(({ matches }) => !paths.some((path) => matches(path) && !IN_NODE_MODULES(path)));
   const issue = (field: string, glob: string, remedy: string): ValidationIssue => createRegistryIssue('MAP_GLOB_INERT', `${field} glob "${glob}" matches no git-content file. ${GLOB_HINT} ${remedy}`, { field });
   return [
     ...reached.flatMap((map) => {

@@ -15,6 +15,7 @@ import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type * as Testing from '../../src/testing.js';
+import { README_MAPS } from '../readme-maps.js';
 
 const PACKAGE = resolveFromImportMeta(import.meta.url, '../..');
 const linking = symlinkCapability();
@@ -31,12 +32,41 @@ export default defineMap({
   },
 });
 `;
+/** Each port, by its value and by where it is written. */
+const PORTS = `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({
+  input: { kinds: ['json', 'yaml'] },
+  tables: { ports: { port: { type: 'integer' }, line: { type: 'integer' }, column: { type: 'integer' } } },
+  map: ({ tree, nodeAt, positionAt }) => ({
+    ports: tree.documents.flatMap(({ value }) => (value as { ports: number[] }).ports.map((port, at) => ({ port, ...positionAt(nodeAt(tree.documents[0]!, 'ports', at)!.start) }))),
+  }),
+});
+`;
+const COMPOSE = `x-shared: &shared
+  ports: &web ["80:80", 443]
+services:
+  site:
+    ports:
+      - "8080:80"
+      - 9000
+      - target: 5432
+  same: { ports: *web }
+  other: *shared
+  none: { image: none }
+`;
+/** What each of the README's maps is asked, in its order, and what it answers. */
+const README_CASES = [
+  { kind: 'raw', parameters: { limit: 4 }, text: 'four\nfives\n', tables: { long_lines: [{ line: 2, length: 5 }] } },
+  { kind: 'yaml', parameters: {}, text: COMPOSE, tables: { ports: [{ line: 6, port: '8080:80' }, { line: 7, port: '9000' }, ...[1, 2].flatMap(() => [{ line: 2, port: '80:80' }, { line: 2, port: '443' }])] } },
+];
 const FILES = {
   '.gitignore': 'node_modules\n',
   'vat.yaml': `resources:
   maps:
     raw_words: { module: ./tools/words.ts, include: ['nowhere/**'], parameters: { limit: 3 } }
     raw_broken: { module: ./tools/broken.ts, include: ['**'] }
+    port_lines: { module: ./tools/ports.ts, include: ['**/*.yaml'] }
+    yaml_or_raw: { module: ./tools/kinds.ts, include: ['**/*.yaml'] }
     raw_stops: { module: ./tools/stops.ts, include: ['**'] }
 `,
   'search.yaml': `resources:
@@ -47,7 +77,12 @@ const FILES = {
 `,
   'gone.yaml': 'resources: { maps: { raw_words: { module: ./tools/gone.ts, include: ["**"] } } }\n',
   'misspelled.yaml': 'resources: { maps: { raw_words: { modul: ./tools/words.ts, include: ["**"] } } }\n',
+  'readme.yaml': JSON.stringify({ resources: { maps: Object.fromEntries(README_CASES.map(({ parameters }, at) => [`readme_${String(at)}`, { module: `./tools/readme-${String(at)}.ts`, include: ['**'], parameters }])) } }),
+  ...Object.fromEntries(README_MAPS.map((code, at) => [`tools/readme-${String(at)}.ts`, code])),
   'tools/words.ts': MAP,
+  'tools/ports.ts': PORTS,
+  'tools/kinds.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({ input: { kinds: ['yaml', 'raw'] }, tables: { given: { kind: { type: 'text', oneOf: ['yaml', 'raw'] } } }, map: ({ kind }) => ({ given: [{ kind }] }) });\n`,
   'tools/broken.ts': 'export default = ;\n',
   'tools/stops.ts': "console.log('loading'); throw new Error('no');\n",
 };
@@ -100,6 +135,27 @@ describe.skipIf(linking === null)('runMapOnText', () => {
 
   it('removes a byte-order mark, as a run does', async () => {
     expect(await run('\uFEFFlong')).toMatchObject({ tables: { words: [{ word: 'long' }] }, printed: ['mapping 4'] });
+  });
+
+  it('gives a map of data the file as the kind the test names, and fails for a text that does not parse', async () => {
+    const ports = (text: string, kind: string): ReturnType<typeof run> => run(text, 'port_lines', 'vat.yaml', kind);
+    const rows = { outcome: 'rows', tables: { ports: [{ port: 80, line: 1, column: 9 }, { port: 443, line: 1, column: 13 }] }, printed: [] };
+    expect(await ports('ports: [80, 443]\n', 'yaml')).toStrictEqual(rows);
+    expect(await ports('{"ports":[80, 443]}', 'json')).toMatchObject({ outcome: 'rows', tables: { ports: [{ port: 80, column: 11 }, { port: 443, column: 15 }] } });
+    expect(await ports('ports: [80\n', 'json')).toMatchObject({ outcome: 'failed', code: 'DATA_PARSE_ERROR', printed: [] });
+  });
+
+  it('answers for each map the README shows as the README says', async () => {
+    expect(README_MAPS).toHaveLength(README_CASES.length);
+    for (const [at, { kind, text, tables }] of README_CASES.entries()) {
+      expect(await run(text, `readme_${String(at)}`, 'readme.yaml', kind)).toStrictEqual({ outcome: 'rows', tables, printed: [] });
+    }
+  });
+
+  it('gives a map that lists `raw` a text that holds a NUL as that, whatever kind the test names', async () => {
+    const kinds = async (text: string): Promise<unknown> => (await run(text, 'yaml_or_raw', 'vat.yaml', 'yaml') as { tables?: unknown }).tables;
+    expect([await kinds('a: 1'), await kinds('a: \0')]).toStrictEqual([{ given: [{ kind: 'yaml' }] }, { given: [{ kind: 'raw' }] }]);
+    expect(await run('a: \0', 'port_lines', 'vat.yaml', 'yaml')).toMatchObject({ outcome: 'failed', code: 'BLOB_NOT_TEXT' });
   });
 
   it('fails for a kind the map does not list', async () => {

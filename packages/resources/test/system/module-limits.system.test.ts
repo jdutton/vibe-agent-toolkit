@@ -15,7 +15,7 @@ import { NO_FLAGS, poolInChild } from './parse-pool-child.js';
 
 const BUILT = [
   safePath.resolve(import.meta.dirname, '../../dist/modules/load-map.js'),
-  safePath.resolve(import.meta.dirname, '../../dist/modules/map-raw.js'),
+  safePath.resolve(import.meta.dirname, '../../dist/modules/map-file.js'),
 ];
 const LENGTH = answering('return text.length;');
 
@@ -24,7 +24,7 @@ const MAPS = [
   ...BUILT.map((path) => `Object.assign(globalThis, await import(${JSON.stringify(pathToFileURL(path).href)}));`),
   'const load = async (pool, source) => { const files = { read: () => ({ ok: true, text: source, byteLength: 1 }) }; const loaded = await loadMap({ files, runJob: pool.runModuleJob }, { module: docs.entry, parameters: {} }); if (!loaded.ok) throw new Error(loaded.refusal.message); return loaded.map; };',
   "const word = (outcome) => (outcome.state === 'facts' ? outcome.rows.answers[0].value : `${outcome.code}: ${outcome.message}`);",
-  'const mapped = async (pool, sources, texts) => { const maps = await Promise.all(sources.map((source) => load(pool, source))); const words = []; for (const text of texts) words.push((await mapRaw(pool.runModuleJob, maps, { text, byteLength: text.length }, { keepPrinted: false })).map(word)); return words; };',
+  'const mapped = async (pool, sources, texts) => { const maps = await Promise.all(sources.map((source) => load(pool, source))); const words = []; for (const text of texts) words.push((await mapFile(pool.runModuleJob, maps, { kind: "raw", text, byteLength: text.length }, { keepPrinted: false })).map(word)); return words; };',
 ];
 const inChild = (body: readonly string[], sources: Readonly<Record<string, string>>): unknown => poolInChild(NO_FLAGS, [...MAPS, ...body], { entry: ENTRY, length: LENGTH, ...sources });
 const limits = (tighter: Partial<ParseLimits> = {}): string => JSON.stringify({ ...DEFAULT_PARSE_LIMITS, ...tighter });
@@ -67,7 +67,7 @@ describe('a map on a parse thread', () => {
       `const pool = openPool(${limits()});`, 'const maps = [await load(pool, docs.holds)]; let collected = false;',
       "threads.workers[0].on('message', ({ reuseCheck }) => { collected ||= typeof reuseCheck?.collectMs === 'number'; });",
       // The engine may collect them of its own accord first, though not every time.
-      "for (let file = 0; file < 20 && !collected; file += 1) await mapRaw(pool.runModuleJob, maps, { text: 'a', byteLength: 1 }, { keepPrinted: false });", 'return collected;',
+      "for (let file = 0; file < 20 && !collected; file += 1) await mapFile(pool.runModuleJob, maps, { kind: 'raw', text: 'a', byteLength: 1 }, { keepPrinted: false });", 'return collected;',
     ], { holds })).toBe(true);
   });
 

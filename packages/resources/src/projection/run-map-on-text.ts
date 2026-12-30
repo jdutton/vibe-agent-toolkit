@@ -9,10 +9,11 @@ import { isVatError } from '@vibe-agent-toolkit/utils';
 import { CONFIG_LOAD_CODE } from '../config-issues.js';
 import { parseConfigFile } from '../config-parser.js';
 import { type LoadedMap, reads } from '../modules/load-map.js';
-import { mapRaw } from '../modules/map-raw.js';
+import { mapFile, type MapOutcome } from '../modules/map-file.js';
 import { type ParseDispatcher, withParseDispatcher } from '../parse-dispatcher.js';
 import type { MapConfig } from '../schemas/project-config.js';
 
+import { BLOB_NOT_TEXT } from './blob-condition-codes.js';
 import { runRootOf } from './identity.js';
 import { absentMapModule, loadMaps } from './map-loading.js';
 import { asSqlRow } from './map-relations.js';
@@ -49,7 +50,10 @@ async function mapText(map: LoadedMap, { kind, text }: MapOnText, name: string, 
   if (!reads(map, kind)) return unusable(`The map \`${name}\` takes no file as \`${kind}\`: it reads ${Object.keys(map.kinds).join(', ')}.`);
   // A run removes a file's byte-order mark as it decodes it.
   const decoded = text.replace(/^\uFEFF/u, '');
-  const [outcome] = await mapRaw(dispatcher.moduleJob, [map], { text: decoded, byteLength: Buffer.byteLength(text) }, { keepPrinted: true });
+  const mapAs = async <Kind extends MapKind>(as: LoadedMap<Kind>, kindGiven: Kind): Promise<MapOutcome | undefined> =>
+    (await mapFile(dispatcher.moduleJob, [as], { kind: kindGiven, text: decoded, byteLength: Buffer.byteLength(text) }, { keepPrinted: true }))[0];
+  const given = await mapAs(map, kind);
+  const outcome = given?.state === 'defective' && given.code === BLOB_NOT_TEXT && reads(map, 'raw') ? await mapAs(map, 'raw') : given;
   if (outcome === undefined) throw new Error(`The map ${name} gave no outcome.`);
   const { printed } = outcome;
   if (outcome.state === 'facts') return { outcome: 'rows', tables: Object.fromEntries(Object.entries(outcome.rows).map(([table, rows]) => [table, rows.map(asSqlRow)])), printed };

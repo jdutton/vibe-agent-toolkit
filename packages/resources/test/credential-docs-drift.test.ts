@@ -35,7 +35,7 @@ describe('the credentials docs are held to the code', () => {
   });
 
   it('docs/validation-codes.md names those files where it explains `MAP_CREDENTIAL_FILE`', () => {
-    expect(repoFile('docs/validation-codes.md')).toContain(`which for maps also holds ${ALLOWLISTED_CREDENTIAL_KINDS_PROSE}, and a column`);
+    expect(repoFile('docs/validation-codes.md')).toContain(`which for maps also holds ${ALLOWLISTED_CREDENTIAL_KINDS_PROSE}, and the map is not given it`);
   });
 
   it.each(KEY_DOCS)('%s lists exactly the yarnrc keys the code keeps', (doc) => {

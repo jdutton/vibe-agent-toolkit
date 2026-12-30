@@ -93,7 +93,7 @@ import {
   recordTierPass,
   TierPass,
 } from './parse-timing.js';
-import { loadDataExtractor, loadHarnessReader, loadModuleCompiler, loadModuleRunner, loadParser, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
+import { loadDataExtractor, loadDataTreeReader, loadHarnessReader, loadModuleCompiler, loadModuleRunner, loadParser, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
 import type { ExtractedDataRows } from './projection/data-extractor.js';
 import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 
@@ -369,9 +369,13 @@ async function answerModule({ id, job }: Extract<JobRequest, { type: 'module' }>
     announceLoaded('typescript', id);
     return { response: { id, module: compile(job.path, job.content) }, measures: [] };
   }
-  const run = await loadModuleRunner();
+  const [run, readTree] = await Promise.all([loadModuleRunner(), job.task === 'data' ? loadDataTreeReader() : undefined]);
   announceLoaded('maps', id);
-  return { response: { id, module: await run(job, workerLimits(), lateFailures.next) }, measures: [] };
+  const module = await run(job, workerLimits(), lateFailures.next, (text, kind) => {
+    if (readTree === undefined) throw new Error(`No reader of data files was loaded for a job \`${job.task}\``);
+    return fromTheBytes(() => readTree(text, kind, workerLimits()));
+  });
+  return { response: { id, module }, measures: [] };
 }
 
 /**

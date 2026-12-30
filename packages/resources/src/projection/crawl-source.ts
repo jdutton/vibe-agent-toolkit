@@ -989,6 +989,12 @@ export function gitContentMembers(
  *   `gitSnapshotFailureOf`): an empty answer would be indistinguishable from an empty repository
  */
 export function snapshotGitContentMembers(root: string): GitContentMembers {
+  const { snapshot, absent } = snapshotUnder(root);
+  return gitContentMembers(snapshot, absent, root);
+}
+
+/** The run's snapshot of the repository `root` is in and what of it is absent from disk, or the coded error of git. */
+function snapshotUnder(root: string): { readonly snapshot: GitTreeSnapshot; readonly absent: ReadonlySet<string> } {
   const snapshot = gitTreeSnapshot({ cwd: root });
   if (!snapshot.ok) {
     // Classified by the one classifier `changed_files` uses too, so each cause
@@ -1010,7 +1016,23 @@ export function snapshotGitContentMembers(root: string): GitContentMembers {
     );
   }
 
-  return gitContentMembers(snapshot, absent, root);
+  return { snapshot, absent };
+}
+
+/**
+ * Whether one path is among {@link snapshotGitContentMembers}, a link included: for a caller that asks of a few, as
+ * judging every path of a large repository costs more than all it asks.
+ *
+ * @param root - The analysis root, absolute
+ * @returns The answer for an absolute, forward-slashed path
+ * @throws As {@link snapshotGitContentMembers} does, at once and not when a path is asked about
+ */
+export function snapshotGitContentHolds(root: string): (absolutePath: string) => boolean {
+  const { snapshot, absent } = snapshotUnder(root);
+  return (absolutePath) => {
+    const { files, symlinks } = gitContentMembers({ ...snapshot, entries: snapshot.entries.filter((entry) => entry.absolutePath === absolutePath) }, absent, root);
+    return files.length + symlinks.length > 0;
+  };
 }
 
 /**

@@ -18,11 +18,12 @@
  */
 
 import { createRegistryIssue, type IssueCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
 import picomatch from 'picomatch';
 
 import { type CollectionMatcher, compileCollectionMatcher } from '../collection-matcher.js';
 import { NO_PARSER_KIND, type ParserKind } from '../content-key.js';
-import { type DocumentParserKind, mimeTypeForPath, parserKindForMimeType } from '../mime-type.js';
+import { type DocumentParserKind, mimeTypeForPath, parserKindForMimeType, tableTypeOf } from '../mime-type.js';
 import type { CollectionConfig, ProjectConfig } from '../schemas/project-config.js';
 import type { DataVariant } from '../schemas/projection-data.js';
 import type { ResourceRealizationRow } from '../schemas/projection-resources.js';
@@ -235,7 +236,7 @@ export function compileGlobs(patterns: readonly string[] | undefined): PathMatch
 export const IN_NODE_MODULES: PathMatcher = compileGlobs(['**/node_modules/**']);
 
 /** The default routes, in the order they are asked; the first match names the variant. */
-const DEFAULT_DATA_ROUTES: ReadonlyArray<{ readonly matches: PathMatcher; readonly variant: DataVariant }> = DEFAULT_DATA_ROUTE_GLOBS
+const DEFAULT_DATA_ROUTES: ReadonlyArray<{ readonly matches: PathMatcher; readonly variant: DataKind }> = DEFAULT_DATA_ROUTE_GLOBS
   .map(({ globs, variant }) => ({ matches: compileGlobs(globs), variant }));
 
 /** `a`, `a or b`, `a, b or c`: a list as a sentence spells it. */
@@ -344,6 +345,25 @@ function globVariantFor(relativePath: string, routing: DataRouting): DataVariant
 function claimedRouteFor(relativePath: string, routing: DataRouting): DataRouteDecision {
   const variant = routing.claims.claimsOf(relativePath).length > 0 ? dataExtensionOf(relativePath) : undefined;
   return variant === undefined ? { unrouted: 'unrouted' } : { variant };
+}
+
+/** The kind each type of data reads as: that of the extensions it is given. */
+const DATA_KIND_BY_MIME: ReadonlyMap<string | null, DataKind> = new Map([...DATA_VARIANT_BY_EXTENSION].map(([extension, kind]) => [mimeTypeForPath(`a${extension}`), kind]));
+
+/**
+ * The kind of data a file arrives in a map as, or undefined when it is none. A path has one kind: `jsonc` by a glob of
+ * the `data` instance's own list, else by a default ({@link DEFAULT_DATA_ROUTES}), else by the type a collection
+ * declares for it if VAT's tables name that type, else by its extension. What `data` includes, excludes or refuses plays no part. Pure.
+ *
+ * @param mime - Its realization's type: a collection's when that is not what the path alone says
+ * @param jsonc - {@link DataRouting.jsonc}
+ */
+export function dataKindFor(path: string, mime: string | null, jsonc: PathMatcher): DataKind | undefined {
+  if (jsonc(path)) return 'jsonc';
+  const byDefault = DEFAULT_DATA_ROUTES.find((route) => route.matches(path));
+  if (byDefault !== undefined) return byDefault.variant;
+  const type = tableTypeOf(mime);
+  return type === undefined ? dataExtensionOf(path) : DATA_KIND_BY_MIME.get(type);
 }
 
 /** What the emptiness rule reads of any instance's routing. */

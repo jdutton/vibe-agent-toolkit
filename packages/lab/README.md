@@ -503,6 +503,19 @@ vat-lab perf arms ../subject --build cand=dist:/path/to/packages/cli/dist \
 For the store's size, declare a check that reads all ten and run `perf store-size`, whose `validate`
 then fills them.
 
+### One map of data files
+
+The sequence `marks-count` counts what a map over the subject's parsed JSON and YAML files finds, one row back. The
+subject's own config declares it: `public_marks`, with the table `sites`, as
+`packages/cli/test/helpers/public-marks.ts` has it. Its difference from `floor-count` in the same state is what the map costs.
+`warm` is a run with nothing changed; for the cost of one edited data file, name one with `--edit`.
+
+```bash
+vat-lab perf arms ../subject --build cand=dist:/path/to/packages/cli/dist \
+  --arm cand:floor-count:cold --arm cand:floor-count:warm --arm cand:marks-count:cold \
+  --arm cand:marks-count:warm --arm cand:marks-count:warm-edit1 --out ./marks
+```
+
 ### Touched LFS files
 
 `lfs-touch` builds a scratch repository whose `filter.lfs.clean` and `filter.lfs.smudge` run a

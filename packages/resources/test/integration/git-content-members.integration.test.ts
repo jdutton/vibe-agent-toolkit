@@ -33,7 +33,7 @@ import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-too
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { GitCrawlSource, gitContentMembers, type GitContentMembers } from '../../src/projection/crawl-source.js';
+import { GitCrawlSource, gitContentMembers, type GitContentMembers, snapshotGitContentHolds } from '../../src/projection/crawl-source.js';
 import { createCommittedRepo, writeFileIn } from '../test-helpers.js';
 
 const COMMIT = ['-c', 'user.name=VAT Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm'];
@@ -87,6 +87,10 @@ async function expectParity(root: string, base: string = root): Promise<GitConte
   expect(relativeSorted(base, members.files)).toEqual(relativeSorted(base, crawlFiles));
   expect(relativeSorted(base, members.symlinks)).toEqual(relativeSorted(base, crawlLinks));
   expect(relativeSorted(base, [...members.files, ...members.symlinks])).toEqual(relativeSorted(base, [...crawlFiles, ...crawlLinks]));
+  // Asked of one path at a time, the answer is the same: of every entry of the snapshot, and of one that is in none.
+  const snapshot = gitTreeSnapshot({ cwd: root });
+  const asked = [...(snapshot.ok ? snapshot.entries : []).map((entry) => entry.absolutePath), safePath.join(root, 'none.ts')];
+  expect(relativeSorted(base, asked.filter(snapshotGitContentHolds(root)))).toEqual(relativeSorted(base, [...members.files, ...members.symlinks]));
   // Ground truth no shared function can fake: every member is on disk.
   for (const absolutePath of [...members.files, ...members.symlinks]) {
     expect(() => lstatSync(absolutePath), absolutePath).not.toThrow();

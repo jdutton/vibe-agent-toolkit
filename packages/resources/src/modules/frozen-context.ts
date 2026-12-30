@@ -8,6 +8,8 @@
 
 import vm from 'node:vm';
 
+import { NODE_TYPES } from '../projection/data-tree.js';
+
 import { type ContextHost, type Inside, insideContext, type InsideOptions, type Made } from './inside-context.js';
 import { LISTED_BY_SYNTAX, LISTED_GLOBALS, type ListedMembers, spelled } from './listed-globals.js';
 import { attempt } from './thrown.js';
@@ -27,6 +29,7 @@ const OPTIONS: Omit<InsideOptions, 'overflow'> = {
   printedMax: 65_536,
   // Itself, `parameters`, one of them, its `of`, and that one's `oneOf`.
   declarationDepth: 5,
+  nodeTypes: NODE_TYPES,
 };
 
 /** @param overflow - What the engine says when a stack is full */

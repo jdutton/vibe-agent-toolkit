@@ -18,8 +18,8 @@ export interface ModuleFiles {
 interface RepositoryFiles {
   /** The repository's own root, absolute. */
   readonly root: string;
-  /** What git tracks, and what it would add: relative to {@link root}, with `/`. */
-  readonly listed: ReadonlySet<string>;
+  /** Whether git tracks a path, or would add it: relative to {@link root}, with `/`. */
+  readonly isListed: (path: string) => boolean;
   /** Links that a checkout without links wrote as plain files, as `gitLinksCheckedOutAsFiles` gives them. */
   readonly linksAsFiles: ReadonlySet<string>;
   /** Whether a file, by its path under {@link root}, is one that holds credentials. Asked before anything is read. */
@@ -27,7 +27,7 @@ interface RepositoryFiles {
 }
 
 /** Reads modules from a repository's git content. A refusal names no path and quotes nothing, so no link's target shows. */
-export function repositoryFiles({ root, listed, linksAsFiles, isCredentialFile }: RepositoryFiles): ModuleFiles {
+export function repositoryFiles({ root, isListed, linksAsFiles, isCredentialFile }: RepositoryFiles): ModuleFiles {
   const isThroughLink = (path: string): boolean => {
     const absolute = safePath.join(root, path);
     if (linksAsFiles.has(absolute) || lstatSync(absolute).isSymbolicLink()) return true;
@@ -37,7 +37,7 @@ export function repositoryFiles({ root, listed, linksAsFiles, isCredentialFile }
   const problemOf = (path: string): string | undefined => {
     if (isAbsolutePath(path) || relativeEscapesRoot(path)) return 'It is outside the repository';
     if (isCredentialFile(path)) return 'It is a credential file';
-    if (!listed.has(path)) return 'There is no such file, or git ignores it';
+    if (!isListed(path)) return 'There is no such file, or git ignores it';
     return isThroughLink(path) ? 'It is reached through a symbolic link' : undefined;
   };
   return {

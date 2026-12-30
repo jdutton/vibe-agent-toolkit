@@ -1,6 +1,6 @@
 /**
  * Every registered CI sequence, timed by `captureArms` with the candidate build
- * against a clean neutral committed subject, completes with each step at its
+ * against a clean neutral committed subject that declares what each sequence reads, completes with each step at its
  * committed exit (0). A sequence that cannot complete on a clean subject would
  * make every arm built on it a FAILED row, never a time.
  *
@@ -13,13 +13,13 @@ import { captureArms, sequenceSteps } from '../../src/facets/perf/arms.js';
 import { MEASURABLE_SEQUENCES } from '../../src/harness/commands.js';
 import { cleanupVerdictFixtures, tempDir } from '../integration/verdict-fixtures.js';
 
-import { CANDIDATE_SOURCE, CANDIDATE_VAT, cleanSubject } from './candidate-subject.js';
+import { CANDIDATE_SOURCE, CANDIDATE_VAT, sequencesSubject } from './candidate-subject.js';
 
 afterAll(cleanupVerdictFixtures);
 
 describe('the candidate CI sequences on a clean subject', () => {
   it('completes every registered sequence with each step at its committed exit', async () => {
-    const root = cleanSubject();
+    const root = sequencesSubject();
     const sequences = Object.values(MEASURABLE_SEQUENCES);
 
     const report = await captureArms({

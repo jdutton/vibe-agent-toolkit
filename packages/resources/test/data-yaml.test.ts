@@ -195,7 +195,7 @@ describe('extractDataRows yaml: anchors and aliases (expanded, each copy marked)
     expect(yamlUnder('x: *nope\ny: &nope 1\n')).toStrictEqual({
       outcome: 'defect',
       code: 'DATA_PARSE_ERROR',
-      message: 'The alias *nope names no anchor before it at line 1, column 4',
+      message: 'An alias names no anchor before it at line 1, column 4',
       at: { line: 1, column: 4 },
     });
   });
@@ -383,7 +383,7 @@ describe('extractDataRows yaml: defects', () => {
     expect(yamlUnder('%YAML 1.1\n---\na: yes\n')).toStrictEqual({
       outcome: 'defect',
       code: 'DATA_YAML_VERSION',
-      message: 'The %YAML 1.1 directive names a version other than 1.2 at line 1, column 1',
+      message: 'The %YAML directive names a version other than 1.2 at line 1, column 1',
       at: { line: 1, column: 1 },
     });
     expect(yamlUnder('a: 1\n...\n%YAML 1.1\n---\nb: 2\n')).toMatchObject({ outcome: 'defect', code: 'DATA_YAML_VERSION' });

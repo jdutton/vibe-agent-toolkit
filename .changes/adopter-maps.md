@@ -1,12 +1,18 @@
 ### Added
 
 - **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
-  makes of each file's text. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
+  makes of each file: its text (`raw`), or a JSON, JSON Lines or YAML file parsed (`json`, `jsonc`, `jsonl`, `yaml`), with where each
+  value is written. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
   files from every map. See `packages/cli/docs/resources.md`.
 - **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test,
   and `runCheckOnFiles`, which runs one check over files the test gives.
 - **Text search:** a map with `module: vat:text-search` finds the patterns its `parameters` name, a table for each, with the
   line and column of every match and never its text.
+
+### Changed
+
+- **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
+  version, are named by line and column alone, because either could be a secret. Their codes are the same.
 
 ### Fixed
 

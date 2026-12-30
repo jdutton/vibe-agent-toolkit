@@ -63,6 +63,7 @@ const PARSER_MODULES: ReadonlySet<string> = new Set([
   'claude-memory',
   'data-extractor',
   'data-yaml',
+  'data-yaml-tree',
   'data-ini',
   'vendored-typescript',
   'tsconfig-parse',
@@ -243,7 +244,9 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resources/src/projection/claude-memory.ts':
     'Claude Code\'s memory-file reader (`marked` lexer and its `gB` frontmatter split), the harness facts lane the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/data-extractor.ts':
-    'the `data` instance\'s extractor (`jsonc-parser`, the YAML variant\'s `data-yaml` and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
+    'the `data` instance\'s extractor (`jsonc-parser`, the YAML variant\'s `data-yaml` and `data-yaml-tree`, and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
+  'packages/resources/src/projection/data-yaml-tree.ts':
+    'the tree a map of YAML is given (the YAML extractor\'s own compose and scalar rules), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/projection/data-ini.ts':
     'the `.npmrc` variant\'s extractor (npm\'s `ini`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/vendored-typescript.ts':
@@ -324,7 +327,11 @@ describe('only the parse worker\'s closure imports a parser', () => {
       'packages/resources/src/projection/tsconfig-parse.ts',
     ]);
     expect(importersOf(/^jsonc-parser$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
-    expect(importersOf(/data-yaml(?:\.js)?$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
+    expect(importersOf(/data-yaml(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
+      'packages/resources/src/projection/data-extractor.ts',
+      'packages/resources/src/projection/data-yaml-tree.ts',
+    ]);
+    expect(importersOf(/data-yaml-tree(?:\.js)?$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
     expect(importersOf(/data-ini(?:\.js)?$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
     expect(importersOf(/^ini$/)).toEqual(['packages/resources/src/projection/data-ini.ts']);
   });

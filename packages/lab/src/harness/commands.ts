@@ -264,6 +264,22 @@ export const MEASURABLE_COMMANDS = Object.freeze({
       'json',
     ]),
   }),
+  'resources-query-marks-count': Object.freeze({
+    name: 'resources-query-marks-count',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // What one map over every JSON and YAML file finds, one row back. The subject's config declares it: `public_marks`, with the table `sites`.
+    args: Object.freeze([
+      'resources',
+      'query',
+      'SELECT count(*) AS n FROM public_marks__sites',
+      '--format',
+      'json',
+    ]),
+  }),
   'resources-query-data': Object.freeze({
     name: 'resources-query-data',
     provenance: 'none',
@@ -497,6 +513,8 @@ export const MEASURABLE_COMMANDS = Object.freeze({
  *   `resource_realizations` (the floor that names no graph). Their warm difference is the served graph's cost.
  * - `search-count` — one step: a one-row count of what ten `vat:text-search` maps find, for a subject whose config declares
  *   `search_0` to `search_9`, each with the pattern `hits`. Against `floor-count` in the same state it is the searches' cost.
+ * - `marks-count` - one step: a one-row count of what a map over the parsed JSON and YAML files finds, for a subject whose
+ *   config declares `public_marks` with the table `sites`. Against `floor-count` in the same state it is that map's cost.
  */
 export const MEASURABLE_SEQUENCES = Object.freeze({
   'ci-a': Object.freeze({
@@ -523,6 +541,10 @@ export const MEASURABLE_SEQUENCES = Object.freeze({
   'search-count': Object.freeze({
     name: 'search-count',
     steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-search-count']]),
+  }),
+  'marks-count': Object.freeze({
+    name: 'marks-count',
+    steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-marks-count']]),
   }),
 }) satisfies Readonly<Record<string, MeasuredSequenceSpec>>;
 

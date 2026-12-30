@@ -1,6 +1,7 @@
+import picomatch from 'picomatch';
 import { describe, expect, it } from 'vitest';
 
-import { credentialFileOf, isNpmSettings } from '../src/projection/data-credential-files.js';
+import { ALLOWLISTED_CREDENTIAL_KINDS_PROSE, credentialFileOf, isNpmSettings, REFUSED_CREDENTIAL_KINDS_PROSE } from '../src/projection/data-credential-files.js';
 import type { RootRow } from '../src/schemas/projection-resources.js';
 
 import { rootAt } from './helpers/run-root.js';
@@ -20,6 +21,17 @@ describe('the one list of credential files', () => {
     expect(missed).toEqual([]);
     // A collection claims it by the same rule.
     expect(isNpmSettings('a/.NPMRC')).toBe(true);
+  });
+
+  it('answers as each glob of the list does by itself, whatever stands for its stars and wherever the file lies', () => {
+    const globs = [REFUSED_CREDENTIAL_KINDS_PROSE, ALLOWLISTED_CREDENTIAL_KINDS_PROSE].flatMap((prose) => prose.replaceAll('`', '').split(', '));
+    const oracle = globs.map((glob) => picomatch(`**/${glob}`, { dot: true, nocase: true }));
+    const names = globs.flatMap((glob) => ['', 'x', '.x', 'x.y', 'x/y', 'a b', '{a,b}', '(a)'].map((star) => glob.replaceAll(/\*+/g, star)));
+    const paths = names.flatMap((name) => [name, `a/${name}`, `.a/b.c/${name}`, `${name}x`, `x${name}`, `${name}/x`, name.toUpperCase()]);
+    const listed = (path: string): boolean => oracle.some((matches) => matches(`/repo/${path}`));
+    expect(paths.filter((path) => named(path) !== listed(path))).toEqual([]);
+    expect(globs).not.toEqual([]);
+    expect(globs.filter((_, at) => !paths.some((path) => oracle[at]?.(`/repo/${path}`)))).toEqual([]);
   });
 
   it('leaves source files with a like name alone', () => {

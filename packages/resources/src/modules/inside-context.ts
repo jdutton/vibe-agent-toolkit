@@ -10,6 +10,10 @@
  * `insideContext` is taken as text, so it can name nothing outside itself: what it needs, it is given.
  */
 
+import type { DataKind, DataNode, DataObject, DataTree, Json } from '@vibe-agent-toolkit/schema/module-types';
+
+import type { PackedTree } from '../projection/data-tree.js';
+
 import type { ProgramFile } from './program.js';
 
 /** What the context asks of its host, which answers with numbers. */
@@ -29,6 +33,8 @@ export interface InsideOptions {
   readonly printedMax: number;
   /** How many containers deep a declaration goes. */
   readonly declarationDepth: number;
+  /** The type of a data node by its code in a {@link PackedTree}. */
+  readonly nodeTypes: readonly DataNode['type'][];
 }
 
 /** What the context is told of a program: how its files are tied, and not their code. */
@@ -71,6 +77,11 @@ export interface Inside {
   readonly describe: () => string;
   /** @returns An {@link InsideMapped} */
   readonly raw: (text: string, binary: boolean, rowsMax: number) => string;
+  /**
+   * @param tree - A {@link PackedTree} of `text`, as JSON
+   * @returns An {@link InsideMapped}
+   */
+  readonly data: (kind: DataKind, text: string, tree: string, rowsMax: number) => string;
   /** @returns The {@link InsideStop} of what a promise failed with */
   readonly late: (reason: unknown) => string;
   /** @returns The lines printed since it was last asked */
@@ -91,7 +102,7 @@ export interface Made {
  *
  * @param global - The context's own global object
  */
-export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth }: InsideOptions): Made {
+export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes }: InsideOptions): Made {
   type Loose = Record<PropertyKey, unknown>;
   type Callable = (...given: unknown[]) => unknown;
   type Read = () => unknown;
@@ -389,8 +400,96 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     const splits = (given.codePointAt(max - 1) ?? 0) > 0xffff;
     return freeze({ text: given.slice(0, splits ? max - 1 : max), cut: true });
   };
-  const inputOf = (text: string, binary: boolean, parameters: unknown): object => freeze({
-    kind: 'raw', binary, text, parameters, bounded,
+
+  // The tree of a data file, frozen as it is made.
+
+  /** The text of each key that is no text. */
+  const keyTexts = new WeakMap<DataNode, string>();
+  const membersOf = new WeakMap<DataObject, ReadonlyMap<string, DataNode>>();
+  const keyTextOf = (key: DataNode): string => keyTexts.get(key) ?? key.value as string;
+  /** The value of an object's `entries`, the last of a repeated key. An inherited name, `__proto__` above all, is defined: assigning it is not the same. */
+  const valueOf = (entries: DataObject['entries']): Record<string, Json> => {
+    const value: Record<string, Json> = {};
+    for (const { key, value: { value: held } } of entries) {
+      const name = keyTextOf(key);
+      if (name in value) defineProperty(value, name, { value: held, enumerable: true, writable: true, configurable: true });
+      else value[name] = held;
+    }
+    return freeze(value);
+  };
+  const treeOf = (packed: string): DataTree => {
+    const { documents: count, numbers, texts } = JSON.parse(packed) as PackedTree;
+    const nodes: DataNode[] = [];
+    let at = 0;
+    const next = (): number => {
+      at += 1;
+      return numbers[at - 1] as number;
+    };
+    const textAt = (place: number): string => texts[place] as string;
+    const nodeOf = (): DataNode => {
+      const [type, start, end, tagAt, more] = [nodeTypes[next()], next(), next(), next(), next()];
+      const span = { start, end, tag: tagAt === -1 ? null : textAt(tagAt) };
+      const ordinal = nodes.length;
+      // Its place is taken before what it holds is made: an alias names a node by it.
+      nodes.push(null as unknown as DataNode);
+      const node = freeze(madeOf(type, span, more));
+      nodes[ordinal] = node;
+      return node;
+    };
+    const madeOf = (type: DataNode['type'] | undefined, span: Pick<DataNode, 'start' | 'end' | 'tag'>, more: number): DataNode => {
+      switch (type) {
+        case 'object': {
+          const entries = listOf(more, () => {
+            const text = next();
+            const key = nodeOf();
+            if (text !== -1) keyTexts.set(key, textAt(text));
+            return freeze({ key, value: nodeOf() });
+          });
+          return { type, value: valueOf(entries), entries, ...span };
+        }
+        case 'array': {
+          const items = listOf(more, nodeOf);
+          return { type, value: freeze(items.map(({ value }) => value)), items, ...span };
+        }
+        case 'alias': {
+          const target = nodes[more] as Exclude<DataNode, { type: 'alias' }>;
+          return { type, value: target.value, target, ...span };
+        }
+        case 'number': {
+          const value = next() as number | null;
+          return { type, value: value ?? Number(textAt(next())), lexeme: textAt(more), ...span };
+        }
+        case 'string': return { type, value: textAt(more), ...span };
+        case 'boolean': return { type, value: more === 1, ...span };
+        case 'null': case undefined: return { type: 'null', value: null, ...span };
+      }
+    };
+    return freeze({ documents: listOf(count, nodeOf) });
+  };
+  const listOf = <Value>(length: number, make: () => Value): readonly Value[] => {
+    const list: Value[] = [];
+    while (list.length < length) list.push(make());
+    return freeze(list);
+  };
+  const childOf = (from: DataNode, step: unknown): DataNode | undefined => {
+    const held = from.type === 'alias' ? from.target : from;
+    if (held.type === 'array') return typeof step === 'number' ? held.items[step] : undefined;
+    if (held.type !== 'object') return undefined;
+    // Made for the first question about it: most objects are asked none.
+    const members = membersOf.get(held) ?? new Map(held.entries.map(({ key, value }) => [keyTextOf(key), value]));
+    membersOf.set(held, members);
+    return members.get(String(step));
+  };
+  const nodeAt = (from: DataNode, ...path: readonly unknown[]): DataNode | null => {
+    let node: DataNode | undefined = from;
+    for (const step of path) {
+      if (node === undefined) break;
+      node = childOf(node, step);
+    }
+    return node ?? null;
+  };
+  const inputOf = (text: string, own: object): object => freeze({
+    ...own, text, parameters, bounded,
     positionAt: freeze((offset: unknown) => {
       if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > text.length) throw new RangeError('positionAt takes an offset into the text');
       let place: readonly [number, number];
@@ -485,6 +584,13 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
 
   // --- What a map returned.
 
+  /** Has the program map one file, given what is its kind's `own`. */
+  const mapped = (text: string, rowsMax: number, own: () => object): string => answer(() => {
+    const { module, map } = entryModule();
+    const returned = apply(map, module, [inputOf(text, own())]);
+    if (isObject(returned) && isCallable(returned['then'])) stop('It returned a promise: a map is synchronous', null);
+    return returnedOf(returned, rowsMax);
+  });
   /**
    * A value a column could hold, or an object in its place, which none can. A longer text than any can hold is cut to one
    * unit too many, so that a map that gives its whole file in every row is told so before the copies fill the memory.
@@ -542,12 +648,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
         for (const key of keys(module)) if (key !== 'map') declaration[key] = dataOf(module[key], declarationDepth - 1);
         return { outcome: 'declared', declaration };
       }),
-      raw: (text, binary, rowsMax) => answer(() => {
-        const { module, map } = entryModule();
-        const returned = apply(map, module, [inputOf(text, binary, parameters)]);
-        if (isObject(returned) && isCallable(returned['then'])) stop('It returned a promise: a map is synchronous', null);
-        return returnedOf(returned, rowsMax);
-      }),
+      raw: (text, binary, rowsMax) => mapped(text, rowsMax, () => ({ kind: 'raw', binary })),
+      data: (kind, text, tree, rowsMax) => mapped(text, rowsMax, () => ({ kind, tree: treeOf(tree), nodeAt })),
       late: (reason) => answer(() => stopOf(reason)),
       printed: () => {
         const said = JSON.stringify(lines);
@@ -560,6 +662,6 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       lift(Object.prototype, Reflect.ownKeys(Object.prototype));
       for (const kind of errors) lift(kind.prototype, ['name', 'message', 'toString', 'constructor']);
     },
-    hidden: [passOn, defineMap, authoring, bounded, ...Object.values(Object.getOwnPropertyDescriptor(new Error('Read for its stack'), 'stack') ?? {}) as unknown[]],
+    hidden: [passOn, defineMap, authoring, bounded, nodeAt, ...Object.values(Object.getOwnPropertyDescriptor(new Error('Read for its stack'), 'stack') ?? {}) as unknown[]],
   };
 }

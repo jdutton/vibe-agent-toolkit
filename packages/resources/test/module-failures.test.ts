@@ -10,7 +10,7 @@ import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import { answering, ENTRY, LANGUAGE_HAS_USING, mapping, programOf, said } from './helpers/map-modules.js';
 
 function mapped(source: string, { text = 'the text', others = {}, keepPrinted = false }: { text?: string; others?: Record<string, string>; keepPrinted?: boolean } = {}): MapAnswer {
-  return new OpenProgram(programOf(source, others)).raw(mappedFile(text), DEFAULT_PARSE_LIMITS, keepPrinted);
+  return new OpenProgram(programOf(source, others)).map(mappedFile(text), DEFAULT_PARSE_LIMITS, keepPrinted);
 }
 const answered = (body: string, text: string): string => mapping(answering(body))(text);
 
@@ -109,7 +109,7 @@ describe('a map that throws', () => {
     const { proxy, revoke } = Proxy.revocable({}, {});
     revoke();
     const [program, other] = ['one', 'other'].map((name) => new OpenProgram(programOf(answering('', `const ${name} = async () => {};`)))) as [OpenProgram, OpenProgram];
-    const settled = (of: object | null): Promise<MapAnswer> => program.settled(program.raw(mappedFile(''), DEFAULT_PARSE_LIMITS, false), () => Promise.resolve([{ reason: proxy, of }]), DEFAULT_PARSE_LIMITS);
+    const settled = (of: object | null): Promise<MapAnswer> => program.settled(program.map(mappedFile(''), DEFAULT_PARSE_LIMITS, false), () => Promise.resolve([{ reason: proxy, of }]), DEFAULT_PARSE_LIMITS);
     // A module may give its promise any prototype, so one that is nobody's is held to be that of the program that just ran.
     for (const of of [program.promises, null, {}]) expect(await settled(of)).toMatchObject({ outcome: 'stopped', problem: NO_ERROR });
     expect(await settled(other.promises)).toMatchObject({ outcome: 'rows' });
@@ -137,7 +137,7 @@ describe('a map that throws', () => {
 
 describe('a map that runs out of stack', () => {
   it('is over the stack its thread was given', () => {
-    const answer = new OpenProgram(programOf(answering('const f = () => f() + 1; return f();'))).raw(mappedFile(''), { ...DEFAULT_PARSE_LIMITS, stackMb: 2 }, false);
+    const answer = new OpenProgram(programOf(answering('const f = () => f() + 1; return f();'))).map(mappedFile(''), { ...DEFAULT_PARSE_LIMITS, stackMb: 2 }, false);
     expect(answer).toStrictEqual({ outcome: 'over-limit', limit: 'stackMb', value: 2, printed: [] });
   });
 
@@ -193,7 +193,7 @@ describe('what a map returns', () => {
   it('may hold any text its columns list, however long, and none that is longer', () => {
     const long = 'x'.repeat(2000);
     const listing = (value: string): string => returning(`[{ value: '${value}' }]`).replace(JSON.stringify({ type: 'text', max: 1024 }), `{ type: 'text', oneOf: ['${long}'] }`);
-    const mappedBy = (value: string): MapAnswer => new OpenProgram(programOf(listing(value), {}, { answers: { value: { type: 'text', oneOf: [long] } } })).raw(mappedFile(''), DEFAULT_PARSE_LIMITS, false);
+    const mappedBy = (value: string): MapAnswer => new OpenProgram(programOf(listing(value), {}, { answers: { value: { type: 'text', oneOf: [long] } } })).map(mappedFile(''), DEFAULT_PARSE_LIMITS, false);
     expect(said(mappedBy(long))).toBe(long);
     expect(mappedBy(`${long}x`)).toMatchObject({ outcome: 'misfit' });
   });
@@ -202,15 +202,15 @@ describe('what a map returns', () => {
     ['the longest column', { answers: { line: { type: 'integer' }, note: { type: 'text', max: 200 }, kind: { type: 'text', oneOf: ['a', 'ab'] } } }, { line: 1, note: 'n'.repeat(150), kind: 'ab' }, { kind: 'abx' }],
     ['the longest listed text', { answers: { kind: { type: 'text', oneOf: ['a', 'ab'] } } }, { kind: 'ab' }, { kind: 'abx' }],
   ])('is cut no shorter than %s, so a text is whole or a misfit, never a shorter one', (_what, tables, row, change) => {
-    const mappedBy = (given: object): MapAnswer => new OpenProgram(programOf(returning(`[${JSON.stringify(given)}]`), {}, tables)).raw(mappedFile(''), DEFAULT_PARSE_LIMITS, false);
+    const mappedBy = (given: object): MapAnswer => new OpenProgram(programOf(returning(`[${JSON.stringify(given)}]`), {}, tables)).map(mappedFile(''), DEFAULT_PARSE_LIMITS, false);
     expect(mappedBy(row)).toMatchObject({ outcome: 'rows', rows: { answers: [row] } });
     expect(mappedBy({ ...row, ...change })).toMatchObject({ outcome: 'misfit', problem: '`answers[0].kind` is not one of the texts its column lists' });
   });
 
   it('is counted before any row is read, and may be as many rows as the limit', () => {
-    const answer = new OpenProgram(programOf(returning('Object.defineProperty(Array(3), 0, { get() { throw 1; } })'))).raw(mappedFile(''), { ...DEFAULT_PARSE_LIMITS, outputRows: 2 }, false);
+    const answer = new OpenProgram(programOf(returning('Object.defineProperty(Array(3), 0, { get() { throw 1; } })'))).map(mappedFile(''), { ...DEFAULT_PARSE_LIMITS, outputRows: 2 }, false);
     expect(answer).toStrictEqual({ outcome: 'over-limit', limit: 'outputRows', value: 2, found: 3, printed: [] });
-    expect(new OpenProgram(programOf(returning("Array(2).fill({ value: '' })"))).raw(mappedFile(''), { ...DEFAULT_PARSE_LIMITS, outputRows: 2 }, false)).toMatchObject({ outcome: 'rows' });
+    expect(new OpenProgram(programOf(returning("Array(2).fill({ value: '' })"))).map(mappedFile(''), { ...DEFAULT_PARSE_LIMITS, outputRows: 2 }, false)).toMatchObject({ outcome: 'rows' });
   });
 });
 
@@ -228,7 +228,7 @@ describe('what a map prints', () => {
 
   it('is each file\'s own, what a promise prints after the map returned among it', () => {
     const program = new OpenProgram(programOf(answering("const say = async () => { await null; console.log(text); }; say(); return '';")));
-    expect(['a', 'b'].map((text) => program.raw(mappedFile(text), DEFAULT_PARSE_LIMITS, true).printed)).toStrictEqual([['a'], ['b']]);
+    expect(['a', 'b'].map((text) => program.map(mappedFile(text), DEFAULT_PARSE_LIMITS, true).printed)).toStrictEqual([['a'], ['b']]);
   });
 
   it('is kept of a map that then throws', () => {
@@ -251,7 +251,7 @@ describe('what a map prints', () => {
 
   it('has as much room in every file', () => {
     const program = new OpenProgram(programOf(answering("console.log('x'.repeat(40000)); return '';")));
-    expect(['a', 'b'].map((text) => program.raw(mappedFile(text), DEFAULT_PARSE_LIMITS, true).printed.map((line) => line.length))).toStrictEqual([[40000], [40000]]);
+    expect(['a', 'b'].map((text) => program.map(mappedFile(text), DEFAULT_PARSE_LIMITS, true).printed.map((line) => line.length))).toStrictEqual([[40000], [40000]]);
   });
 
   it('has an end, though each line of it is empty', () => {

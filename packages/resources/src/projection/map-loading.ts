@@ -14,7 +14,7 @@ import { loadMap, type LoadedMap, type ModuleRefusal } from '../modules/load-map
 import { SearchParametersSchema, TEXT_SEARCH, textSearchModule } from '../modules/text-search.js';
 import type { MapConfig } from '../schemas/project-config.js';
 
-import { snapshotGitContentMembers } from './crawl-source.js';
+import { snapshotGitContentHolds } from './crawl-source.js';
 import { credentialFileOf } from './data-credential-files.js';
 import { resolveRootPath, type RunRoot, runRootOf } from './identity.js';
 import { digestOf } from './map-declaration-subject.js';
@@ -69,7 +69,7 @@ function searchesIn(names: readonly string[], maps: MapConfigs): { readonly path
 function filesAround(root: RunRoot): { readonly top: string; readonly files: ModuleFiles } {
   const repository = repositoryOf(root);
   const top = repository.real;
-  const { files, symlinks } = snapshotGitContentMembers(top);
+  const holds = snapshotGitContentHolds(top);
   const linksAsFiles = gitLinksCheckedOutAsFiles(top);
   if (linksAsFiles === null) throw new VatError(GIT_NO_ANSWER_CODE, 'git did not say which files of the repository are links, so no map\'s module can be read.');
   // A link may lead to the project alone, so what is under it is judged as the project's own too.
@@ -77,8 +77,8 @@ function filesAround(root: RunRoot): { readonly top: string; readonly files: Mod
     const own = safePath.relative(root.real, safePath.join(top, path));
     return credentialFileOf({ root: repository, path }) !== undefined || (!relativeEscapesRoot(own) && credentialFileOf({ root, path: own }) !== undefined);
   };
-  const listed = new Set([...files, ...symlinks].map((path) => safePath.relative(top, path)));
-  return { top, files: repositoryFiles({ root: top, listed, linksAsFiles, isCredentialFile }) };
+  const isListed = (path: string): boolean => holds(safePath.join(top, path));
+  return { top, files: repositoryFiles({ root: top, isListed, linksAsFiles, isCredentialFile }) };
 }
 
 function refusalOf(name: string, { message, thrown, printed }: ModuleRefusal): MapRefusal {

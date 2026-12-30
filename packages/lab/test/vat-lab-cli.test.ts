@@ -696,6 +696,13 @@ describe('vat-lab perf arms — the option parsers', () => {
     expect(arm?.sequence.steps.map((step) => step.args[2]?.match(/search_\d__hits/gu))).toEqual([Array.from({ length: 10 }, (_, at) => `search_${String(at)}__hits`)]);
   });
 
+  it('collects marks-count as a one-step sequence counting what one map of data files finds', () => {
+    const [arm] = collectArmsSelection('cand:marks-count:warm-edit1', undefined);
+
+    expect(arm?.sequence.name).toBe('marks-count');
+    expect(arm?.sequence.steps.map((step) => step.args[2])).toEqual(['SELECT count(*) AS n FROM public_marks__sites']);
+  });
+
   it('collects --prerequisite as an untimed tool step committed to exit 0', () => {
     const [step] = collectPrerequisite('pnpm install --frozen-lockfile', undefined);
 

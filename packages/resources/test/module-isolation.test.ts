@@ -27,7 +27,7 @@ describe('an overflow in a promise with a handler', () => {
     'const P = f().constructor; new P((resolve) => resolve(f())).catch(() => {});',
   ])('still fails, and is never a row: %s', async (body) => {
     const program = new OpenProgram(programOf(answering(`${DEEP} ${body} return v;`)));
-    const answer = await withLateFailures((next) => program.settled(program.raw(mappedFile(''), DEFAULT_PARSE_LIMITS, false), next, DEFAULT_PARSE_LIMITS));
+    const answer = await withLateFailures((next) => program.settled(program.map(mappedFile(''), DEFAULT_PARSE_LIMITS, false), next, DEFAULT_PARSE_LIMITS));
     expect(answer).toMatchObject({ outcome: 'over-limit', limit: 'stackMb' });
   });
 

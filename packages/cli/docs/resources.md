@@ -1326,17 +1326,28 @@ resources:
       sql: SELECT path, line AS finding_line, length FROM long_lines_raw__long_lines
 ```
 
-- **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the file was read
-  as) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. `<map>__routes` has
+- **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the module was
+  given) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. `<map>__routes` has
   a row for each file the map was given: `root`, `path`, `blob`, `variant`, `state`, `code`.
 - **Files.** Git content only, outside `**/node_modules/**`; a symbolic link is not followed. A file in a
-  submodule, or one git tracks that is not on disk, reaches no map, and no finding says so. The one
-  kind so far is `raw`, any file as text. `resources.extractors.*.exclude` does not reach maps, and
+  submodule, or one git tracks that is not on disk, reaches no map, and no finding says so. `resources.extractors.*.exclude` does not reach maps, and
   `unmapped` does not reach `data__*` or `ts__*`.
   An `include` or `unmapped` glob that matches nothing is the
   [`MAP_GLOB_INERT`](../../../docs/validation-codes.md#map_glob_inert) warning; an `exclude` glob that matches
   nothing is not reported. Globs start at the project root, `src/**` for a folder, and any one that matches is
   enough, so one that starts with `!` is refused: use `exclude`.
+- **Kinds.** The module's `input.kinds` says what it takes: `raw`, any file as text, or a parsed data file, `json`, `jsonc`,
+  `jsonl` or `yaml`. A path has the kind `data` would read it as (`tsconfig.json` is `jsonc`), `resources.extractors.data.jsonc`
+  included. One thing differs: a collection's `mimeType` decides for a map, where `data` goes by the extension. So a `.json`
+  file typed `text/markdown` is no data file, and a `.conf` typed `application/json` is `json`. A type VAT has no name for
+  (`application/schema+json`, `text/yaml`) changes nothing, and neither does any type for a file on the `jsonc` list or one
+  `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A data file whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's data kind
+  gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out.
+- **A parsed file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
+  and `value`, its plain meaning; an object also has `entries` and an array `items`, as written, so a repeated key shows twice and
+  an alias is an `alias` node. `nodeAt(node, 'a', 0)` finds a node by its path, `positionAt(node.start)` its line and column. The values are those
+  of `data__values`, and a file `data` could not parse fails its maps with the same code. The row caps of `data` do not apply, but a YAML
+  key that holds itself (`? &x [*x]`) is refused for a map, though `data` admits it.
 - **Nothing runs that no statement names.** A map no check names is the
   [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
 - **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
@@ -1345,7 +1356,8 @@ resources:
   or the file, or keep it out with `exclude` or `unmapped`
   ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
 - **Credential files** never reach a map that keeps free text: the list above, and `.yarnrc.yml`, `.yarnrc.yaml`,
-  `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. For such a file VAT withholds what the module's own
+  `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. A map of a data kind that
+  does not list `raw` is never given `.yarnrc.yml` or a data file on that list, whatever it keeps: the file fails it. For such a file VAT withholds what the module's own
   error said.
 - **The module** and all it imports, JSON included, must be git content of this repository, reached
   through no symbolic link, and no credential file. To share a module, copy it.

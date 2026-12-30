@@ -5,6 +5,7 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
+import type { MapKind } from '@vibe-agent-toolkit/schema/module-types';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
@@ -12,10 +13,10 @@ import { describe, expect, it } from 'vitest';
 import { repositoryFiles } from '../../src/modules/files.js';
 import type { RunModuleJob } from '../../src/modules/jobs.js';
 import { loadMap, type LoadedMap, type MapLoad, reads } from '../../src/modules/load-map.js';
-import { type MapOutcome, mapRaw } from '../../src/modules/map-raw.js';
+import { mapFile, type MapOutcome } from '../../src/modules/map-file.js';
 import { textSearchModule } from '../../src/modules/text-search.js';
 import type { ParsePool } from '../../src/parse-pool.js';
-import { answering, ENTRY, factsOf as facts, filesOf } from '../helpers/map-modules.js';
+import { answering, dataAnswering, ENTRY, factsOf as facts, filesOf } from '../helpers/map-modules.js';
 import { limitedPools, sharedPool } from '../parse-limit-fixtures.js';
 
 const TEXT = 'the text';
@@ -24,16 +25,17 @@ const shared = sharedPool();
 const tight = limitedPools();
 
 const load = (pool: ParsePool, source: string): Promise<MapLoad> => loadMap({ files: filesOf({ [ENTRY]: source }), runJob: pool.runModuleJob }, { module: ENTRY, parameters: {} });
-async function loaded(pool: ParsePool, source: string): Promise<LoadedMap<'raw'>> {
+async function loadedFor<Kind extends MapKind>(kind: Kind, pool: ParsePool, source: string): Promise<LoadedMap<Kind>> {
   const answer = await load(pool, source);
-  if (!answer.ok || !reads(answer.map, 'raw')) throw new Error(answer.ok ? 'It reads no raw' : answer.refusal.message);
+  if (!answer.ok || !reads(answer.map, kind)) throw new Error(answer.ok ? `It reads no ${kind}` : answer.refusal.message);
   return answer.map;
 }
+const loaded = (pool: ParsePool, source: string): Promise<LoadedMap<'raw'>> => loadedFor('raw', pool, source);
 /** Maps `texts` one after the other with a map from each source; `from` compiles them, where `pool`'s limits would not let it. */
 async function mapped(pool: ParsePool, sources: readonly string[], texts = [TEXT], from = pool): Promise<MapOutcome[]> {
   const maps = await Promise.all(sources.map((source) => loaded(from, source)));
   const outcomes: MapOutcome[] = [];
-  for (const text of texts) outcomes.push(...await mapRaw(pool.runModuleJob, maps, { text, byteLength: text.length }, { keepPrinted: false }));
+  for (const text of texts) outcomes.push(...await mapFile(pool.runModuleJob, maps, { kind: 'raw', text, byteLength: text.length }, { keepPrinted: false }));
   return outcomes;
 }
 const refused = (message: string): object => ({ state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message, at: null, thrown: null, printed: [] });
@@ -49,8 +51,21 @@ describe('a map on a parse thread', () => {
     expect(await mapped(shared(), [names])).toStrictEqual([facts(Array(8).fill('undefined').join())]);
   });
 
+  it('of data is given the parsed file, and a file that does not parse fails every map of it', async () => {
+    const maps = await Promise.all(['value.a[1]', 'type'].map((body) => loadedFor('yaml', shared(), dataAnswering(`String(file.tree.documents[0].${body})`, ['yaml']))));
+    const outcomes = (text: string): Promise<readonly MapOutcome[]> => mapFile(shared().runModuleJob, maps, { kind: 'yaml', text, byteLength: text.length }, { keepPrinted: false });
+    expect(await outcomes('a: [1, two]')).toStrictEqual([facts('two'), facts('object')]);
+    expect(await outcomes('a: [')).toMatchObject(maps.map(() => ({ state: 'defective', code: 'DATA_PARSE_ERROR' })));
+  });
+
   it('that never returns is stopped at the time limit, and the maps beside it have their rows', async () => {
     expect(await mapped(tight({ timeMs: 300 }), [LENGTH, answering('for (;;);'), LENGTH], [TEXT], shared())).toStrictEqual([facts('8'), refused('The map ran longer than 0.3 s'), facts('8')]);
+  });
+
+  it('that never returns is stopped there for a data file too, which the maps beside it are given parsed again', async () => {
+    const maps = await Promise.all(['String(file.tree.documents[0].value.a)', '(() => { for (;;); })()'].map((body) => loadedFor('yaml', shared(), dataAnswering(body, ['yaml']))));
+    expect(await mapFile(tight({ timeMs: 300 }).runModuleJob, maps, { kind: 'yaml', text: 'a: two', byteLength: 6 }, { keepPrinted: false }))
+      .toStrictEqual([facts('two'), refused('Reading the file or mapping it ran longer than 0.3 s')]);
   });
 
   it('is stopped there too when a search\'s pattern backtracks without end', async () => {
@@ -119,11 +134,11 @@ it('shows not where the repository is, in a row or in an error', async () => {
       mkdirSyncReal(safePath.join(root, 'tools'), { recursive: true });
       writeFileSync(safePath.join(root, ENTRY), answering("return new Error('e').stack;"));
       writeFileSync(safePath.join(root, 'tools/throws.ts'), "throw new Error('no');");
-      const files = repositoryFiles({ root, listed: new Set([ENTRY, 'tools/throws.ts']), linksAsFiles: new Set(), isCredentialFile: () => false });
+      const files = repositoryFiles({ root, isListed: (path) => [ENTRY, 'tools/throws.ts'].includes(path), linksAsFiles: new Set(), isCredentialFile: () => false });
       const from = (module: string): Promise<MapLoad> => loadMap({ files, runJob: shared().runModuleJob }, { module, parameters: {} });
       const answer = await from(ENTRY);
       if (!answer.ok || !reads(answer.map, 'raw')) throw new Error('It was refused');
-      return [answer.map.program.id, await mapRaw(shared().runModuleJob, [answer.map], { text: 'a', byteLength: 1 }, { keepPrinted: false }), await from('tools/throws.ts'), await from('tools/none.ts')];
+      return [answer.map.program.id, await mapFile(shared().runModuleJob, [answer.map], { kind: 'raw', text: 'a', byteLength: 1 }, { keepPrinted: false }), await from('tools/throws.ts'), await from('tools/none.ts')];
     };
     const shallow = await at('r');
     expect(await at('a/much/deeper/place')).toStrictEqual(shallow);

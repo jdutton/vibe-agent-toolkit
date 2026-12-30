@@ -4,12 +4,12 @@
  * and `project-config.ts` writes its description from them.
  */
 
-import type { DataVariant } from '../schemas/projection-data.js';
+import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
 
 /** One default route: the globs it matches and the variant it names. */
 interface DataDefaultRoute {
   readonly globs: readonly string[];
-  readonly variant: DataVariant;
+  readonly variant: DataKind;
 }
 
 /** The default routes, in the order they are asked; the first match names the variant. */
@@ -20,7 +20,7 @@ export const DEFAULT_DATA_ROUTE_GLOBS: readonly DataDefaultRoute[] = [
 ];
 
 /** The extensions a data file is read by when no route names it, and the variant each reads as. */
-export const DATA_VARIANT_BY_EXTENSION: ReadonlyMap<string, DataVariant> = new Map<string, DataVariant>([
+export const DATA_VARIANT_BY_EXTENSION: ReadonlyMap<string, DataKind> = new Map<string, DataKind>([
   ['.json', 'json'],
   ['.jsonc', 'jsonc'],
   ['.yaml', 'yaml'],
@@ -35,7 +35,7 @@ export const DATA_VARIANT_BY_EXTENSION: ReadonlyMap<string, DataVariant> = new M
  *
  * @returns The variant its extension reads as, or undefined for any other extension
  */
-export function dataExtensionOf(relativePath: string): DataVariant | undefined {
+export function dataExtensionOf(relativePath: string): DataKind | undefined {
   const base = relativePath.slice(relativePath.lastIndexOf('/') + 1);
   const dot = base.lastIndexOf('.');
   return dot < 0 ? undefined : DATA_VARIANT_BY_EXTENSION.get(base.slice(dot).toLowerCase());

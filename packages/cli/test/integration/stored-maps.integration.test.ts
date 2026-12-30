@@ -24,6 +24,7 @@ const WORDS = 'tools/words.ts';
 const CONFIG_TEXT = JSON.stringify({ resources: { maps: {
   raw_words: { module: './tools/map.ts', include: ['docs/**'], parameters: { limit: 2 } },
   raw_stops: { module: './tools/stops.ts', include: ['docs/b.txt', '**/.env'] },
+  data_names: { module: './tools/names.ts', include: ['data/**'] },
 } } });
 const MAP_TEXT = `import { defineMap } from 'vibe-agent-toolkit/authoring';
 import { words } from './words.ts';
@@ -35,6 +36,12 @@ const TREE = {
   [WORDS]: String.raw`export const words = (text: string): string[] => text.split(/\s+/).filter((word) => word !== '');` + '\n',
   'tools/stops.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({ input: { kinds: ['raw'] }, tables: { hits: { at: { type: 'integer' } } }, map: ({ text }) => { throw new Error(text); } });\n`,
+  'tools/names.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({ input: { kinds: ['json', 'jsonc'] }, tables: { names: { name: { type: 'text', max: 64 } } },
+  map: ({ kind, tree }) => ({ names: tree.documents.flatMap(({ value }) => Object.keys(value as object).map((name) => ({ name: kind + ' ' + name }))) }) });\n`,
+  // One content of two kinds: rows of its own for each.
+  'data/a.json': '{"one": 1}\n',
+  'data/tsconfig.json': '{"one": 1}\n',
   'docs/a.txt': 'one two three\n',
   'docs/b.txt': 'four\n',
   'docs/c.txt': '\n',
@@ -44,6 +51,7 @@ const STATEMENTS = [
   'SELECT path, seq, word FROM raw_words__words ORDER BY path, seq',
   'SELECT path, state, code FROM raw_words__routes ORDER BY path',
   'SELECT path, state, code FROM raw_stops__routes ORDER BY path',
+  'SELECT path, variant, name FROM data_names__names ORDER BY path',
 ];
 
 const dirs = queryLaneDirs();
@@ -95,7 +103,8 @@ afterAll(() => {
 
 describe('a run over a store that holds its maps\' rows', () => {
   it('answers as one with no store does', async () => {
-    expect(cold).toMatchObject({ loaded: 2, mapped: 3, reported: 4 });
+    expect(cold).toMatchObject({ loaded: 3, mapped: 5, reported: 6 });
+    expect((cold.answer as { rows: unknown[] }).rows[3]).toEqual([{ path: 'data/a.json', variant: 'json', name: 'json one' }, { path: 'data/tsconfig.json', variant: 'jsonc', name: 'jsonc one' }]);
     vi.stubEnv(PROJECTION_STORE_ENV, 'off');
     expect(await run()).toEqual(cold);
   });

@@ -33,11 +33,12 @@ const TablesSchema = keyedRecord(
 ).refine((tables) => Object.keys(tables).length > 0, 'Declare a table');
 
 /** The kinds of input this version builds. */
-const KINDS: Readonly<Record<MapKind, true>> = { raw: true };
+const KINDS: Readonly<Record<MapKind, true>> = { json: true, jsonc: true, jsonl: true, yaml: true, raw: true };
+export const MAP_KINDS: readonly string[] = Object.keys(KINDS);
 /** The kinds a map lists. */
 export type MapKinds = Readonly<Partial<Record<MapKind, true>>>;
 
-const KindSchema = z.string().refine((kind) => Object.hasOwn(KINDS, kind), { error: ({ input }) => `This version of VAT builds only the kind ${quoted(Object.keys(KINDS))}, not \`${String(input)}\`` });
+const KindSchema = z.string().refine((kind) => Object.hasOwn(KINDS, kind), { error: ({ input }) => `This version of VAT builds only the kinds ${quoted(MAP_KINDS)}, not \`${String(input)}\`` });
 
 /** What `defineMap` is given, but for `map`: also how a store keeps it. */
 export const MapDeclarationSchema = z.strictObject({

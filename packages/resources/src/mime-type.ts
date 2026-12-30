@@ -257,3 +257,9 @@ export function isTextMimeType(mimeType: string | null): boolean {
   return mediaType.startsWith('text/') || mediaType.endsWith('+xml') || mediaType.endsWith('+json')
     || TABLE_TYPES.has(mediaType);
 }
+
+/** @returns The {@link mediaTypeOf} a type is when the tables above assign it, else undefined: they say nothing of such a file */
+export function tableTypeOf(mimeType: string | null): string | undefined {
+  const mediaType = mimeType === null ? undefined : mediaTypeOf(mimeType);
+  return mediaType !== undefined && TABLE_TYPES.has(mediaType) ? mediaType : undefined;
+}

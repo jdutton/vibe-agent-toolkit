@@ -39,19 +39,24 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   instances that route one file to one parser under one variant share one parse job, and their
   consumers run over the one parse it makes (`data-stage.ts`, `row-set-consumers.ts`). `data` and
   `ts` route no file in common, so today each such job has one consumer. A `.npmrc` has no parsed
-  form to share: its reader scans the text. Planned: adopter maps as consumers of that job.
+  form to share: its reader scans the text. Adopter maps share one parse among themselves, in a job of their own
+  (`map-stage.ts`): a data file that `data` and a map both read is parsed once for each, by the same parser
+  (`data-extractor.ts`). Planned: maps as consumers of `data`'s own job.
 - **A map may consume several kinds.** A map declares the kinds it consumes. It runs once per file
   of each kind, on that kind's tree, and writes one set of declared tables whose rows carry the kind
   they came from, so a guard that scans identifiers, Markdown, HCL, KQL and YAML alike is one map
-  and one reduce, with no union of per-kind maps. Planned.
+  and one reduce, with no union of per-kind maps. Built for `raw`, `json`, `jsonc`, `jsonl` and `yaml`; the other
+  kinds are planned.
 - **Parser maps and consumer maps.** For a kind VAT does not parse, an adopter **parser map**
   declares the kind and turns the bytes into a tree. Any number of **consumer maps** of that kind
   run on that tree, as the built-in maps run on VAT's own parse: only the parse is shared. Each
   consumer is cached under its own [row-set identity](#row-set-identity), which holds its parser
   map's, and fails alone; a parser map that fails on a file fails its consumers for that file. The `raw` kind needs no
   parser: a consumer of `raw` receives the file's decoded text, so a pattern scan over every text file is
-  one map. Built: a run maps files as `raw` (`map-stage.ts`), through one job per content for all the maps
-  that read it (`modules/map-raw.ts`). The rest is planned.
+  one map. Built: a run maps files as `raw`, or as the data file they are (`json`, `jsonc`,
+  `jsonl`, `yaml`: the kind `data` would read the path as, unless a collection gives it a type VAT's tables name), through one job per content and kind for all the maps
+  that read it (`map-stage.ts`, `modules/map-file.ts`). For a data file whose bytes are not text, a map that lists `raw` has
+  a stored `BLOB_NOT_TEXT` under the data kind, and its rows and route under `raw`. The rest is planned.
 - **Input.** A map receives the file in memory, never its path: its kind's tree (the parser map's
   tree for an adopter kind, the text for `raw`), its parameters, VAT's line helper and
   start-position helper as capabilities, and, for a TypeScript kind, a
@@ -131,7 +136,12 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   names its tables. VAT's built-in TypeScript facts stop at syntax and module resolution:
   declaration rows with their literal initializer, and reference and call rows for imported symbols,
   are adopter maps until a second project needs the same fact. Built: the adopter map contract, for
-  the `raw` kind, its rows stored.
+  the `raw` and data kinds, its rows stored.
+- **The tree of a data file.** A map of a data kind is given each document's nodes as written, with where each starts and
+  ends, and each node's plain `value` (`projection/data-tree.ts`, `data-yaml-tree.ts`). The tree is built beside the parser and
+  crosses into the map's context as numbers and texts, and the objects are made there, so a map holds nothing of
+  the host's. The value is what `data__values` says of the file: aliases followed, the last of a repeated key. What
+  differs is the caps: a tree is held to the file's size and its depth, and never to the rows `data` would make of it.
 - **The map VAT ships.** `vat:text-search` finds patterns in a file's text (`modules/text-search.ts`). Its tables come from
   its parameters, which no module's can, so VAT writes the module's text from them, and that text is loaded, isolated,
   limited, stored and routed as any map's: there is no second path. Its identity is that text, so a changed pattern is
@@ -161,7 +171,7 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
 - **Purity guards protect the cache, not the machine.** A hidden input (a file read, an environment
   variable, the network, the clock) makes a stored row wrong for the next tree that shares the key.
   The guards exist only to keep caching correct; they are not a security sandbox, and adopter code
-  keeps the user's rights (register: plugin trust). Built for `raw` maps, on the parse pool's threads:
+  keeps the user's rights (register: plugin trust). Built for `raw` and data maps, on the parse pool's threads:
   - **a context of its own** (`node:vm`, `modules/frozen-context.ts`), which holds no Node global and
     no importer. Its globals are a fixed list (`modules/listed-globals.ts`): the language's own, without
     those that read a clock, randomness, the host's locale or the garbage collector, that share memory,
@@ -466,7 +476,7 @@ calls.
 
 | Grain | Key | Holds | Who builds it |
 |---|---|---|---|
-| Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built, for the built-in instances and adopter maps of the `raw` kind |
+| Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built, for the built-in instances and adopter maps of the `raw` and data kinds |
 | Per-subject stored reduce | the recorded calls of one subject over git content, or for a data-schema verdict its row set and schema-set digest | derived relations: the resolved import graph, the tsconfig relations, package entry points; a claimed data file's verdict | VAT: built for the import graph, the tsconfig relations and data-schema verdicts; planned for package entry points |
 | Per-program checker memo | the recorded calls of one type-checked program's host, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
 | Whole-computation memo | the recorded read set of a whole run (modules loaded plus every read) | guards that run code | the adopter, with VAT's recorder as a library |
@@ -525,9 +535,10 @@ replay: it keeps the 50 commits with headroom, and a run needs the live set only
   git content (settled: TypeScript facts come from per-file syntax). Per-program checker memos and
   whole-guard memos are the adopter's (the grain table above).
 - **Parse a file twice for one kind, for a map.** Every map of a kind runs on the one parse of that
-  kind. Today's exception sits outside the maps: the tsconfig step parses each config's text again
-  (`parseJsonText` in `tsconfig-parse.ts`) beside the `data` instance's `jsonc` parse of the same
-  file. A richer fact later comes from a parse level: the level joins
+  kind. Two exceptions stand today. `data` and the maps each parse a data file both read, by the one
+  parser, as each files its own rows and either may be served from the store without the other. And the
+  tsconfig step parses each config's text again (`parseJsonText` in `tsconfig-parse.ts`) beside the
+  `data` instance's `jsonc` parse of the same file. A richer fact later comes from a parse level: the level joins
   the row-set key, a richer level serves a plainer demand, and raising it re-parses each file once.
   Planned only when a built-in fact gets expensive.
 

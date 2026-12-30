@@ -1,6 +1,6 @@
 ### Security
 
-- **`@vibe-agent-toolkit/utils` now requires `tar` ^8.1.2 and `glob` 14.0.9, and
+- **`@vibe-agent-toolkit/utils` now requires `tar` ^8.2.1 (GHSA-q375-c72j-q2hj) and `glob` 14.0.9, and
   `@vibe-agent-toolkit/cli` and `@vibe-agent-toolkit/resources` require `semver` ^7.8.6**, so VAT's own dependencies no longer resolve
   the node-tar, glob and semver versions with newly published advisories (tar 7.x has no fixed
   release). Reinstall to pick them up. An install that includes `rag` still carries tar 7 through

@@ -611,7 +611,8 @@ check an adopter overrides its `CUSTOM:<name>` code through `resources.validatio
 not complete cannot be downgraded to a warning, because the green would mean nothing.
 
 **A rule about where text stands needs no script:** declare a map with `module: vat:text-search` under `resources.maps`, and
-each of its `parameters.patterns` is a table with the line and column of every match. To prove that a check fails when it should, call
+each of its `parameters.patterns` is a table with the line and column of every match. A rule about how a JSON or YAML file is
+written (its lines, a repeated key, an alias) takes a map of your own, whose `input.kinds` lists `json`, `jsonc`, `jsonl` or `yaml` and which is given the file parsed. To prove that a check fails when it should, call
 `runCheckOnFiles` of `vibe-agent-toolkit/testing` in a test, over files that break the rule.
 
 ### Declare what a check examined — an empty scan never passes

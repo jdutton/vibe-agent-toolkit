@@ -90,8 +90,16 @@ const CREDENTIAL_FILE_KINDS: readonly CredentialFileKind[] = [
 /** Every credentials glob is matched this way: dot files ordinary, case folded (a Windows `_NETRC`). */
 const CREDENTIAL_GLOB_OPTIONS = { dot: true, nocase: true } as const;
 
+/** A glob that names no folder is matched on the file's name alone, a fraction of the work: every file a map takes is asked. */
+function matcherOf({ globs }: CredentialFileKind): (path: string) => boolean {
+  const { named = [], placed = [] } = Object.groupBy(globs, (glob) => (glob.lastIndexOf('/') === '**'.length ? 'named' : 'placed'));
+  const isNamed = picomatch(named.map((glob) => glob.slice('**/'.length)), CREDENTIAL_GLOB_OPTIONS);
+  const isPlaced = picomatch(placed, CREDENTIAL_GLOB_OPTIONS);
+  return (path) => isNamed(path.slice(path.lastIndexOf('/') + 1)) || isPlaced(path);
+}
+
 const COMPILED: ReadonlyArray<{ readonly matches: (path: string) => boolean; readonly kind: CredentialFileKind }> = CREDENTIAL_FILE_KINDS
-  .map((kind) => ({ matches: picomatch([...kind.globs], CREDENTIAL_GLOB_OPTIONS), kind }));
+  .map((kind) => ({ matches: matcherOf(kind), kind }));
 
 /** A credentials file's kind, as {@link credentialFileOf} answers it. */
 interface CredentialFile {

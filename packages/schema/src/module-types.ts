@@ -44,10 +44,12 @@ export interface Defined { readonly tables: TableSpecs }
 
 // ---- A map: one file in, rows out
 /** The list grows, so a helper shared by maps names the kinds it takes, never `MapKind`. */
-export type MapKind = 'raw';
+export type MapKind = DataKind | 'raw';
+/** A parsed data file. VAT's own `data` also reads `.npmrc` and Yarn settings; a map gets those as `raw` only. */
+export type DataKind = 'json' | 'jsonc' | 'jsonl' | 'yaml';
 /** What a map asks for. A later version may take more kinds: type a helper by its own, as `MapInput<{ readonly kinds: readonly ['raw'] }>`. */
 export interface MapSpec {
-  /** With `raw` alone, every file arrives as it is and nothing is parsed. */
+  /** A file's path decides its one kind. It arrives as that kind when it is listed, else as `raw` when that is, unparsed. */
   readonly kinds: readonly [MapKind, ...MapKind[]];
 }
 export type MapInput<I extends MapSpec, P extends ParameterSpecs = NoParameters> =
@@ -61,4 +63,34 @@ export interface Source {
 }
 /** One member per kind, so checking `kind` narrows the rest. */
 export type Parsed<K extends MapKind> =
-  K extends 'raw' ? { readonly kind: K; readonly binary: boolean } : never;
+  K extends DataKind ? { readonly kind: K; readonly tree: DataTree; readonly nodeAt: NodeAt }
+  : K extends 'raw' ? { readonly kind: K; readonly binary: boolean } : never;
+
+// ---- The tree of a data file
+export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
+/**
+ * From the value's first character to just past its last: quotes and a `|` header in; its anchor, tag and any comment or
+ * line break after it out. A block ends where its last value does; an empty value has no length and starts on the line of
+ * its `:` or `-`, else of its key. `tag` is an explicit YAML tag, spelled as `data__nodes.tag` spells it: `!!str` is `tag:yaml.org,2002:str`.
+ */
+interface Spanned { readonly start: number; readonly end: number; readonly tag: string | null }
+export interface DataObject extends Spanned {
+  readonly type: 'object';
+  readonly value: { readonly [key: string]: Json };
+  /** In source order, repeated keys kept. */
+  readonly entries: readonly { readonly key: DataNode; readonly value: DataNode }[];
+}
+export interface DataArray extends Spanned { readonly type: 'array'; readonly value: readonly Json[]; readonly items: readonly DataNode[] }
+export type DataScalar = Spanned & (
+  | { readonly type: 'string'; readonly value: string }
+  /** `lexeme` is the number as written: a version `1.10` has the value 1.1. */
+  | { readonly type: 'number'; readonly value: number; readonly lexeme: string }
+  | { readonly type: 'boolean'; readonly value: boolean }
+  | { readonly type: 'null'; readonly value: null });
+export interface DataAlias extends Spanned { readonly type: 'alias'; readonly value: Json; readonly target: Exclude<DataNode, DataAlias> }
+/** The tree keeps the spelling. `value` is the plain meaning: aliases followed, and the last of a repeated key. */
+export type DataNode = DataObject | DataArray | DataScalar | DataAlias;
+/** A JSON file is one document, a JSON Lines file one for each record, and YAML may hold several, or none. */
+export interface DataTree { readonly documents: readonly DataNode[] }
+/** The node at a path, or null. A number is a list's index, or the key with that text; a string is only a key. An alias at the end is itself the answer. */
+export type NodeAt = (from: DataNode, ...path: readonly (string | number)[]) => DataNode | null;

@@ -13,6 +13,7 @@ import type { TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 import { z } from 'zod';
 
 import { ContentKeySchema } from '../content-key.js';
+import { MAP_KINDS } from '../modules/declaration.js';
 import type { MapRows } from '../modules/rows.js';
 import { BLOB_DESC, count } from '../schemas/projection-row-set-columns.js';
 
@@ -60,7 +61,7 @@ interface MapRowSetTable<Key extends string, Row> {
 
 function table<Key extends string, Row>(key: Key, name: string, schema: z.ZodType<Row, unknown>, primaryKey: readonly string[], texts: readonly string[]): MapRowSetTable<Key, Row> {
   const columnRoles: ColumnRoles = Object.fromEntries(['blob', 'variant', ...texts].map((column) => [column, OTHER]));
-  return { kind: 'rowSet', key, name, instance: MAP_INSTANCE, variants: ['raw'], head: false, schema, primaryKey, columns: Object.keys(projectionRowShape(schema)), columnRoles };
+  return { kind: 'rowSet', key, name, instance: MAP_INSTANCE, variants: MAP_KINDS, head: false, schema, primaryKey, columns: Object.keys(projectionRowShape(schema)), columnRoles };
 }
 
 /** The two tables. A store keeps them beside `ROW_SET_TABLES`, and nothing lists them as relations. */

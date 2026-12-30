@@ -2,8 +2,9 @@
  * The `data` instance's extractor for variant `yaml`: one YAML stream's decoded
  * text in, its row set out, in the same `data__*` shape the JSON variants fill.
  *
- * It runs in the parse worker only (ADR I8): `data-extractor.ts` is its one
- * importer, held by `packages/dev-tools/test/parser-import-boundary.test.ts`.
+ * It runs in the parse worker only (ADR I8): `data-extractor.ts` and
+ * `data-yaml-tree.ts`, which writes a map's tree from the same documents, are its
+ * importers, held by `packages/dev-tools/test/parser-import-boundary.test.ts`.
  * The rules every variant shares (positions, last occurrence wins, lossy
  * numbers, the caps) are `data-row-rules.ts`; this module decides only what
  * YAML adds.
@@ -144,6 +145,7 @@ import { encodeJsonPointerSegment } from '../utils.js';
 import type {
   DataExtractInput,
   DataExtraction,
+  UnreadData,
   ExtractedDataCondition,
   ExtractedDataDocument,
   ExtractedDataNode,
@@ -153,6 +155,7 @@ import {
   loneSurrogateDefect,
   memberOrder,
   placedDefect,
+  plainNumber,
   pushNodeConditions,
   pushYamlKeyRepeat,
   settleRows,
@@ -178,10 +181,10 @@ const YAML_DIRECTIVE = '%YAML';
 const DIRECTIVE_SEPARATOR = /[ \t]+/;
 
 /** A node an alias can name, and every node a row is made from. */
-type ValueNode = Scalar | YAMLMap | YAMLSeq;
+export type ValueNode = Scalar | YAMLMap | YAMLSeq;
 
 /** A composed document's root, or a member's value: a node, an alias, or nothing (an absent value). */
-type Slot = ValueNode | Alias | null;
+export type Slot = ValueNode | Alias | null;
 
 /** The output caps an extraction is held to. */
 type Limits = Pick<ParseLimits, OutputLimitName>;
@@ -201,7 +204,7 @@ export interface ComposedYaml {
  * @returns The stream's documents, the first defect, or the output cap its shape alone breaches
  * @throws The composer's own stack exhaustion
  */
-export function composeYaml(text: string, limits: Limits): ComposedYaml | Exclude<DataExtraction, { readonly outcome: 'rows' }> {
+export function composeYaml(text: string, limits: Limits): ComposedYaml | UnreadData {
   const lines = lineStarts(text);
   const composed = composeStream(text.replaceAll(LONE_CR, '\n'), lines, limits);
   if ('outcome' in composed) return composed;
@@ -263,14 +266,14 @@ interface ComposedStream {
  * @param limits - The output caps in force
  * @returns The documents and errors, or the defect or breach that stops the stream
  */
-function composeStream(text: string, lines: readonly number[], limits: Limits): ComposedStream | Exclude<DataExtraction, { readonly outcome: 'rows' }> {
+function composeStream(text: string, lines: readonly number[], limits: Limits): ComposedStream | UnreadData {
   const composer = new Composer(COMPOSE_OPTIONS);
   const documents: Document.Parsed[] = [];
   for (const token of new Parser().parse(text)) {
     if (token.type === 'directive') {
       const version = versionOf(token);
       if (version !== undefined && version !== READ_VERSION) {
-        return placedDefect('DATA_YAML_VERSION', `The %YAML ${version} directive names a version other than ${READ_VERSION}`, token.offset, lines);
+        return placedDefect('DATA_YAML_VERSION', `The %YAML directive names a version other than ${READ_VERSION}`, token.offset, lines);
       }
     }
     if (token.type === 'document') {
@@ -364,7 +367,7 @@ interface PendingNode {
  * @param lines - The line table
  * @returns The document's defect: its keys took more than {@link KEY_COMPARISON_STEPS} to compare
  */
-function keyComparisonDefect(offset: number, lines: readonly number[]): DataExtraction {
+function keyComparisonDefect(offset: number, lines: readonly number[]): UnreadData {
   const what = `Comparing the collection keys of the document as YAML compares nodes takes more than ${String(KEY_COMPARISON_STEPS)} steps, from the key`;
   return placedDefect('DATA_PARSE_ERROR', what, offset, lines);
 }
@@ -399,7 +402,7 @@ class StreamWalk {
    * @returns Nothing when its rows were added; else the defect or breach that stops the stream
    */
   document(doc: number, root: Slot, schema: Schema): DataExtraction | undefined {
-    const keys = this.keyContext(root, schema);
+    const keys = keyContext(this.text, this.lines, root, schema);
     if ('outcome' in keys) return keys;
     const nodes: ExtractedDataNode[] = [];
     const conditions: ExtractedDataCondition[] = [];
@@ -412,7 +415,7 @@ class StreamWalk {
     }];
     while (stack.length > 0) {
       const pending = stack.pop() as PendingNode;
-      const { node, expansion } = this.resolve(pending, nodes.length, keys.targets, ordinalOf);
+      const { node, expansion } = this.resolve(pending, nodes.length, keys, ordinalOf);
       const numbered = this.numbered({ doc, pending, node }, nodes.length, expansion);
       if ('outcome' in numbered) return numbered;
       const { row } = numbered;
@@ -439,21 +442,6 @@ class StreamWalk {
   }
 
   /**
-   * What reading one document's member keys needs, or the defect that stops it: an alias naming no
-   * anchor before it, or collection keys past {@link KEY_COMPARISON_STEPS} to compare.
-   */
-  private keyContext(root: Slot, schema: Schema): KeyContext | DataExtraction {
-    const resolved = resolveAliases(root);
-    if ('unresolved' in resolved) {
-      const { unresolved } = resolved;
-      return placedDefect('DATA_PARSE_ERROR', `The alias *${unresolved.source} names no anchor before it`, offsetOf(unresolved), this.lines);
-    }
-    const identities = KeyIdentities.compare(root, resolved.targets, schema.tags);
-    if ('exhausted' in identities) return keyComparisonDefect(identities.exhausted, this.lines);
-    return { text: this.text, targets: resolved.targets, identities };
-  }
-
-  /**
    * A node's row, or why it has none: a lone surrogate in its key or string, or a scalar no row holds.
    *
    * @param node - The node, its document and its parent's decisions
@@ -466,13 +454,8 @@ class StreamWalk {
     ordinal: number,
     expansion: Expansion | null,
   ): { row: ExtractedDataNode } | DataExtraction {
-    const lone = loneSurrogateIn(pending, node);
-    if (lone !== undefined) return loneSurrogateDefect(lone, this.lines);
-    const scalar = typed(node);
-    if (scalar === undefined) {
-      const resolved = typeof (node as Scalar).value;
-      return placedDefect('DATA_PARSE_ERROR', `The scalar resolves to a ${resolved}, which no data row holds`, pending.offset, this.lines);
-    }
+    const scalar = readScalar(pending, node, this.lines);
+    if ('outcome' in scalar) return scalar;
     return { row: this.nodeRow({ doc, pending, node, scalar }, ordinal, expansion) };
   }
 
@@ -499,12 +482,12 @@ class StreamWalk {
   private resolve(
     pending: PendingNode,
     ordinal: number,
-    targets: AliasTargets,
+    keys: KeyContext,
     ordinalOf: Map<ValueNode, number>,
   ): { node: ValueNode | null; expansion: Expansion | null } {
     const { slot } = pending;
     if (isAlias(slot)) {
-      const node = targets.get(slot) as ValueNode;
+      const node = keys.resolve(slot) as ValueNode;
       return { node, expansion: pending.expansion ?? { anchor: ordinalOf.get(node) ?? null, start: ordinal } };
     }
     if (slot !== null && pending.expansion === null && !ordinalOf.has(slot)) ordinalOf.set(slot, ordinal);
@@ -512,8 +495,7 @@ class StreamWalk {
   }
 
   private nodeRow({ doc, pending, node, scalar }: TypedNode, ordinal: number, expansion: Expansion | null): ExtractedDataNode {
-    const { type, value } = scalar;
-    const lexeme = type === 'number' ? (node as Scalar).source ?? String(value) : null;
+    const { type, value, lexeme } = scalar;
     const copied = expansion?.anchor ?? null;
     return {
       doc,
@@ -535,10 +517,11 @@ class StreamWalk {
   }
 }
 
-/** A node's row type and scalar value. */
+/** A node's row type and scalar value, and a number's source text. */
 interface TypedScalar {
   readonly type: DataNodeType;
   readonly value: string | number | boolean | null;
+  readonly lexeme: string | null;
 }
 
 /** What a node's row is made from: its document, its parent's decisions, the node and its typed value. */
@@ -554,16 +537,31 @@ interface TypedNode {
  * @returns Its row type and scalar value (a number's `-0` as `0`; null for null and containers);
  *   undefined for a scalar no row holds
  */
-function typed(node: ValueNode | null): TypedScalar | undefined {
-  if (isMap(node)) return { type: 'object', value: null };
-  if (isSeq(node)) return { type: 'array', value: null };
+export function typed(node: ValueNode | null): TypedScalar | undefined {
+  const lexeme = null;
+  if (isMap(node)) return { type: 'object', value: null, lexeme };
+  if (isSeq(node)) return { type: 'array', value: null, lexeme };
   const value: unknown = node?.value ?? null;
-  if (value === null) return { type: 'null', value: null };
-  if (typeof value === 'number') return { type: 'number', value: value === 0 ? 0 : value };
-  if (typeof value === 'boolean') return { type: 'boolean', value };
+  if (value === null) return { type: 'null', value: null, lexeme };
+  if (typeof value === 'number') return { type: 'number', value: plainNumber(value), lexeme: node?.source ?? String(value) };
+  if (typeof value === 'boolean') return { type: 'boolean', value, lexeme };
   // With the 1.1 tags off, the core schema resolves every other scalar to a string (an unresolved tag keeps its source).
-  if (typeof value === 'string') return { type: 'string', value };
+  if (typeof value === 'string') return { type: 'string', value, lexeme };
   return undefined;
+}
+
+/**
+ * Read one value, its alias followed: the one rule of what no reader of a stream takes.
+ *
+ * @param at - The key it is the member of, or null, and where it is placed
+ * @param node - The node
+ * @param lines - The line table
+ * @returns Its type and value, or the defect: a lone surrogate in its key or string, or a scalar of no type
+ */
+export function readScalar(at: Pick<PendingNode, 'key' | 'offset'>, node: ValueNode | null, lines: readonly number[]): TypedScalar | UnreadData {
+  const lone = loneSurrogateIn(at, node);
+  if (lone !== undefined) return loneSurrogateDefect(lone, lines);
+  return typed(node) ?? placedDefect('DATA_PARSE_ERROR', `The scalar resolves to a ${typeof (node as Scalar).value}, which no data row holds`, at.offset, lines);
 }
 
 /**
@@ -592,7 +590,7 @@ function rowBytesFloor(row: ExtractedDataNode): number {
  * @param node - A composed node
  * @returns Where it starts in the text (after any tag or anchor)
  */
-function offsetOf(node: YamlNode): number {
+export function offsetOf(node: YamlNode): number {
   return node.range?.[0] ?? 0;
 }
 
@@ -638,7 +636,7 @@ function childNodesOf(node: ValueNode): unknown[] {
  * @param node - The node it resolved to
  * @returns Where its key, or its string value, holds a lone surrogate; undefined when neither does
  */
-function loneSurrogateIn(pending: PendingNode, node: ValueNode | null): LoneSurrogate | undefined {
+function loneSurrogateIn(pending: Pick<PendingNode, 'key' | 'offset'>, node: ValueNode | null): LoneSurrogate | undefined {
   if (pending.key !== null && !pending.key.isWellFormed()) return { inKey: true, offset: pending.offset };
   if (isScalar(node) && typeof node.value === 'string' && !node.value.isWellFormed()) return { inKey: false, offset: offsetOf(node) };
   return undefined;
@@ -652,11 +650,30 @@ interface MemberKey {
   readonly offset: number;
 }
 
-/** What reading a member's key needs: the document, its aliases' targets, and its keys' identities. */
-interface KeyContext {
+/** What reading a member's key needs: the document, what its aliases name, and its keys' identities. */
+export interface KeyContext {
   readonly text: string;
-  readonly targets: AliasTargets;
+  /** The node a slot stands for: what an alias names, or itself. */
+  readonly resolve: (slot: Slot) => ValueNode | null;
   readonly identities: KeyIdentities;
+}
+
+/**
+ * What reading one document's member keys needs, or the defect that stops it: an alias naming no
+ * anchor before it, or collection keys past {@link KEY_COMPARISON_STEPS} to compare.
+ *
+ * @param text - The stream
+ * @param lines - Its line table
+ * @param root - The document's composed root
+ * @param schema - The schema it was composed under, whose tags resolve an untagged scalar key
+ */
+export function keyContext(text: string, lines: readonly number[], root: Slot, schema: Schema): KeyContext | UnreadData {
+  const resolved = resolveAliases(root);
+  if ('unresolved' in resolved) return placedDefect('DATA_PARSE_ERROR', 'An alias names no anchor before it', offsetOf(resolved.unresolved), lines);
+  const { targets } = resolved;
+  const identities = KeyIdentities.compare(root, targets, schema.tags);
+  if ('exhausted' in identities) return keyComparisonDefect(identities.exhausted, lines);
+  return { text, identities, resolve: (slot) => (isAlias(slot) ? targets.get(slot) as ValueNode : slot) };
 }
 
 /** The core schema's tags a key's identity names directly. */
@@ -1081,10 +1098,10 @@ function memberOffset(pair: Pair): number {
  * @returns Its key: a string key's value (an alias to a string scalar reads as that string), any
  *   other key's trimmed source text
  */
-function memberKey(pair: Pair, { text, targets }: KeyContext): MemberKey {
+export function memberKey(pair: Pair, { text, resolve }: KeyContext): MemberKey {
   const keyNode = pair.key as Slot;
   const offset = memberOffset(pair);
-  const resolved = isAlias(keyNode) ? targets.get(keyNode) : keyNode;
+  const resolved = resolve(keyNode);
   if (isScalar(resolved) && typeof resolved.value === 'string') return { key: resolved.value, nonString: false, offset };
   const range = keyNode?.range;
   const source = range === undefined || range === null ? '' : text.slice(range[0], range[1]).trim();

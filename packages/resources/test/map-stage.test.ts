@@ -3,6 +3,7 @@ import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { keyContent, parseContentKey } from '../src/content-key.js';
+import { mimeTypeForPath } from '../src/mime-type.js';
 import { type LoadedMap, loadMap } from '../src/modules/load-map.js';
 import { ParseLimitError, ParseWorkerDiedError, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_INSTANCE_DEMANDED, runDataStage } from '../src/projection/data-stage.js';
@@ -35,7 +36,13 @@ const KINDS = moduleOf('{ hits: { kind: { type: \'text\', oneOf: [\'a\', \'b\'] 
 
 const PRINTS = moduleOf('{ hits: { at: { type: \'integer\' } } }', 'console.log("read", text); return { hits: [] };');
 
-const MODULES = { raw_prints: PRINTS, raw_lines: LINES, raw_fails: FAILS, raw_nuls: NULS, raw_kinds: KINDS, raw_marked: MARKED, raw_maybe: MAYBE };
+/** The names at the top of each document, of data alone, and of data beside every other file. */
+const NAMES = moduleOf('{ names: { name: { type: \'text\', max: 64 } } }', "return { names: tree.documents.flatMap(({ entries = [] }) => entries.map(({ key }) => ({ name: String(key.value) }))) };").replace("['raw']", "['json', 'jsonc', 'yaml']").replace('{ text, binary }', '{ tree }');
+const ARRIVED = moduleOf('{ arrived: { kind: { type: \'text\', oneOf: [\'json\', \'raw\', \'binary\'] } } }', "return { arrived: [{ kind: binary ? 'binary' : kind }] };").replace("['raw']", "['json', 'raw']").replace('{ text, binary }', '{ kind, binary }');
+/** One that reads data and fails on every other file. */
+const DATA_ONLY = moduleOf('{ hits: { at: { type: \'integer\' } } }', "if (kind === 'raw') throw new Error('no data'); return { hits: [] };").replace("['raw']", "['json', 'raw']").replace('{ text, binary }', '{ kind }');
+
+const MODULES = { data_names: NAMES, data_arrived: ARRIVED, data_only: DATA_ONLY, raw_prints: PRINTS, raw_lines: LINES, raw_fails: FAILS, raw_nuls: NULS, raw_kinds: KINDS, raw_marked: MARKED, raw_maybe: MAYBE };
 type Name = keyof typeof MODULES;
 const loaded = new Map<Name, LoadedMap>();
 beforeAll(async () => {
@@ -76,7 +83,7 @@ async function staged({ maps, files, unmapped = [], root = '/repo', over = {}, s
     projection: {
       roots: [rootAt(root)],
       resolutionContexts: [],
-      resourceRealizations: [...keyed].map(([path, { key }]) => ({ extentId: 'e', path, contentKey: key, contentState: 'keyed', contentFaultClass: null, mime: null })),
+      resourceRealizations: [...keyed].map(([path, { key }]) => ({ extentId: 'e', path, contentKey: key, contentState: 'keyed', contentFaultClass: null, mime: mimeTypeForPath(path) })),
     },
     maps: Object.keys(maps).map((name) => reached(name, name as Name)),
     routing: mapsRoutingFor({ resources: { maps: config, unmapped } }),
@@ -267,6 +274,97 @@ describe('a file that gives no rows', () => {
       return [...routesOf(result, 'raw_lines'), ...routesOf(result, 'raw_nuls')];
     }));
     expect(codes).toEqual(['BLOB_UNREADABLE', 'BLOB_CONTENT_CHANGED'].map((code) => [['a.txt', 'refused', code], ['a.txt', 'refused', code]]));
+  });
+});
+
+describe('a map of parsed data', () => {
+  const NUL = 'a\0';
+
+  it('gets each file as its kind, and counts what it takes no kind of', async () => {
+    const result = await staged({ maps: { data_names: {} }, files: { 'a.json': '{"a": 1}', 'tsconfig.json': '{ // why\n "b": 1 }', 'c.yaml': 'c: 1\n---\nd: 1\n', 'd.md': 'x', '.env': 'x', 'e.md': 'x' } });
+    expect(rowsOf(result, 'data_names', 'names').map((row) => { const { path, variant, name } = row as Record<string, unknown>; return [path, variant, name]; }))
+      .toEqual([['a.json', 'json', 'a'], ['tsconfig.json', 'jsonc', 'b'], ['c.yaml', 'yaml', 'c'], ['c.yaml', 'yaml', 'd']]);
+    expect(mapOf(result, 'data_names')).toMatchObject({ examined: 3, dropped: { '.env': 1, '.md': 2 } });
+    expect(result.noRows).toEqual([]);
+  });
+
+  it('is one job for all the maps of a kind, and another for the same text as another kind', async () => {
+    const jobs: string[] = [];
+    await staged({
+      maps: { data_names: {}, data_arrived: {}, raw_nuls: {} }, files: { 'a.json': '{}', 'b.json': '{}', 'c.yaml': '{}' },
+      over: { runJob: jobsHere((job) => jobs.push(`${job.task} ${'kind' in job ? job.kind : ''} ${'programs' in job ? String(job.programs.length) : ''}`)) },
+    });
+    expect(jobs.toSorted((a, b) => (a < b ? -1 : 1))).toEqual(['data json 2', 'data yaml 1', 'raw  2']);
+  });
+
+  it('has no rows of a file that does not parse, or whose name is on the list of credential files', async () => {
+    const result = await staged({ maps: { data_names: {} }, files: { 'a.json': '{', '.yarnrc.yml': `npmAuthToken: ${TOKEN}`, 'b.json': '{}' } });
+    expect(routesOf(result, 'data_names')).toEqual([['a.json', 'defective', 'DATA_PARSE_ERROR'], ['.yarnrc.yml', 'refused', 'MAP_CREDENTIAL_FILE'], ['b.json', 'facts', null]]);
+    expect(result.noRows.map(({ message }) => message).join('\n')).toContain('its name is on the list of credential files, whose files reach a map only as `raw`, and the map does not list it');
+    expect(JSON.stringify(result.noRows)).not.toContain(TOKEN);
+  });
+
+  it('gets bytes that are no text as `raw` where it lists that, and else has no rows of them', async () => {
+    const result = await staged({ maps: { data_names: {}, data_arrived: {} }, files: { 'a.json': NUL, 'b.md': 'x', 'c.json': '1' } });
+    expect(routesOf(result, 'data_names')).toEqual([['a.json', 'defective', 'BLOB_NOT_TEXT'], ['c.json', 'facts', null]]);
+    expect(rowsOf(result, 'data_arrived', 'arrived')).toMatchObject([{ path: 'a.json', variant: 'raw', kind: 'binary' }, { path: 'b.md', variant: 'raw', kind: 'raw' }, { path: 'c.json', variant: 'json', kind: 'json' }]);
+  });
+
+  it('has each file under the kind its module was given, on a first run and from the store alike', async () => {
+    // `c.txt` holds the bytes of `a.json`: as `raw` they are one content, mapped once.
+    const files = { 'a.json': NUL, 'b.json': NUL, 'c.txt': NUL, 'd.json': '1' };
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const jobs: string[] = [];
+    const run: Run = { maps: { data_arrived: {} }, files, store, over: { runJob: jobsHere((job) => jobs.push(job.task)) } };
+    const kinds = (result: Staged, table: string): unknown[] => rowsOf(result, 'data_arrived', table).map((row) => { const { path, variant, kind } = row as Record<string, unknown>; return [path, variant, kind]; });
+    const AS_RAW = ['a.json', 'b.json', 'c.txt'];
+    for (const result of [await staged(run), await staged({ ...run, over: { runJob: () => Promise.reject(new Error('nothing is left to map')) } }), await staged({ maps: run.maps, files })]) {
+      expect(kinds(result, 'arrived')).toEqual([...AS_RAW.map((path) => [path, 'raw', 'binary']), ['d.json', 'json', 'json']]);
+      expect(kinds(result, 'routes')).toEqual([...AS_RAW.map((path) => [path, 'raw', undefined]), ['d.json', 'json', undefined]]);
+      expect([result.noRows, mapOf(result, 'data_arrived').examined]).toEqual([[], 4]);
+    }
+    expect(jobs.toSorted((a, b) => (a < b ? -1 : 1))).toEqual(['data', 'raw']);
+  });
+
+  it('asks nothing of the `raw` rows of a file that is text', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const run: Run = { maps: { data_arrived: {} }, files: { 'a.json': '1' }, store };
+    await staged(run);
+    const before = readWorkCounters();
+    const again = await staged(run);
+    const after = readWorkCounters();
+    expect([after['rowSet.storeServed'] - before['rowSet.storeServed'], after['map.filesMapped'] - before['map.filesMapped']]).toEqual([1, 0]);
+    expect(rowsOf(again, 'data_arrived', 'arrived')).toMatchObject([{ variant: 'json', kind: 'json' }]);
+  });
+
+  it('a failure kept for the same bytes as `raw` is not served to a file that arrives as data', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    await staged({ maps: { data_only: {} }, files: { 'a.txt': '{"a":1}' }, store });
+    const before = readWorkCounters()['rowSet.storeServed'];
+    const result = await staged({ maps: { data_only: {} }, files: { 'a.json': '{"a":1}' }, store });
+    expect([routesOf(result, 'data_only'), readWorkCounters()['rowSet.storeServed'] - before]).toEqual([[['a.json', 'facts', null]], 0]);
+  });
+
+  it('that a run stopped may be too much to read, so leaving the file out comes first', async () => {
+    const stopped = (task: string): Partial<MapStageInput> => ({ runJob: ((job: { task: string }) => (job.task === task ? Promise.reject(new ParseLimitError('heapMb', 5)) : Promise.reject(new Error('unasked')))) as never });
+    const { noRows: [data] } = await staged({ maps: { data_names: {} }, files: { 'a.json': '1' }, over: stopped('data') });
+    expect([data?.fix, data?.message]).toEqual([expect.stringMatching(/^run again; if it is refused on every run, keep it from the map .*, split the file, or have the map do less$/u), expect.stringContaining('Reading the file or mapping it used more than 5 MiB')]);
+    const { noRows: [raw] } = await staged({ maps: { raw_nuls: {} }, files: { 'a.txt': '1' }, over: stopped('raw') });
+    expect(raw?.fix).toMatch(/^run again; if it is refused on every run, have the map do less, or keep it/u);
+  });
+
+  it('is served by the store, each kind of the same text apart', async () => {
+    const store = new FakeFactStore(WIDE_STORE_BUDGETS);
+    const run: Run = { maps: { data_names: {} }, files: { 'a.json': '{"a": 1}', 'b.yaml': '{"a": 1}', 'c.json': '{' }, store };
+    const first = await staged(run);
+    const again = await staged({ ...run, over: { runJob: () => Promise.reject(new Error('nothing is left to map')) } });
+    expect(rowsOf(again, 'data_names', 'names')).toEqual(rowsOf(first, 'data_names', 'names'));
+    expect(routesOf(again, 'data_names')).toEqual([['a.json', 'facts', null], ['b.yaml', 'facts', null], ['c.json', 'defective', 'DATA_PARSE_ERROR']]);
+  });
+
+  it('that gets only files of no kind it takes is refused as one no file reaches', async () => {
+    const { refused } = await staged({ maps: { data_names: {} }, files: { 'a.md': 'x' } });
+    expect(refused.get('data_names')).toMatchObject({ code: 'CONFIG_INVALID', message: expect.stringContaining('.md (1)') as string });
   });
 });
 

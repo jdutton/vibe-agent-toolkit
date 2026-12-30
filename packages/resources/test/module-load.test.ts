@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ADDED_COLUMNS } from '../src/modules/declaration.js';
 import type { ModuleJob, RunModuleJob } from '../src/modules/jobs.js';
 import { loadMap, type MapLoad, type ModuleRefusal, reads } from '../src/modules/load-map.js';
-import { mapRaw } from '../src/modules/map-raw.js';
+import { mapFile } from '../src/modules/map-file.js';
 import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
 
 import { answering, ENTRY, filesOf, jobsHere, withLateFailures } from './helpers/map-modules.js';
@@ -36,7 +36,7 @@ describe('a module that loads', () => {
   it('gives a map its parameters', async () => {
     const answer = await load(answering('return 1;').replace('map:', "parameters: { most: { type: 'integer' }, names: { type: 'list', of: { type: 'text', oneOf: ['a', 'b'] } } }, map:").replace('({ text })', '({ parameters })').replace('answer(text)', "parameters.most + parameters.names.join() + Object.isFrozen(parameters.names)"), { parameters: { most: 7, names: ['b', 'a'] } });
     if (!answer.ok || !reads(answer.map, 'raw')) throw new Error('It was refused');
-    expect(await mapRaw(jobsHere(), [answer.map], { text: '', byteLength: 0 }, { keepPrinted: false })).toMatchObject([{ rows: { answers: [{ value: '7b,atrue' }] } }]);
+    expect(await mapFile(jobsHere(), [answer.map], { kind: 'raw', text: '', byteLength: 0 }, { keepPrinted: false })).toMatchObject([{ rows: { answers: [{ value: '7b,atrue' }] } }]);
   });
 
   it('may take the tables of another map', async () => {
@@ -163,7 +163,7 @@ describe('a module that is refused', () => {
 
 describe('a declaration that is refused', () => {
   it.each<readonly [string, string, string]>([
-    ['a kind this version does not build', "input: { kinds: ['raw', 'data'] }", '`input.kinds[1]`: This version of VAT builds only the kind `raw`, not `data`'],
+    ['a kind this version does not build', "input: { kinds: ['raw', 'data'] }", '`input.kinds[1]`: This version of VAT builds only the kinds `json`, `jsonc`, `jsonl`, `yaml`, `raw`, not `data`'],
     ['no kinds', 'input: { kinds: [] }', '`input.kinds`: List a kind'],
     ['rows for a map', "input: { kinds: ['raw'], rows: {} }", '`input`: This version of VAT does not know the key `rows`'],
     ['a key of its own', 'reads: 1', 'This version of VAT does not know the key `reads`'],

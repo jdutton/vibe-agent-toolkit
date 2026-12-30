@@ -7,12 +7,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { exportedNames, importedNames, refusals, TODAY } from '../compile-modules.js';
-import { ADDITIONS, ASYNC_MAP, changed, type Change } from '../later-types.js';
+import { ADDITIONS, ASYNC_MAP, changed, type Change, NEW_NODE } from '../later-types.js';
+import { README_MAPS } from '../readme-maps.js';
 
 const LATER = changed(TODAY, ADDITIONS.flatMap(({ changes }) => changes));
 
 /** Files of `test/modules` that compile whatever is added. */
-const MODULES = { 'paired-marks.map.ts': null, 'types.ts': null };
+const MODULES = { 'paired-marks.map.ts': null, 'types.ts': null, 'written-values.map.ts': null };
+
+/** The README's own. */
+const README = Object.fromEntries(README_MAPS.map((code, at) => [`readme-${String(at)}.ts`, code]));
 
 /** One module for each addition, that needs it. */
 const USES = Object.fromEntries(ADDITIONS.map(({ use }, at) => [`use-${String(at)}.ts`, use]));
@@ -27,7 +31,7 @@ const CALLABLE: Change = ['authoring', 'module: MapModule<I, S, P>): Defined', '
 
 describe('the types of vibe-agent-toolkit/authoring', () => {
   it('compile every module, and refuse what this version does not build', () => {
-    expect(refusals(TODAY, { ...MODULES, 'now-only.ts': null })).toStrictEqual([]);
+    expect(refusals(TODAY, { ...MODULES, ...README, 'now-only.ts': null })).toStrictEqual([]);
   });
 
   it('are each used by a module that must keep compiling', () => {
@@ -38,12 +42,16 @@ describe('the types of vibe-agent-toolkit/authoring', () => {
   });
 
   it('with every addition compile the same modules, and one that uses each', () => {
-    expect(refusals(LATER, { ...MODULES, ...USES })).toStrictEqual([]);
+    expect(refusals(LATER, { ...MODULES, ...README, ...USES })).toStrictEqual([]);
   });
 
   it('have none of the additions yet', () => {
     const refused = new Set(refusals(TODAY, USES).map((refusal) => refusal.split(':')[0]));
     expect(ADDITIONS.filter((_, at) => !refused.has(`use-${String(at)}.ts`)).map(({ name }) => name)).toStrictEqual([]);
+  });
+
+  it('cannot gain a type of data node: a module that names every one stops compiling', () => {
+    expect(refusals(changed(TODAY, [NEW_NODE]), MODULES)).toStrictEqual(['written-values.map.ts: Function lacks ending return statement and return type does not include \'undefined\'.']);
   });
 
   it('let no module call another, which an asynchronous map would break', () => {

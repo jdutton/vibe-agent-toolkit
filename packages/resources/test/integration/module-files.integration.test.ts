@@ -39,7 +39,7 @@ beforeAll(() => {
   rmSync(safePath.join(root, 'tools/gone.ts'));
   const listed = new Set([...gitLsFiles({ cwd: root, includeUntracked: true, unreadable: { degrade: () => undefined } }) ?? [], 'tools/folder/inner.json']);
   files = repositoryFiles({
-    root, listed, linksAsFiles: new Set([...gitLinksCheckedOutAsFiles(root) ?? [], safePath.join(root, 'real/inner.json')]), isCredentialFile: (path) => path.endsWith('secret.json'),
+    root, isListed: (path) => listed.has(path), linksAsFiles: new Set([...gitLinksCheckedOutAsFiles(root) ?? [], safePath.join(root, 'real/inner.json')]), isCredentialFile: (path) => path.endsWith('secret.json'),
   });
 });
 afterAll(() => { rmSync(safePath.join(root, '..'), { recursive: true, force: true }); });

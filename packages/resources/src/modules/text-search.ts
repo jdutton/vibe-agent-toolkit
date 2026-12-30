@@ -6,6 +6,7 @@
 import { keyedRecord } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
+import { compileConfigPattern } from '../config-pattern.js';
 import { DEFAULT_PARSE_LIMITS } from '../parse-limits.js';
 
 import { TableNameSchema } from './declaration.js';
@@ -13,15 +14,6 @@ import { AUTHORING_SPECIFIER } from './program.js';
 
 /** What config names as the search's `module`. */
 export const TEXT_SEARCH = 'vat:text-search';
-
-/** The regular expression of `match` and `flags`, or why they make none. */
-function compiled(match: string, flags: string): RegExp | Error {
-  try {
-    return RegExp(match, flags);
-  } catch (error) {
-    return error as Error;
-  }
-}
 
 const FLAGS = /^(?!.*(.).*\1)[imsu]*$/;
 const FLAGS_WANTED = 'Use only the flags `i`, `m`, `s` and `u`, each once: every match is found without `g`';
@@ -32,7 +24,7 @@ const SearchPatternSchema = z.strictObject({
   binary: z.literal(true, { error: 'Use only `true`: omit the key instead of writing `false`' }).optional(),
 }).superRefine(({ match, flags = '' }, context) => {
   // Wrong flags are one mistake, reported at `flags`.
-  const pattern = compiled(match, FLAGS.test(flags) ? flags : '');
+  const pattern = compileConfigPattern(match, FLAGS.test(flags) ? flags : '');
   if (pattern instanceof Error) context.addIssue({ code: 'custom', path: ['match'], message: pattern.message });
 });
 

@@ -4,8 +4,8 @@
  * `data__conditions`), minus the `blob` and `variant` columns the data stage adds.
  * A YAML stream (variant `yaml`) is handed to `data-yaml.ts`, an `.npmrc`
  * (variant `ini`) to `data-ini.ts`, and a `.yarnrc.yml` (variant `yarnrc`) is that YAML
- * extraction kept through `data-yarnrc.ts`'s key allowlist; this module is the one
- * importer of the first two.
+ * extraction kept through `data-yarnrc.ts`'s key allowlist; no lane outside this module
+ * reaches the first two.
  * The rules all of them hold their rows to (positions, last occurrence wins, lossy
  * numbers, the caps) are `data-row-rules.ts`.
  *
@@ -66,6 +66,7 @@
  * the file's start (the decode strips it); one anywhere else is a parse error.
  */
 
+import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
 import { appendAll } from '@vibe-agent-toolkit/utils';
 import jsonc from 'jsonc-parser';
 
@@ -87,9 +88,12 @@ import {
   memberOrder,
   placedDefect,
   type PlacedDefect,
+  plainNumber,
   pushNodeConditions,
   settleRows,
 } from './data-row-rules.js';
+import { packJson, TreePacker } from './data-tree.js';
+import { packYaml } from './data-yaml-tree.js';
 import { composeYaml, type ComposedYaml, extractYamlRows } from './data-yaml.js';
 import { keptYarnrcRows } from './data-yarnrc.js';
 import { lineStarts, positionOf } from './line-index.js';
@@ -143,6 +147,9 @@ export type RowSetExtraction<Rows, Code extends string> =
   | PlacedDefect<Code>
   | { readonly outcome: 'breach'; readonly limit: OutputLimitName; readonly found: number };
 
+/** Why a data file has no rows and no tree. */
+export type UnreadData = Exclude<RowSetExtraction<never, DataDefectCode>, { readonly outcome: 'rows' }>;
+
 /** What one data extraction answers ({@link RowSetExtraction}). */
 export type DataExtraction = RowSetExtraction<ExtractedDataRows, DataDefectCode>;
 
@@ -170,9 +177,6 @@ const PARSE_OPTIONS: Readonly<Record<JsonVariant, jsonc.ParseOptions>> = {
 /** The output caps an extraction is held to. */
 type Limits = Pick<ParseLimits, OutputLimitName>;
 
-/** Why a text was not parsed to a tree: its defect, or the output cap its shape alone breaches. */
-type Unparsed = Exclude<DataExtraction, { readonly outcome: 'rows' }>;
-
 /** One JSON text's tree, and how deep its containers nest. */
 interface JsonTree {
   readonly outcome: 'tree';
@@ -193,9 +197,9 @@ interface OpenParse {
   /** The output caps the job runs under. */
   readonly limits: Limits;
   /** The file as one YAML stream. */
-  readonly yaml: () => ComposedYaml | Unparsed;
+  readonly yaml: () => ComposedYaml | UnreadData;
   /** One JSON text of the file, the text `placement` starts, as a tree. */
-  readonly json: (text: string, variant: JsonVariant, placement: TextPlacement) => JsonTree | Unparsed;
+  readonly json: (text: string, variant: JsonVariant, placement: TextPlacement) => JsonTree | UnreadData;
 }
 
 /** A file that may hold credentials: the rows kept of it, and nothing they were read from. */
@@ -217,7 +221,7 @@ function dataParseOf(input: DataExtractInput, limits: Limits, consumers: number)
   const { text, variant } = input;
   if (variant === 'ini') return { variant, rows: once(() => extractIniRows(text, input.bom, limits)) };
   if (variant === 'yarnrc') return { variant, rows: once(() => keptYarnrcRows(extractYamlRows(input, composeYaml(text, limits), limits), text, limits)) };
-  const trees = new Map<number, JsonTree | Unparsed>();
+  const trees = new Map<number, JsonTree | UnreadData>();
   return {
     variant,
     input,
@@ -282,7 +286,7 @@ interface JsonDocumentRows {
  * @param placement - Where the text sits in its file
  * @returns The tree, a defect, or the `outputDepth` breach
  */
-function jsonTree(text: string, variant: JsonVariant, limits: Limits, placement: TextPlacement): JsonTree | Unparsed {
+function jsonTree(text: string, variant: JsonVariant, limits: Limits, placement: TextPlacement): JsonTree | UnreadData {
   const gate = depthGate(text, limits, placement);
   if (gate.outcome !== 'depth') return gate;
 
@@ -304,7 +308,7 @@ function jsonTree(text: string, variant: JsonVariant, limits: Limits, placement:
  * @param placement - Where the text sits in its file
  * @returns The document's rows, a defect, or the `outputDepth` breach
  */
-function jsonDocument(parse: OpenParse, text: string, variant: JsonVariant, placement: TextPlacement): JsonDocumentRows | Unparsed {
+function jsonDocument(parse: OpenParse, text: string, variant: JsonVariant, placement: TextPlacement): JsonDocumentRows | UnreadData {
   const tree = parse.json(text, variant, placement);
   if (tree.outcome !== 'tree') return tree;
   const { root, depth } = tree;
@@ -333,6 +337,42 @@ function extractJsonRows(parse: OpenParse, variant: JsonVariant): DataExtraction
     conditions,
   };
   return settleRows(rows, limits, { rows: 0, bytes: 0, depth: document.maxDepth });
+}
+
+/** A data file as a map gets it: a `PackedTree` as text (`data-tree.ts`), or why it has none. */
+export type DataTreeRead = { readonly outcome: 'tree'; readonly packed: string } | UnreadData;
+
+/**
+ * Read one data file for its maps, by the parse and the refusals of the `data` instance. Its caps on
+ * rows are not a tree's, so they are not applied; how deep it may nest is.
+ *
+ * @param text - The decoded text, BOM stripped
+ * @param kind - How it is read
+ * @param limits - The output caps in force
+ */
+export function readDataTree(text: string, kind: DataKind, limits: Limits): DataTreeRead {
+  const packer = new TreePacker();
+  const uncapped = { ...limits, outputRows: Number.POSITIVE_INFINITY, outputBytes: Number.POSITIVE_INFINITY };
+  const unread = kind === 'yaml' ? packYamlText(text, uncapped, packer) : packJsonText(text, kind, uncapped, packer);
+  return unread ?? { outcome: 'tree', packed: packer.packed() };
+}
+
+function packYamlText(text: string, limits: Limits, packer: TreePacker): UnreadData | undefined {
+  const composed = composeYaml(text, limits);
+  return composed.outcome === 'composed' ? packYaml(text, composed, limits, packer) : composed;
+}
+
+/** Every JSON text of a file, one after the other, so that no more than one tree is held at a time. */
+function packJsonText(text: string, kind: Exclude<DataKind, 'yaml'>, limits: Limits, packer: TreePacker): UnreadData | undefined {
+  const starts = lineStarts(text);
+  const variant = kind === 'jsonl' ? 'json' : kind;
+  for (const { text: record, base } of kind === 'jsonl' ? jsonRecords(text) : [{ text, base: 0 }]) {
+    const tree = jsonTree(record, variant, limits, { doc: DOC, base, starts });
+    if (tree.outcome !== 'tree') return tree;
+    const lone = packJson(tree.root, record, base, packer);
+    if (lone !== undefined) return loneSurrogateDefect({ ...lone, offset: base + lone.offset }, starts);
+  }
+  return undefined;
 }
 
 /** A line holding only spaces and tabs, JSON's whitespace within a line: no record. */
@@ -367,6 +407,9 @@ function jsonLines(text: string): JsonLine[] {
   return lines;
 }
 
+/** A JSON Lines file's records: its lines but the blank ones. */
+const jsonRecords = (text: string): JsonLine[] => jsonLines(text).filter(({ text: line }) => !BLANK_LINE.test(line));
+
 /**
  * A JSON Lines file's row set: one document per record (a line, ended by LF, holding anything but
  * spaces and tabs), each read by the strict JSON rules and placed in the file. The first record that
@@ -383,8 +426,7 @@ function extractJsonlRows(parse: OpenParse): DataExtraction {
   const nodes: ExtractedDataNode[] = [];
   const conditions: ExtractedDataCondition[] = [];
   let maxDepth = 0;
-  for (const { text: record, base } of jsonLines(text)) {
-    if (BLANK_LINE.test(record)) continue;
+  for (const { text: record, base } of jsonRecords(text)) {
     const read = jsonDocument(parse, record, 'json', { doc: documents.length, base, starts });
     if (read.outcome !== 'document') return read;
     documents.push(read.document);
@@ -607,10 +649,7 @@ function nodeRow(pending: PendingNode, ordinal: number, text: string, placement:
  *   string or boolean; null for null, an object or an array
  */
 function scalarValue(node: jsonc.Node, lexeme: string | null): string | number | boolean | null {
-  if (lexeme !== null) {
-    const number = Number(lexeme);
-    return number === 0 ? 0 : number;
-  }
+  if (lexeme !== null) return plainNumber(Number(lexeme));
   if (node.type === 'string' || node.type === 'boolean') return node.value as string | boolean;
   return null;
 }
