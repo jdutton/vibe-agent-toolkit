@@ -4,9 +4,9 @@
  */
 
 import type { ResourceCheck } from '@vibe-agent-toolkit/resources';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { askAll, checkRun, queryLaneDirs } from '../helpers/query-lane-asks.js';
+import { askAll, checkRun, suiteTree } from '../helpers/query-lane-asks.js';
 
 const TOKEN = 'made-up-token-52';
 /** Calls in a chain that TypeScript parses, and overflows on when it is asked about a name. */
@@ -60,20 +60,11 @@ const TREE = {
   'src/e.mts': 'export class E {}\n',
 };
 const NEWER = 'src/newer.ts';
-const dirs = queryLaneDirs();
-let root = '';
-beforeAll(() => {
-  dirs.freshCache();
-  root = dirs.plantTree(TREE);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-  dirs.removeAll();
-});
+const { dirs, root } = suiteTree(TREE);
 
 describe('a map of scripts', () => {
   it('is given each file as the kind `ts` reads it as', async () => {
-    const { rows: [mapped, routed], findings } = await askAll(root, ["SELECT path, variant, kind, name FROM every_class__classes WHERE path GLOB 'src/*' ORDER BY path", 'SELECT path, variant FROM ts__routes ORDER BY path']);
+    const { rows: [mapped, routed], findings } = await askAll(root(), ["SELECT path, variant, kind, name FROM every_class__classes WHERE path GLOB 'src/*' ORDER BY path", 'SELECT path, variant FROM ts__routes ORDER BY path']);
     expect(findings).toEqual([]);
     expect(mapped).toEqual([['a.ts', 'ts', 'A'], ['b.tsx', 'tsx', 'B'], ['c.d.ts', 'dts', 'C'], ['d.jsx', 'js', 'D'], ['e.mts', 'ts', 'E']]
       .map(([file, kind, name]) => ({ path: `src/${String(file)}`, variant: kind, kind, name })));
@@ -81,7 +72,7 @@ describe('a map of scripts', () => {
   });
 
   it('may list the whole tree: a credential file is no script, so it is counted as dropped and the check passes', async () => {
-    const { issues, maps } = await checkRun(root, CHECKS, []);
+    const { issues, maps } = await checkRun(root(), CHECKS, []);
     expect(issues).toEqual([]);
     expect(maps['every_class']).toEqual({ files: 7, dropped: { '.env': 1, '.yaml': 1 } });
   });

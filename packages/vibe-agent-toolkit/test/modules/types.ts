@@ -1,8 +1,8 @@
 /** What the types accept and refuse, today and after every addition `later-types.ts` lists. */
 
 import {
-  defineMap, defineReduce, type AskGlobal, type ColumnSpec, type DataKind, type DataNode, type DataTree, type DeclarationsOf, type Defined, type GlobalStatus, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
-  type Parsed, type ReadColumn, type ReduceInput, type ReduceSpec, type Row, type Rows, type RowSpecs, type Source, type TableSpecs, type ts, type TsApi, type TsKind,
+  defineMap, defineReduce, type AskGlobal, type ColumnSpec, type DataKind, type DataNode, type DataTree, type DeclarationsOf, type Defined, type Fence, type GlobalStatus, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
+  type Parsed, type ReadColumn, type ReduceInput, type ReduceSpec, type Root, type Row, type Rows, type RowSpecs, type Source, type TableSpecs, type ts, type TsApi, type TsKind,
 } from 'vibe-agent-toolkit/authoring';
 
 declare function take(value: unknown): void;
@@ -121,6 +121,39 @@ export function resolvesNames(file: MapInput<{ readonly kinds: readonly ['ts', '
   // @ts-expect-error an answer VAT does not give
   if (ask(name) === 'global') return null;
   return found?.some((each) => file.ts.isImportSpecifier(each)) === true ? 'imported' : ask(name);
+}
+/** A Markdown file arrives as an `mdast` tree, with its fenced blocks. */
+export function receivesMarkdown(file: MapInput<{ readonly kinds: readonly ['markdown', 'raw'] }>): string {
+  // @ts-expect-error only a parsed file has fences
+  take(file.fences);
+  if (file.kind === 'raw') return file.text;
+  // @ts-expect-error a tree is no number: it is not `any`
+  const wrong: number = file.tree;
+  take(wrong);
+  // @ts-expect-error a node of no such type: with `@types/mdast` out of reach every one would do
+  const type: Root['children'][number]['type'] = 'headline';
+  take(type);
+  // @ts-expect-error the list is not the map's to change
+  file.fences.push(...file.fences);
+  return headingsOf(file.tree).join() + file.fences.map(stepsOf).join();
+}
+/** The front matter is a node beside the rest. */
+export const headingsOf = (tree: Root): readonly number[] => tree.children.flatMap((node) => {
+  if (node.type === 'yaml') return [node.value.length];
+  return node.type === 'heading' ? [node.depth] : [];
+});
+/** A fence parses as what a map of a file of that kind is given, or as nothing. */
+export function stepsOf(fence: Fence): number {
+  const data = fence.parse(fence.info === 'json' ? 'json' : 'yaml');
+  // @ts-expect-error it may not parse
+  take(data.tree);
+  // @ts-expect-error a fence is no fence's text
+  fence.parse('markdown');
+  // @ts-expect-error nor is it parsed as it is
+  fence.parse('raw');
+  const script = fence.parse('ts');
+  const classes = script?.tree.statements.filter(script.ts.isClassDeclaration) ?? [];
+  return data === null ? classes.length : data.tree.documents.length + fence.positionAt(0).line;
 }
 /** What the tree's own compiler offers and a map does not get. */
 export function notOffered(node: ts.Node, api: TsApi): void {

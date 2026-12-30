@@ -73,8 +73,8 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
    (one or several) and the paths it applies to, which together are its routing, its parameters,
-   each stated in config, and its declared tables. Built for the `raw` kind, the data kinds (JSON, JSON Lines, YAML) and TypeScript and JavaScript, where a map
-   may also ask what a name in the file refers to, its rows stored.
+   each stated in config, and its declared tables. Built for the `raw` kind, the data kinds (JSON, JSON Lines, YAML), TypeScript and JavaScript, where a map
+   may also ask what a name in the file refers to, and Markdown, whose fenced blocks a map may have parsed as data or a script, its rows stored.
    It runs on the one parse per file per kind, cached per map under its
    [row-set identity](./fact-extractors.md#row-set-identity), held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree

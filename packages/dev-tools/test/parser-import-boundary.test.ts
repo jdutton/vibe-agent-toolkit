@@ -72,6 +72,7 @@ const PARSER_MODULES: ReadonlySet<string> = new Set([
   'ts-export-rows',
   'compile',
   'closed-typescript',
+  'markdown-tree',
 ]);
 
 /** A module specifier's base name without its runtime extension (`.js` or `.cjs`). */
@@ -268,6 +269,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
     'compiles one module an adopter wrote, on a parse thread (worker closure); imported by the parser loader alone.',
   'packages/resources/src/modules/closed-typescript.ts':
     'the tree a map of scripts is given: the vendored TypeScript run once more, in a context of its own, and the ts extractor\'s parse (worker closure); imported by the parser loader alone.',
+  'packages/resources/src/modules/markdown-tree.ts':
+    'the tree and the fences a map of Markdown is given, by the same unified/remark processor (worker closure); imported by the parser loader alone.',
   'packages/resource-compiler/src/transformer/ast-helpers.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/import-detector.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/module-generator.ts': PROJECT_TYPESCRIPT,
@@ -322,6 +325,10 @@ describe('only the parse worker\'s closure imports a parser', () => {
       .filter(([, found]) => found.some((specifier) => /claude-memory(?:\.js)?$/.test(specifier)))
       .map(([file]) => file);
     expect(readers).toEqual(['packages/resources/src/parser-loader.ts']);
+  });
+
+  it('no shipped src imports the Markdown reader of maps but the parser loader', () => {
+    expect(importersOf(/markdown-tree(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
   });
 
   it('no shipped src imports the data extractor but the parser loader and the tsconfig parse, nor jsonc-parser or the YAML or .npmrc extractor but the extractor, nor ini but the .npmrc extractor', () => {

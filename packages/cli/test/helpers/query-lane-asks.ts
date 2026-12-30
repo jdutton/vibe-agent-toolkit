@@ -9,7 +9,7 @@ import type { ResourceCheck } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
-import { vi } from 'vitest';
+import { afterAll, beforeAll, vi } from 'vitest';
 
 import { createProgressWriter, rowsWatchOf } from '../../src/commands/resources/check-progress.js';
 import { runOutcome } from '../../src/commands/resources/check.js';
@@ -50,6 +50,21 @@ export function queryLaneDirs(): QueryLaneDirs {
     },
     removeAll: () => { for (const dir of made.splice(0)) removeTempDir(dir); },
   };
+}
+
+/** One tree for a whole suite, and its own store: both are made before its first test and removed after its last. */
+export function suiteTree(files: Readonly<Record<string, string>>): { readonly dirs: QueryLaneDirs; readonly root: () => string } {
+  const dirs = queryLaneDirs();
+  let root = '';
+  beforeAll(() => {
+    dirs.freshCache();
+    root = dirs.plantTree(files);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    dirs.removeAll();
+  });
+  return { dirs, root: () => root };
 }
 
 /** One answered run: what each statement returned, the findings of the routed files with no rows, where the population came from, and whether it held every per-file row. */

@@ -28,7 +28,7 @@
  * ## Deferred
  *
  * Importing this module loads no TypeScript (it imports only `cache-namespace.js`,
- * `memoized-load.js`, `parse-cache.js`, the utilities that read a file, and `node:url`): the `import()` is inside
+ * `memoized-load.js`, `parse-cache.js`, `parse-limits.js`, the utilities that read a file, and `node:url`): the `import()` is inside
  * {@link loadVendoredTypeScript}, so a run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
  * tsconfig parse (`projection/tsconfig-parse.ts`), the `ts` extractor (`projection/ts-extractor.ts`) and the compile
  * of an adopter's module (`modules/compile.ts`) and the TypeScript maps are given trees by (`modules/closed-typescript.ts`,
@@ -46,6 +46,7 @@ import { outside } from '@vibe-agent-toolkit/utils/io';
 import { ownManifest } from './cache-namespace.js';
 import { memoizedLoad } from './memoized-load.js';
 import { ParserUnavailableError } from './parse-cache.js';
+import { isStackOverflow } from './parse-limits.js';
 import type ts from './vendor/typescript.cjs';
 
 /**
@@ -158,14 +159,14 @@ async function importVendoredTypeScript(): Promise<VendoredTypeScript> {
  * The same file evaluated by `evaluate`, for a caller that needs its values to be of a context of its own.
  *
  * @param evaluate - Runs the file's code as the CommonJS module it is, and returns its `module.exports`
- * @throws {ParserUnavailableError} As {@link loadVendoredTypeScript}
+ * @throws {ParserUnavailableError} As {@link loadVendoredTypeScript}. A full stack is thrown as it is: a map may ask from deep in its own calls
  */
 export function evaluateVendoredTypeScript(evaluate: (code: string) => unknown): VendoredTypeScript {
   let evaluated: unknown;
   try {
     evaluated = evaluate(decodeTextContent(outside.readFileSync('vatAsset', vendoredFile())).text);
   } catch (error) {
-    throw vendoredTypeScriptUnavailable(error);
+    throw isStackOverflow(error) ? error : vendoredTypeScriptUnavailable(error);
   }
   return checkedShape(evaluated as Partial<VendoredTypeScript> | undefined);
 }

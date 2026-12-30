@@ -4,19 +4,21 @@ import vm from 'node:vm';
 
 import type { ColumnSpec, DataKind } from '@vibe-agent-toolkit/schema/module-types';
 
-import { type OutputLimitName, overflowMessage, type ParseLimits } from '../parse-limits.js';
-import type { DataTreeRead, UnreadData } from '../projection/data-extractor.js';
+import { isStackOverflow, type OutputLimitName, overflowMessage, type ParseLimits } from '../parse-limits.js';
+import type { UnreadData } from '../projection/data-extractor.js';
 import { looksBinary } from '../projection/document-facts.js';
 import { lineStarts, positionOf } from '../projection/line-index.js';
 import { once } from '../projection/row-set-consumers.js';
 import type { UnreadTs } from '../projection/ts-extractor.js';
 
-import type { ReadScript } from './closed-typescript.js';
+import { type FencesOfFile, fencesOfFile } from './fences.js';
 import { type ModuleContext, openModuleContext, settlePromises } from './frozen-context.js';
 import type { InsideDeclared, InsideMapped, InsideProgram, InsideScript, InsideStop, ReturnCaps } from './inside-context.js';
-import type { DataJob, DescribeAnswer, DescribeJob, MapAnswer, ModuleJobAnswer, RawJob, ReduceAnswer, ReduceJob, Spoiled, Stopped, TsJob } from './jobs.js';
+import type { DescribeAnswer, DescribeJob, FileJob, MapAnswer, ModuleJobAnswer, ReduceAnswer, ReduceJob, Spoiled, Stopped } from './jobs.js';
 import type { LateFailure } from './late-failures.js';
+import type { ParsedMarkdown, TooDeep } from './markdown-tree.js';
 import { DEFAULT_NAME, type ModulePlace, NAMED, PASS_ON, type PackedProgram, type Program, type ProgramFile, unpackProgram } from './program.js';
+import type { ReadTree } from './read-tree.js';
 import { checkReducedRows, checkRows, type OverLimit } from './rows.js';
 import { type SortedRows, sortedRows } from './sorted-rows.js';
 import { sourceLineOf } from './source-lines.js';
@@ -28,8 +30,6 @@ type CodeFile = Extract<ProgramFile, { kind: 'code' }>;
 type WhyStopped = Stopped | OverLimit;
 /** Gives what the thread's promises failed with since it was last asked, once those due have failed. */
 type TakeLate = () => Promise<readonly LateFailure[]>;
-/** Parses the file of a job that maps a parsed one, or says why it cannot be read. */
-export type ReadTree = (job: DataJob | TsJob) => DataTreeRead | ReturnType<ReadScript>;
 
 /** A file to map, with what every map of it would otherwise work out again. */
 interface MappedFile {
@@ -39,6 +39,7 @@ interface MappedFile {
   readonly ask: (given: ModuleContext['given'], caps: ReturnCaps) => string;
   /** What TypeScript threw in a map's question about a name, if it did. */
   readonly threw?: InsideScript['names']['threw'];
+  readonly fences?: FencesOfFile;
 }
 
 /** A file that arrives as it is. */
@@ -54,13 +55,28 @@ function mappedScript(text: string, parsed: InsideScript): MappedFile {
   return { text, starts: once(() => lineStarts(text)), ask: ({ script }, caps) => script(parsed, text, caps), threw: parsed.names.threw };
 }
 
+function mappedMarkdown(text: string, { packed, fences: found }: ParsedMarkdown, readTree: ReadTree): MappedFile {
+  const starts = once(() => lineStarts(text));
+  const fences = fencesOfFile(found, starts, readTree);
+  return { text, starts, ask: ({ markdown }, caps) => markdown(text, packed, caps), threw: fences.threw, fences };
+}
+
 /** The file of a job, ready to be mapped, or why it cannot be read. */
-function fileOf(job: RawJob | DataJob | TsJob, readTree: ReadTree): MappedFile | UnreadData | UnreadTs {
+function fileOf(job: FileJob, readTree: ReadTree): MappedFile | UnreadData | UnreadTs | TooDeep {
   if (job.task === 'raw') return mappedFile(job.content);
   const read = readTree(job);
-  if (read.outcome === 'script') return mappedScript(job.content, read.script);
-  return read.outcome === 'tree' ? mappedData(job.content, job.kind as DataKind, read.packed) : read;
+  switch (read.outcome) {
+    case 'script': return mappedScript(job.content, read.script);
+    case 'markdown': return mappedMarkdown(job.content, read, readTree);
+    case 'tree': return mappedData(job.content, (job as { readonly kind: DataKind }).kind, read.packed);
+    case 'defect':
+    case 'breach': return read;
+  }
 }
+/** A file of no text, which a program holds while it maps none. */
+const NO_FILE = mappedFile('');
+/** What the host of a file without fences is never asked. */
+const noFences = (): never => { throw new Error('The file has no fences'); };
 
 const stoppedBy = (problem: string, at: ModulePlace | null, words: string | null = null): Stopped => ({ outcome: 'stopped', problem, at, words });
 const past = (limit: OverLimit['limit'], value: number, found?: number): OverLimit => ({ outcome: 'over-limit', limit, value, ...found === undefined ? {} : { found } });
@@ -88,7 +104,7 @@ export class OpenProgram {
   readonly #context: ModuleContext;
   /** The files the engine has yet to compile. */
   readonly #waiting: CodeFile[];
-  #starts: () => readonly number[] = () => [0];
+  #file: Pick<MappedFile, 'starts' | 'fences'> = NO_FILE;
   /** Whether a promise of its own may fail: nothing listed makes one, so only the keyword `async` does, which no escape can spell. */
   readonly #makesPromises: boolean;
 
@@ -103,9 +119,11 @@ export class OpenProgram {
     this.#code = new Map(this.#waiting.map((file) => [file.path, file]));
     this.#context = openModuleContext({
       locate: (offset) => {
-        const { line, column } = positionOf(offset, this.#starts());
+        const { line, column } = positionOf(offset, this.#file.starts());
         return [line, column];
       },
+      locateInFence: (fence, offset) => (this.#file.fences?.host.locateInFence ?? noFences)(fence, offset),
+      parseFence: (fence, kind) => (this.#file.fences?.host.parseFence ?? noFences)(fence, kind),
     }, overflowMessage());
     this.promises = this.#context.promises;
     owners.set(this.promises, this);
@@ -124,8 +142,9 @@ export class OpenProgram {
   }
 
   /** Maps one file in modules run afresh. */
-  map({ text, starts, ask }: MappedFile, limits: ModuleLimits, keepPrinted: boolean): MapAnswer {
-    this.#starts = starts;
+  map(file: MappedFile, limits: ModuleLimits, keepPrinted: boolean): MapAnswer {
+    this.#file = file;
+    const { text, ask } = file;
     const { said, printed } = this.#ask<InsideMapped>(limits, (given) => ask(given, limits));
     const answer = said.outcome === 'returned' ? checkRows(this.#program.tables, said.returned, text, limits) : this.#whyStopped(said, limits);
     return { ...answer, printed: keepPrinted ? printed : [] };
@@ -153,6 +172,11 @@ export class OpenProgram {
     await late();
     this.#context.given.printed();
     return stopped;
+  }
+
+  /** Lets go of the file it mapped, with what was parsed of it. */
+  release(): void {
+    this.#file = NO_FILE;
   }
 
   /** What stands in place of `answer` for a module that `reason` stopped. */
@@ -219,8 +243,23 @@ function opened(packed: PackedProgram): OpenProgram {
   return program;
 }
 
+/**
+ * What a parser threw in what the map just answered for asked of it, or nothing.
+ *
+ * @throws What a parser threw on a fence for any cause but a full stack: that is VAT's fault or its install's, and no map's
+ */
+function spoiledBy({ threw, fences }: MappedFile, program: OpenProgram, answer: MapAnswer, limits: ModuleLimits): Spoiled | undefined {
+  const failed = fences?.failed();
+  if (failed !== undefined) {
+    if (!isStackOverflow(failed.error)) throw failed.error;
+    return { outcome: 'spoiled', asked: 'fence', answer: { ...past('stackMb', limits.stackMb), printed: answer.printed } };
+  }
+  const thrown = threw?.();
+  return thrown === undefined ? undefined : { outcome: 'spoiled', asked: 'name', answer: program.inPlaceOf(thrown.error, answer, limits) };
+}
+
 /** Runs a job of a compiled program's, on the thread that calls it. */
-export async function runProgramJob(job: DescribeJob | RawJob | DataJob | TsJob | ReduceJob, limits: ModuleLimits, late: TakeLate, readTree: ReadTree): Promise<ModuleJobAnswer<typeof job>> {
+export async function runProgramJob(job: DescribeJob | FileJob | ReduceJob, limits: ModuleLimits, late: TakeLate, readTree: ReadTree): Promise<ModuleJobAnswer<typeof job>> {
   if (job.task === 'describe') {
     const program = new OpenProgram(job.program);
     return program.settled(program.describe(limits), late, limits);
@@ -237,8 +276,9 @@ export async function runProgramJob(job: DescribeJob | RawJob | DataJob | TsJob 
     if ('outcome' in answers) return answers;
     const program = opened(packed);
     const answer = await program.settled(program.map(file, limits, job.keepPrinted), late, limits);
-    const threw = file.threw?.();
-    if (threw !== undefined) return { outcome: 'spoiled', answer: program.inPlaceOf(threw.error, answer, limits) };
+    const spoiled = spoiledBy(file, program, answer, limits);
+    program.release();
+    if (spoiled !== undefined) return spoiled;
     answers.push(answer);
     return answers;
   }, Promise.resolve([]));

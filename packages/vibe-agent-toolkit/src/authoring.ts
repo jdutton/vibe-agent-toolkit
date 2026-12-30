@@ -3,12 +3,14 @@
 import type {
   DataKind, DataTree, DeclarationsFor, Defined, Given, MapKind, MapSpec, NodeAt, NoParameters, ParameterSpecs, ReduceInput, ReduceSpec, Rows, Source, StatusFor, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
+import type { Root } from 'mdast';
 import type * as ts from 'typescript';
 
 export type {
   ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, GlobalStatus, Json, MapKind, MapSpec, NodeAt, Parameters,
   ParameterSpec, ParameterSpecs, ReadColumn, ReduceInput, ReduceSpec, Row, Rows, RowSpecs, Source, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
+export type { Root } from 'mdast';
 
 // eslint-disable-next-line unicorn/prefer-export-from -- `export type * as ts` does not compile, TypeScript being an `export =` module (TS2498), and its default export is missing for a project without `allowSyntheticDefaultImports`
 export type { ts };
@@ -18,7 +20,14 @@ export type MapInput<I extends MapSpec, P extends ParameterSpecs = NoParameters>
 export type Parsed<K extends MapKind> =
   K extends DataKind ? { readonly kind: K; readonly tree: DataTree; readonly nodeAt: NodeAt }
   : K extends TsKind ? { readonly kind: K; readonly tree: ts.SourceFile; readonly ts: TsApi; readonly declarationsOf: DeclarationsOf; readonly globalStatus: AskGlobal }
+  : K extends 'markdown' ? { readonly kind: K; readonly tree: Root; readonly fences: readonly Fence[] }
   : K extends 'raw' ? { readonly kind: K; readonly binary: boolean } : never;
+
+/** `info` is the words after the opening marks, or ''. `parse` gives null when the text does not parse: a broken example is not a broken file. */
+export interface Fence extends Source {
+  readonly info: string;
+  parse<K extends DataKind | TsKind>(kind: K): Parsed<K> | null;
+}
 
 export type DeclarationsOf = DeclarationsFor<ts.Identifier, ts.Declaration>;
 export type AskGlobal = StatusFor<ts.Identifier>;

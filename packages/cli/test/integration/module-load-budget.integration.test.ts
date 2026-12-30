@@ -795,30 +795,38 @@ describe('module load budget: where the resolved import graph loads TypeScript (
 
 /** The context a map of scripts gets TypeScript in. It reads the vendored file as text, so that file is on no list of loaded modules. */
 const CLOSED_TYPESCRIPT_NEEDLE = 'resources/dist/modules/closed-typescript.js';
+/** What that context calls the file it runs: listed once it has opened its TypeScript. */
+const CLOSED_TYPESCRIPT_NAME = 'typescript';
+/** The Markdown parser, which VAT's own reading of a file loads too, and the reader of maps. */
+const MARKDOWN_NEEDLES = ['remark-parse', 'resources/dist/modules/markdown-tree.js'] as const;
 
 describe('module load budget: where a map of scripts loads TypeScript (integration)', () => {
-  it('is in a parse worker, for a file it has no rows of; a run whose rows are stored, or that maps text and data alone, loads it nowhere', () => {
+  it('is in a parse worker, for a file it has no rows of; a run whose rows are stored, or that maps text and data alone, loads it nowhere, and a stored map of Markdown no parser', () => {
     const moduleOf = (kind: string, value: string): string => `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({ input: { kinds: ['${kind}'] }, tables: { sizes: { size: { type: 'integer' } } }, map: (file) => ({ sizes: [{ size: ${value} }] }) });\n`;
     const { scratch, tree, env } = committedTree('vat-modload-ts-map-', {
-      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    script_sizes: { module: ./tools/script.ts, include: ["src/**"] }\n    text_sizes: { module: ./tools/text.ts, include: ["src/**"] }\n    data_sizes: { module: ./tools/data.ts, include: ["src/**"] }\n',
+      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    script_sizes: { module: ./tools/script.ts, include: ["src/**"] }\n    text_sizes: { module: ./tools/text.ts, include: ["src/**"] }\n    data_sizes: { module: ./tools/data.ts, include: ["src/**"] }\n    fence_sizes: { module: ./tools/fence.ts, include: ["src/**"] }\n',
       'tools/script.ts': moduleOf('ts', 'file.tree.statements.length'),
       'tools/text.ts': moduleOf('raw', 'file.text.length'),
       'tools/data.ts': moduleOf('json', 'file.tree.documents.length'),
+      'tools/fence.ts': moduleOf('markdown', "file.fences[0].parse('json').tree.documents.length"),
       'src/a.ts': 'export const a = 1;\n',
       'src/b.json': '{}\n',
+      'src/c.md': '```json\n[]\n```\n',
     });
     try {
-      const loads = (sql: string): readonly [closed: number, worker: number, onMain: number] => {
-        const loaded = queryLoads(sql, tree, env);
-        return [loadsOffMainThread(loaded, CLOSED_TYPESCRIPT_NEEDLE), loadsOffMainThread(loaded, PARSE_WORKER_NEEDLE), loaded.mainThreadUrls.filter((url) => url.includes(CLOSED_TYPESCRIPT_NEEDLE)).length];
-      };
-      const [otherClosed, otherWorkers] = loads('SELECT size FROM text_sizes__sizes UNION ALL SELECT size FROM data_sizes__sizes');
-      expect([otherClosed, otherWorkers > 0]).toEqual([0, true]);
+      const others = queryLoads('SELECT size FROM text_sizes__sizes UNION ALL SELECT size FROM data_sizes__sizes', tree, env);
+      expect([CLOSED_TYPESCRIPT_NEEDLE, PARSE_WORKER_NEEDLE, MARKDOWN_NEEDLES[1]].map((needle) => loadsOffMainThread(others, needle) > 0)).toEqual([false, true, false]);
+      const fences = 'SELECT size FROM fence_sizes__sizes';
+      const [first, stored] = [queryLoads(fences, tree, env), queryLoads(fences, tree, env)];
+      expect(MARKDOWN_NEEDLES.map((needle) => [loadsOffMainThread(first, needle) > 0, stored.urls.some((url) => url.includes(needle))])).toEqual(MARKDOWN_NEEDLES.map(() => [true, false]));
+      expect(stored.urls.filter((url) => url.includes(PARSE_WORKER_NEEDLE))).toEqual([]);
+      expect(first.urls.includes(CLOSED_TYPESCRIPT_NAME), 'a map whose fence asks for data opens TypeScript').toBe(false);
       const scripts = 'SELECT size FROM script_sizes__sizes';
-      const [closed, , onMain] = loads(scripts);
-      expect([closed > 0, onMain]).toEqual([true, 0]);
-      expect(loads(scripts)).toEqual([0, 0, 0]);
+      const opening = queryLoads(scripts, tree, env);
+      expect([loadsOffMainThread(opening, CLOSED_TYPESCRIPT_NEEDLE) > 0, opening.urls.includes(CLOSED_TYPESCRIPT_NAME), opening.mainThreadUrls.some((url) => url.includes(CLOSED_TYPESCRIPT_NEEDLE))]).toEqual([true, true, false]);
+      const again = queryLoads(scripts, tree, env);
+      expect(again.urls.filter((url) => url.includes(CLOSED_TYPESCRIPT_NEEDLE) || url.includes(PARSE_WORKER_NEEDLE))).toEqual([]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

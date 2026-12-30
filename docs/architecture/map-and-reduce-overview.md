@@ -43,7 +43,7 @@ project writes for itself: it takes `ts`, reads the file's syntax tree and asks 
 | A fact VAT already extracts (links, headings, imports, JSON and YAML values) | A **built-in map**: query its table | Built |
 | A join, count or filter over rows | A **SQL rule**: `vat resources check` or `query` | Built |
 | Where a pattern stands in a file's text | **`vat:text-search`**, a map VAT ships: name the patterns in config | Built |
-| A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Built for a file's text (`raw`) and for parsed JSON, YAML, TypeScript and JavaScript |
+| A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Built for a file's text (`raw`) and for parsed JSON, YAML, TypeScript, JavaScript and Markdown |
 | A judge SQL says badly: a worklist, a fixed point over names | A **code reduce** over named SQL inputs, whose rows a SQL rule reads | Built: it runs on every run |
 | A derived relation computed from many files, where redoing it each run is the cost | A **stored reduce**: kept per subject, recomputed only when an input it read changed | Built for the TypeScript import graph and the tsconfig relations; yours would use the recorder library (`@vibe-agent-toolkit/utils/recorded-calls`), not yet wired into config |
 | What a running process, the clock, the network, gitignored build output or a type checker answers | **Stay outside VAT** | VAT stores facts about git content only |

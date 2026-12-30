@@ -29,9 +29,11 @@ export function pastLimitWords(past: PastLimit): string {
   return `${WORDS[past.limit](past.value, past.found)}${cause}`;
 }
 
-/** @returns As {@link pastLimitOfMap}, on TypeScript answering a map's question about a name */
-export function pastStackOfQuestion(value: number): string {
-  return `TypeScript ran out of the map's ${String(value)} MiB of stack answering a question about a name: the file is nested too deep, so exclude it, or the map asked from deep in calls of its own`;
+/** @returns As {@link pastLimitOfMap}, on a parser doing what a map asked of it */
+export function pastStackOfAsked(asked: 'name' | 'fence', value: number): string {
+  const stack = `ran out of the map's ${String(value)} MiB of stack`;
+  const what = asked === 'name' ? `TypeScript ${stack} answering a question about a name: the file` : `Reading a fence ${stack}: its text`;
+  return `${what} is nested too deep, so exclude ${asked === 'name' ? 'it' : 'the file'}, or the map asked from deep in calls of its own`;
 }
 
 /** The limits that parsing a file and mapping it are held to together: the job that passes one does not say in which. */

@@ -7,8 +7,8 @@
  * handed JSON text. The host hands over text, numbers, the caps they are held to, and functions the engine has just compiled. The host's own code
  * holds a module's value in one place, a late failure's reason, and passes it on unread.
  *
- * Two objects made elsewhere arrive here too. TypeScript's syntax trees come from a context of their own
- * (`closed-typescript.ts`), frozen through, and a module is given them as they are. The rows of a reduce come as arrays
+ * Two objects made elsewhere arrive here too. TypeScript's syntax trees, of a file or a fence, come from a context of their
+ * own (`closed-typescript.ts`), frozen through, and a module is given them as they are. The rows of a reduce come as arrays
  * of the host's, which only the code here reads, to make the rows that the module is given.
  *
  * `insideContext` is taken as text, so it can name nothing outside itself: what it needs, it is given.
@@ -25,10 +25,14 @@ import type { MadeBy } from './jobs.js';
 import type { ProgramFile } from './program.js';
 import type { SortedRows } from './sorted-rows.js';
 
-/** What the context asks of its host, which answers with numbers. */
+/** What the context asks of its host. */
 export interface ContextHost {
   /** Where a valid offset into the file's text lies. */
   readonly locate: (offset: number) => readonly [line: number, column: number];
+  /** Where a valid offset into the text of a fence, by its number, lies in the file. */
+  readonly locateInFence: (fence: number, offset: number) => readonly [line: number, column: number];
+  /** @returns A data tree as {@link Inside.data} takes it, a script, or null when the text is none of `kind`, one of {@link InsideOptions.fenceKinds} */
+  readonly parseFence: (fence: number, kind: string) => string | InsideScript | null;
 }
 
 /** Values of the host's that {@link insideContext} works to. */
@@ -44,6 +48,8 @@ export interface InsideOptions {
   readonly declarationDepth: number;
   /** The type of a data node by its code in a {@link PackedTree}. */
   readonly nodeTypes: readonly DataNode['type'][];
+  /** What a fence may be parsed as. */
+  readonly fenceKinds: readonly string[];
 }
 
 /** What the context is told of a program: how its files are tied, and not their code. */
@@ -108,6 +114,11 @@ export interface Inside {
   readonly data: (kind: DataKind, text: string, tree: string, caps: ReturnCaps) => string;
   /** @returns An {@link InsideMapped} */
   readonly script: (script: InsideScript, text: string, caps: ReturnCaps) => string;
+  /**
+   * @param packed - Its `tree` and `fences`, as JSON
+   * @returns An {@link InsideMapped}
+   */
+  readonly markdown: (text: string, packed: string, caps: ReturnCaps) => string;
   /** @returns An {@link InsideMapped} */
   readonly reduce: (rows: SortedRows, caps: ReturnCaps) => string;
   /** @returns The {@link InsideStop} of what a promise failed with */
@@ -131,7 +142,7 @@ interface Made {
  * @param global - The context's own global object
  * @param ownErrors - What tells the context's own errors
  */
-export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes }: InsideOptions, ownErrors: ErrorsOfContext): Made {
+export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes, fenceKinds }: InsideOptions, ownErrors: ErrorsOfContext): Made {
   type Loose = Record<PropertyKey, unknown>;
   type Callable = (...given: unknown[]) => unknown;
   type Read = () => unknown;
@@ -508,20 +519,49 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     }
     return node ?? null;
   };
-  const inputOf = (text: string, ofKind: object): object => freeze({
-    ...ofKind, text, parameters, bounded,
-    positionAt: freeze((offset: unknown) => {
-      if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > text.length) throw new RangeError('positionAt takes an offset into the text');
-      let place: readonly [number, number];
-      try {
-        place = host.locate(offset);
-      } catch {
-        // The host's error is of its own realm. All it can run out of is stack.
-        throw new RangeError(overflow);
-      }
-      return freeze({ line: place[0], column: place[1] });
-    }),
+  /** What the host answers. Its error is of its own realm, and all that this code may run out of is stack; what else a parser throws, the host fails the job for. */
+  const fromHost = <Value>(ask: () => Value): Value => {
+    try {
+      return ask();
+    } catch {
+      throw new RangeError(overflow);
+    }
+  };
+  const placesIn = (text: string, locate: ContextHost['locate']): Callable => freeze((offset: unknown) => {
+    if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > text.length) throw new RangeError('positionAt takes an offset into the text');
+    const [line, column] = fromHost(() => locate(offset));
+    return freeze({ line, column });
   });
+  const inputOf = (text: string, ofKind: object): object => freeze({ ...ofKind, text, parameters, bounded, positionAt: placesIn(text, host.locate) });
+
+  // What each kind of file has of its own.
+  const dataFile = (kind: DataKind, tree: string): object => ({ kind, tree: treeOf(tree), nodeAt });
+  const scriptFile = ({ kind, tree, ts, names: { declarationsOf, globalStatus }, errors: ofTypeScript }: InsideScript): object => {
+    contexts = [ownErrors, ofTypeScript];
+    return { kind, tree, ts, declarationsOf, globalStatus };
+  };
+  const kindsOfFence = new Set(eachOf(fenceKinds, String));
+  const kindWords = [...kindsOfFence].map((kind) => `\`${kind}\``).join(', ').replace(/, (?=[^,]*$)/u, ' or ');
+  const fenceOf = ({ info, text }: { readonly info: string; readonly text: string }, fence: number): object => {
+    const parsed = new Map<string, unknown>();
+    const parse = (kind: string): unknown => {
+      const read = fromHost(() => host.parseFence(fence, kind));
+      if (read === null) return null;
+      return freeze(typeof read === 'string' ? dataFile(kind as DataKind, read) : scriptFile(read));
+    };
+    return freeze({
+      info, text, positionAt: placesIn(text, (offset) => host.locateInFence(fence, offset)),
+      parse: freeze((kind: unknown) => {
+        if (typeof kind !== 'string' || !kindsOfFence.has(kind)) throw new TypeError(`A fence parses as ${kindWords}`);
+        if (!parsed.has(kind)) parsed.set(kind, parse(kind));
+        return parsed.get(kind);
+      }),
+    });
+  };
+  const markdownFile = (packed: string): object => {
+    const { tree, fences } = frozenJson(packed) as { readonly tree: object; readonly fences: readonly { readonly info: string; readonly text: string }[] };
+    return { kind: 'markdown', tree, fences: freeze(fences.map(fenceOf)) };
+  };
 
   /** The rows of a reduce, made here so that they are objects of its own context, and frozen. No declared name is `__proto__`, so each can be assigned. */
   const rowsOf = ({ texts, lists }: SortedRows): object => {
@@ -709,11 +749,9 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
         return { outcome: 'declared', made, declaration };
       }),
       raw: (text, binary, caps) => mapped(text, caps, () => ({ kind: 'raw', binary })),
-      data: (kind, text, tree, caps) => mapped(text, caps, () => ({ kind, tree: treeOf(tree), nodeAt })),
-      script: ({ kind, tree, ts, names: { declarationsOf, globalStatus }, errors: ofTypeScript }, text, caps) => {
-        contexts = [ownErrors, ofTypeScript];
-        return mapped(text, caps, () => ({ kind, tree, ts, declarationsOf, globalStatus }));
-      },
+      data: (kind, text, tree, caps) => mapped(text, caps, () => dataFile(kind, tree)),
+      script: (script, text, caps) => mapped(text, caps, () => scriptFile(script)),
+      markdown: (text, packed, caps) => mapped(text, caps, () => markdownFile(packed)),
       reduce: (rows, caps) => worked(caps, () => freeze({ rows: rowsOf(rows), parameters, bounded })),
       late: (reason) => answer(() => stopOf(reason)),
       printed: () => {

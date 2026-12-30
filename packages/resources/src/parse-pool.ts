@@ -432,10 +432,14 @@ function moduleKindOf(request: ParseWorkerJobRequest): ParserModuleKind {
     case 'tsconfig':
       return 'typescript';
     case 'module':
-      if (request.job.task === 'ts') return 'maps-ts';
-      return request.job.task === 'compile' ? 'typescript' : 'maps';
+      return MODULE_KIND_OF_TASK[request.job.task];
   }
 }
+
+/** {@link moduleKindOf} each step of an adopter's module, which the worker announces it by. */
+export const MODULE_KIND_OF_TASK = {
+  compile: 'typescript', describe: 'maps', raw: 'maps', data: 'maps', ts: 'maps-ts', markdown: 'maps-markdown', reduce: 'maps',
+} as const satisfies Readonly<Record<ModuleJob['task'], ParserModuleKind>>;
 
 /**
  * Asks a worker to hand back its parse-timing counters and close its port.

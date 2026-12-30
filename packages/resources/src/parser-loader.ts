@@ -13,7 +13,8 @@
  * which loads `jsonc-parser`, and reads the tree a map of a data file is given), and of the tsconfig parse (`projection/tsconfig-parse.js`)
  * and the `ts` instance's extractor (`projection/ts-extractor.js`) and the compiler of an adopter's module
  * (`modules/compile.js`), each of which loads the vendored TypeScript, and of what runs such a module
- * (`modules/run-program.js`) and gives it the tree of a script (`modules/closed-typescript.js`); `parse-worker.ts` is its only importer. `packages/dev-tools/test/parser-import-boundary.test.ts` holds that
+ * (`modules/run-program.js`) and gives it the tree of a script (`modules/closed-typescript.js`) or of a Markdown file
+ * (`modules/markdown-tree.js`); `parse-worker.ts` is its only importer. `packages/dev-tools/test/parser-import-boundary.test.ts` holds that
  * from the tree, both ways.
  *
  * ## Why the load is DEFERRED
@@ -41,12 +42,13 @@ import { memoizedLoad } from './memoized-load.js';
 import type { DocumentParserKind } from './mime-type.js';
 import type { ReadScript } from './modules/closed-typescript.js';
 import type { CompileModule } from './modules/compile.js';
+import type { ReadMarkdown } from './modules/markdown-tree.js';
 import type { runProgramJob } from './modules/run-program.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
 import type { OutputLimitName, ParseLimits } from './parse-limits.js';
 import type { DataExtractInput, readDataTree } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
-import type { ConsumerExtraction } from './projection/row-set-consumers.js';
+import { type ConsumerExtraction, once } from './projection/row-set-consumers.js';
 import type { TsExtract } from './projection/ts-extractor.js';
 import type { TsconfigParse } from './projection/tsconfig-parse.js';
 
@@ -109,6 +111,7 @@ const PARSER_MODULE_SPECIFIERS: Record<Exclude<ParserModuleKind, 'typescript'>, 
   ts: './projection/ts-extractor.js',
   maps: './modules/run-program.js',
   'maps-ts': './modules/closed-typescript.js',
+  'maps-markdown': './modules/markdown-tree.js',
 };
 
 /**
@@ -190,7 +193,8 @@ export function loadTsExtractor(): Promise<TsExtract> {
 /** The in-flight or settled loads of what compiles an adopter's module, what runs it and what parses a script for it, on {@link parserLoads}' terms. */
 const moduleCompilerLoads = new Map<'typescript', Promise<CompileModule>>();
 const moduleRunnerLoads = new Map<'maps', Promise<typeof runProgramJob>>();
-const scriptReaderLoads = new Map<'maps-ts', Promise<ReadScript>>();
+const scriptReaderLoads = new Map<'maps-ts', Promise<() => ReadScript>>();
+const markdownReaderLoads = new Map<'maps-markdown', Promise<ReadMarkdown>>();
 
 /**
  * Load the compiler of an adopter's module with the vendored TypeScript under it, once per thread.
@@ -216,15 +220,30 @@ export function loadModuleRunner(): Promise<typeof runProgramJob> {
 }
 
 /**
- * Load what parses a script for the maps, with a TypeScript of its own, once per thread.
+ * Load what parses a script for the maps, once per thread. It runs a TypeScript of its own the first time it is called,
+ * and then throws a {@link ParserUnavailableError} if the vendored file cannot be loaded.
  *
- * @throws {ParserUnavailableError} If its module or the vendored TypeScript cannot be loaded
+ * @throws {ParserUnavailableError} If its module cannot be imported
  */
-export function loadScriptReader(): Promise<ReadScript> {
+export function loadScriptReader(): Promise<() => ReadScript> {
   return memoizedLoad(scriptReaderLoads, 'maps-ts', () =>
     importThenLoad('maps-ts', PARSER_MODULE_SPECIFIERS['maps-ts'], async () => {
       const { openClosedTypeScript } = await import('./modules/closed-typescript.js');
-      return () => Promise.resolve(openClosedTypeScript());
+      const open = once(openClosedTypeScript);
+      return () => Promise.resolve(open);
+    }));
+}
+
+/**
+ * Load what parses a Markdown file for the maps, once per thread.
+ *
+ * @throws {ParserUnavailableError} If its module, or `remark` under it, cannot be imported
+ */
+export function loadMarkdownReader(): Promise<ReadMarkdown> {
+  return memoizedLoad(markdownReaderLoads, 'maps-markdown', () =>
+    importThenLoad('maps-markdown', PARSER_MODULE_SPECIFIERS['maps-markdown'], async () => {
+      const { readMarkdown } = await import('./modules/markdown-tree.js');
+      return () => Promise.resolve(readMarkdown);
     }));
 }
 

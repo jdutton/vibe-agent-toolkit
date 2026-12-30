@@ -12,7 +12,9 @@ import { LateFailures } from '../../src/modules/late-failures.js';
 import { Linker, type ModuleFile } from '../../src/modules/link.js';
 import { loadMap, type LoadedMap, reads } from '../../src/modules/load-map.js';
 import type { MapOutcome } from '../../src/modules/map-file.js';
+import { readMarkdown } from '../../src/modules/markdown-tree.js';
 import { AUTHORING_SPECIFIER, type CompiledModule, packProgram, type PackedProgram } from '../../src/modules/program.js';
+import { readTreeBy } from '../../src/modules/read-tree.js';
 import { mappedFile, OpenProgram, runProgramJob } from '../../src/modules/run-program.js';
 import { DEFAULT_PARSE_LIMITS, type ParseLimits } from '../../src/parse-limits.js';
 import { readDataTree } from '../../src/projection/data-extractor.js';
@@ -106,7 +108,7 @@ export function jobsHere(seen: (job: ModuleJob) => void = () => undefined, late:
   const held = { ...DEFAULT_PARSE_LIMITS, ...limits };
   const run = (job: ModuleJob): Promise<unknown> => {
     seen(job);
-    return job.task === 'compile' ? Promise.resolve(compileModule(typescript, job.path, job.content)) : runProgramJob(job, held, late, (of) => (of.task === 'ts' ? read()(of.content, of.kind, held) : readDataTree(of.content, of.kind, held)));
+    return job.task === 'compile' ? Promise.resolve(compileModule(typescript, job.path, job.content)) : runProgramJob(job, held, late, readTreeBy({ data: readDataTree, markdown: readMarkdown, script: once(read) }, held, (parse) => parse()));
   };
   return run as RunModuleJob;
 }

@@ -33,7 +33,7 @@ export const ADDITIONS: readonly Addition[] = [
   {
     name: 'a new kind',
     changes: [
-      ['module-types', "export type MapKind = DataKind | TsKind | 'raw';", "export type MapKind = DataKind | TsKind | 'raw' | 'css';"],
+      ['module-types', "export type MapKind = DataKind | TsKind | 'markdown' | 'raw';", "export type MapKind = DataKind | TsKind | 'markdown' | 'raw' | 'css';"],
       ['authoring', ": K extends 'raw' ? {", ": K extends 'css' ? { readonly kind: K; readonly tree: { readonly rules: readonly string[] } } : K extends 'raw' ? {"],
     ],
     use: `${IMPORT}export default defineMap({ input: { kinds: ['css', 'raw'] }, tables: { t: { n: { type: 'integer' } } },

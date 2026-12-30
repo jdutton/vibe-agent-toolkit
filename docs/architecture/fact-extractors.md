@@ -41,19 +41,19 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   `ts` route no file in common, so today each such job has one consumer. A `.npmrc` has no parsed
   form to share: its reader scans the text. Adopter maps share one parse among themselves, in a job of their own
   (`map-stage.ts`): a file that `data` or `ts` and a map both read is parsed once for each, by the same parser
-  (`data-extractor.ts`, `ts-extractor.ts`). A question about a name parses a script once more (see [What VAT deliberately does not do](#what-vat-deliberately-does-not-do)). Planned: maps as consumers of the built-in instances' own jobs.
+  (`data-extractor.ts`, `ts-extractor.ts`), and so is a Markdown file that VAT reads for its links (`markdown-processor.ts`). A question about a name parses a script once more (see [What VAT deliberately does not do](#what-vat-deliberately-does-not-do)). Planned: maps as consumers of the built-in instances' own jobs.
 - **A map may consume several kinds.** A map declares the kinds it consumes. It runs once per file
   of each kind, on that kind's tree, and writes one set of declared tables whose rows carry the kind
   they came from, so a guard that scans identifiers, Markdown, HCL, KQL and YAML alike is one map
   and one reduce, with no union of per-kind maps. Built for `raw`, `json`, `jsonc`, `jsonl`,
-  `yaml`, `ts`, `tsx`, `dts` and `js`; the other kinds are planned.
+  `yaml`, `ts`, `tsx`, `dts`, `js` and `markdown`; the other kinds are planned.
 - **Parser maps and consumer maps.** For a kind VAT does not parse, an adopter **parser map**
   declares the kind and turns the bytes into a tree. Any number of **consumer maps** of that kind
   run on that tree, as the built-in maps run on VAT's own parse: only the parse is shared. Each
   consumer is cached under its own [row-set identity](#row-set-identity), which holds its parser
   map's, and fails alone; a parser map that fails on a file fails its consumers for that file. The `raw` kind needs no
   parser: a consumer of `raw` receives the file's decoded text, so a pattern scan over every text file is
-  one map. Built: a run maps files as `raw`, or parsed, as the kind `data` or `ts` would read the path as
+  one map. Built: a run maps files as `raw`, or parsed, as the kind `data`, `ts` or VAT's Markdown would read the path as
   unless a collection gives it a type VAT's tables name (`mapKindFor`), through one job per content and kind for all the maps
   that read it (`map-stage.ts`, `modules/map-file.ts`). For a file whose name gives it a kind and whose bytes are not text, a map that lists `raw` has
   a stored `BLOB_NOT_TEXT` under that kind, and its rows and route under `raw`. The rest is planned.
@@ -163,12 +163,18 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   names its tables. VAT's built-in TypeScript facts stop at syntax and module resolution:
   declaration rows with their literal initializer, and reference and call rows for imported symbols,
   are adopter maps until a second project needs the same fact. Built: the adopter map contract, for
-  the `raw`, data and TypeScript kinds, its rows stored.
+  the `raw`, data, TypeScript and Markdown kinds, its rows stored.
 - **The tree of a data file.** A map of a data kind is given each document's nodes as written, with where each starts and
   ends, and each node's plain `value` (`projection/data-tree.ts`, `data-yaml-tree.ts`). The tree is built beside the parser and
   crosses into the map's context as numbers and texts, and the objects are made there, so a map holds nothing of
   the host's. The value is what `data__values` says of the file: aliases followed, the last of a repeated key. What
   differs is the caps: a tree is held to the file's size and its depth, and never to the rows `data` would make of it.
+- **The tree of a Markdown file, and its fences.** The tree is what VAT's one processor parses (`modules/markdown-tree.ts`). It crosses into the map's
+  context as JSON, and is frozen there. The text of a fenced block is not a piece of the file: the marks of the lists and quotes around it are gone from
+  each line. So each line is found again from the end of its line in the file, when a map first asks where it is. A fence is parsed when a map asks, on the parse
+  thread, by the reader a file of that kind has, once for each kind for all the maps of the file (`modules/fences.ts`). The TypeScript of maps is
+  made only when one asks for a script. A fence that overflows a parser's stack fails every map that asked for it, though the map
+  catches the error, and ends the thread, since the parser may misread what it is given next. The file's other maps keep their rows.
 - **The map VAT ships.** `vat:text-search` finds patterns in a file's text (`modules/text-search.ts`). Its tables come from
   its parameters, which no module's can, so VAT writes the module's text from them, and that text is loaded, isolated,
   limited, stored and routed as any map's: there is no second path. Its identity is that text, so a changed pattern is
@@ -519,7 +525,7 @@ calls.
 
 | Grain | Key | Holds | Who builds it |
 |---|---|---|---|
-| Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built, for the built-in instances and adopter maps of the `raw`, data and TypeScript kinds |
+| Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built, for the built-in instances and adopter maps of the `raw`, data, TypeScript and Markdown kinds |
 | Per-subject stored reduce | the recorded calls of one subject over git content, or for a data-schema verdict its row set and schema-set digest | derived relations: the resolved import graph, the tsconfig relations, package entry points; a claimed data file's verdict | VAT: built for the import graph, the tsconfig relations and data-schema verdicts; planned for package entry points |
 | Per-program checker memo | the recorded calls of one type-checked program's host, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
 | Whole-computation memo | the recorded read set of a whole run (modules loaded plus every read) | guards that run code | the adopter, with VAT's recorder as a library |

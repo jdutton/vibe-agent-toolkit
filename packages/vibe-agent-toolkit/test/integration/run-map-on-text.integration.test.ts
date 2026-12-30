@@ -51,6 +51,7 @@ const README_CASES = [
   { kind: 'yaml', parameters: {}, text: COMPOSE, tables: { ports: [{ line: 6, port: '8080:80' }, { line: 7, port: '9000' }, ...[1, 2].flatMap(() => [{ line: 2, port: '80:80' }, { line: 2, port: '443' }])] } },
   { kind: 'ts', parameters: {}, text: "const { env } = process;\nexport const home = process.env.HOME ?? process.env['HOME'];\n", tables: { reads: [{ line: 2, name: 'HOME' }] } },
   { kind: 'js', parameters: {}, text: "var fetch = require('node-fetch');\nvar WebSocket = require('ws'), WebSocket = globalThis.WebSocket;\nfetch('/a');\nnew WebSocket('/b');\n", tables: { globals: [{ line: 4, name: 'WebSocket' }] } },
+  { kind: 'markdown', parameters: {}, text: '# A\n\n- in a list:\n\n  ```yaml title="b.yml"\n  a: [1\n  ```\n\n```json\n{}\n```\n\n```yml\n```\n\n```sh\nls [\n```\n\n```JSON\n{\n```\n\n```json{1,3}\n{\n```\n\n```json-lines\n{}\n{}\n```\n', tables: { broken: [{ line: 6, language: 'yaml' }, { line: 21, language: 'json' }, { line: 25, language: 'json' }] } },
 ];
 const FILES = {
   'vat.yaml': `resources:

@@ -163,7 +163,7 @@ describe('a module that is refused', () => {
 
 describe('a declaration that is refused', () => {
   it.each<readonly [string, string, string]>([
-    ['a kind this version does not build', "input: { kinds: ['raw', 'data'] }", '`input.kinds[1]`: This version of VAT builds only the kinds `json`, `jsonc`, `jsonl`, `yaml`, `ts`, `tsx`, `dts`, `js`, `raw`, not `data`'],
+    ['a kind this version does not build', "input: { kinds: ['raw', 'data'] }", '`input.kinds[1]`: This version of VAT builds only the kinds `json`, `jsonc`, `jsonl`, `yaml`, `ts`, `tsx`, `dts`, `js`, `markdown`, `raw`, not `data`'],
     ['no kinds', 'input: { kinds: [] }', '`input.kinds`: List a kind'],
     ['rows for a map', "input: { kinds: ['raw'], rows: {} }", '`input`: This version of VAT does not know the key `rows`'],
     ['a key of its own', 'reads: 1', 'This version of VAT does not know the key `reads`'],

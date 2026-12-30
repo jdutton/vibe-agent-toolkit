@@ -3,7 +3,8 @@
 - **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
   makes of each file: its text (`raw`), or a JSON, JSON Lines or YAML file parsed (`json`, `jsonc`, `jsonl`, `yaml`), with where each
   value is written, or a TypeScript or JavaScript file as TypeScript's own tree (`ts`, `tsx`, `dts`, `js`), with what a name
-  in it refers to and whether it may be a global. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
+  in it refers to and whether it may be a global, or a Markdown file as its `mdast` tree (`markdown`), with its fenced blocks, each
+  of which the map can have parsed as any of the data or script kinds. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
   files from every map. See `packages/cli/docs/resources.md`.
 - **Reduces of your own:** name a module under `resources.reduces`, with a SQL statement for each list of rows it asks for, and
   checks, queries and other reduces read the rows it gives. For a rule that follows a chain through many files. It runs
@@ -20,7 +21,7 @@
 ### Changed
 
 - **`vibe-agent-toolkit` installs `typescript` 6.0.3**, 24 MB on disk, also where no map is written: `vibe-agent-toolkit/authoring`
-  takes from it the types of the trees a map is given.
+  takes from it the types of the trees a map is given. It installs `@types/mdast` for the tree of a Markdown file.
 - **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
   version, are named by line and column alone, because either could be a secret. Their codes are the same.
 - **`VAT_DEBUG=1` and `--debug` no longer say on every run that output is blocking.** They say so only when a stream could not be

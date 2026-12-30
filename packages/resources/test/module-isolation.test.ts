@@ -53,7 +53,7 @@ it('places an offset in the text it is mapping, not in the one before', () => {
   expect([place('a\nb\nc'), place('abcdef')]).toStrictEqual(['2', '1']);
 });
 
-const HOST: ContextHost = { locate: () => [1, 1] };
+const HOST: ContextHost = { locate: () => [1, 1], locateInFence: () => [1, 1], parseFence: () => null };
 
 /** One of every kind that needs the keyword `async`. */
 const ASYNC = '(async () => {})(), (async () => {}), async function* () {}, (async function* () {})(),';

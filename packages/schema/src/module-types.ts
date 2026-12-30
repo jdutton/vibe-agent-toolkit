@@ -46,7 +46,7 @@ export interface Defined { readonly tables: TableSpecs }
 
 // ---- A map: one file in, rows out
 /** The list grows, so a helper shared by maps names the kinds it takes, never `MapKind`. */
-export type MapKind = DataKind | TsKind | 'raw';
+export type MapKind = DataKind | TsKind | 'markdown' | 'raw';
 /** A parsed data file. VAT's own `data` also reads `.npmrc` and Yarn settings; a map gets those as `raw` only. */
 export type DataKind = 'json' | 'jsonc' | 'jsonl' | 'yaml';
 /** A parsed script. A declaration file (`.d.ts`) is `dts` alone, and `js` takes JSX. */

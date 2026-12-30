@@ -14,6 +14,7 @@ import { NODE_TYPES } from '../projection/data-tree.js';
 import { type ErrorsOfContext, errorsOfContext } from './error-frames.js';
 import { type ContextHost, type Inside, insideContext, type InsideOptions } from './inside-context.js';
 import { LISTED_BY_SYNTAX, LISTED_GLOBALS, type ListedMembers, spelled } from './listed-globals.js';
+import { FENCE_KINDS } from './read-tree.js';
 import { attempt } from './thrown.js';
 
 export interface ModuleContext {
@@ -32,6 +33,7 @@ const OPTIONS: Omit<InsideOptions, 'overflow'> = {
   // Itself, `input`, its `rows`, one of those lists, a column, and that one's `oneOf`.
   declarationDepth: 6,
   nodeTypes: NODE_TYPES,
+  fenceKinds: Object.keys(FENCE_KINDS),
 };
 
 /** A new context, and what tells its errors. Nothing is taken from it yet: {@link closeContext} does that. */

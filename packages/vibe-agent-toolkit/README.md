@@ -162,6 +162,32 @@ unless the file has a top-level `using`.
 `globalThis.fetch` is a member, so no use of a name: finding it is the map's own work. The two read one file, with no
 type checker, so where an import leads is a question for SQL over the rows. A map that asks neither pays nothing for them.
 
+A map of `markdown` is given the `mdast` tree VAT parses the file into, front matter included as a `yaml` node, and `fences`, its fenced
+blocks in order. Each has the words after its opening marks in `info`, its `text`, and `parse`, which gives what a map of a file of that kind is given:
+
+```ts
+import { defineMap } from 'vibe-agent-toolkit/authoring';
+
+const KINDS = new Map<string, 'json' | 'yaml'>([['json', 'json'], ['yaml', 'yaml'], ['yml', 'yaml']]);
+
+/** Every JSON or YAML example that VAT cannot read, by its first line. */
+export default defineMap({
+  input: { kinds: ['markdown'] },
+  tables: { broken: { line: { type: 'integer' }, language: { type: 'text', oneOf: ['json', 'yaml'] } } },
+  map: ({ fences }) => ({
+    broken: fences.flatMap(({ info, parse, positionAt }) => {
+      const language = KINDS.get(/^[\w-]+/.exec(info)?.[0].toLowerCase() ?? '');
+      return language !== undefined && parse(language) === null ? [{ line: positionAt(0).line, language }] : [];
+    }),
+  }),
+});
+```
+
+`parse` takes every kind but `markdown` and `raw`. Null means that VAT could not read the text as that kind, not that the text is wrong. A fence's
+`positionAt` takes a place in the fence's text, so also a `start` in what `parse` gives, and answers with the place in the file.
+The types of the tree are those of `@types/mdast`, which this package depends on; the tree itself is
+`Root` ([all of it](../cli/docs/resources.md#maps-rows-of-your-own)).
+
 What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
 Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, and its tables are SQL relations
 ([how](../cli/docs/resources.md#maps-rows-of-your-own)).

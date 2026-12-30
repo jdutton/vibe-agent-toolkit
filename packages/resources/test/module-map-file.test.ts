@@ -2,13 +2,13 @@
 
 import vm from 'node:vm';
 
-import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
 import { describe, expect, it, vi } from 'vitest';
 
 import { type ModuleJob, MAPS_A_FILE, type RunModuleJob } from '../src/modules/jobs.js';
 import { loadMap, type LoadedMap } from '../src/modules/load-map.js';
 import { mapFile, type MapOutcome } from '../src/modules/map-file.js';
-import { type ReadTree, runProgramJob } from '../src/modules/run-program.js';
+import type { ReadTree } from '../src/modules/read-tree.js';
+import { runProgramJob } from '../src/modules/run-program.js';
 import { DEFAULT_PARSE_LIMITS, ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
 import { readDataTree } from '../src/projection/data-extractor.js';
 
@@ -35,8 +35,9 @@ describe('a file through its maps', () => {
   it('is parsed once, however many read it as data', async () => {
     const parsed: string[] = [];
     const readTree: ReadTree = (job) => {
+      if (job.task !== 'data') throw new Error(job.task);
       parsed.push(`${job.kind} ${job.content}`);
-      return readDataTree(job.content, job.kind as DataKind, DEFAULT_PARSE_LIMITS);
+      return readDataTree(job.content, job.kind, DEFAULT_PARSE_LIMITS);
     };
     const programs = [DATA_LENGTH, DATA_STOPPING].map(({ program }) => program);
     const answers = await runProgramJob({ task: 'data', kind: 'json', programs, content: '[1]', keepPrinted: false }, DEFAULT_PARSE_LIMITS, () => Promise.resolve([]), readTree);
@@ -58,7 +59,7 @@ describe('a file through its maps', () => {
 });
 
 it('only a job that maps a file is counted as one', () => {
-  expect(Object.entries(MAPS_A_FILE).filter(([, maps]) => maps).map(([task]) => task)).toStrictEqual(['raw', 'data', 'ts']);
+  expect(Object.entries(MAPS_A_FILE).filter(([, maps]) => maps).map(([task]) => task)).toStrictEqual(['raw', 'data', 'ts', 'markdown']);
 });
 
 describe('an open program', () => {

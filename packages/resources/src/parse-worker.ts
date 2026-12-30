@@ -56,7 +56,7 @@ import { deferWorkerIo, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolk
 import type { ParseResult } from './link-parser.js';
 import type { ModuleJob } from './modules/jobs.js';
 import { LateFailures } from './modules/late-failures.js';
-import type { ReadTree } from './modules/run-program.js';
+import { type ReadTree, readTreeBy } from './modules/read-tree.js';
 import { ParseCache, persistFromWorker, type ParserModuleKind } from './parse-cache.js';
 import { acquireCollector } from './parse-collector.js';
 import {
@@ -79,6 +79,7 @@ import {
 } from './parse-limits.js';
 import {
   describeParseFailure,
+  MODULE_KIND_OF_TASK,
   type ParseWorkerAnswerBody,
   type ParseWorkerData,
   type ParseWorkerReplyBody,
@@ -95,7 +96,7 @@ import {
   recordTierPass,
   TierPass,
 } from './parse-timing.js';
-import { loadDataExtractor, loadDataTreeReader, loadHarnessReader, loadModuleCompiler, loadModuleRunner, loadParser, loadScriptReader, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
+import { loadDataExtractor, loadDataTreeReader, loadHarnessReader, loadMarkdownReader, loadModuleCompiler, loadModuleRunner, loadParser, loadScriptReader, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
 import type { ExtractedDataRows } from './projection/data-extractor.js';
 import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 
@@ -196,13 +197,13 @@ class ThrownByParser {
  *
  * @param run - The parser's own call over the content, and nothing else
  * @returns What the parser returned
- * @throws {ThrownByParser} Wrapping whatever the parser threw
+ * @throws {ThrownByParser} Wrapping whatever the parser threw, but a full stack, which is told by itself
  */
 function fromTheBytes<T>(run: () => T): T {
   try {
     return run();
   } catch (error) {
-    throw new ThrownByParser(error);
+    throw isStackOverflow(error) ? error : new ThrownByParser(error);
   }
 }
 
@@ -368,30 +369,26 @@ function answerJob(request: JobRequest): Promise<Answered> {
 async function answerModule({ id, job }: Extract<JobRequest, { type: 'module' }>): Promise<Answered> {
   if (job.task === 'compile') {
     const compile = await loadModuleCompiler();
-    announceLoaded('typescript', id);
+    announceLoaded(MODULE_KIND_OF_TASK.compile, id);
     return { response: { id, module: compile(job.path, job.content) }, measures: [] };
   }
   const [run, readTree] = await Promise.all([loadModuleRunner(), loadTreeReader(job)]);
-  announceLoaded(job.task === 'ts' ? 'maps-ts' : 'maps', id);
-  const module = await run(job, workerLimits(), lateFailures.next, () => fromTheBytes(readTree));
+  announceLoaded(MODULE_KIND_OF_TASK[job.task], id);
+  const module = await run(job, workerLimits(), lateFailures.next, readTree);
   return { response: { id, module }, measures: [] };
 }
 
-/** Load what parses the file of `job`, if any of its maps is given a parsed one. */
-async function loadTreeReader(job: Exclude<ModuleJob, { readonly task: 'compile' }>): Promise<() => ReturnType<ReadTree>> {
-  switch (job.task) {
-    case 'data': {
-      const read = await loadDataTreeReader();
-      return () => read(job.content, job.kind, workerLimits());
-    }
-    case 'ts': {
-      const read = await loadScriptReader();
-      return () => read(job.content, job.kind, workerLimits());
-    }
-    case 'describe':
-    case 'reduce':
-    case 'raw': return () => { throw new Error(`A job \`${job.task}\` parses no file`); };
-  }
+/** Load what parses the file of `job`, if any of its maps is given a parsed one, and for Markdown what its fences may be parsed by. */
+async function loadTreeReader({ task }: Exclude<ModuleJob, { readonly task: 'compile' }>): Promise<ReadTree> {
+  const isMarkdown = task === 'markdown';
+  const [markdown, data, script] = await Promise.all([
+    isMarkdown ? loadMarkdownReader() : undefined,
+    isMarkdown || task === 'data' ? loadDataTreeReader() : undefined,
+    isMarkdown || task === 'ts' ? loadScriptReader() : undefined,
+  ]);
+  // A script needs its TypeScript, so it counts as loading. A fence may never ask for it.
+  if (task === 'ts') script?.();
+  return readTreeBy({ markdown, data, script }, workerLimits(), fromTheBytes);
 }
 
 /**

@@ -1,6 +1,6 @@
 /** Refused today. A later version may allow each, so these are not compiled against the types with the additions. */
 
-import { defineMap, defineReduce, type MapInput, type MapSpec } from 'vibe-agent-toolkit/authoring';
+import { defineMap, defineReduce, type MapInput } from 'vibe-agent-toolkit/authoring';
 
 declare function take(value: unknown): void;
 
@@ -11,8 +11,6 @@ const tables = { a: { n: { type: 'integer' } } } as const;
 export const later = defineMap({ input: raw, tables, map: () => Promise.resolve({ a: [] }) });
 // @ts-expect-error a reduce that answers later
 export const laterReduce = defineReduce({ input: { rows: { t: { n: { type: 'integer' } } } }, tables, reduce: () => Promise.resolve({ a: [] }) });
-// @ts-expect-error a kind this version does not build
-export const markdown = { kinds: ['markdown'] } as const satisfies MapSpec;
 /** Nothing but the one file. */
 export function alone(file: MapInput<typeof raw>): void {
   // @ts-expect-error the types have no word for other maps' rows

@@ -53,20 +53,33 @@ describe.skipIf(linking === null)('vibe-agent-toolkit/authoring', () => {
     expect(refused(ts.createCompilerHost(OPTIONS), { allowSyntheticDefaultImports: false, ignoreDeprecations: '6.0' })).toStrictEqual([]);
   });
 
-  it('depends on the TypeScript whose trees a map is given', () => {
+  it('depends on the TypeScript whose trees a map is given, and on the types VAT\'s own Markdown is built with', () => {
     const manifest = (folder: string): { dependencies: object; devDependencies: Record<string, string> } => JSON.parse(readFileSync(safePath.join(PACKAGE, folder, 'package.json'), 'utf8')) as never;
-    // The version `resources` pins is the one it vendors.
-    expect(manifest('.').dependencies).toMatchObject({ typescript: manifest('../resources').devDependencies['typescript'] });
+    const { typescript, '@types/mdast': mdast } = manifest('../resources').devDependencies;
+    // The version of TypeScript that `resources` pins is the one it vendors.
+    expect(manifest('.').dependencies).toMatchObject({ typescript, '@types/mdast': mdast });
   });
 
-  it('says that `TsApi` lacks its tests where `typescript` is out of the package\'s reach', () => {
+  /** A compiler that finds no module `name`. */
+  const lacking = (name: string): ts.CompilerHost => {
     const host = ts.createCompilerHost(OPTIONS);
     host.resolveModuleNameLiterals = (literals, from, redirected, options) => literals.map(({ text }) =>
-      (text === 'typescript' ? { resolvedModule: undefined } : ts.resolveModuleName(text, from, options, host, undefined, redirected)));
-    expect(refused(host)).toStrictEqual(expect.arrayContaining([
+      (text === name ? { resolvedModule: undefined } : ts.resolveModuleName(text, from, options, host, undefined, redirected)));
+    return host;
+  };
+
+  it('says that `TsApi` lacks its tests where `typescript` is out of the package\'s reach', () => {
+    expect(refused(lacking('typescript'))).toStrictEqual(expect.arrayContaining([
       expect.stringMatching(/^authoring\.d\.ts: Cannot find module 'typescript'/) as unknown,
       expect.stringMatching(/^types\.ts: Property 'isClassDeclaration' does not exist on type 'TsApi'/) as unknown,
     ]));
+  });
+
+  it('lets a wrong type of Markdown node by, and says so only in the package, where `mdast` is out of its reach', () => {
+    const refusals = refused(lacking('mdast'));
+    expect(refusals).toContainEqual(expect.stringMatching(/^authoring\.d\.ts: Cannot find module 'mdast'/));
+    // Neither the tree as a number nor the wrong type of node, both refused above, is refused here.
+    expect(refusals.filter((refusal) => refusal === "types.ts: Unused '@ts-expect-error' directive.")).toHaveLength(2);
   });
 
   it('is found by Node, beside the manifest the launcher looks for, and offers its two functions', async () => {

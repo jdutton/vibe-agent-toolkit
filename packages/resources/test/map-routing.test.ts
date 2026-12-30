@@ -92,6 +92,24 @@ describe('the kind a file arrives as', () => {
       .toEqual(['mapped js', 'mapped ts', 'mapped raw', 'dropped']);
   });
 
+  const MARKDOWN = { markdown: true } as const;
+  const BESIDE = { ...DATA, ...SCRIPTS, ...MARKDOWN, raw: true } as const;
+
+  it('is `markdown` for what VAT itself reads as Markdown: by its extension, or as a text of no other kind', () => {
+    expect(['a.md', 'a.MD', 'a.markdown', 'a.txt', 'README', 'LICENSE', 'a.html', 'a.ts', 'a.json', 'a.png'].map((path) => arrives(path, BESIDE)))
+      .toEqual(['markdown', 'markdown', 'markdown', 'markdown', 'markdown', 'markdown', 'raw', 'ts', 'json', 'raw'].map((kind) => `mapped ${kind}`));
+  });
+
+  it('is `markdown` for a file of any name that a collection types as Markdown, but for those `data` lists or has a default for', () => {
+    expect(['a.ts', 'a.json', 'a.conf', 'tsconfig.json'].map((path) => arrives(path, BESIDE, {}, 'text/markdown; charset=utf-8'))).toEqual(['mapped markdown', 'mapped markdown', 'mapped markdown', 'mapped jsonc']);
+    expect([arrives('a.md', BESIDE, {}, 'application/yaml'), arrives('a.md', BESIDE, {}, 'text/x-typescript'), arrives('a.ts', SCRIPTS, {}, 'text/markdown')]).toEqual(['mapped yaml', 'mapped ts', 'dropped']);
+  });
+
+  it('is never `markdown` for a credential file', () => {
+    expect([routed('.env.md', {}, { kinds: MARKDOWN, keepsText: false }), routed('.env.md', {}, { kinds: BESIDE, keepsText: false }), routed('.env.md', {}, { kinds: BESIDE, keepsText: true })])
+      .toEqual(['withheld markdown', 'mapped raw', 'withheld raw']);
+  });
+
   it('is `raw` only for a map that does not list its own', () => {
     expect([arrives('a.json', { json: true, raw: true }), arrives('a.json', { yaml: true, raw: true }), arrives('a.json', RAW), arrives('a.md', { yaml: true, raw: true }), arrives('a.json', YAML)])
       .toEqual(['mapped json', 'mapped raw', 'mapped raw', 'mapped raw', 'dropped']);

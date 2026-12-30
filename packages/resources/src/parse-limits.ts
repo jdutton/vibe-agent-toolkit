@@ -857,9 +857,10 @@ export function overflowMessage(): string {
  * parser reports it.
  *
  * Classified here, in one place, at the one boundary where a parser's own
- * recursion surfaces; nothing else in VAT classifies it. Two shapes:
+ * recursion surfaces; nothing else in VAT classifies it. Three shapes:
  *
  * - the engine's own `RangeError`, thrown straight through;
+ * - its `SyntaxError` for a regular expression first used too near the end of the stack to compile;
  * - `yaml`'s wrapping of it. Its composer catches whatever a collection throws
  *   ("almost certainly here due to a stack overflow", its source says) and
  *   re-raises a `YAMLParseError` coded `RESOURCE_EXHAUSTION`. That catch is
@@ -869,7 +870,7 @@ export function overflowMessage(): string {
  *   library. Should anything else ever reach that catch, it is classified
  *   per-run, the direction that stores nothing.
  *
- * Either is a `stackMb` breach: a function of the stack the thread was given,
+ * Each is a `stackMb` breach: a function of the stack the thread was given,
  * never of the bytes, so it is never stored and never a `frontmatterError`.
  *
  * @param error - Anything a parser threw
@@ -879,9 +880,14 @@ export function isStackOverflow(error: unknown): boolean {
   // By its name, not its class: TypeScript may have thrown it in a context of its own.
   const { name, code, message } = (error ?? {}) as { readonly name?: unknown; readonly code?: unknown; readonly message?: unknown };
   if (name === 'YAMLParseError') return code === 'RESOURCE_EXHAUSTION';
-  if (name !== 'RangeError') return false;
   const signature = overflowMessage();
-  return signature !== '' && message === signature;
+  if (name === 'SyntaxError') return isOverflowOfPattern(String(message), signature);
+  return name === 'RangeError' && signature !== '' && message === signature;
+}
+
+/** The engine ends its message with either of two reasons, by how far it got. */
+function isOverflowOfPattern(message: string, signature: string): boolean {
+  return message.startsWith('Invalid regular expression: ') && ['Stack overflow', signature].some((reason) => reason !== '' && message.endsWith(`: ${reason}`));
 }
 
 /** The `code` every {@link ParseWorkerDiedError} carries. */

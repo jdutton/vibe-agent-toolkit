@@ -1,6 +1,6 @@
 /** Maps one file by the maps that take it, all as one kind. */
 
-import type { DataKind, MapKind, TsKind } from '@vibe-agent-toolkit/schema/module-types';
+import type { MapKind } from '@vibe-agent-toolkit/schema/module-types';
 import { visibleText } from '@vibe-agent-toolkit/utils';
 
 import { isParseLimitError, isParseWorkerDiedError, OUTPUT_LIMIT_NAMES, type ParseLimitName, type PerRunParseRefusal } from '../parse-limits.js';
@@ -8,12 +8,13 @@ import { BLOB_NOT_TEXT } from '../projection/blob-condition-codes.js';
 import type { DataDefectCode, UnreadData } from '../projection/data-extractor.js';
 import { looksBinary } from '../projection/document-facts.js';
 import type { TsDefectCode, UnreadTs } from '../projection/ts-extractor.js';
-import { TsVariantSchema } from '../schemas/projection-ts.js';
 
-import type { MapAnswer, RunModuleJob, Spoiled } from './jobs.js';
-import { type PastLimit, pastLimitOfMap, pastLimitOfParsingJob, pastStackOfQuestion } from './limit-words.js';
+import type { DataJob, FileJob, MapAnswer, RunModuleJob, Spoiled, TsJob } from './jobs.js';
+import { type PastLimit, pastLimitOfMap, pastLimitOfParsingJob, pastStackOfAsked } from './limit-words.js';
 import type { LoadedMap } from './load-map.js';
+import type { TooDeep } from './markdown-tree.js';
 import { type ModulePlace, spelledPlace } from './program.js';
+import { FENCE_KINDS } from './read-tree.js';
 import type { MapRows } from './rows.js';
 
 /** What one map made of one file. A file is mapped whole or not at all. */
@@ -65,7 +66,7 @@ const pastLimit = ({ limit }: PastLimit, message: string): MapFailure => ({
 
 /** What the file is refused for, before any map is given it: its own text decides it. */
 const unreadable = (code: MapFailure['code'], message: string): MapOutcome => ({ state: 'defective', code, message, at: null, thrown: null, printed: [] });
-function unreadOutcome(unread: UnreadData | UnreadTs, kind: MapKind): MapOutcome {
+function unreadOutcome(unread: UnreadData | UnreadTs | TooDeep, kind: MapKind): MapOutcome {
   if (unread.outcome !== 'breach') return unreadable(unread.code, unread.message);
   const alias = kind === 'yaml' ? '. An alias that holds itself has no end' : '';
   return unreadable('PARSE_LIMIT_EXCEEDED', `The file is ${String(unread.found)} levels deep or more, past what VAT reads${alias}`);
@@ -85,10 +86,10 @@ function madeOf(answer: MapAnswer): MapFacts | MapFailure {
   }
 }
 
-/** What a map failed by whose question TypeScript threw in. */
-function spoiledOutcome(answer: MapAnswer): MapOutcome {
+/** What a map failed by that asked what a parser threw in. */
+function spoiledOutcome({ asked, answer }: Spoiled): MapOutcome {
   const outcome = outcomeOf(answer);
-  return answer.outcome === 'over-limit' && answer.limit === 'stackMb' ? { ...outcome, ...pastLimit(answer, pastStackOfQuestion(answer.value)) } : outcome;
+  return answer.outcome === 'over-limit' && answer.limit === 'stackMb' ? { ...outcome, ...pastLimit(answer, pastStackOfAsked(asked, answer.value)) } : outcome;
 }
 
 /** The one failure of a job that gave no answer. A thread's own error may name a host path, so it is not repeated. */
@@ -97,20 +98,18 @@ function stoppedOutcome(error: PerRunParseRefusal, kind: MapKind): MapOutcome {
   return { state: 'refused', code: 'PARSE_WORKER_DIED', message: 'The thread that mapped it died', at: null, thrown: null, printed: [] };
 }
 
-const isTsKind = (kind: MapKind): kind is TsKind => TsVariantSchema.safeParse(kind).success;
-
-/** Has one job do for all the maps. */
-function answersOf<Kind extends MapKind>(runJob: RunModuleJob, maps: readonly LoadedMap<Kind>[], { kind, text, byteLength }: FileToMap<Kind>, keepPrinted: boolean): Promise<readonly MapAnswer[] | UnreadData | UnreadTs | Spoiled> {
-  const asked = { programs: maps.map(({ program }) => program), content: text, keepPrinted };
-  if (kind === 'raw') return runJob({ task: 'raw', ...asked }, byteLength);
-  return isTsKind(kind) ? runJob({ task: 'ts', kind, ...asked }, byteLength) : runJob({ task: 'data', kind: kind as DataKind, ...asked }, byteLength);
+/** One job for all the maps. */
+function jobOf(maps: readonly Pick<LoadedMap<MapKind>, 'program'>[], kind: MapKind, content: string, keepPrinted: boolean): FileJob {
+  const asked = { programs: maps.map(({ program }) => program), content, keepPrinted };
+  if (kind === 'raw' || kind === 'markdown') return { task: kind, ...asked };
+  return { task: FENCE_KINDS[kind], kind, ...asked } as DataJob | TsJob;
 }
 
 interface MapOptions { readonly keepPrinted: boolean }
 
 /**
- * Maps one file, in one job for all its maps. A job stopped for its time, heap or thread, or because TypeScript threw in
- * a map's question, is run again a map at a time, so only the map that stopped it has no rows. One that overflowed is not: a map's own overflow is in its answer,
+ * Maps one file, in one job for all its maps. A job stopped for its time, heap or thread, or because a parser threw in
+ * what a map asked, is run again a map at a time, so only the map that stopped it has no rows. One that overflowed is not: a map's own overflow is in its answer,
  * so the job's came from reading the file, which every map would repeat. Bytes that are no text do not parse: every map fails with
  * `BLOB_NOT_TEXT`, and the caller has those that list `raw` map the file as that.
  *
@@ -122,10 +121,10 @@ export async function mapFile<Kind extends MapKind>(runJob: RunModuleJob, maps: 
   if (file.kind !== 'raw' && looksBinary(file.text)) return maps.map(() => unreadable(BLOB_NOT_TEXT, 'Its bytes are not text'));
   const oneByOne = async (): Promise<readonly MapOutcome[]> => (await Promise.all(maps.map((map) => mapFile(runJob, [map], file, options)))).flat();
   try {
-    const answers = await answersOf(runJob, maps, file, options.keepPrinted);
+    const answers = await runJob(jobOf(maps, file.kind, file.text, options.keepPrinted), file.byteLength);
     if ('length' in answers) return answers.map(outcomeOf);
     if (answers.outcome !== 'spoiled') return maps.map(() => unreadOutcome(answers, file.kind));
-    return maps.length === 1 ? [spoiledOutcome(answers.answer)] : await oneByOne();
+    return maps.length === 1 ? [spoiledOutcome(answers)] : await oneByOne();
   } catch (error) {
     if (!isParseLimitError(error) && !isParseWorkerDiedError(error)) throw error;
     const outcome = stoppedOutcome(error, file.kind);

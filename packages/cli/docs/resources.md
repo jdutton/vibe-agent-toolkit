@@ -1343,12 +1343,13 @@ resources:
   nothing is not reported. Globs start at the project root, `src/**` for a folder, and any one that matches is
   enough, so one that starts with `!` is refused: use `exclude`.
 - **Kinds.** The module's `input.kinds` says what it takes: `raw`, any file as text, or a file parsed: a data file, `json`, `jsonc`,
-  `jsonl` or `yaml`, or a script, `ts`, `tsx`, `dts` or `js`. A path has the kind `data` would read it as (`tsconfig.json` is `jsonc`), `resources.extractors.data.jsonc`
+  `jsonl` or `yaml`, a script, `ts`, `tsx`, `dts` or `js`, or `markdown`. A path has the kind `data` would read it as (`tsconfig.json` is `jsonc`), `resources.extractors.data.jsonc`
   included. One thing differs: a collection's `mimeType` decides for a map, where `data` goes by the extension. So a `.json`
-  file typed `text/markdown` is no data file, and a `.conf` typed `application/json` is `json`. A type VAT has no name for
+  file typed `text/markdown` is `markdown`, and a `.conf` typed `application/json` is `json`. A type VAT has no name for
   (`application/schema+json`, `text/yaml`) changes nothing, and neither does any type for a file on the `jsonc` list or one
   `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A script typed as any script (`text/x-typescript` or `text/javascript`) keeps the kind its name gives. A script has the kind `ts` reads it as: `.mts` and `.cts` are `ts`, a
-  declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
+  declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. `markdown` is every file VAT reads as Markdown,
+  so `.txt`, `README` and `LICENSE` too: `kinds: ['raw']` alone still gives their text. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
   gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out.
 - **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
   and `value`, its plain meaning; an object also has `entries` and an array `items`, as written, so a repeated key shows twice. An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`. An alias is
@@ -1389,6 +1390,18 @@ resources:
 
   Compare the spelling first, then ask: the first question about a file parses it once more, and up to twice more when it is
   plain JavaScript or has no `import` or `export`. For a very large file that takes memory too, out of what one file may use.
+- **A parsed Markdown file** is `tree`, the standard `mdast` tree that VAT reads links and headings from: CommonMark with GitHub's extensions, and front matter
+  as a `yaml` node, its text not parsed. No text is broken Markdown, so only a file nested too deep, or too large to parse in the time and memory a file has, fails. All of it is
+  frozen. `node.position?.start.line` is where a node is written; a few nodes have no `position`, such as a link made of a bare `www.` address.
+  `Root` and `Fence` are its types, from `vibe-agent-toolkit/authoring`.
+- **`fences`** are its fenced blocks in order, those in lists and quotes too; an indented block is in `tree` alone. One never closed runs to the end of its list, quote or file. Each has `info`, the
+  words after its opening marks, or `''`; `text`, without its last line break or the marks of a list or quote around it; `positionAt(offset)`, where a place in that text
+  is in the FILE; and `parse(kind)`, which gives what a map of a file of that kind is given: `tree` and `nodeAt`, or `tree`, `ts`, `declarationsOf` and
+  `globalStatus`. A place in what it gives counts from the start of the fence's text, so the fence's own `positionAt` takes it. An empty fence's
+  `positionAt(0)` is the end of its opening line.
+  `parse` takes the kinds of data and scripts, not a language's other names: turn `yml` or `typescript` into a kind yourself. It gives null when VAT
+  could not read the text as that kind, as when it is nested too deep, not that the text is wrong: an excerpt is no whole file. An empty text is YAML without a document, and not null. One nested so deep that the
+  parser runs out of stack fails every map that asked for it, even one that catches the error; other maps keep their rows. TypeScript is loaded only when a fence asks for a script.
 - **Nothing runs that no statement reaches.** A map no check reaches, itself or through a reduce, is the
   [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
 - **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
@@ -1398,7 +1411,7 @@ resources:
   ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
 - **Credential files** never reach a map that keeps free text: the list above, and `.yarnrc.yml`, `.yarnrc.yaml`,
   `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. A map of parsed files that
-  does not list `raw` is never given `.yarnrc.yml`, or a data file or script on that list (`.env.ts`), whatever it keeps: the file fails it. For such a file VAT withholds what the module's own
+  does not list `raw` is never given `.yarnrc.yml`, or a data file, script or Markdown file on that list (`.env.ts`, `.env.md`), whatever it keeps: the file fails it. For such a file VAT withholds what the module's own
   error said.
 - **The module** and all it imports, JSON included, must be git content of this repository, reached
   through no symbolic link, and no credential file. To share a module, copy it.

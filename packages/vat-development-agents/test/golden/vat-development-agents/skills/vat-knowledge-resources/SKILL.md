@@ -619,7 +619,8 @@ not complete cannot be downgraded to a warning, because the green would mean not
 each of its `parameters.patterns` is a table with the line and column of every match. A rule about how a JSON or YAML file is
 written (its lines, a repeated key, an alias) takes a map of your own, whose `input.kinds` lists `json`, `jsonc`, `jsonl` or `yaml` and which is given the file parsed: an object's `entries` hold each key as written. An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`. One about how TypeScript or JavaScript is written
 lists `ts`, `tsx`, `dts` or `js`, and is given TypeScript's own tree, with `declarationsOf(name)`, what the file
-declares for a name, and `globalStatus(name)`, whether a use may be the global of that name (null, which a rule skips, for what is no use of a name). To prove that a check fails when it should, call
+declares for a name, and `globalStatus(name)`, whether a use may be the global of that name (null, which a rule skips, for what is no use of a name). One about how Markdown is written lists `markdown`, and is given the `mdast` tree
+and `fences`, the fenced blocks: each has `info`, `text`, `parse('yaml')` (null when VAT cannot read it as that kind) and a `positionAt` that answers with the place in the file. To prove that a check fails when it should, call
 `runCheckOnFiles` of `vibe-agent-toolkit/testing` in a test, over files that break the rule.
 
 ### A rule over several files: a map, a reduce and a check
