@@ -1032,6 +1032,8 @@ accepted and unused.
   whether every lens population was a store hit
 - `data.maps`: for each [map](#maps-rows-of-your-own) the statement reaches, how many `files` it read and
   how many it `dropped` for their kind, by extension. Absent when it reaches none.
+- `data.reduces`: for each [reduce](#reduces-rows-from-rows) the statement reaches, its `state` (`ran`), `rowsIn`, the rows it
+  was given, `rowsOut`, those it gave, and the `secs` it took. Absent when it reaches none.
 - `data.typescriptVersion`: the version of VAT's TypeScript that answered the
   `tsconfig_*` relations or the resolved import graph; present only when it ran
 
@@ -1041,8 +1043,8 @@ accepted and unused.
   statement reaches, has no rows (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`, `MAP_FILE_NO_ROWS`; the answer is still published)
 - `2` - The statement was refused (`USAGE_INVALID`: not a query, a second
   statement, an unbound `?`, a name the projection lacks), a derived relation it reads could not
-  be evaluated (under that relation's own refusal code, above), a map it reaches cannot be used or is
-  given no file, or any map's module file is not there (`CONFIG_INVALID`), `[path]` names no directory,
+  be evaluated (under that relation's own refusal code, above), a map or [reduce](#reduces-rows-from-rows) it reaches has no
+  rows to give (under that one's code), or any map's or reduce's module file is not there (`CONFIG_INVALID`), `[path]` names no directory,
   or the crawl failed
 
 **Example:**
@@ -1057,7 +1059,8 @@ vat resources query 'SELECT path FROM resource_realizations LIMIT 5' --format js
 
 **Options:**
 - `[path]` - Project root to check (defaults to the current directory)
-- `--check <name>` - Run only this check, by its built-in name or its key in `resources.checks`.
+- `--check <name>` - Run only this check, by its built-in name or its key in `resources.checks`. Repeat it to run
+  several in one run (`--check a --check b`).
   It costs what that check costs and answers as in a full run, but broken data and TypeScript files
   (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`) and routing problems are reported only for an instance the
   check reads. So a passing `--check` run does not say a full run passes, and stderr says so
@@ -1182,8 +1185,10 @@ resources:
 - A check that did not run at all is absent from `data.checks` (or `broken` without `rows`), so
   "examined 0" and "not run" never look alike.
 - **A check that reaches a [map](#maps-rows-of-your-own) and declares no `examined`** gets VAT's own count:
-  the files each of its maps read, with rows or not, summed over the maps. Its entry then carries
-  `examinedByMaps: true`. A declared `examined` wins.
+  the files each of its maps read, with rows or not, summed over the maps. A map it reaches only through a
+  [reduce](#reduces-rows-from-rows) counts too. Its entry then carries `examinedByMaps: true`. A declared `examined` wins.
+  VAT's own count does not see a `rows` statement that selects nothing: declare `examined` over the reduce's input, selected the same way. Its own table serves only if it holds what was looked at, not just what was found.
+  A check that reaches a reduce with no map below it gets no count, as any check that reaches no map.
 - ⚠️ `examined` is optional, so a check that declares none can pass over an empty population and
   nothing refuses it. Declare it on every check; a consumer that needs the guarantee can require an
   `examined` key on each `data.checks` entry that is neither `builtin` nor `broken`.
@@ -1327,7 +1332,8 @@ resources:
 ```
 
 - **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the module was
-  given) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. `<map>__routes` has
+  given) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. A column is `integer`, `real`, `boolean`,
+  or `text` with a `max` of up to 1,024 characters or a `oneOf` list; `nullable: true` lets it be null. `<map>__routes` has
   a row for each file the map was given: `root`, `path`, `blob`, `variant`, `state`, `code`.
 - **Files.** Git content only, outside `**/node_modules/**`; a symbolic link is not followed. A file in a
   submodule, or one git tracks that is not on disk, reaches no map, and no finding says so. `resources.extractors.*.exclude` does not reach maps, and
@@ -1345,8 +1351,8 @@ resources:
   declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
   gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out.
 - **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
-  and `value`, its plain meaning; an object also has `entries` and an array `items`, as written, so a repeated key shows twice and
-  an alias is an `alias` node. `nodeAt(node, 'a', 0)` finds a node by its path, `positionAt(node.start)` its line and column. The values are those
+  and `value`, its plain meaning; an object also has `entries` and an array `items`, as written, so a repeated key shows twice. An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`. An alias is
+  an `alias` node. `nodeAt(node, 'a', 0)` finds a node by its path, `positionAt(node.start)` its line and column. The values are those
   of `data__values`, and a file `data` could not parse fails its maps with the same code. The row caps of `data` do not apply, but a YAML
   key that holds itself (`? &x [*x]`) is refused for a map, though `data` admits it.
 - **A parsed script** is `tree`, TypeScript's own `SourceFile` with each node's parent, and `ts`, the functions that read one, as
@@ -1383,11 +1389,11 @@ resources:
 
   Compare the spelling first, then ask: the first question about a file parses it once more, and up to twice more when it is
   plain JavaScript or has no `import` or `export`. For a very large file that takes memory too, out of what one file may use.
-- **Nothing runs that no statement names.** A map no check names is the
+- **Nothing runs that no statement reaches.** A map no check reaches, itself or through a reduce, is the
   [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
 - **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
   examined; `allowEmpty: true` on the map excuses it. So does a module that cannot be used. Other checks run.
-- **A file with no rows** fails the run as one `MAP_FILE_NO_ROWS`, naming every map it stopped. Fix the map
+- **A file with no rows** fails the run as one `MAP_FILE_NO_ROWS`, naming every map it stopped, with the code in its message. Fix the map
   or the file, or keep it out with `exclude` or `unmapped`
   ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
 - **Credential files** never reach a map that keeps free text: the list above, and `.yarnrc.yml`, `.yarnrc.yaml`,
@@ -1425,21 +1431,73 @@ resources:
   matched is stored nowhere, so a search is given credential files too.
 - `match` is a JavaScript regular expression; `flags` are any of `i`, `m`, `s` and `u`. A binary file is examined and has
   no rows, unless the pattern sets `binary: true`.
-- Put patterns over the same files in one map. Maps with different patterns each run on each file and keep rows of their own; a pattern more in one costs little.
-- A file larger than 8 MiB, or with more than 16,384 matches in one map, is a `MAP_FILE_NO_ROWS` error: exclude it, or narrow
-  the pattern. So is one on which a pattern backtracks past the 30 seconds a file may take, and then no pattern of that map
+- Put patterns over the same files in one map: a pattern more costs little, and maps with different patterns each run on each file and keep
+  rows of their own. A pattern that matches very often can have a map of its own, because the limit on matches below is for each map.
+- A file larger than 8 MiB, or with more than 16,384 matches in one map, is a `MAP_FILE_NO_ROWS` error: exclude it, narrow
+  the pattern, or give that pattern a map of its own. So is one on which a pattern backtracks past the 30 seconds a file may take, and then no pattern of that map
   has rows for it; nothing of that is stored, so the next run tries again. The error names the map and not the pattern: split the map to
   find it. The search stops one match past the limit, so the count the error gives is not how many there are.
 - A rule that expects a pattern to be found somewhere says so in its SQL (`WHERE NOT EXISTS (...)`): else it still passes
   once the name it looks for is gone.
 
-**Testing a check.** `runCheckOnFiles` of `vibe-agent-toolkit/testing` runs one over files your test gives
-([how](../../vibe-agent-toolkit/README.md#testing-a-check)).
+**Testing.** `vibe-agent-toolkit/testing` has `runMapOnText` for a map, `runReduceOnRows` for a reduce and `runCheckOnFiles` for a check over
+files your test gives. The types and these functions come with the package, so a project that writes a module has `vibe-agent-toolkit` in its
+`devDependencies` ([one example of all three](../../vibe-agent-toolkit/README.md#from-a-file-to-a-finding)).
 
 With the store off, or in a tree git cannot key, a run holds 64 MiB of rows, as JSON: those of `data__*` and `ts__*` first, then the maps',
 file by file and in each file map by map, each text once however many files have it. From the first file and map that pass the 64 MiB on,
 that file and map and those after them have no rows. `<map>__routes` says `refused` with `PARSE_LIMIT_EXCEEDED` for each that
 would have had some, and with its own code for one refused for another reason; each such file is a `MAP_FILE_NO_ROWS` error, and the check run fails. Have the maps give fewer rows, or route files away.
+
+#### Reduces: rows from rows
+
+A reduce is a module of your repository that turns rows into rows. To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
+cannot build up. A rule that one map and SQL can say needs none. It is written with `defineReduce` from `vibe-agent-toolkit/authoring` and named in config:
+
+```yaml
+resources:
+  reduces:
+    package_reach:                       # named as a map is, and never as one of the maps
+      module: ./tools/package-reach.ts   # relative to this file
+      rows:                              # one statement for each list the module's `input.rows` declares
+        links: SELECT root, path, targetPath FROM workspace_dependencies WHERE targetPath IS NOT NULL
+      parameters: { from: packages/app/package.json }
+  checks:
+    app-reaches-no-lab:
+      description: The app depends on no lab package, however far away
+      sql: SELECT path, chain FROM package_reach__reached WHERE path GLOB 'packages/lab-*'
+      examined: SELECT count(*) FROM package_reach__reached
+```
+
+- **Tables.** Each table is `<reduce>__<table>`, with `root` and `seq` (from 0 in each root) before the columns the module declares.
+  A reduce has no `__routes`. A check, a query or another reduce names them; two reduces that read each other are refused.
+- **Its statements** may name every relation a check may, a map's tables and another reduce's included. Each selects exactly the
+  columns its list declares, and `root`; one that does not is refused, whether it gives a row or not. They take no `?`: write the value into
+  the statement. To read a date call from outside its subquery, name it: `date(v) AS day`.
+  A text that holds a NUL is an error.
+- **Roots.** The module is run once for each root, over the rows of that root alone, and is not told which it is. `root` may be left out when the run has one
+  root. A row whose `root` is null, or no root of the run, is an error.
+- **Only functions with a fixed answer.** A statement that calls `random()`, `CURRENT_TIME`, `changes()` or the like is refused.
+  `date()`, `datetime()`, `time()`, `julianday()`, `unixepoch()`, `strftime()` and `timediff()` work on the dates they are given. Written with
+  `'now'`, `'localtime'` or `'utc'`, or with no date, they are refused too; given one of those out of a column, they fail on that row. A `LIMIT` that is no whole number
+  counts as a value too, even written out (`LIMIT 'x'`). This holds for a reduce's statements only.
+- **Row order.** The module gets each list sorted by its columns, so an `ORDER BY` changes nothing. A `LIMIT` without one keeps the rows SQLite comes to first.
+- **When it runs.** Once in a run, when a check or a query reaches it, after all it reads, and on every run: its rows are not
+  stored. One that nothing reaches is not loaded. The maps it reads run over the same files and fail the run with the same
+  `MAP_FILE_NO_ROWS`; one no check reaches, itself or through another reduce, is the [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
+- **One that fails breaks each check that reaches it,** through another reduce or not, and the others still run
+  ([its codes](../../../docs/validation-codes.md#codes-of-a-reduce)). A check broken with no `reason.refusal` has a fault in
+  its own SQL. Fix `MAP_FILE_NO_ROWS` first: a rule about what is missing may
+  report falsely without that file's rows.
+- **Its limits:** 1,000,000 rows in and 100,000 rows or 16 MiB out for each root, and 512 MiB of different texts in over all roots
+  ([the record of them](../../../docs/architecture/fact-extractors-limits.md#the-reduce-caps)).
+- **The module** is held to the rules of a map's: git content of this repository, no symbolic link, no credential file, no clock, no
+  file and no network. A run drops what a module prints: read `printed` from the testing functions. When a map below it was given a credential file, VAT withholds what the module's own error said and what it printed.
+
+`data.reduces` in the report has an entry for each reduce that ran: its `state` (`ran`), `rowsIn`, `rowsOut` and `secs`, the time to load its
+module, run its statements and run it. In a run that maps no file, the first one also starts the thread and loads TypeScript in it, so its `secs` are the largest.
+Neither `populationSecs` nor `lensSecs` holds that time, nor does the `durationSecs` of a check: add `populationSecs`, `lensSecs`, each reduce's
+`secs` and each check's `durationSecs` to account for `durationMs`. Each reduce is a unit of `--budget`, and a run killed in one names it, and says why each reduce before it that was refused has no rows.
 
 **Which files become TypeScript rows** (`resources.extractors.ts`). The extension decides, as the
 variant table under **TypeScript relations** (`vat resources query`, above) gives; the block can

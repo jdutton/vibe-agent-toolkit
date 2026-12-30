@@ -180,11 +180,11 @@ describe('what a map returns', () => {
   });
 
   it.each(['NaN', 'Infinity', 'undefined', '1n', 'Symbol()', '() => 1', 'new String("a")', '{}', '[]'])('may not hold %s for a text', (value) => {
-    expect(mapped(returning(`[{ value: ${value} }]`))).toMatchObject({ outcome: 'misfit', problem: '`answers[0].value` must be text' });
+    expect(mapped(returning(`[{ value: ${value} }]`))).toMatchObject({ outcome: 'misfit', problem: 'The returned `answers[0].value` must be text' });
   });
 
   it.each([
-    ["[{ value: 'a', SECRET: 1 }]", '`answers[0]` has a column its table does not declare'], ['[null]', '`answers[0]` is no object'], ["[['a']]", '`answers[0]` is no object'], ['Array(1)', '`answers[0]` is no object'],
+    ["[{ value: 'a', SECRET: 1 }]", 'The returned `answers[0]` has a column its table does not declare'], ['[null]', 'The returned `answers[0]` is no object'], ["[['a']]", 'The returned `answers[0]` is no object'], ['Array(1)', 'The returned `answers[0]` is no object'],
     ['new Set()', 'It returned no list for its table `answers`'], ['[], SECRET: 1', 'It returned a table it does not declare'], ["[], ['__proto__']: []", 'It returned a table it does not declare'],
   ])('is held to what it declares: %s', (rows, problem) => {
     expect(mapped(returning(rows))).toMatchObject({ outcome: 'misfit', problem });
@@ -204,7 +204,7 @@ describe('what a map returns', () => {
   ])('is cut no shorter than %s, so a text is whole or a misfit, never a shorter one', (_what, tables, row, change) => {
     const mappedBy = (given: object): MapAnswer => new OpenProgram(programOf(returning(`[${JSON.stringify(given)}]`), {}, tables)).map(mappedFile(''), DEFAULT_PARSE_LIMITS, false);
     expect(mappedBy(row)).toMatchObject({ outcome: 'rows', rows: { answers: [row] } });
-    expect(mappedBy({ ...row, ...change })).toMatchObject({ outcome: 'misfit', problem: '`answers[0].kind` is not one of the texts its column lists' });
+    expect(mappedBy({ ...row, ...change })).toMatchObject({ outcome: 'misfit', problem: 'The returned `answers[0].kind` is not one of the texts its column lists' });
   });
 
   it('is counted before any row is read, and may be as many rows as the limit', () => {

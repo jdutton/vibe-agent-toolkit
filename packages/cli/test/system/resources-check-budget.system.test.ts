@@ -303,6 +303,23 @@ describe('vat resources check --budget', () => {
     expect(doc['examined']).toBeGreaterThan(0);
   });
 
+  it('KILLS a reduce that never finishes, naming it, what ran before it and what was refused', () => {
+    const { budgetSeconds } = measureThisBudget();
+    fs.writeFileSync(safePath.join(projectDir, 'one.ts'), "import { defineReduce } from 'vibe-agent-toolkit/authoring';\nexport default defineReduce({ input: { rows: { of: { n: { type: 'integer' } } } }, tables: { all: { n: { type: 'integer' } } }, reduce: ({ rows }) => ({ all: rows.of }) });\n", 'utf-8');
+    const reduces = Object.entries({ ran_one: 'SELECT 1 AS n', bad_one: 'SELECT random() AS n', slow_one: RUNAWAY_SQL.replace('count(*)', 'count(*) AS n') })
+      .map(([name, sql]) => `    ${name}: { module: ./one.ts, rows: { of: "${sql}" } }\n`);
+    writeChecks(...['ran', 'bad', 'slow'].map((name) => [name, `SELECT n FROM ${name}_one__all`] as const));
+    fs.appendFileSync(safePath.join(projectDir, 'vibe-agent-toolkit.config.yaml'), `  reduces:\n${reduces.join('')}`);
+
+    const { status, doc } = check('--budget', String(budgetSeconds));
+
+    expect(status).toBe(1);
+    expect(data(doc)['reduces']).toMatchObject({ ran_one: { state: 'ran', rowsOut: 1 } });
+    const { message } = (doc['findings'] as CheckFinding[]).find(({ code }) => code === 'RESOURCE_CHECK_BROKEN') ?? { message: '' };
+    expect(message).toContain('was killed while `resources.reduces.slow_one` was running');
+    expect(message).toContain('Refused before that: The reduce `bad_one` cannot be used.');
+  });
+
   it('ends a run killed BEFORE its population as an ERROR — exit 2 — and still publishes it', () => {
     // 🚨 The defect: the same kill had two exit codes decided by timing, and the
     // earlier one THREW — no document at all. The code now follows the CAUSE,

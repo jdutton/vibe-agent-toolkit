@@ -1,9 +1,9 @@
 /**
- * The contexts a parse thread maps in: one for each map's modules, and one for the TypeScript whose trees they are given
+ * The contexts a parse thread maps in: one for the modules of each map or reduce, and one for the TypeScript whose trees they are given
  * (`closed-typescript.ts`). Their built-ins are pruned to a fixed list and frozen, so running the modules again gives
- * each file fresh state without the cost of a new context.
+ * each file, or each root's rows, fresh state without the cost of a new context.
  *
- * It keeps accidents out of a map's answer: state carried between files, a clock, the host's locale. It is
+ * It keeps accidents out of a module's answer: state carried between files, a clock, the host's locale. It is
  * no security boundary, and `node:vm` is not one.
  */
 
@@ -29,8 +29,8 @@ const OPTIONS: Omit<InsideOptions, 'overflow'> = {
   bufferBytesMax: 64 * 1024 * 1024,
   wordsMax: 1000,
   printedMax: 65_536,
-  // Itself, `parameters`, one of them, its `of`, and that one's `oneOf`.
-  declarationDepth: 5,
+  // Itself, `input`, its `rows`, one of those lists, a column, and that one's `oneOf`.
+  declarationDepth: 6,
   nodeTypes: NODE_TYPES,
 };
 

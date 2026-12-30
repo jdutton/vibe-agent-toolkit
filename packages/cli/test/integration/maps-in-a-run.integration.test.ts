@@ -74,7 +74,7 @@ let full: Run;
 /** What the runs wrote to their logger, and the full one to stdout. */
 const shown: string[] = [];
 
-const run = (at: string, checks = CHECKS, only?: string): Promise<Run> => checkRun(at, checks, shown, only);
+const run = (at: string, checks = CHECKS, only?: readonly string[]): Promise<Run> => checkRun(at, checks, shown, only);
 
 /** One check's findings, as code and refusal or path, and what it examined. */
 function outcomeOf(name: string): unknown {
@@ -149,7 +149,7 @@ describe('the run', () => {
   });
 
   it('asks which maps no check reaches only of every check', async () => {
-    expect(unownedOf(await run(root, CHECKS, 'nuls'))).toEqual([]);
+    expect(unownedOf(await run(root, CHECKS, ['nuls']))).toEqual([]);
   });
 
   it('is refused when a module file is not there, though nothing reaches its map', async () => {

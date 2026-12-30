@@ -81,7 +81,7 @@ function runOne(
   const { costs, issues } = runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
-    maps: {},
+    filesReadFor: () => undefined,
     builtins: [],
     checks: { [NAME]: { description: 'Every skill names an owner', sql: VIOLATIONS_SQL, ...check } },
     only: undefined,
@@ -101,7 +101,7 @@ function runOne(
     issues,
     costs,
     populated: {
-      population: 'derived', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, membersEnumerated: 40,
+      population: 'derived', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, reduces: {}, membersEnumerated: 40,
     },
   });
   const published = (reportData(report).checks[0] ?? {}) as Record<string, unknown>;

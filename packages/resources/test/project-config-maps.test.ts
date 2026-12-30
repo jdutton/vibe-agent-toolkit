@@ -70,3 +70,43 @@ describe('resources.maps', () => {
     expect([...owners].filter((owner) => owner.includes('_'))).toEqual([]);
   });
 });
+
+describe('resources.reduces', () => {
+  const REDUCE = { module: './tools/loops.ts', rows: { needs: 'SELECT path FROM git_content' } };
+  /** A reduce whose one statement reads these tables. */
+  const reading = (...tables: string[]): object => ({ ...REDUCE, rows: { needs: `SELECT 1 AS one FROM ${tables.join(', ')}` } });
+
+  it('takes the three keys a reduce has, beside maps', () => {
+    expect(loading({ maps: { raw_words: MAP }, reduces: { service_loops: { ...REDUCE, parameters: { client: 'a', kinds: ['b'] } } } })).toBe('accepted');
+  });
+
+  it.each(['include', 'row', 'allowEmpty'])('refuses the run over the key `%s`, which no reduce has', (key) => {
+    expect(loading({ reduces: { service_loops: { ...REDUCE, [key]: true } } })).toContain(`resources.reduces.service_loops: unrecognized key "${key}"`);
+  });
+
+  it.each([
+    ['a name of one word', { loops: REDUCE }, 'resources.reduces.loops'],
+    ['the search VAT ships', { service_loops: { ...REDUCE, module: 'vat:text-search' } }, 'VAT ships no reduce'],
+    ['an absolute module', { service_loops: { ...REDUCE, module: '/etc/rule.ts' } }, 'resources.reduces.service_loops.module'],
+    ['no statement', { service_loops: { ...REDUCE, rows: {} } }, 'resources.reduces.service_loops.rows'],
+    ['a statement that is a list', { service_loops: { ...REDUCE, rows: { needs: ['SELECT 1'] } } }, 'resources.reduces.service_loops.rows.needs'],
+    ['a parameter that is an object', { service_loops: { ...REDUCE, parameters: { a: { b: 1 } } } }, 'resources.reduces.service_loops.parameters.a'],
+  ])('refuses %s', (_what, reduces, words) => {
+    expect(loading({ reduces })).toContain(words);
+  });
+
+  it('refuses the name of a map, for their tables would be one another\'s', () => {
+    expect(loading({ maps: { raw_words: MAP }, reduces: { raw_words: REDUCE } })).toContain('resources.reduces.raw_words: a map has this name');
+  });
+
+  it.each([
+    ['itself', { loop_a: reading('loop_a__t') }, 'resources.reduces.loop_a: no reduce may read itself, directly or through others: `loop_a` reads `loop_a`'],
+    ['one that reads it back, in any spelling', { loop_z: reading('loop_a__t'), loop_a: reading('git_content', '"LOOP_B__t"'), loop_b: reading('loop_c__t'), loop_c: reading('loop_a__t') }, 'resources.reduces.loop_a: no reduce may read itself, directly or through others: `loop_a` reads `loop_b` reads `loop_c` reads `loop_a`'],
+  ])('refuses a reduce that reads %s, whatever reaches it', (_what, reduces, words) => {
+    expect(loading({ reduces })).toContain(words);
+  });
+
+  it('takes two reduces that read one, and a name in a text', () => {
+    expect(loading({ reduces: { top_a: reading('base_c__t', 'mid_b__t'), mid_b: reading('base_c__t'), base_c: { ...REDUCE, rows: { needs: "SELECT 'top_a__t' AS one" } } } })).toBe('accepted');
+  });
+});

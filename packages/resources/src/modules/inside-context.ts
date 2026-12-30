@@ -4,22 +4,26 @@
  * THE BOUNDARY: only code of this function touches a value that a module made or could have made. Whatever reads a
  * property of one, tests it, walks it, calls it or converts it may run the module's own code (a getter, a proxy), which
  * then runs in the middle of VAT's and may throw. So all of that happens here, under one `try`, and the host is
- * handed JSON text. The host hands over text, numbers, and functions the engine has just compiled. The host's own code
+ * handed JSON text. The host hands over text, numbers, the caps they are held to, and functions the engine has just compiled. The host's own code
  * holds a module's value in one place, a late failure's reason, and passes it on unread.
  *
- * TypeScript's syntax trees are the one exception in the other direction: they are made in a context of their own
- * (`closed-typescript.ts`), frozen through, and arrive here as they are.
+ * Two objects made elsewhere arrive here too. TypeScript's syntax trees come from a context of their own
+ * (`closed-typescript.ts`), frozen through, and a module is given them as they are. The rows of a reduce come as arrays
+ * of the host's, which only the code here reads, to make the rows that the module is given.
  *
  * `insideContext` is taken as text, so it can name nothing outside itself: what it needs, it is given.
  */
 
 import type { DataKind, DataNode, DataObject, DataTree, Json, TsKind } from '@vibe-agent-toolkit/schema/module-types';
 
+import type { ParseLimits } from '../parse-limits.js';
 import type { PackedTree } from '../projection/data-tree.js';
 
 import type { ErrorsOfContext, Frames } from './error-frames.js';
 import type { FileNames } from './inside-names.js';
+import type { MadeBy } from './jobs.js';
 import type { ProgramFile } from './program.js';
+import type { SortedRows } from './sorted-rows.js';
 
 /** What the context asks of its host, which answers with numbers. */
 export interface ContextHost {
@@ -64,12 +68,16 @@ export type InsideStop =
     readonly words: string | null;
     readonly frames: Frames;
   };
-export type InsideDeclared = { readonly outcome: 'declared'; readonly declaration: unknown } | InsideStop;
+export type InsideDeclared = { readonly outcome: 'declared'; readonly made: MadeBy; readonly declaration: unknown } | InsideStop;
 export type InsideMapped =
-  /** What the map returned, with an object in place of any value no column can hold, and null in place of what is not declared. */
+  /** What the map or the reduce returned, with an object in place of any value no column can hold, and null in place of what is not declared. */
   | { readonly outcome: 'returned'; readonly returned: unknown }
   | { readonly outcome: 'over-rows'; readonly found: number }
+  | { readonly outcome: 'over-bytes' }
   | InsideStop;
+
+/** The most that a module may return for one job. */
+export type ReturnCaps = Pick<ParseLimits, 'outputRows' | 'outputBytes'>;
 
 /** A parsed script, made and frozen in TypeScript's own context. */
 export interface InsideScript {
@@ -92,14 +100,16 @@ export interface Inside {
   /** @returns An {@link InsideDeclared} */
   readonly describe: () => string;
   /** @returns An {@link InsideMapped} */
-  readonly raw: (text: string, binary: boolean, rowsMax: number) => string;
+  readonly raw: (text: string, binary: boolean, caps: ReturnCaps) => string;
   /**
    * @param tree - A {@link PackedTree} of `text`, as JSON
    * @returns An {@link InsideMapped}
    */
-  readonly data: (kind: DataKind, text: string, tree: string, rowsMax: number) => string;
+  readonly data: (kind: DataKind, text: string, tree: string, caps: ReturnCaps) => string;
   /** @returns An {@link InsideMapped} */
-  readonly script: (script: InsideScript, text: string, rowsMax: number) => string;
+  readonly script: (script: InsideScript, text: string, caps: ReturnCaps) => string;
+  /** @returns An {@link InsideMapped} */
+  readonly reduce: (rows: SortedRows, caps: ReturnCaps) => string;
   /** @returns The {@link InsideStop} of what a promise failed with */
   readonly late: (reason: unknown) => string;
   /** @returns The lines printed since it was last asked */
@@ -387,9 +397,9 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     };
     return deepFreeze(JSON.parse(text));
   };
-  /** What each token that `defineMap` returned stands for. */
-  const defined = new WeakMap<object, unknown>();
-  const defineMap = (module: unknown): object => {
+  /** What each token stands for, and which function returned it. */
+  const defined = new WeakMap<object, { readonly made: MadeBy; readonly module: unknown }>();
+  const define = (made: MadeBy, module: unknown): object => {
     let tables: unknown;
     const token = {
       // Few modules read it, and every file mapped makes a token.
@@ -398,10 +408,12 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
         return tables;
       },
     };
-    defined.set(token, module);
+    defined.set(token, { made, module });
     return freeze(token);
   };
-  const authoring = freeze({ defineMap });
+  const defineMap = (module: unknown): object => define('map', module);
+  const defineReduce = (module: unknown): object => define('reduce', module);
+  const authoring = freeze({ defineMap, defineReduce });
   const bounded = (given: unknown, max: unknown): object => {
     if (typeof given !== 'string' || typeof max !== 'number' || !Number.isInteger(max) || max < 0) throw new TypeError('bounded takes a text and the most UTF-16 units it may have');
     if (given.length <= max) return freeze({ text: given, cut: false });
@@ -511,6 +523,26 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     }),
   });
 
+  /** The rows of a reduce, made here so that they are objects of its own context, and frozen. No declared name is `__proto__`, so each can be assigned. */
+  const rowsOf = ({ texts, lists }: SortedRows): object => {
+    const rows: Loose = {};
+    for (const { name, order, columns } of lists) {
+      const list: object[] = [];
+      for (const at of order) {
+        const row: Loose = {};
+        for (const { name: column, type, numbers } of columns) row[column] = cellFrom(numbers[at] as number, type, texts);
+        list.push(freeze(row));
+      }
+      rows[name] = freeze(list);
+    }
+    return freeze(rows);
+  };
+  const cellFrom = (number: number, type: SortedRows['lists'][number]['columns'][number]['type'], texts: readonly string[]): unknown => {
+    if (Number.isNaN(number)) return null;
+    if (type === 'text') return texts[number];
+    return type === 'boolean' ? number === 1 : number;
+  };
+
   // --- The program.
 
   let program: InsideProgram = { entry: '', files: [], tables: {}, textMax: 0, parameters: {} };
@@ -580,28 +612,29 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     for (const body of running) body.next();
     return own.get(program.entry);
   };
-  /** Runs every module of the program afresh and returns what the entry gave `defineMap`, with its `map`, read once. */
-  const entryModule = (): { module: Loose; map: Callable } => {
+  /** Runs every module of the program afresh and returns what the entry defined, with its `map` or `reduce`, read once. */
+  const entryModule = (): { made: MadeBy; module: Loose; work: Callable } => {
     const { entry } = program;
     const token = run()?.['default']?.();
-    if (!defined.has(token as object)) stop('Its default export is not what `defineMap` returns', entry);
-    const module = defined.get(token as object);
-    const map = isObject(module) ? module['map'] : undefined;
-    return isCallable(map) ? { module: module as Loose, map } : stop('It gives `defineMap` no `map` function', entry);
+    const { made, module } = defined.get(token as object) ?? stop('Its default export is not what `defineMap` or `defineReduce` returns', entry);
+    const work = isObject(module) ? module[made] : undefined;
+    if (isCallable(work)) return { made, module: module as Loose, work };
+    return stop(`It gives \`${made === 'map' ? 'defineMap' : 'defineReduce'}\` no \`${made}\` function`, entry);
   };
 
-  // --- What a map returned.
+  // --- What a map or a reduce returned.
 
   /** Has the program map one file, given what only its kind has. */
-  const mapped = (text: string, rowsMax: number, ofKind: () => object): string => answer(() => {
-    const { module, map } = entryModule();
-    const returned = apply(map, module, [inputOf(text, ofKind())]);
-    if (isObject(returned) && isCallable(returned['then'])) stop('It returned a promise: a map is synchronous', null);
-    return returnedOf(returned, rowsMax);
+  const mapped = (text: string, caps: ReturnCaps, ofKind: () => object): string => worked(caps, () => inputOf(text, ofKind()));
+  const worked = (caps: ReturnCaps, input: () => object): string => answer(() => {
+    const { made, module, work } = entryModule();
+    const returned = apply(work, module, [input()]);
+    if (isObject(returned) && isCallable(returned['then'])) stop(`It returned a promise: a ${made} is synchronous`, null);
+    return returnedOf(returned, caps);
   });
   /**
    * A value a column could hold, or an object in its place, which none can. A longer text than any can hold is cut to one
-   * unit too many, so that a map that gives its whole file in every row is told so before the copies fill the memory.
+   * unit too many, so that a map that gives its whole file in every row is refused before the copies fill the memory.
    */
   const cellOf = (value: unknown): unknown => {
     if (typeof value === 'string') return value.slice(0, program.textMax + 1);
@@ -615,7 +648,31 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     if (keys(row).some((key) => !(key in copy))) copy[''] = null;
     return copy;
   };
-  const returnedOf = (returned: unknown, rowsMax: number): InsideMapped => {
+  /** The fewest bytes a row of {@link rowOf} can have as JSON: no unit of a text or a name is less than one, and each column has two quotes, a colon and a comma or brace. */
+  const leastBytes = (row: unknown): number => {
+    let bytes = 0;
+    if (isObject(row)) for (const column of keys(row)) bytes += column.length + 4 + (typeof row[column] === 'string' ? row[column].length : 0);
+    return bytes;
+  };
+  /**
+   * Copies the rows of `lists` into `copy`, unless they are too many bytes. It stops as soon as they are: a list may name one
+   * long text any number of times, which only its JSON would hold as often.
+   */
+  const isCopied = (lists: readonly (readonly [string, unknown[], number])[], copy: Loose, outputBytes: number): boolean => {
+    let bytes = 0;
+    for (const [table, list, length] of lists) {
+      const rows: unknown[] = [];
+      for (let index = 0; index < length; index += 1) {
+        const row = rowOf(list[index], program.tables[table] as string[]);
+        bytes += leastBytes(row);
+        if (bytes > outputBytes) return false;
+        rows.push(row);
+      }
+      copy[table] = rows;
+    }
+    return true;
+  };
+  const returnedOf = (returned: unknown, { outputRows, outputBytes }: ReturnCaps): InsideMapped => {
     if (!isObject(returned) || Array.isArray(returned)) return { outcome: 'returned', returned: null };
     const copy = create(null) as Loose;
     const lists: [string, unknown[], number][] = [];
@@ -629,13 +686,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       found += length;
     }
     for (const key of keys(returned)) if (!(key in copy)) copy[key] = null;
-    if (found > rowsMax) return { outcome: 'over-rows', found };
-    for (const [table, list, length] of lists) {
-      const rows: unknown[] = [];
-      for (let index = 0; index < length; index += 1) rows.push(rowOf(list[index], program.tables[table] as string[]));
-      copy[table] = rows;
-    }
-    return { outcome: 'returned', returned: copy };
+    if (found > outputRows) return { outcome: 'over-rows', found };
+    return isCopied(lists, copy, outputBytes) ? { outcome: 'returned', returned: copy } : { outcome: 'over-bytes' };
   };
 
   return {
@@ -651,17 +703,18 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
         bodies.set(path, (factory as Callable)(passOn, named) as Body);
       },
       describe: () => answer(() => {
-        const { module } = entryModule();
+        const { made, module } = entryModule();
         const declaration = create(null) as Loose;
-        for (const key of keys(module)) if (key !== 'map') declaration[key] = dataOf(module[key], declarationDepth - 1);
-        return { outcome: 'declared', declaration };
+        for (const key of keys(module)) if (key !== made) declaration[key] = dataOf(module[key], declarationDepth - 1);
+        return { outcome: 'declared', made, declaration };
       }),
-      raw: (text, binary, rowsMax) => mapped(text, rowsMax, () => ({ kind: 'raw', binary })),
-      data: (kind, text, tree, rowsMax) => mapped(text, rowsMax, () => ({ kind, tree: treeOf(tree), nodeAt })),
-      script: ({ kind, tree, ts, names: { declarationsOf, globalStatus }, errors: ofTypeScript }, text, rowsMax) => {
+      raw: (text, binary, caps) => mapped(text, caps, () => ({ kind: 'raw', binary })),
+      data: (kind, text, tree, caps) => mapped(text, caps, () => ({ kind, tree: treeOf(tree), nodeAt })),
+      script: ({ kind, tree, ts, names: { declarationsOf, globalStatus }, errors: ofTypeScript }, text, caps) => {
         contexts = [ownErrors, ofTypeScript];
-        return mapped(text, rowsMax, () => ({ kind, tree, ts, declarationsOf, globalStatus }));
+        return mapped(text, caps, () => ({ kind, tree, ts, declarationsOf, globalStatus }));
       },
+      reduce: (rows, caps) => worked(caps, () => freeze({ rows: rowsOf(rows), parameters, bounded })),
       late: (reason) => answer(() => stopOf(reason)),
       printed: () => {
         const said = JSON.stringify(lines);
@@ -674,6 +727,6 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       lift(Object.prototype, Reflect.ownKeys(Object.prototype));
       for (const kind of errors) lift(kind.prototype, ['name', 'message', 'toString', 'constructor']);
     },
-    hidden: [passOn, defineMap, authoring, bounded, nodeAt],
+    hidden: [passOn, defineMap, defineReduce, authoring, bounded, nodeAt],
   };
 }

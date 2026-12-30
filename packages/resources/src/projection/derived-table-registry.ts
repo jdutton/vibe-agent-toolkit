@@ -105,7 +105,7 @@ import { PROJECTION_TABLES } from './table-registry.js';
  * (`tsResolve`: what TypeScript resolves each reference to), or a map an adopter wrote (`map`: its
  * specs are made in a run, from what its module declares, so none is in {@link DERIVED_TABLES}).
  */
-export type DerivedProducer = 'lens' | 'data' | 'workspace' | 'git' | 'tsconfig' | 'ts' | 'tsResolve' | 'map';
+export type DerivedProducer = 'lens' | 'data' | 'workspace' | 'git' | 'tsconfig' | 'ts' | 'tsResolve' | 'map' | 'reduce';
 
 /**
  * A relation a lens produces, as a store needs to see it.

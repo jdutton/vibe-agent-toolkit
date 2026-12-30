@@ -34,6 +34,14 @@ const MAPS = {
   setting_names: own('settings', { include: ['**/*.json', '**/*.yml'] }),
   import_names: own('imports', { include: ['**/*.ts', '**/*.mjs', '**/.env'] }),
 };
+const count = (sql: string): object => ({ module: './tools/count.ts', rows: { of: sql } });
+const REDUCES = {
+  line_count: count('SELECT root, path FROM raw_lines__lines'),
+  // It reads a map with rows of credential files, so what it prints is withheld.
+  place_count: count('SELECT root, path FROM raw_lines__lines UNION ALL SELECT root, path FROM text_token__any_match'),
+  broken_count: count('SELECT root, path FROM raw_broken__lines'),
+  above_count: count('SELECT root, path FROM broken_count__counts'),
+};
 const CHECKS = Object.fromEntries(Object.entries({
   'option-name-home': { sql: `SELECT path, line AS finding_line, 'named outside its home' AS problem FROM repo_text__option_name
     WHERE path NOT GLOB 'packages/notes/*'
@@ -41,11 +49,14 @@ const CHECKS = Object.fromEntries(Object.entries({
     SELECT '${README}', NULL, 'the search no longer finds the option'
     WHERE NOT EXISTS (SELECT 1 FROM repo_text__option_name WHERE path = '${README}')` },
   'no-home-paths': { sql: `${EVERY} repo_text__home_path` },
-  // Four maps in one run: a search, one that may be empty and is, one that keeps text, and one that prints and throws it. `line` is no column VAT reads.
+  // Four maps and a reduce in one run: a search, one that may be empty and is, one that keeps text, and one that prints and throws it. `line` is no column VAT reads.
   everything: { sql: `SELECT path, line AS finding_line, line FROM text_token__any_match
     UNION ALL SELECT path, line, line FROM text_perhaps__any_match
     UNION ALL SELECT path, NULL, NULL FROM raw_lines__lines
-    UNION ALL SELECT path, line, line FROM raw_throws__places` },
+    UNION ALL SELECT path, line, line FROM raw_throws__places
+    UNION ALL SELECT path, n, n FROM place_count__counts` },
+  counted: { sql: 'SELECT path, n FROM line_count__counts' },
+  above: { sql: 'SELECT path FROM above_count__counts' },
   settings: { sql: 'SELECT path, name FROM setting_names__settings ORDER BY path' },
   imports: { sql: 'SELECT path, name FROM import_names__imports ORDER BY path' },
   misspelt: { sql: `${EVERY} repo_text__home_paths` },
@@ -55,9 +66,14 @@ const CHECKS = Object.fromEntries(Object.entries({
 
 const LINES = "{ lines: { text: { type: 'text', max: 200 } } }";
 const PROJECT = {
-  [CONFIG]: JSON.stringify({ resources: { maps: MAPS, checks: CHECKS, unmapped: ['vendor/**'] } }),
+  [CONFIG]: JSON.stringify({ resources: { maps: MAPS, reduces: REDUCES, checks: CHECKS, unmapped: ['vendor/**'] } }),
   'tools/bad.yaml': 'resources: { maps: { repo_text: { module: vat:text-search, include: ["**"] } } }\n',
   'tools/lines.ts': moduleOf(LINES, "console.log('read', text.length, text); return { lines: [{ text }] };"),
+  'tools/count.ts': `import { defineReduce } from 'vibe-agent-toolkit/authoring';
+export default defineReduce({
+  input: { rows: { of: { path: { type: 'text' } } } }, tables: { counts: { path: { type: 'text', max: 200 }, n: { type: 'integer' } } },
+  reduce: ({ rows: { of } }) => { console.log('counting', of.length); return { counts: of.slice(-1).map(({ path }) => ({ path, n: of.length })) }; },
+});\n`,
   'tools/settings.ts': moduleOf("{ settings: { name: { type: 'text', max: 40 } } }", 'return { settings: tree.documents.flatMap(({ value }) => Object.keys(value as object).map((name) => ({ name }))) };').replace("['raw']", "['jsonc', 'yaml']").replace('{ text }', '{ tree }'),
   'tools/imports.ts': moduleOf("{ imports: { name: { type: 'text', max: 40 } } }", 'return { imports: tree.statements.filter(ts.isImportDeclaration).map(({ moduleSpecifier }) => ({ name: ts.isStringLiteral(moduleSpecifier) ? moduleSpecifier.text : null })) };').replace("['raw']", "['ts', 'js']").replace('{ text }', '{ tree, ts }'),
   'tools/throws.ts': moduleOf("{ places: { line: { type: 'integer' } } }", 'console.log(text); throw new Error(text);'),
@@ -109,6 +125,17 @@ describe('a check over a few files', () => {
     expect(await run('broken', { 'a.txt': 'one' })).toMatchObject({ outcome: 'broken', findings: [{ severity: 'error', code: 'CONFIG_INVALID', path: null, message: expect.stringContaining('raw_broken') }], examined: null, printed: ['loading'] });
   });
 
+  it('gives a check over a reduce its rows, what the reduce prints, and the files the map below it read as its count', async () => {
+    const { printed, ...result } = await run('counted', { '.a': 'one', 'b.txt': 'two', 'c.md': 'three' });
+    expect(result).toEqual({ outcome: 'failed', rows: [{ path: 'b.txt', n: 2 }], findings: [], examined: 2 });
+    expect(printed.at(-1)).toBe('counting 2');
+  });
+
+  it('is broken by a map that cannot be used two reduces below, and says the way to it', async () => {
+    const { outcome, findings } = await run('above', { 'a.txt': 'one' });
+    expect([outcome, findings]).toEqual(['broken', [{ severity: 'error', code: 'CONFIG_INVALID', path: null, message: expect.stringMatching(/above_count\.rows\.of: .*broken_count\.rows\.of: The map `raw_broken` cannot be used/) }]]);
+  });
+
   it('gives a map of data its files by the kind a run gives them, a credential file and one that does not parse among them', async () => {
     const files = { 'tsconfig.json': '{ // a comment\n  "files": [], }', 'a.yml': 'one: 1\n---\ntwo: 2\n', 'package.json': '{}', 'b.yml': '[', '.yarnrc.yml': `npmAuthToken: ${TOKEN}\n` };
     const result = await run('settings', files);
@@ -155,7 +182,7 @@ describe('the same check from `vat resources check`', () => {
     helped = await run('everything', FILES);
     left = { cached: readdirSync(cache), temporary: readdirSync(temporary) };
     useTemporary(usual);
-    ran = await checkRun(root, CHECKS, [], 'everything');
+    ran = await checkRun(root, CHECKS, [], ['everything']);
     expect(readdirSync(cache), 'a run that keeps what it makes').not.toEqual([]);
   });
 
@@ -167,7 +194,7 @@ describe('the same check from `vat resources check`', () => {
     const isOwn = ({ code }: { readonly code: string }): boolean => code === 'CUSTOM:everything';
     expect(helped.rows.map(({ path, finding_line: line }) => [path, line ?? undefined])).toEqual(ran.issues.filter(isOwn).map(({ location, line }) => [location, line]));
     expect(helped.findings).toEqual(ran.issues.filter((issue) => !isOwn(issue)).map(({ severity, code, location, message }) => ({ severity, code, path: location ?? null, message })));
-    expect([helped.rows.length, helped.findings.length, helped.examined, helped.outcome]).toEqual([6, 11, ran.costs[0]?.examined, 'failed']);
+    expect([helped.rows.length, helped.findings.length, helped.examined, helped.outcome]).toEqual([7, 11, ran.costs[0]?.examined, 'failed']);
   });
 
   it('withholds the same: a search reads credential files, and nothing a module keeps, prints or throws of one is told', () => {
@@ -176,6 +203,8 @@ describe('the same check from `vat resources check`', () => {
     expect(helped.rows.map(({ path }) => String(path)).filter((path) => path in CREDENTIALS).toSorted((a, b) => a.localeCompare(b))).toEqual(paths);
     expect([findingsWith('MAP_CREDENTIAL_FILE'), findingsWith('(withheld')]).toEqual([paths, paths]);
     expect(helped.printed.filter((line) => line.includes('(withheld'))).toHaveLength(1);
+    // The reduce's own print, over rows of a map that has some of one.
+    expect(helped.printed.join()).not.toContain('counting');
     expect(JSON.stringify([helped, ran])).not.toContain(TOKEN);
   });
 

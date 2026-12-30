@@ -121,6 +121,53 @@ Peak RSS includes the workers, which each hold a job's rows while they serialise
 bound removed is the main thread's run-wide copy, which is what aborted. Which files a store-off run
 refuses depends on the order their extractions settle in.
 
+## The reduce caps
+
+A code reduce runs under every job's time, heap and stack, and under `REDUCE_CAPS` (`parse-limits.ts`). Its texts are capped
+over all the roots of a run together, the rest for each root:
+
+| Cap | Value | How it was set |
+|---|---|---|
+| rows in, over all its lists | 1,000,000 | By design, then measured below: it fits the default heap with room for the reduce's own work. |
+| different texts in, over all roots, UTF-8 bytes and 100 more for each text | 512 MiB | Half of `heapMb`. The run's own thread holds the texts of every root at once, and no limit stops that one, so VAT refuses them first. Two roots with one text hold it twice, and it counts twice. |
+| rows out | 100,000 | By design. |
+| bytes out, as JSON | 16 MiB | By design. |
+
+**What a text costs.** On Node 24.24.0, 200,000 to 4,200,000 different texts took 56 to 84 bytes of heap each beside their
+own length while VAT packed them. Each also has 8 bytes as its number and 8 in the list that is sent: 100 in all. So the cap
+lets through at most 5,368,709 texts, a third of the 16,777,216 entries at which V8 refuses a larger `Map`.
+
+**What the cap on texts does not cover:** the 8 bytes of each value, which are held for all roots at once while the rows are
+capped for each root; and a text with a character outside Latin-1, which V8 holds in two bytes a unit, so mostly ASCII text
+takes up to twice what is counted.
+
+**The caps out hold while the rows are copied,** for a map's as for a reduce's: too many rows are refused before any is copied,
+and the copy stops at the row with which even the shortest JSON of the rows so far would pass the cap of bytes. A list may name one long text
+any number of times at almost no cost, and only its JSON holds it as often.
+
+Measured with a one-off probe of the built pool on Node 24.24.0, an Apple laptop, not a lab facet: a reduce that reads five
+columns, three of them text, and returns one row. CPU is every thread's, without what making the rows cost. The million rows
+were measured twice.
+
+| Rows | Texts | CPU | Wall | Process peak |
+|---|---|---|---|---|
+| 100,000 | paths and names that repeat | 0.23 s | 0.19 s | 0.26 GB |
+| 300,000 | the same | 0.63 s | 0.56 s | 0.40 GB |
+| 1,000,000 | the same | 1.95 s, 1.99 s | 1.80 s, 1.79 s | 0.58 GB |
+| 300,000 | three long ones a row, none twice | 2.19 s | 2.05 s | 0.79 GB |
+
+**A whole cold run.** `vat resources check` over a made-up tree of 6,127 committed files, 6,060 of them mapped, with 746,168 rows into one
+reduce. Measured once for each line, with four parse threads on Node 26.7.0 and an Apple laptop, not a lab facet:
+
+| Run | Peak of the process | Wall | CPU |
+|---|---|---|---|
+| with the map and the reduce | 2.14 GB | 11.0 s | 30.3 s |
+| the same, with 1,024 MB of old space for the main thread | 1.95 GB | 11.8 s | not kept |
+| without either | 1.11 GB | 4.1 s | 11.7 s |
+
+What the peak held: about 0.8 GB of heap in the four parse threads, 0.34 GB of it in use; about 260 MB of map rows in the run's
+database; and on the main thread mostly garbage. A warm run, whose map rows come from the store, peaked at 1.34 to 1.49 GB.
+
 ## The `vat-lab parse run` arms
 
 Run from the VAT repository root against the working tree at `06eb2589` plus the round-2 review

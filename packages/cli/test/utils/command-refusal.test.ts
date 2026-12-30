@@ -228,7 +228,7 @@ describe('the user mistakes the migrated verbs refuse, by the code they carry', 
     expect(refusalCodeOf(thrownBy(() => parseBudgetSeconds(' ')))).toBe('USAGE_INVALID');
     expect(refusalCodeOf(thrownBy(() => requireSupervisableFlags({ supervisedBy: `standalone:${String(process.ppid)}:x`, budgetRaw: '60', budgetSecs: 60 })))).toBe('USAGE_INVALID');
     expect(refusalCodeOf(thrownBy(() => requireSupervisableFlags({ supervisedBy: `standalone:${String(process.ppid + 1)}:x`, budgetRaw: undefined, budgetSecs: 300 })))).toBe('USAGE_INVALID');
-    expect(refusalCodeOf(thrownBy(() => requireKnownCheck(['builtin'], {}, 'nope')))).toBe('USAGE_INVALID');
+    expect(refusalCodeOf(thrownBy(() => requireKnownCheck(['builtin'], {}, ['nope'])))).toBe('USAGE_INVALID');
   });
 });
 

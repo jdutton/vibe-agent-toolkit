@@ -88,6 +88,7 @@ export default defineMap({
 ```
 
 `value` is a node's plain meaning; `entries` and `items` are the nodes as written, so a repeated key and an alias still show.
+An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`.
 
 A map of `ts`, `tsx`, `dts` or `js` is given TypeScript's own tree, and `ts`, the functions that read one:
 
@@ -179,7 +180,7 @@ const result = await runMapOnText({ config, map: 'long_lines_raw', kind: 'raw', 
 
 ### Testing a check
 
-`runCheckOnFiles` runs a whole check of your config, with its maps, over the files you give it:
+`runCheckOnFiles` runs a whole check of your config, with its maps and reduces, over the files you give it:
 
 ```ts
 import { runCheckOnFiles } from 'vibe-agent-toolkit/testing';
@@ -194,11 +195,169 @@ stores nothing. `rows` are what the SQL selected, also where a run could not use
 `findings` are all others, such as a file no map could read. The outcome is `broken` when the check gave no answer or
 examined nothing it may not: its map could not be used, say, or no file reached it. It is `failed` when an error is
 left, and `passed` otherwise, warnings or not. `printed` is what the modules print, and a warning when the SQL names a
-column nearly as VAT does (`line` for `finding_line`). What a map prints for a credential file is withheld. An
+column nearly as VAT does (`line` for `finding_line`). What a map prints for a credential file is withheld, and what a reduce prints over rows of one. An
 `unmapped` glob that meets none of the files is not reported, and every file counts, one your `.gitignore` names too.
 Over no files the outcome is `broken`. A path must be relative, with forward slashes. It needs git, and
 each call makes a small repository, and lists your own when the check reaches a module of yours, so give one call many
 files rather than making many calls.
+
+## From a file to a finding
+
+Some rules need more than one file, and more than SQL says well. This one is about services that need each other in a loop:
+a map reads each file, a reduce follows the needs from service to service, and a check reports what the reduce found.
+To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
+cannot build up. A rule that one map and SQL can say needs none.
+The types and the tests come from this package, so add it to your project: `npm install --save-dev vibe-agent-toolkit`.
+
+```yaml
+# services/a.yaml
+name: a
+needs: [b]
+```
+
+```yaml
+# services/b.yaml
+name: b
+needs:
+  - a
+```
+
+**1. The map** turns one file into rows, and knows of no other file:
+
+```ts
+// tools/service-needs.map.ts
+import { defineMap } from 'vibe-agent-toolkit/authoring';
+
+/** What each service says it needs, and on which line. */
+export default defineMap({
+  input: { kinds: ['yaml'] },
+  tables: {
+    needs: { service: { type: 'text', max: 64 }, target: { type: 'text', max: 64 }, line: { type: 'integer' } },
+  },
+  map: ({ tree, nodeAt, positionAt }) => ({
+    needs: tree.documents.flatMap((document) => {
+      const service = nodeAt(document, 'name')?.value;
+      const targets = nodeAt(document, 'needs')?.value;
+      if (typeof service !== 'string' || !Array.isArray(targets)) return [];
+      return targets.flatMap((target: unknown, index) => {
+        const at = nodeAt(document, 'needs', index);
+        return typeof target === 'string' && at !== null ? [{ service, target, line: positionAt(at.start).line }] : [];
+      });
+    }),
+  }),
+});
+```
+
+**2. The reduce** gets rows of all the files at once, in lists it names under `input.rows`, and gives rows:
+
+```ts
+// tools/service-loops.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text' } as const;
+
+/** Every need that leads back to the service that has it. */
+export default defineReduce({
+  input: { rows: { needs: { path: text, service: text, target: text, line: { type: 'integer' } } } },
+  tables: { loops: { path: { type: 'text', max: 1024 }, line: { type: 'integer' }, loop: { type: 'text', max: 512 } } },
+  reduce({ rows, bounded }) {
+    const needsOf = new Map<string, string[]>();
+    for (const { service, target } of rows.needs) needsOf.set(service, [...(needsOf.get(service) ?? []), target]);
+    const loops = rows.needs.flatMap(({ path, service, target, line }) => {
+      const cameFrom = new Map([[target, service]]);
+      for (const name of cameFrom.keys()) { // also visits the names added below
+        for (const next of needsOf.get(name) ?? []) if (!cameFrom.has(next)) cameFrom.set(next, name);
+      }
+      let at = cameFrom.get(service);
+      if (at === undefined) return [];
+      let loop = service;
+      for (; at !== undefined && at !== service; at = cameFrom.get(at)) loop = `${at} > ${loop}`;
+      return [{ path, line, loop: bounded(`${service} > ${loop}`, 512).text }];
+    });
+    return { loops };
+  },
+});
+```
+
+**3. The config** names both, gives the reduce a SQL statement for each list it asks for, and has the check:
+
+```yaml
+# vibe-agent-toolkit.config.yaml
+resources:
+  maps:
+    service_needs:
+      module: ./tools/service-needs.map.ts
+      include: ['services/*.yaml']
+  reduces:
+    service_loops:
+      module: ./tools/service-loops.reduce.ts
+      rows:
+        needs: SELECT root, path, service, target, line FROM service_needs__needs
+  checks:
+    no-service-loops:
+      description: No service needs itself through others
+      sql: SELECT path, line AS finding_line, loop FROM service_loops__loops
+      examined: SELECT count(*) FROM service_needs__needs
+```
+
+A table's relation is `<map or reduce>__<table>`. VAT adds `root` and `path` to a map's rows, and `root` to a reduce's:
+a reduce that wants to say which file a row is about asks for `path` and gives it back, as this one does.
+VAT's own count does not see a `rows` statement that selects nothing: declare `examined` over the reduce's input, selected the same way. Its own table serves only if it holds what was looked at, not just what was found.
+
+**4. The finding.** `vat resources check` now reports `services/a.yaml` line 3, with `loop: a > b > a` as its evidence, and
+`services/b.yaml` line 4. Take `- a` out of `b.yaml`, and it passes.
+
+**5. The test.** `vibe-agent-toolkit/testing` has one function for each piece. Each takes your config file, so a piece runs with the
+module and parameters a run gives it:
+
+```js
+// test/service-loops.test.mjs
+import assert from 'node:assert/strict';
+import { runCheckOnFiles, runMapOnText, runReduceOnRows } from 'vibe-agent-toolkit/testing';
+
+const config = new URL('../vibe-agent-toolkit.config.yaml', import.meta.url);
+
+// The map, on one text.
+const mapped = await runMapOnText({ config, map: 'service_needs', kind: 'yaml', text: 'name: b\nneeds:\n  - a\n' });
+assert.deepEqual(mapped, { outcome: 'rows', tables: { needs: [{ service: 'b', target: 'a', line: 3 }] }, printed: [] });
+
+// The reduce, on rows, without the SQL that gets them in a run.
+const need = (service, target) => ({ path: `services/${service}.yaml`, service, target, line: 2 });
+const reduced = await runReduceOnRows({ config, reduce: 'service_loops', rows: { needs: [need('a', 'b'), need('b', 'a'), need('c', 'a')] } });
+assert.equal(reduced.outcome, 'rows');
+assert.deepEqual(reduced.tables.loops.map(({ loop }) => loop), ['a > b > a', 'b > a > b']);
+
+// All of it, SQL too, on files: some that break the rule, and some that keep it.
+const looped = await runCheckOnFiles({ config, check: 'no-service-loops', files: { 'services/a.yaml': 'name: a\nneeds: [b]\n', 'services/b.yaml': 'name: b\nneeds: [a]\n' } });
+assert.equal(looped.outcome, 'failed');
+assert.deepEqual(looped.rows[0], { path: 'services/a.yaml', finding_line: 2, loop: 'a > b > a' });
+const straight = await runCheckOnFiles({ config, check: 'no-service-loops', files: { 'services/a.yaml': 'name: a\nneeds: [b]\n' } });
+assert.equal(straight.outcome, 'passed');
+```
+
+`runReduceOnRows` wants every list the reduce asks for, in any order of rows, each row with exactly the declared columns: a
+boolean is 0 or 1, as SQL has it, and `root` is left out, because the rows are those of one root. It answers as `runMapOnText` does. Neither
+withholds anything of a credential file, having no path: test with made-up tokens. A run drops what a module prints, so read `printed` here.
+
+### When a piece fails
+
+The code is in `code` of a test's result or of one of its `findings`, and in a report at `reason.refusal`. For a file a map failed on, the finding is `MAP_FILE_NO_ROWS`, and the code is in its message. The message says which piece, and where in it.
+
+| Code | What it asks of you |
+|---|---|
+| `CONFIG_INVALID` | Fix what you wrote. The module does not compile or stops as it loads; `parameters` do not fit; `rows` and `input.rows` name different lists; a statement of a reduce names a column that is not there, does not select exactly the declared columns, or calls a function like `random()`; or no file reaches the map: fix `include`, or set `allowEmpty: true` on the map if that is right. |
+| `RESOURCE_CHECK_BROKEN` with no `reason.refusal` | Fix the check's own SQL. |
+| `MAP_FAILED` | Fix the map, or `exclude` the file it is not for. It threw on that file or gave a row its `tables` do not allow, such as a text longer than `max`: cut it with `bounded`, or raise `max`. |
+| `INPUT_UNREADABLE`, message holding `REDUCE_FAILED` | The same for a reduce, over the rows of this run. Fix the module if it threw or gave a wrong row; fix the statement if a value it selects is not of the declared type, or allow it with `nullable: true`. |
+| `DATA_PARSE_ERROR`, `TS_PARSE_ERROR` | Fix the file, or `exclude` it: it does not parse. |
+| `PARSE_LIMIT_EXCEEDED` | Do what its message says: give fewer or shorter rows, or `exclude` the file. |
+| `MAP_CREDENTIAL_FILE` | `exclude` the file: VAT does not show a file that may hold secrets to a map that keeps its text. |
+| `RUN_INCOMPLETE` | Run again: the reduce ran out of time or lost its thread. If it stays, the reduce is too slow for its rows: select fewer. |
+
+A map with no rows for a file fails the run with `MAP_FILE_NO_ROWS`, which names the file. Fix that first: a rule
+about what is missing may report falsely without that file's rows. A map or reduce that no
+check reaches is not run, and is a `MAP_UNUSED` warning. [All codes](../../docs/validation-codes.md#map-codes-of-one-file), and
+[all of what config takes](../cli/docs/resources.md#reduces-rows-from-rows).
 
 ## Documentation
 

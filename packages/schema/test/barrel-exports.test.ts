@@ -106,7 +106,7 @@ const EXIT_CODE_EXPORTS = ['ExitCode', 'errorDiagnostics', 'exitCodeForReport', 
 
 describe('@vibe-agent-toolkit/schema — the entries for a module an adopter writes', () => {
   it('export the declaration schema and the comparison with config, and types that load nothing', async () => {
-    expect(findBarrelDrift(await import('../src/module-parameters.js'), ['AdopterNameSchema', 'ParameterSpecsSchema', 'readParameters'])).toEqual({ added: [], removed: [], unsorted: [] });
+    expect(findBarrelDrift(await import('../src/module-parameters.js'), ['AdopterNameSchema', 'OneOfSchema', 'ParameterSpecsSchema', 'ReadColumnSchema', 'readParameters'])).toEqual({ added: [], removed: [], unsorted: [] });
     expect(findBarrelDrift(await import('../src/module-types.js'), [])).toEqual({ added: [], removed: [], unsorted: [] });
   });
 });

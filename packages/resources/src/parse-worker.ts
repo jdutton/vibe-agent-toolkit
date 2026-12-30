@@ -389,6 +389,7 @@ async function loadTreeReader(job: Exclude<ModuleJob, { readonly task: 'compile'
       return () => read(job.content, job.kind, workerLimits());
     }
     case 'describe':
+    case 'reduce':
     case 'raw': return () => { throw new Error(`A job \`${job.task}\` parses no file`); };
   }
 }

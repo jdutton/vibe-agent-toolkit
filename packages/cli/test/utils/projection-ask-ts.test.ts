@@ -29,7 +29,7 @@ describe('the ts instance in the query lane', () => {
   it('hydrates ts__imports and hands the caller one TS_FILE_NO_ROWS finding per routed pair with no rows', async () => {
     const root = createTempDir();
     initTestGitRepo(root);
-    const outcome = await askOverRealized({ root, realized: UNREADABLE, statements: [IMPORTS_SQL, ROUTES_SQL] }, (ask, _provenance, _extent, _projection, _columnsOf, rowSetFindings) => ({
+    const outcome = await askOverRealized({ root, realized: UNREADABLE, statements: [IMPORTS_SQL, ROUTES_SQL] }, (ask, rowSetFindings) => ({
       imports: ask(IMPORTS_SQL),
       routes: ask(ROUTES_SQL),
       rowSetFindings,
@@ -43,7 +43,7 @@ describe('the ts instance in the query lane', () => {
 
   it('refuses a statement naming a ts relation outside a work tree, with the snapshot\'s code, and answers data__* in the same run', async () => {
     const root = createTempDir();
-    const outcome = await askOverRealized({ root, realized: UNREADABLE, statements: [IMPORTS_SQL, 'SELECT * FROM ts_imports', DATA_ROUTES_SQL] }, (ask, _provenance, _extent, _projection, _columnsOf, rowSetFindings) => ({
+    const outcome = await askOverRealized({ root, realized: UNREADABLE, statements: [IMPORTS_SQL, 'SELECT * FROM ts_imports', DATA_ROUTES_SQL] }, (ask, rowSetFindings) => ({
       imports: thrownBy(() => ask(IMPORTS_SQL)),
       joined: thrownBy(() => ask('SELECT * FROM ts_imports')),
       data: ask(DATA_ROUTES_SQL),

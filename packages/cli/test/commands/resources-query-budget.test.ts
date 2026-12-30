@@ -112,6 +112,7 @@ describe('queryChildArgs', () => {
 const IN_FLIGHT: ReadonlyArray<readonly [string, UnitInFlight]> = [
   ['startup', { kind: 'startup' }],
   ['population', { kind: 'population' }],
+  ['a reduce', { kind: 'reduce', name: 'all_loops', refused: [] }],
   ['idle', { kind: 'idle' }],
   ['reporting', { kind: 'reporting' }],
   ['check', { kind: 'check', name: 'n' }],
@@ -189,6 +190,8 @@ describe('interruptedQueryRefusal — what a supervised query publishes when it 
   it.each([
     ['a child that never started', '', 'before the child process had finished starting'],
     ['a population that never finished', logOf({ kind: 'started' }), 'before its population completed'],
+    ['a reduce that never ended', logOf({ kind: 'started' }, POPULATED, { kind: 'reduce-start', name: 'all_loops' }), 'while `resources.reduces.all_loops` was running'],
+    ['a reduce after one that was refused', logOf({ kind: 'started' }, POPULATED, { kind: 'reduce', name: 'all_words', did: { state: 'refused', refused: 'It is no reduce.' } }, { kind: 'reduce-start', name: 'all_loops' }), ' Refused before that: It is no reduce.'],
     ['a statement that never returned', logOf({ kind: 'started' }, POPULATED), 'while the statement was running'],
     ['an answer being written', logOf({ kind: 'started' }, POPULATED, { kind: 'statements-complete' }), 'while its answer was being written'],
   ])('%s: RUN_INCOMPLETE, exit 2, naming where it stopped', (_label, log, where) => {

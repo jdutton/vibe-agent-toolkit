@@ -1,6 +1,6 @@
 /**
- * Reaches the maps of a run, each from its config: `resources.maps.<map>.module` is read as git content, and what it
- * declares is had from the store, or by compiling and running it once.
+ * Reaches the maps and reduces of a run, each from its config: its `module` is read as git content, and what that
+ * declares is had by compiling and running it once, or, a map's, from the store.
  */
 
 import { readParameters } from '@vibe-agent-toolkit/schema/module-parameters';
@@ -9,20 +9,21 @@ import { GIT_NO_ANSWER_CODE, gitFindRoot, gitLinksCheckedOutAsFiles } from '@vib
 import { pathPresent, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
 import { type ModuleFiles, repositoryFiles } from '../modules/files.js';
-import type { RunModuleJob } from '../modules/jobs.js';
-import { loadMap, type LoadedMap, type ModuleRefusal } from '../modules/load-map.js';
+import type { MadeBy, RunModuleJob } from '../modules/jobs.js';
+import { loadMap, type LoadedMap, loadReduce, type ModuleRefusal } from '../modules/load-map.js';
 import { SearchParametersSchema, TEXT_SEARCH, textSearchModule } from '../modules/text-search.js';
-import type { MapConfig } from '../schemas/project-config.js';
+import type { MapConfig, ReduceConfig } from '../schemas/project-config.js';
 
 import { snapshotGitContentHolds } from './crawl-source.js';
 import { credentialFileOf } from './data-credential-files.js';
 import { resolveRootPath, type RunRoot, runRootOf } from './identity.js';
 import { digestOf } from './map-declaration-subject.js';
 import { type MapStore, readingOnce, storedDeclarations } from './map-declarations.js';
+import type { ReachedReduce } from './reduce-in-a-run.js';
 import { once } from './row-set-consumers.js';
 import type { RowSetDigests } from './row-set-id.js';
 
-/** A map that cannot be used, in VAT's words and then the module's own. */
+/** A map or a reduce that cannot be used, in VAT's words and then the module's own. */
 export interface MapRefusal {
   readonly code: 'CONFIG_INVALID';
   readonly message: string;
@@ -31,15 +32,18 @@ export interface MapRefusal {
 }
 
 type MapConfigs = Readonly<Record<string, MapConfig>>;
+type ReduceConfigs = Readonly<Record<string, ReduceConfig>>;
 
 /**
- * What to refuse the run with when a map's `module` is no file, whether a statement reaches the map or not.
+ * What to refuse the run with when a `module` is no file, whether a statement reaches its map or reduce or not.
  *
- * @param configDir - The directory of the config file that declares the maps
+ * @param configDir - The directory of the config file that declares them
  */
-export function absentMapModule(maps: MapConfigs, configDir: string): string | undefined {
-  const absent = Object.entries(maps).find(([, { module }]) => module !== TEXT_SEARCH && !pathPresent(resolveAssetReference(module, configDir), 'entry', everywhere('source'), 'probe'));
-  return absent === undefined ? undefined : `resources.maps.${absent[0]}.module names no file: ${absent[1].module}`;
+export function absentModule({ maps = {}, reduces = {} }: { readonly maps?: MapConfigs | undefined; readonly reduces?: ReduceConfigs | undefined }, configDir: string): string | undefined {
+  const placed = (block: string, configs: Readonly<Record<string, { readonly module: string }>>): { at: string; module: string }[] => Object.entries(configs).map(([name, { module }]) => ({ at: `resources.${block}.${name}`, module }));
+  const named = [...placed('maps', maps), ...placed('reduces', reduces)];
+  const absent = named.find(({ module }) => module !== TEXT_SEARCH && !pathPresent(resolveAssetReference(module, configDir), 'entry', everywhere('source'), 'probe'));
+  return absent === undefined ? undefined : `${absent.at}.module names no file: ${absent.module}`;
 }
 
 /** The repository `root` is in, as typed where the typed path passes its top: `gitFindRoot` goes by where a folder really is. */
@@ -65,26 +69,42 @@ function searchesIn(names: readonly string[], maps: MapConfigs): { readonly path
   return { pathOf: new Map(texts.map(({ name, path }) => [name, path])), textAt: new Map(texts.map(({ path, text }) => [path, text])) };
 }
 
-/** The files of the repository `root` is in, as a module may read them, and that repository's own root. */
-function filesAround(root: RunRoot): { readonly top: string; readonly files: ModuleFiles } {
+/** The files of the repository a project is in, as its modules may read them, each read once, and that repository's own root. */
+interface FilesOfModules {
+  readonly top: string;
+  readonly files: ModuleFiles;
+}
+
+/**
+ * The one view of those files that a run's maps and reduces share: git is asked when the first module is looked for.
+ *
+ * @param rootOf - The analysis root. The modules may lie anywhere in the repository it is in
+ * @returns A function that throws the coded error of git when it gives no answer about them
+ */
+export const filesOfModules = (rootOf: () => RunRoot): (() => FilesOfModules) => once(() => filesAround(rootOf()));
+
+function filesAround(root: RunRoot): FilesOfModules {
   const repository = repositoryOf(root);
   const top = repository.real;
   const holds = snapshotGitContentHolds(top);
   const linksAsFiles = gitLinksCheckedOutAsFiles(top);
-  if (linksAsFiles === null) throw new VatError(GIT_NO_ANSWER_CODE, 'git did not say which files of the repository are links, so no map\'s module can be read.');
+  if (linksAsFiles === null) throw new VatError(GIT_NO_ANSWER_CODE, 'git did not say which files of the repository are links, so no module can be read.');
   // A link may lead to the project alone, so what is under it is judged as the project's own too.
   const isCredentialFile = (path: string): boolean => {
     const own = safePath.relative(root.real, safePath.join(top, path));
     return credentialFileOf({ root: repository, path }) !== undefined || (!relativeEscapesRoot(own) && credentialFileOf({ root, path: own }) !== undefined);
   };
   const isListed = (path: string): boolean => holds(safePath.join(top, path));
-  return { top, files: repositoryFiles({ root: top, isListed, linksAsFiles, isCredentialFile }) };
+  return { top, files: readingOnce(repositoryFiles({ root: top, isListed, linksAsFiles, isCredentialFile })) };
 }
 
-function refusalOf(name: string, { message, thrown, printed }: ModuleRefusal): MapRefusal {
+function refusalOf(kind: MadeBy, name: string, { message, thrown, printed }: ModuleRefusal): MapRefusal {
   const own = thrown === null ? '' : `: ${thrown}`;
-  return { code: 'CONFIG_INVALID', message: `The map \`${name}\` cannot be used. ${message}${own}`, printed };
+  return { code: 'CONFIG_INVALID', message: `The ${kind} \`${name}\` cannot be used. ${message}${own}`, printed };
 }
+
+/** The path of a config's `module` among the files of the repository at `top`. */
+const modulePathOf = (module: string, top: string, configDir: string): string => safePath.relative(top, resolveAssetReference(module, configDir));
 
 /** What a map declares, and the parameters it is given. */
 export type DeclaredMap = Pick<LoadedMap, 'kinds' | 'tables' | 'parameters'>;
@@ -100,7 +120,7 @@ export interface ReachedMap {
   readonly load: () => Promise<{ readonly ok: true; readonly map: LoadedMap } | { readonly ok: false; readonly refusal: MapRefusal }>;
 }
 
-/** Does one thing for each map after another: each thread that compiles loads TypeScript first, which costs more than compiling them all does. */
+/** Does one thing for each map or reduce after another: each thread that compiles loads TypeScript first, which costs more than compiling them all does. */
 export function oneByOne<Each, Answer>(maps: readonly Each[], work: (map: Each) => Promise<Answer>): Promise<Answer[]> {
   return mapWithConcurrency(maps, work, 1);
 }
@@ -110,8 +130,8 @@ interface MapsToLoad {
   readonly names: readonly string[];
   readonly maps: MapConfigs;
   readonly configDir: string;
-  /** The analysis root. The modules may lie anywhere in the repository it is in. */
-  readonly root: RunRoot;
+  /** {@link filesOfModules} of the run. */
+  readonly around: () => FilesOfModules;
   readonly runJob: RunModuleJob;
   /** Where what each module declares is kept, or undefined for a run that keeps nothing. */
   readonly store: MapStore | undefined;
@@ -123,28 +143,27 @@ interface MapsToLoad {
  *
  * @throws The coded error of git when it gives no answer about the files a module of the project's own is among
  */
-export async function loadMaps({ names, maps, configDir, root, runJob, store }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
+export async function loadMaps({ names, maps, configDir, around, runJob, store }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
   const searches = searchesIn(names, maps);
-  // Asked for by the first module of the project's own: a search is no file, so a run of searches alone lists none here.
-  const around = once(() => filesAround(root));
-  const files = readingOnce({
+  const files: ModuleFiles = {
     read: (path) => {
       const text = searches.textAt.get(path);
+      // A search is no file, so a run of searches alone asks git for none.
       return text === undefined ? around().files.read(path) : { ok: true, text, byteLength: Buffer.byteLength(text) };
     },
-  });
+  };
   const from = resolveRootPath(configDir);
   const wanted = names.flatMap((name): Wanted[] => {
     const config = maps[name];
     const search = searches.pathOf.get(name);
     if (search !== undefined) return [{ name, module: search, given: {} }];
-    return config === undefined ? [] : [{ name, module: safePath.relative(around().top, resolveAssetReference(config.module, from)), given: config.parameters ?? {} }];
+    return config === undefined ? [] : [{ name, module: modulePathOf(config.module, around().top, from), given: config.parameters ?? {} }];
   });
   const declarations = await storedDeclarations([...new Set(wanted.map(({ module }) => module))], files, store);
   const load = async ({ name, module, given }: Wanted, through = files): ReturnType<ReachedMap['load']> => {
     countWork('map.modulesLoaded', 1);
     const answer = await loadMap({ files: through, runJob }, { module, parameters: given });
-    return answer.ok ? answer : { ok: false, refusal: refusalOf(name, answer.refusal) };
+    return answer.ok ? answer : { ok: false, refusal: refusalOf('map', name, answer.refusal) };
   };
   const digestsOf = (codeDigest: string, { tables, parameters }: DeclaredMap): RowSetDigests => ({
     codeDigest, tablesDigest: digestOf(tables), parametersDigest: digestOf(parameters), runtimeDigest: store?.runtimeDigest ?? '', mapsBelowDigest: '',
@@ -167,5 +186,37 @@ export async function loadMaps({ names, maps, configDir, root, runJob, store }: 
   return {
     loaded: reached.filter((each): each is ReachedMap => 'load' in each),
     refused: new Map(reached.flatMap((each) => ('refusal' in each ? [[each.name, each.refusal] as const] : []))),
+  };
+}
+
+/** What is wrong with the lists config has statements for, against those the module asks for. */
+function listsProblem(name: string, given: readonly string[], asked: readonly string[]): string | undefined {
+  const at = `resources.reduces.${name}.rows`;
+  const missing = asked.find((list) => !given.includes(list));
+  if (missing !== undefined) return `${at} has no statement for \`${missing}\`, which its module asks for`;
+  const unasked = given.find((list) => !asked.includes(list));
+  const lists = asked.map((list) => `\`${list}\``).join(', ');
+  return unasked === undefined ? undefined : `${at} gives \`${unasked}\`, which its module does not ask for: it asks for ${lists}`;
+}
+
+type ReduceAnswer = { readonly ok: true; readonly reached: ReachedReduce } | { readonly ok: false; readonly refusal: MapRefusal };
+
+/**
+ * What loads a reduce by its name in `reduces`, or says why it cannot be used. A module that several import is read once.
+ *
+ * @returns A function that throws the coded error of git when it gives no answer about the files the modules are among
+ */
+export function reduceLoader({ reduces, configDir, around, runJob }: Omit<MapsToLoad, 'maps' | 'names' | 'store'> & { readonly reduces: ReduceConfigs }): (name: string) => Promise<ReduceAnswer> {
+  const at = resolveRootPath(configDir);
+  return async (name) => {
+    const config = reduces[name];
+    if (config === undefined) throw new Error(`No reduce is named ${name}`);
+    countWork('reduce.modulesLoaded', 1);
+    const { top, files } = around();
+    const answer = await loadReduce({ files, runJob }, { module: modulePathOf(config.module, top, at), parameters: config.parameters ?? {} });
+    if (!answer.ok) return { ok: false, refusal: refusalOf('reduce', name, answer.refusal) };
+    const problem = listsProblem(name, Object.keys(config.rows), Object.keys(answer.reduce.rows));
+    if (problem !== undefined) return { ok: false, refusal: { code: 'CONFIG_INVALID', message: `The reduce \`${name}\` cannot be used. ${problem}`, printed: [] } };
+    return { ok: true, reached: { name, reduce: answer.reduce, statements: config.rows } };
   };
 }

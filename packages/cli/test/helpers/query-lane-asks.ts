@@ -11,6 +11,7 @@ import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { vi } from 'vitest';
 
+import { createProgressWriter, rowsWatchOf } from '../../src/commands/resources/check-progress.js';
 import { runOutcome } from '../../src/commands/resources/check.js';
 import { loadConfigCached } from '../../src/utils/config-loader.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
@@ -70,6 +71,7 @@ interface Answered {
 export async function askAll(root: string, statements: readonly string[], options: { warnings?: string[]; perFileRows?: 'all' | 'as-named'; watched?: Parameters<typeof withQueriedProjection>[0]['watched']; asking?: (projection: Parameters<Parameters<typeof withQueriedProjection>[1]>[3]) => void } = {}): Promise<Answered> {
   const noop = (): void => undefined;
   let answer: Answered | undefined;
+  let findings: Answered['findings'] = [];
   await withQueriedProjection(
     {
       root,
@@ -78,9 +80,9 @@ export async function askAll(root: string, statements: readonly string[], option
       logger: { info: noop, warn: (message) => options.warnings?.push(message), error: noop, debug: noop },
       statements,
       base: undefined,
-      watched: options.watched, modulesPrinted: undefined,
+      watched: options.watched, onPopulated: ({ rowSetFindings }) => { findings = rowSetFindings; }, modulesPrinted: undefined,
     },
-    (query, provenance, _extent, projection, _columnsOf, findings) => {
+    (query, provenance, _extent, projection) => {
       options.asking?.(projection);
       answer = { rows: statements.map((statement) => query(statement)), findings, population: provenance.population, whole: 'astReferences' in projection };
     },
@@ -118,12 +120,16 @@ export function onStore(cache: string, body: (database: DatabaseSync) => void): 
 
 type CheckRun = Awaited<ReturnType<typeof runOutcome>>;
 
-/** What `vat resources check` finds at `root`, the logger's lines pushed on `shown`. */
-export function checkRun(root: string, checks: Readonly<Record<string, ResourceCheck>>, shown: string[], only?: string): Promise<CheckRun> {
+/** What a supervised run is told of its reduces, which a test that counts files looks past. */
+export const NO_REDUCES = { reduceStarts: (): void => undefined, reduceEnds: (): void => undefined };
+
+/** What `vat resources check` finds at `root`, the logger's lines pushed on `shown`: its progress written to `progressLog`, and what its modules print kept in `printed`, where they are given. */
+export function checkRun(root: string, checks: Readonly<Record<string, ResourceCheck>>, shown: string[], only?: readonly string[], { progressLog, printed }: { readonly progressLog?: string; readonly printed?: string[] } = {}): Promise<CheckRun> {
   const noop = (): void => undefined;
   const show = (message: string): void => { shown.push(message); };
   return runOutcome({
     root, checks, only, base: undefined, logger: { info: show, warn: show, error: noop, debug: noop },
-    validation: loadConfigCached(root, 'source')?.resources?.validation, onProgress: undefined, watched: undefined, observed: undefined,
+    validation: loadConfigCached(root, 'source')?.resources?.validation, observed: printed === undefined ? undefined : { selected: noop, printed: (lines) => { printed.push(...lines); } },
+    onProgress: progressLog === undefined ? undefined : createProgressWriter({ progressLog }), watched: progressLog === undefined ? undefined : rowsWatchOf({ progressLog }),
   });
 }

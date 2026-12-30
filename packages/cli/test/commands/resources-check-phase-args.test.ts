@@ -55,7 +55,7 @@ const { runPhase } = await import('../../src/commands/phase-utils.js');
 const reportWith = (issues: ValidationIssue[]): ReturnType<typeof buildCheckOutputData> => buildCheckOutputData({
   root: '/corpus',
   durationMs: 200,
-  populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], maps: {}, membersEnumerated: 1 },
+  populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], maps: {}, reduces: {}, membersEnumerated: 1 },
   issues,
   costs: [],
 });
@@ -172,7 +172,7 @@ async function phaseVerdictFor(check: { examined: string; allowEmpty?: true }, a
   const { issues, costs } = runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
-    maps: {},
+    filesReadFor: () => undefined,
     builtins: [],
     checks: { owned: { description: 'owned', sql: 'SELECT path FROM a', ...check } },
     only: undefined,
@@ -184,7 +184,7 @@ async function phaseVerdictFor(check: { examined: string; allowEmpty?: true }, a
   forwarded.report = buildCheckOutputData({
     root: '/corpus',
     durationMs: 1,
-    populated: { population: 'store', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, membersEnumerated: 3 },
+    populated: { population: 'store', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, reduces: {}, membersEnumerated: 3 },
     issues,
     costs,
   });

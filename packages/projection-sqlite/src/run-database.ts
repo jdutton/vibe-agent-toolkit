@@ -37,6 +37,7 @@ import {
   type DerivedTableSpec,
   type FactStore,
   type MapRelations,
+  type SqlTable,
   type QueryableRelationSpec,
   type RowComparator,
   type RowSetId,
@@ -56,6 +57,7 @@ import { countWork, promised } from '@vibe-agent-toolkit/utils';
 import { openMemoryDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
 import { insertDataValuesSql, type RowsAt, rowSetsGoneSql } from './data-values.js';
+import { FixedDates } from './fixed-functions.js';
 import { insertMapTableSql, readingJsonReals } from './map-tables.js';
 import { registerScalarFunctions } from './scalar-functions.js';
 import {
@@ -74,7 +76,7 @@ import {
   selectInstanceNumberSql,
   type StoredTableSpec,
 } from './schema-sql.js';
-import { type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
+import { fixedColumnsGated, fixedRowsGated, type GateConnection, openGate, refreshRelationPagesAfter, runGated } from './sql-gate.js';
 import { failAfter, inTransaction, instanceFieldsOf, prepareRowSetLookup, rowSetNumbersOf } from './store.js';
 import { encodeRow, type RowColumns, type SqliteValue } from './values.js';
 
@@ -342,12 +344,29 @@ export interface RunDatabase {
    */
   writeMaps(maps: readonly MapRelations[]): Promise<void>;
 
+  /**
+   * The columns {@link fixedRows} would give of a statement, had without reading a row.
+   *
+   * @throws VatError `PROJECTION_STATEMENT_REFUSED` when the statement is wrong as written
+   */
+  fixedColumns(sql: string): readonly string[];
+
+  /**
+   * The rows of one statement of a reduce, read as the caller takes them. It may call only functions whose answer is the
+   * same on every run and machine, and a date function fails over `now`, as does a text with a NUL where the runtime
+   * would cut it.
+   *
+   * @throws VatError `PROJECTION_STATEMENT_REFUSED` when the statement is wrong as written, and
+   *   `PROJECTION_ROWS_UNREADABLE` when it fails on a value: both as the rows are read
+   */
+  fixedRows(sql: string): Iterable<Record<string, unknown>>;
+
+  /** Create and fill the tables of one reduce, once in a run. */
+  writeReduce(tables: readonly SqlTable[]): Promise<void>;
+
   /** Release the connection. Idempotent; every other call refuses afterwards. */
   close(): Promise<void>;
 }
-
-/** A derived relation, and its rows. */
-type FilledRelation = MapRelations['routes'];
 
 /**
  * The full queryable schema — every projection table AND every derived
@@ -860,6 +879,8 @@ class SqliteRunDatabase implements RunDatabase {
    * {@link SqliteRunDatabase.writeDerived}.
    */
   readonly #derivedPlans = new Map<string, DerivedPlan>();
+  /** Made by the first statement of a reduce. */
+  #dates: FixedDates | undefined;
   #closed = false;
 
   /** @param database - An open in-memory connection, already hydrated */
@@ -959,6 +980,38 @@ class SqliteRunDatabase implements RunDatabase {
     });
   }
 
+  /** @inheritdoc */
+  fixedColumns(sql: string): readonly string[] {
+    const dates = this.#openDates();
+    try {
+      return fixedColumnsGated(this.#gate, sql);
+    } finally {
+      dates.close();
+    }
+  }
+
+  /** @inheritdoc */
+  * fixedRows(sql: string): Generator<Record<string, unknown>, void> {
+    const dates = this.#openDates();
+    try {
+      yield* fixedRowsGated(this.#gate, sql);
+    } finally {
+      dates.close();
+    }
+  }
+
+  #openDates(): FixedDates {
+    this.#assertOpen();
+    this.#dates ??= new FixedDates(this.#database);
+    this.#dates.open();
+    return this.#dates;
+  }
+
+  /** @inheritdoc */
+  writeReduce(tables: readonly SqlTable[]): Promise<void> {
+    return this.#writing(() => { this.#writeRows(tables); });
+  }
+
   /** One map's relations: the routes are read by the joins that fill the tables. */
   #writeMap({ routes, tables, rowSets }: MapRelations): void {
     const database = this.#database;
@@ -1007,7 +1060,7 @@ class SqliteRunDatabase implements RunDatabase {
   }
 
   /** One write's transaction: create, clear and fill each relation. */
-  #writeRows(relations: readonly FilledRelation[]): void {
+  #writeRows(relations: readonly SqlTable[]): void {
     inTransaction(this.#database, () => {
       for (const { spec, rows } of relations) {
         const plan = this.#derivedPlanFor(spec);

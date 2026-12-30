@@ -14,6 +14,8 @@ export type ColumnSpec = PlainColumn
 export type ReadColumn = PlainColumn | (Nullable & { readonly type: 'text'; readonly oneOf?: readonly string[] });
 /** The tables a module returns. */
 export type TableSpecs = Readonly<Record<string, Readonly<Record<string, ColumnSpec>>>>;
+/** The rows a reduce asks for, under names config binds. */
+export type RowSpecs = Readonly<Record<string, Readonly<Record<string, ReadColumn>>>>;
 
 type Value<C> = C extends { readonly oneOf: readonly (infer V)[] } ? V
   : C extends { readonly type: 'text' } ? string : C extends { readonly type: 'boolean' } ? boolean : number;
@@ -39,7 +41,7 @@ export interface Given<P> {
   bounded(text: string, max: number): { readonly text: string; readonly cut: boolean };
 }
 
-/** What `defineMap` returns. Only VAT calls a module or builds its input: share a helper function, not a map. */
+/** What `defineMap` and `defineReduce` return. Only VAT calls a module or builds its input: share a helper function, not a map. */
 export interface Defined { readonly tables: TableSpecs }
 
 // ---- A map: one file in, rows out
@@ -54,6 +56,13 @@ export interface MapSpec {
   /** A file's path decides its one kind. It arrives as that kind when it is listed, else as `raw` when that is, unparsed. */
   readonly kinds: readonly [MapKind, ...MapKind[]];
 }
+
+/** What a reduce asks for: lists of rows, by the columns it reads. It is not told their `root`. */
+export interface ReduceSpec {
+  readonly rows: RowSpecs;
+}
+/** Rows arrive sorted, first column to last: null, numbers, then text by UTF-8 bytes. */
+export type ReduceInput<I extends ReduceSpec, P extends ParameterSpecs = NoParameters> = { readonly rows: Rows<I['rows']> } & Given<P>;
 
 /** Text, and where an offset into it lies in the file. */
 export interface Source {

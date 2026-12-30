@@ -13,7 +13,7 @@ import { PROJECTION_STORE_ENV, TEST_EVICT_ROW_SET_ENV, VAT_CACHE_DIR_ENV } from 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { resetLoadedConfigCache } from '../../src/utils/config-loader.js';
-import { askAll, queryLaneDirs } from '../helpers/query-lane-asks.js';
+import { askAll, NO_REDUCES, queryLaneDirs } from '../helpers/query-lane-asks.js';
 import { storeFileIn } from '../helpers/store-faults.js';
 import { captureStderr } from '../projection-store-test-doubles.js';
 
@@ -69,7 +69,7 @@ async function run(): Promise<Did> {
   const before = readWorkCounters();
   let reported = 0;
   try {
-    const { rows, findings } = await askAll(root, STATEMENTS, { watched: { directory: cache, madeRows: () => { reported += 1; } } });
+    const { rows, findings } = await askAll(root, STATEMENTS, { watched: { ...NO_REDUCES, directory: cache, madeRows: () => { reported += 1; } } });
     const after = readWorkCounters();
     return { answer: { rows, findings }, loaded: after['map.modulesLoaded'] - before['map.modulesLoaded'], mapped: after['map.filesMapped'] - before['map.filesMapped'], reported };
   } finally {

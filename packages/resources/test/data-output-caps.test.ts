@@ -8,10 +8,14 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, factsOutputSize, resolveDataOutputCaps } from '../src/parse-limits.js';
+import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, factsOutputSize, REDUCE_CAPS, resolveDataOutputCaps } from '../src/parse-limits.js';
 
 import { dataCapFixture } from './helpers/data-cap-fixture.js';
 import { extractDataRows } from './helpers/data-rows.js';
+
+it('REDUCE_CAPS are the ones the limits record holds', () => {
+  expect(REDUCE_CAPS).toStrictEqual({ inputRows: 1_000_000, inputTextBytes: 512 * 1024 * 1024, outputRows: 100_000, outputBytes: 16 * 1024 * 1024 });
+});
 
 describe('resolveDataOutputCaps', () => {
   it('gives a caller that named no cap the data job\'s own row and byte caps, and the shared depth', () => {

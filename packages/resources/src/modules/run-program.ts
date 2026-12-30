@@ -1,4 +1,4 @@
-/** Runs a compiled module on a parse thread: once to read what it declares, then afresh for every file. */
+/** Runs a compiled module on a parse thread: once to read what it declares, then afresh for every file, or for every root's rows. */
 
 import vm from 'node:vm';
 
@@ -13,11 +13,12 @@ import type { UnreadTs } from '../projection/ts-extractor.js';
 
 import type { ReadScript } from './closed-typescript.js';
 import { type ModuleContext, openModuleContext, settlePromises } from './frozen-context.js';
-import type { InsideDeclared, InsideMapped, InsideProgram, InsideScript, InsideStop } from './inside-context.js';
-import type { DataJob, DescribeAnswer, DescribeJob, MapAnswer, ModuleJobAnswer, RawJob, Spoiled, Stopped, TsJob } from './jobs.js';
+import type { InsideDeclared, InsideMapped, InsideProgram, InsideScript, InsideStop, ReturnCaps } from './inside-context.js';
+import type { DataJob, DescribeAnswer, DescribeJob, MapAnswer, ModuleJobAnswer, RawJob, ReduceAnswer, ReduceJob, Spoiled, Stopped, TsJob } from './jobs.js';
 import type { LateFailure } from './late-failures.js';
 import { DEFAULT_NAME, type ModulePlace, NAMED, PASS_ON, type PackedProgram, type Program, type ProgramFile, unpackProgram } from './program.js';
-import { checkRows, type OverLimit } from './rows.js';
+import { checkReducedRows, checkRows, type OverLimit } from './rows.js';
+import { type SortedRows, sortedRows } from './sorted-rows.js';
 import { sourceLineOf } from './source-lines.js';
 import { attempt } from './thrown.js';
 
@@ -35,7 +36,7 @@ interface MappedFile {
   readonly text: string;
   readonly starts: () => readonly number[];
   /** Has an open program map it as its kind, and answer with an {@link InsideMapped}. */
-  readonly ask: (given: ModuleContext['given'], rowsMax: number) => string;
+  readonly ask: (given: ModuleContext['given'], caps: ReturnCaps) => string;
   /** What TypeScript threw in a map's question about a name, if it did. */
   readonly threw?: InsideScript['names']['threw'];
 }
@@ -43,14 +44,14 @@ interface MappedFile {
 /** A file that arrives as it is. */
 export function mappedFile(text: string): MappedFile {
   const binary = looksBinary(text);
-  return { text, starts: once(() => lineStarts(text)), ask: ({ raw }, rowsMax) => raw(text, binary, rowsMax) };
+  return { text, starts: once(() => lineStarts(text)), ask: ({ raw }, caps) => raw(text, binary, caps) };
 }
 /** @param tree - What {@link ReadTree} made of `text` */
 function mappedData(text: string, kind: DataKind, tree: string): MappedFile {
-  return { text, starts: once(() => lineStarts(text)), ask: ({ data }, rowsMax) => data(kind, text, tree, rowsMax) };
+  return { text, starts: once(() => lineStarts(text)), ask: ({ data }, caps) => data(kind, text, tree, caps) };
 }
 function mappedScript(text: string, parsed: InsideScript): MappedFile {
-  return { text, starts: once(() => lineStarts(text)), ask: ({ script }, rowsMax) => script(parsed, text, rowsMax), threw: parsed.names.threw };
+  return { text, starts: once(() => lineStarts(text)), ask: ({ script }, caps) => script(parsed, text, caps), threw: parsed.names.threw };
 }
 
 /** The file of a job, ready to be mapped, or why it cannot be read. */
@@ -125,8 +126,15 @@ export class OpenProgram {
   /** Maps one file in modules run afresh. */
   map({ text, starts, ask }: MappedFile, limits: ModuleLimits, keepPrinted: boolean): MapAnswer {
     this.#starts = starts;
-    const { said, printed } = this.#ask<InsideMapped>(limits, (given) => ask(given, limits.outputRows));
+    const { said, printed } = this.#ask<InsideMapped>(limits, (given) => ask(given, limits));
     const answer = said.outcome === 'returned' ? checkRows(this.#program.tables, said.returned, text, limits) : this.#whyStopped(said, limits);
+    return { ...answer, printed: keepPrinted ? printed : [] };
+  }
+
+  /** Reduces the rows of one root in modules run afresh. */
+  reduce(rows: SortedRows, limits: ModuleLimits, keepPrinted: boolean): ReduceAnswer {
+    const { said, printed } = this.#ask<InsideMapped>(limits, ({ reduce }) => reduce(rows, limits));
+    const answer = said.outcome === 'returned' ? checkReducedRows(this.#program.tables, said.returned, limits) : this.#whyStopped(said, limits);
     return { ...answer, printed: keepPrinted ? printed : [] };
   }
 
@@ -134,7 +142,7 @@ export class OpenProgram {
    * `answer`, or a failure in its place when a promise of its modules' failed after they had returned. Once it is done,
    * nothing they left behind can still run, print or fail.
    */
-  async settled<Answer extends DescribeAnswer | MapAnswer>(answer: Answer, late: TakeLate, limits: ModuleLimits): Promise<Answer | (WhyStopped & Pick<Answer, 'printed'>)> {
+  async settled<Answer extends DescribeAnswer | MapAnswer | ReduceAnswer>(answer: Answer, late: TakeLate, limits: ModuleLimits): Promise<Answer | (WhyStopped & Pick<Answer, 'printed'>)> {
     if (!this.#makesPromises) return answer;
     // A module may give its promise any prototype. One that is nobody's is its own: nothing else has run.
     const failure = (await late()).find(({ of }) => ((of === null ? undefined : owners.get(of)) ?? this) === this);
@@ -148,7 +156,7 @@ export class OpenProgram {
   }
 
   /** What stands in place of `answer` for a module that `reason` stopped. */
-  inPlaceOf<Answer extends DescribeAnswer | MapAnswer>(reason: unknown, { printed }: Answer, limits: ModuleLimits): WhyStopped & Pick<Answer, 'printed'> {
+  inPlaceOf<Answer extends DescribeAnswer | MapAnswer | ReduceAnswer>(reason: unknown, { printed }: Answer, limits: ModuleLimits): WhyStopped & Pick<Answer, 'printed'> {
     return { ...this.#whyStopped(JSON.parse(this.#context.given.late(reason)) as InsideStop, limits), printed };
   }
 
@@ -172,11 +180,12 @@ export class OpenProgram {
     return undefined;
   }
 
-  #whyStopped(stop: InsideStop | Extract<InsideMapped, { outcome: 'over-rows' }> | WhyStopped, limits: ModuleLimits): WhyStopped {
+  #whyStopped(stop: InsideStop | Extract<InsideMapped, { outcome: 'over-rows' | 'over-bytes' }> | WhyStopped, limits: ModuleLimits): WhyStopped {
     switch (stop.outcome) {
       case 'stopped':
       case 'over-limit': return stop;
       case 'over-rows': return past('outputRows', limits.outputRows, stop.found);
+      case 'over-bytes': return past('outputBytes', limits.outputBytes);
       case 'over-stack': return past('stackMb', limits.stackMb);
       case 'problem': return stoppedBy(stop.problem, stop.path === null ? null : { path: stop.path, line: null });
       case 'threw': return stoppedBy(
@@ -211,10 +220,14 @@ function opened(packed: PackedProgram): OpenProgram {
 }
 
 /** Runs a job of a compiled program's, on the thread that calls it. */
-export async function runProgramJob(job: DescribeJob | RawJob | DataJob | TsJob, limits: ModuleLimits, late: TakeLate, readTree: ReadTree): Promise<ModuleJobAnswer<typeof job>> {
+export async function runProgramJob(job: DescribeJob | RawJob | DataJob | TsJob | ReduceJob, limits: ModuleLimits, late: TakeLate, readTree: ReadTree): Promise<ModuleJobAnswer<typeof job>> {
   if (job.task === 'describe') {
     const program = new OpenProgram(job.program);
     return program.settled(program.describe(limits), late, limits);
+  }
+  if (job.task === 'reduce') {
+    const [program, held] = [opened(job.program), { ...limits, ...job.caps }];
+    return program.settled(program.reduce(sortedRows(job.rows), held, job.keepPrinted), late, held);
   }
   const file = fileOf(job, readTree);
   if ('outcome' in file) return file;

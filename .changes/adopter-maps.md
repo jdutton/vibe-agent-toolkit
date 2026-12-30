@@ -5,8 +5,15 @@
   value is written, or a TypeScript or JavaScript file as TypeScript's own tree (`ts`, `tsx`, `dts`, `js`), with what a name
   in it refers to and whether it may be a global. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
   files from every map. See `packages/cli/docs/resources.md`.
-- **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test,
-  and `runCheckOnFiles`, which runs one check over files the test gives.
+- **Reduces of your own:** name a module under `resources.reduces`, with a SQL statement for each list of rows it asks for, and
+  checks, queries and other reduces read the rows it gives. For a rule that follows a chain through many files. It runs
+  whenever a check or a query reaches it; its rows are not stored.
+- **Library: `vibe-agent-toolkit/authoring`** has `defineMap`, `defineReduce` and the types of what a module declares, receives and
+  returns.
+- **Library: `vibe-agent-toolkit/testing`** has a function for each piece: `runMapOnText` runs one configured map on a text,
+  `runReduceOnRows` one reduce on rows, and `runCheckOnFiles` one check over files. The package's README has an example from
+  file to finding.
+- **`vat resources check --check` may be given more than once,** and runs each check named.
 - **Text search:** a map with `module: vat:text-search` finds the patterns its `parameters` name, a table for each, with the
   line and column of every match and never its text.
 
@@ -16,9 +23,13 @@
   takes from it the types of the trees a map is given.
 - **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
   version, are named by line and column alone, because either could be a secret. Their codes are the same.
+- **`VAT_DEBUG=1` and `--debug` no longer say on every run that output is blocking.** They say so only when a stream could not be
+  made blocking, and its output may be cut.
 
 ### Fixed
 
+- **`REGEXP` and `regexp()` answer a whole number:** 1 and 0 were 1.0 and 0.0 in SQL, which showed when an answer was made into text.
+- **A `LIMIT` or `OFFSET` that is no whole number breaks the check that has it,** and the other checks run; it ended the whole run.
 - **`ts__*` rows of a valid file could be wrong after another file overflowed the parser:** TypeScript keeps some of its state from
   one file to the next, so a file nested too deep for its thread could give a later one wrong rows or a false `TS_PARSE_ERROR`, or end
   the run. The thread is now ended after such a file. Wrong rows may be stored: if a run ever refused a script for its `stackMb`,

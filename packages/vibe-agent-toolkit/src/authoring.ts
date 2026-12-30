@@ -1,13 +1,13 @@
-/** What a module of an adopter's is written with: `defineMap`, and the types of what it declares, receives and returns. `ts` is the types of TypeScript 6.0.3, which VAT parses with. */
+/** What a module of an adopter's is written with: `defineMap`, `defineReduce` and the types of what it declares, receives and returns. `ts` is the types of TypeScript 6.0.3, which VAT parses with. */
 
 import type {
-  DataKind, DataTree, DeclarationsFor, Defined, Given, MapKind, MapSpec, NodeAt, NoParameters, ParameterSpecs, Rows, Source, StatusFor, TableSpecs, TsKind,
+  DataKind, DataTree, DeclarationsFor, Defined, Given, MapKind, MapSpec, NodeAt, NoParameters, ParameterSpecs, ReduceInput, ReduceSpec, Rows, Source, StatusFor, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
 import type * as ts from 'typescript';
 
 export type {
   ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, GlobalStatus, Json, MapKind, MapSpec, NodeAt, Parameters,
-  ParameterSpec, ParameterSpecs, ReadColumn, Row, Rows, Source, TableSpecs, TsKind,
+  ParameterSpec, ParameterSpecs, ReadColumn, ReduceInput, ReduceSpec, Row, Rows, RowSpecs, Source, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
 
 // eslint-disable-next-line unicorn/prefer-export-from -- `export type * as ts` does not compile, TypeScript being an `export =` module (TS2498), and its default export is missing for a project without `allowSyntheticDefaultImports`
@@ -44,5 +44,15 @@ interface MapModule<I extends MapSpec, S extends TableSpecs, P extends Parameter
 /** Defines a map: a module's default export is what this returns. It may print with `console.debug`, `error`, `info`, `log` and `warn` alone. */
 export function defineMap<const I extends MapSpec, const S extends TableSpecs, const P extends ParameterSpecs = NoParameters>(
   module: MapModule<I, S, P>): Defined {
+  return module;
+}
+
+interface ReduceModule<I extends ReduceSpec, S extends TableSpecs, P extends ParameterSpecs = NoParameters> extends Module<S, P> {
+  readonly input: I;
+  reduce(input: ReduceInput<I, P>): Rows<NoInfer<S>>;
+}
+/** Defines a reduce, which runs once for each root, over its rows alone. */
+export function defineReduce<const I extends ReduceSpec, const S extends TableSpecs, const P extends ParameterSpecs = NoParameters>(
+  module: ReduceModule<I, S, P>): Defined {
   return module;
 }

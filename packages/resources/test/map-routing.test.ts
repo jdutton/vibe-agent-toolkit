@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { mimeTypeForPath } from '../src/mime-type.js';
 import type { MapKinds } from '../src/modules/declaration.js';
 import { mapGlobInertFindings, mapsRoutingFor, mapUnusedFindings, routeForMap } from '../src/projection/map-routing.js';
-import { mapsReachedBy } from '../src/projection/statement-relations.js';
 import type { MapConfig } from '../src/schemas/project-config.js';
 
 import { rootAt } from './helpers/run-root.js';
@@ -143,11 +142,14 @@ describe('MAP_UNUSED', () => {
     expect(mapUnusedFindings({ resources: { maps, checks } }).map(({ code, severity, field }) => [code, severity, field]))
       .toEqual([['MAP_UNUSED', 'warning', 'resources.maps.in_text'], ['MAP_UNUSED', 'warning', 'resources.maps.by_nobody']]);
   });
-});
 
-describe('the maps a statement reaches', () => {
-  it('is every map whose table it names, whatever the table, and none it only aliases or quotes as text', () => {
-    const sql = "SELECT x AS raw_c__t FROM raw_a__hits JOIN [Raw_B__routes] USING (path) WHERE y = 'raw_d__t'";
-    expect(mapsReachedBy(sql, ['raw_a', 'raw_b', 'raw_c', 'raw_d', 'raw'])).toEqual(['raw_a', 'raw_b']);
+  it('names a map only an unused reduce reads, and that reduce, and no map or reduce a check reaches through others', () => {
+    const map = { module: './rule.ts', include: ['**'] };
+    const over = (table: string) => ({ module: './reduce.ts', rows: { all: `SELECT * FROM ${table}` } });
+    const maps = { map_used: map, map_idle: map };
+    const reduces = { sum_top: over('sum_low__t'), sum_low: over('map_used__t'), sum_idle: over('map_idle__t') };
+    const checks = { a: { description: 'd', sql: 'SELECT * FROM sum_top__t' } };
+    expect(mapUnusedFindings({ resources: { maps, reduces, checks } }).map(({ field, message }) => [field, /the (?:map|reduce) `\w+`/u.exec(message)?.[0]]))
+      .toEqual([['resources.maps.map_idle', 'the map `map_idle`'], ['resources.reduces.sum_idle', 'the reduce `sum_idle`']]);
   });
 });

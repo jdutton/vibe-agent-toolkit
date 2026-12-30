@@ -69,11 +69,11 @@ describe.skipIf(linking === null)('vibe-agent-toolkit/authoring', () => {
     ]));
   });
 
-  it('is found by Node, beside the manifest the launcher looks for, and offers one function', async () => {
+  it('is found by Node, beside the manifest the launcher looks for, and offers its two functions', async () => {
     const require = createRequire(safePath.join(adopter, 'package.json'));
     const authoring: unknown = await import(pathToFileURL(require.resolve('vibe-agent-toolkit/authoring')).href);
 
-    expect(Object.keys(authoring as object)).toStrictEqual(['defineMap']);
+    expect(Object.keys(authoring as object)).toStrictEqual(['defineMap', 'defineReduce']);
     expect(require('vibe-agent-toolkit/package.json')).toMatchObject({ name: 'vibe-agent-toolkit' });
     expect(() => require.resolve('vibe-agent-toolkit/bin/vat')).toThrow(expect.objectContaining({ code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }));
   });

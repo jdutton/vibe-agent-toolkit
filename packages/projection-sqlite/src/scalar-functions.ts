@@ -12,7 +12,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, FunctionOptions, SQLInputValue } from 'node:sqlite';
 
 import { PROJECTION_STATEMENT_REFUSED_CODE } from '@vibe-agent-toolkit/resources';
 import { VatError } from '@vibe-agent-toolkit/utils';
@@ -102,7 +102,7 @@ function patternOf(source: string, flags: string): RegExp {
  * @throws VatError For a non-TEXT pattern or flags, a flag outside `i`, `m`, `s` or one repeated, or
  *   a pattern that does not compile
  */
-function regexp(source: SQLInputValue, text: SQLInputValue, flags: SQLInputValue = ''): number | null {
+function regexp(source: SQLInputValue, text: SQLInputValue, flags: SQLInputValue = ''): bigint | null {
   if (source === null) return null;
   if (typeof source !== 'string' || typeof flags !== 'string') {
     throw refusedCall('regexp() takes its pattern and flags as TEXT.');
@@ -110,7 +110,19 @@ function regexp(source: SQLInputValue, text: SQLInputValue, flags: SQLInputValue
   assertFlags(flags);
   const pattern = patternOf(source, flags);
   // Not TEXT is not matched, so a mixed-type column (`data__values.value`) is asked row by row.
-  return typeof text === 'string' ? Number(pattern.test(text)) : null;
+  // A bigint, which SQLite takes as a whole number; a number would be a real.
+  return typeof text === 'string' ? BigInt(pattern.test(text)) : null;
+}
+
+/**
+ * Registers a function that answers only while `isOpen`. SQLite takes none back, so at any other time it throws SQLite's
+ * own error, and a statement that calls it fails as one that calls any unknown function does.
+ */
+export function functionWhile(isOpen: () => boolean, database: DatabaseSync, name: string, options: FunctionOptions, call: (...given: SQLInputValue[]) => SQLInputValue): void {
+  database.function(name, { ...options, varargs: true }, (...given: SQLInputValue[]) => {
+    if (!isOpen()) throw Object.assign(new Error(`no such function: ${name}`), { code: 'ERR_SQLITE_ERROR', errcode: 1 });
+    return call(...given);
+  });
 }
 
 /**

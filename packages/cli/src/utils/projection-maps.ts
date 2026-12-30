@@ -5,20 +5,23 @@
  */
 
 import {
-  absentMapModule,
+  absentModule,
   dataStageContentOf,
+  type filesOfModules,
   gitContentPathsOf,
   loadMaps,
-  mapCtesOf,
   type MapRelations,
-  mapsReachedBy,
   type MapStage,
   type MapStore,
   mapsRoutingFor,
   mapUnusedFindings,
+  ownerCtesOf,
+  ownersNamedBy,
   type PathProjection,
   type PopulationRun,
   type ProjectConfig,
+  type Reach,
+  reachOf,
   type RoutedMaps,
   routeMaps,
   runRootOf,
@@ -49,7 +52,7 @@ export function mapsField(tallies: MapTallies): { maps?: Record<string, z.infer<
 }
 
 /** What a run's maps gave. */
-export interface RunMaps {
+interface RunMaps {
   readonly relations: readonly MapRelations[];
   readonly tallies: MapTallies;
   /** By map: why no statement that reaches it is answered. */
@@ -58,35 +61,53 @@ export interface RunMaps {
   readonly noRows: readonly ValidationIssue[];
   /** One `MAP_GLOB_INERT` for each glob that matches nothing, at the severity the project resolves. */
   readonly inertGlobs: readonly ValidationIssue[];
+  /** Whether a map read a credential file, so that a row of it may hold part of one. */
+  readonly readsCredentials: (map: string) => boolean;
 }
 
-const NO_MAPS: RunMaps = { relations: [], tallies: {}, refusals: new Map(), noRows: [], inertGlobs: [] };
+const NO_MAPS: RunMaps = { relations: [], tallies: {}, refusals: new Map(), noRows: [], inertGlobs: [], readsCredentials: () => false };
 
 /** Takes what the modules of a run print, a line each. */
 export type PrintedSink = (lines: readonly string[]) => void;
 
-const configuredMaps = (config: ProjectConfig | undefined): NonNullable<NonNullable<ProjectConfig['resources']>['maps']> => config?.resources?.maps ?? {};
+/** The `resources` block of the project at `root`, empty when it has none. */
+export const resourcesIn = (root: string): NonNullable<ProjectConfig['resources']> => loadConfigCached(root, 'source')?.resources ?? {};
 
-/** Every map the project at `root` configures. */
-export const mapNamesIn = (root: string): readonly string[] => Object.keys(configuredMaps(loadConfigCached(root, 'source')));
+/** The maps and reduces of the project at `root` these statements reach, and every statement a run of them asks. */
+export const reachIn = (root: string, statements: readonly string[]): Reach => reachOf(statements, resourcesIn(root));
 
-/** The maps the project at `root` configures that these statements reach. */
-export function mapsReachedIn(root: string, statements: readonly string[]): readonly string[] {
-  const names = mapNamesIn(root);
-  return [...new Set(statements.flatMap((sql) => mapsReachedBy(sql, names)))];
+const moduleNamesIn = (root: string): readonly string[] => Object.values(resourcesOfModules(root)).flatMap((block) => Object.keys(block));
+
+function resourcesOfModules(root: string): { readonly maps: object; readonly reduces: object } {
+  const { maps = {}, reduces = {} } = resourcesIn(root);
+  return { maps, reduces };
 }
 
+/** Whether a statement names a table of a map or reduce the project configures, which only its module says. */
+export const namesModule = (root: string, sql: string): boolean => ownersNamedBy(sql, moduleNamesIn(root)).length > 0;
+
+/** The relations of the project's maps and reduces that hold none of `held`, spelled as far as config alone says them. */
+export function idleRelationsIn(root: string, held: readonly string[]): readonly string[] {
+  const { maps, reduces } = resourcesOfModules(root);
+  const idle = (names: object): string[] => Object.keys(names).filter((name) => !held.some((relation) => relation.startsWith(`${name}__`)));
+  return [...idle(maps).flatMap((map) => [`${map}__routes`, `${map}__<table>`]), ...idle(reduces).map((reduce) => `${reduce}__<table>`)];
+}
+
+/** The root the modules of the project at `root` are found from: that of a config given from outside, when one was. */
+export const modulesRootOf = (root: string, populationRun: PopulationRun): ReturnType<typeof runRootOf> =>
+  (givenConfigFor(root) === undefined ? populationRun.content.rootOf(root) : runRootOf(mapModulesDirFor(root)));
+
 /**
- * Refuses the run over a map whose module file is not there, whether a statement reaches the map or not.
+ * Refuses the run over a map or reduce whose module file is not there, whether a statement reaches it or not.
  *
  * @throws CommandRefusalError `CONFIG_INVALID`
  */
-export function requireMapModules(root: string): void {
-  const absent = absentMapModule(configuredMaps(loadConfigCached(root, 'source')), mapModulesDirFor(root));
+export function requireModules(root: string): void {
+  const absent = absentModule(resourcesIn(root), mapModulesDirFor(root));
   if (absent !== undefined) throw new CommandRefusalError('CONFIG_INVALID', absent);
 }
 
-/** The maps no check of the project reaches, at the severity it resolves. */
+/** The maps and reduces no check of the project reaches, at the severity it resolves. */
 export function unusedMapFindings(root: string): readonly ValidationIssue[] {
   const config = loadConfigCached(root, 'source');
   return resolveFindings(mapUnusedFindings(config), config?.resources?.validation ?? {});
@@ -95,11 +116,14 @@ export function unusedMapFindings(root: string): readonly ValidationIssue[] {
 /** What of a populated run its maps are run over. */
 interface MapsRun {
   readonly root: string;
-  readonly statements: readonly string[];
+  /** The maps the run's statements reach. */
+  readonly names: readonly string[];
   readonly projection: PathProjection;
   readonly populationRun: PopulationRun;
   /** Where what each map declares is kept, or undefined for a run that keeps nothing. Asked only by a run that reaches a map. */
   readonly store: () => Promise<MapStore | undefined>;
+  /** The files the modules of the run are among. */
+  readonly around: ReturnType<typeof filesOfModules>;
   /** The refusal of every map when git gives no answer; throws an error that is not git's. */
   readonly gitNoAnswer: (error: unknown) => LensRefusal;
   readonly modulesPrinted: PrintedSink | undefined;
@@ -114,24 +138,23 @@ interface ReachedMaps {
 
 const NONE_REACHED: ReachedMaps = { routed: undefined, refusals: new Map() };
 
-/** Finds every map the run's statements reach, and the files of each. */
+/** Finds what each of these maps declares, and its files. */
 export async function reachMaps(run: MapsRun): Promise<ReachedMaps> {
-  const names = mapsReachedIn(run.root, run.statements);
+  const { names } = run;
   if (names.length === 0) return NONE_REACHED;
   try {
-    return await mapsOver(run, names);
+    return await mapsOver(run);
   } catch (error) {
     const refused = run.gitNoAnswer(error);
     return { routed: undefined, refusals: new Map(names.map((name) => [name, refused])) };
   }
 }
 
-async function mapsOver({ root, projection, populationRun, store, modulesPrinted }: MapsRun, names: readonly string[]): Promise<ReachedMaps> {
+async function mapsOver({ root, names, projection, populationRun, around, store, modulesPrinted }: MapsRun): Promise<ReachedMaps> {
   const config = loadConfigCached(root, 'source');
   const runJob = populationRun.dispatcher.moduleJob;
   const settled = populationRun.content.rootOf(root);
-  const configDir = mapModulesDirFor(root);
-  const { loaded, refused } = await loadMaps({ names, maps: configuredMaps(config), configDir, root: givenConfigFor(root) === undefined ? settled : runRootOf(configDir), runJob, store: await store() });
+  const { loaded, refused } = await loadMaps({ names, maps: resourcesIn(root).maps ?? {}, configDir: mapModulesDirFor(root), around, runJob, store: await store() });
   modulesPrinted?.([...refused.values()].flatMap(({ printed }) => printed));
   const routed = await routeMaps({
     projection: { ...projection, roots: [settled] },
@@ -158,20 +181,22 @@ export function mapsGiven(root: string, { refusals }: ReachedMaps, stage: MapSta
     tallies: Object.fromEntries([...staged].map(([name, { examined, dropped }]: [string, StagedMap]) => [name, { files: examined, dropped }])),
     refusals: new Map([...refusals, ...lensRefusalsOf(refused)]),
     noRows,
-    inertGlobs: resolveFindings(inertGlobs, loadConfigCached(root, 'source')?.resources?.validation ?? {}),
+    inertGlobs: resolveFindings(inertGlobs, resourcesIn(root).validation ?? {}),
+    readsCredentials: (map) => staged.get(map)?.readsCredentials() === true,
   };
 }
 
-/** Why a statement that reaches a refused map, or gives a CTE a map's name, is not run. */
-export function refusalByMaps(sql: string, { refusals, tallies }: Pick<RunMaps, 'refusals' | 'tallies'>): LensRefusal | undefined {
-  const [reserved] = mapCtesOf(sql, [...refusals.keys(), ...Object.keys(tallies)]);
-  if (reserved !== undefined) return { refusal: 'USAGE_INVALID', refused: `\`${reserved}\` is a reserved relation name; rename the CTE.` };
-  const [refused] = mapsReachedBy(sql, refusals.keys());
+/** The CTE of a statement that has the name of a table of a map or reduce, if one has. */
+export const moduleCteOf = (root: string, sql: string): string | undefined => ownerCtesOf(sql, moduleNamesIn(root))[0];
+
+/** Why a statement that reaches a refused map or reduce is not run. */
+export function refusalByModules(sql: string, refusals: ReadonlyMap<string, LensRefusal>): LensRefusal | undefined {
+  const [refused] = ownersNamedBy(sql, refusals.keys());
   return refused === undefined ? undefined : refusals.get(refused);
 }
 
-/** How many files the maps these statements reach read, each map's own: undefined when they reach none. */
-export function filesReadFor(statements: readonly string[], tallies: MapTallies): number | undefined {
-  const reached = new Set(statements.flatMap((sql) => mapsReachedBy(sql, Object.keys(tallies))));
-  return reached.size === 0 ? undefined : [...reached].reduce((sum, name) => sum + (tallies[name]?.files ?? 0), 0);
+/** How many files the maps a statement reaches read, through a reduce or not, each map's own: undefined when it reaches none. */
+export function filesReadFor(root: string, sql: string, tallies: MapTallies): number | undefined {
+  const reached = reachIn(root, [sql]).maps.filter((name) => Object.hasOwn(tallies, name));
+  return reached.length === 0 ? undefined : reached.reduce((sum, name) => sum + (tallies[name]?.files ?? 0), 0);
 }

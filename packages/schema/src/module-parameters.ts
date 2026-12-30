@@ -4,10 +4,16 @@ import { keyedRecord } from './adopter-values.js';
 import type { ParameterSpec, ParameterSpecs, ReadColumn } from './module-types.js';
 
 const nullable = z.exactOptional(z.literal(true));
+/** The texts a column or a parameter may hold. */
+export const OneOfSchema = z.array(z.string().refine((text) => !text.includes('\0') && text.isWellFormed(), 'SQLite would change a text with a NUL or half of a surrogate pair')).min(1, 'List a text');
+// No text that is read is held to its `max`.
+const readMax = z.number().min(1, 'Use a number from 1');
 const columns = [
   z.strictObject({ nullable, type: z.enum(['integer', 'real', 'boolean']) }),
-  z.strictObject({ nullable, type: z.literal('text'), max: z.exactOptional(z.number()), oneOf: z.exactOptional(z.array(z.string()).readonly()) }),
+  z.strictObject({ nullable, type: z.literal('text'), max: z.exactOptional(readMax), oneOf: z.exactOptional(OneOfSchema.readonly()) }),
 ] as const;
+
+export const ReadColumnSchema = z.discriminatedUnion('type', columns);
 
 /**
  * A name an adopter writes: a parameter, a table, a column it writes, a map or a reduce. In SQL a table is
@@ -22,7 +28,7 @@ export const AdopterNameSchema: z.ZodString = z.string()
 /** The parameters a module declares, checked before anything is read from them: a module may be plain JavaScript. */
 export const ParameterSpecsSchema = keyedRecord(
   AdopterNameSchema,
-  z.discriminatedUnion('type', [...columns, z.strictObject({ nullable, type: z.literal('list'), of: z.discriminatedUnion('type', columns) })]),
+  z.discriminatedUnion('type', [...columns, z.strictObject({ nullable, type: z.literal('list'), of: ReadColumnSchema })]),
 );
 
 /** A parameter's value as a module receives it. */

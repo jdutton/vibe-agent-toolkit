@@ -49,6 +49,8 @@ export interface StagedMap {
   readonly examined: number;
   /** How many files its config chose and its module takes no kind of, by extension, or by name when it has none. */
   readonly dropped: Readonly<Record<string, number>>;
+  /** Whether one of those is a credential file, so that a row of the map's may hold part of one. */
+  readonly readsCredentials: () => boolean;
 }
 
 export interface MapStageResult {
@@ -543,7 +545,8 @@ export class MapStage implements MapRowSets {
     return {
       staged: new Map(maps.filter(({ reached: { name } }) => !this.#unusable.has(name)).map(({ reached, dropped }) => {
         const own = askedBy.get(reached.name) ?? [];
-        return [reached.name, { relations: this.#relationsOf(reached, own, store), examined: own.filter((each) => this.#failureOf(each) === undefined).length, dropped }];
+        const read = own.filter((each) => this.#failureOf(each) === undefined);
+        return [reached.name, { relations: this.#relationsOf(reached, own, store), examined: read.length, dropped, readsCredentials: () => read.some(({ route: { file: { placed } } }) => credentialFileOf(placed) !== undefined) }];
       })),
       refused: new Map([...refused, ...[...this.#unusable].map(([name, { code, message }]) => [name, { code, message }] as const)]),
       noRows: noRowsFindings(defects),

@@ -8,7 +8,7 @@
  * outside `packages/cli` could not reach this fix while it lived there.
  */
 
-/** Whether each stdio stream was actually switched into blocking mode. */
+/** Whether each write to a stdio stream is done when it returns. */
 export interface StdioBlockingResult {
 	stdout: boolean;
 	stderr: boolean;
@@ -17,7 +17,8 @@ export interface StdioBlockingResult {
 /**
  * Switch one stream's underlying handle into blocking mode.
  *
- * @returns `true` only if `setBlocking` was present AND reported success. Both
+ * @returns `true` if the stream goes to a file, whose writes Node always finishes before they
+ * return, or if `setBlocking` was present AND reported success. Both
  * failure modes are real: a handle can be absent (stdio replaced, or a shape
  * libuv does not wrap), and libuv can refuse the switch for a handle type that
  * does not support it. It reports that refusal as a negative errno RETURN VALUE
@@ -29,9 +30,8 @@ export interface StdioBlockingResult {
  * bug in Node's internals, and stays loud.
  */
 function setStreamBlocking(stream: NodeJS.WriteStream): boolean {
-	const handle = (
-		stream as unknown as { _handle?: { setBlocking?: (blocking: boolean) => unknown } }
-	)._handle;
+	const { _handle: handle, _type: type } = stream as unknown as { _handle?: { setBlocking?: (blocking: boolean) => unknown }; _type?: string };
+	if (type === 'fs') return true;
 	if (typeof handle?.setBlocking !== 'function') return false;
 	return handle.setBlocking(true) === 0;
 }
@@ -76,16 +76,15 @@ export function makeStdioBlocking(): StdioBlockingResult {
 }
 
 /**
- * Render {@link makeStdioBlocking}'s result as one debug line.
+ * Render {@link makeStdioBlocking}'s result as one debug line, or `undefined` when both streams block
+ * and there is nothing to know.
  *
  * Lives next to the thing it describes because every bin that calls
  * `makeStdioBlocking` reports it, and hand-written copies of the wording
  * would drift.
  */
-export function describeStdioBlocking(result: StdioBlockingResult): string {
+export function describeStdioBlocking(result: StdioBlockingResult): string | undefined {
 	const failed = (['stdout', 'stderr'] as const).filter((name) => !result[name]);
-	if (failed.length === 0) {
-		return 'stdio: stdout and stderr are blocking; process.exit cannot truncate output';
-	}
+	if (failed.length === 0) return undefined;
 	return `stdio: could NOT make ${failed.join(' and ')} blocking — output on ${failed.length === 1 ? 'that stream' : 'those streams'} may be truncated at the pipe buffer when the CLI exits`;
 }

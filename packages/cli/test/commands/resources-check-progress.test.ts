@@ -31,6 +31,7 @@ import {
   endWhenSupervisorGone,
   letSupervisorLossSurface,
   parseProgressLog,
+  reducesOf,
   rowsWatchOf,
   unitInFlight,
   type ProgressEntry,
@@ -215,6 +216,30 @@ function listen(): { stdin: PassThrough; exit: MockInstance; stderr: MockInstanc
   endWhenSupervisorGone('resources check', SUPERVISOR_PID);
   return { stdin, exit, stderr };
 }
+
+describe('the reduces of a run in its log', () => {
+  const RAN = { state: 'ran', rowsIn: 3, rowsOut: 2, ms: 41 } as const;
+
+  it('each open a unit and close it, one that gave no rows too', () => {
+    const directory = createTestTempDir('vat-check-reduces-');
+    try {
+      const progressLog = `${directory}/progress.jsonl`;
+      const watch = rowsWatchOf({ progressLog });
+      watch.reduceStarts('all_words');
+      watch.reduceEnds('all_words', RAN);
+      watch.reduceStarts('all_loops');
+      watch.reduceEnds('all_loops', { refusal: 'CONFIG_INVALID', refused: 'It is no reduce.' });
+      watch.reduceStarts('all_last');
+      const entries = [STARTED, POPULATION, ...parseProgressLog(readFileSync(progressLog, 'utf-8'))];
+
+      expect(entries).toHaveLength(7);
+      expect(entries.map((_, at) => unitInFlight(entries.slice(0, at + 1)))).toEqual([{ kind: 'population' }, { kind: 'idle' }, { kind: 'reduce', name: 'all_words', refused: [] }, { kind: 'idle' }, { kind: 'reduce', name: 'all_loops', refused: [] }, { kind: 'idle' }, { kind: 'reduce', name: 'all_last', refused: ['It is no reduce.'] }]);
+      expect(reducesOf(entries)).toEqual({ all_words: RAN });
+    } finally {
+      cleanupTestTempDir(directory);
+    }
+  });
+});
 
 describe('rowsWatchOf', () => {
   it('reports each file computed again on a line of its own, and leaves the population in flight', () => {

@@ -15,7 +15,7 @@ function compiled(content: string, path?: string): CompiledModule {
   return answer.compiled;
 }
 
-const PACKAGE = 'A module imports by relative path, and from a package only types and `defineMap` of `vibe-agent-toolkit/authoring`; mark a type with `import type`';
+const PACKAGE = 'A module imports by relative path, and from a package only types, and `defineMap` and `defineReduce` of `vibe-agent-toolkit/authoring`; mark a type with `import type`';
 
 const KEPT = 'It uses the name `vat$passOn`: VAT keeps the names that start with `vat$`';
 
@@ -29,9 +29,8 @@ describe('a module the loader refuses', () => {
     ['a type not marked as one', "import { Node } from 'typescript';", `It imports \`typescript\`. ${PACKAGE}`],
     ['an absolute path', "import x from '/etc/x.ts';", `It imports \`/etc/x.ts\`. ${PACKAGE}`],
     ['a URL', "import x from 'file:///x.ts';", `It imports \`file:///x.ts\`. ${PACKAGE}`],
-    ['another name of the authoring address', "import { defineCheck } from 'vibe-agent-toolkit/authoring';", '`vibe-agent-toolkit/authoring` gives a module `defineMap` and types: it has no `defineCheck`'],
-    ['the whole of the authoring address', "import * as vat from 'vibe-agent-toolkit/authoring';", '`vibe-agent-toolkit/authoring` gives a module `defineMap` and types: import `defineMap` by name'],
-    ['a reduce', "import { defineReduce } from 'vibe-agent-toolkit/authoring';", 'This version of VAT does not build `defineReduce`'],
+    ['another name of the authoring address', "import { defineCheck } from 'vibe-agent-toolkit/authoring';", '`vibe-agent-toolkit/authoring` gives a module `defineMap`, `defineReduce` and types: it has no `defineCheck`'],
+    ['the whole of the authoring address', "import * as vat from 'vibe-agent-toolkit/authoring';", '`vibe-agent-toolkit/authoring` gives a module `defineMap`, `defineReduce` and types: import one by name'],
     ['nothing of a package', "import {} from 'yaml';", `It imports \`yaml\`. ${PACKAGE}`],
     ['a type beside a value of a package', "import { type A, parse } from 'yaml';", `It imports \`yaml\`. ${PACKAGE}`],
     ['a deferred import', "import defer * as x from './x.ts';", 'It uses `import defer`'],

@@ -1,5 +1,5 @@
 /**
- * `runMapOnText` as an adopter's test meets it: from a package linked to this one, by the name its config gives a map.
+ * `vibe-agent-toolkit/testing` as an adopter's test meets it: from a package linked to this one, by the names its config gives.
  *
  * Integration tier: it reads the build, starts parse threads and asks git what the repository holds.
  */
@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type * as Testing from '../../src/testing.js';
 import { memberNames } from '../compile-modules.js';
 import { CAN_LINK, linkedAdopter } from '../linked-adopter.js';
-import { README_MAPS } from '../readme-maps.js';
+import { CODES, EXAMPLE_PARTS, EXAMPLE_SERVICES, EXAMPLE_TESTS, README, README_EXAMPLE, README_MAPS, SKILL_EXAMPLE } from '../readme-maps.js';
 
 const MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({
@@ -82,7 +82,36 @@ export default defineMap({ input: { kinds: ['ts'] }, tables: { names: { name: { 
   'tools/stops.ts': "console.log('loading'); throw new Error('no');\n",
 };
 
-const adopter = linkedAdopter(FILES);
+/** Words of one length, and how many there are: `long` is 0 or 1 in a test's rows, and true or false in the module. */
+const COUNTS = `import { defineReduce } from 'vibe-agent-toolkit/authoring';
+export default defineReduce({
+  input: { rows: { words: { word: { type: 'text' }, long: { type: 'boolean' } }, marks: { mark: { type: 'text', nullable: true } } } },
+  tables: { counts: { n: { type: 'integer' }, loud: { type: 'boolean' } }, seen: { word: { type: 'text', max: 40 } } },
+  parameters: { most: { type: 'integer' } },
+  reduce: ({ rows, parameters }) => {
+    console.log('reducing', rows.words.length);
+    if (rows.words.length > parameters.most) throw new Error('no ' + rows.words[0].word);
+    return { seen: rows.words.map(({ word }) => ({ word })), counts: [{ loud: rows.marks.some(({ mark }) => mark === '!'), n: rows.words.filter(({ long }) => long === true).length }] };
+  },
+});
+`;
+const REDUCES = {
+  'reduces.yaml': `resources:
+  reduces:
+    word_counts:
+      module: ./tools/counts.ts
+      rows: { words: SELECT word FROM nowhere, marks: SELECT mark FROM nowhere }
+      parameters: { most: 2 }
+    word_broken: { module: ./tools/broken.ts, rows: { words: SELECT 1 } }
+    word_stops: { module: ./tools/stops.ts, rows: { words: SELECT 1 } }
+    word_unasked: { module: ./tools/counts.ts, rows: { words: SELECT 1 }, parameters: { most: 2 } }
+`,
+  'gone-reduce.yaml': 'resources: { reduces: { word_counts: { module: ./tools/gone.ts, rows: { words: SELECT 1 } } } }\n',
+  'tools/counts.ts': COUNTS,
+};
+
+const EXAMPLE = Object.fromEntries(Object.entries(README_EXAMPLE).map(([path, text]) => [`example/${path}`, text]));
+const adopter = linkedAdopter({ ...FILES, ...REDUCES, ...EXAMPLE });
 
 const run = (text: string, map = 'raw_words', config = 'vat.yaml', kind = 'raw'): ReturnType<typeof Testing.runMapOnText> =>
   adopter().testing.runMapOnText({ config: adopter().urlOf(config), map, kind: kind as 'raw', text });
@@ -166,5 +195,72 @@ describe.skipIf(!CAN_LINK)('runCheckOnFiles', () => {
     const files = { 'docs/a.md': '/home/someone\n' };
     expect(await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('search.yaml'), check: 'no-home-paths', files }))
       .toStrictEqual({ outcome: 'failed', rows: [{ path: 'docs/a.md', finding_line: 1 }], findings: [], examined: 1, printed: [] });
+  });
+});
+
+describe.skipIf(!CAN_LINK)('runReduceOnRows', () => {
+  const WORDS = { words: [{ word: 'b', long: 1 }, { word: 'a', long: 0 }], marks: [{ mark: null }, { mark: '!' }] };
+  const reduce = (rows: Testing.SqlRows, name = 'word_counts', config = 'reduces.yaml'): ReturnType<typeof Testing.runReduceOnRows> =>
+    adopter().testing.runReduceOnRows({ config: adopter().urlOf(config), reduce: name, rows });
+
+  it('gives the rows of its tables, from rows in any order, with the parameters of config, and what the module printed', async () => {
+    // The module gets each list sorted, a run's order. Its statements name relations that are not there, and are not run.
+    expect(await reduce(WORDS)).toStrictEqual({ outcome: 'rows', tables: { counts: [{ n: 1, loud: 1 }], seen: [{ word: 'a' }, { word: 'b' }] }, printed: ['reducing 2'] });
+  });
+
+  it('gives what the module\'s own error said, and what it printed before it', async () => {
+    expect(await reduce({ ...WORDS, words: [...WORDS.words, { word: 'c', long: 0 }] })).toStrictEqual({
+      outcome: 'failed', code: 'INPUT_UNREADABLE', message: 'REDUCE_FAILED: tools/counts.ts:8: It threw an error: Error: no a', printed: ['reducing 3'],
+    });
+  });
+
+  it.each([
+    [{ words: [{ word: 'a' }], marks: [] }, '`words[0]` has no column `long`'],
+    [{ words: [], marks: [{ mark: '!', at: 1 }] }, '`marks[0]` has a column its reduce does not declare: `at`'],
+    [{ words: [{ word: 'a', long: 2 }], marks: [] }, '`words[0].long` must be 0 or 1'],
+  ])('fails for a row a run could not give it: %j', async (rows, words) => {
+    expect(await reduce(rows)).toStrictEqual({ outcome: 'failed', code: 'INPUT_UNREADABLE', message: `REDUCE_FAILED: ${words}`, printed: [] });
+  });
+
+  it.each([
+    [{ words: [] }, 'The reduce `word_counts` asks for the rows `marks`, and the test gives none.'],
+    [{ ...WORDS, mark: [] }, 'The reduce `word_counts` does not ask for the rows `mark`: it asks for words, marks.'],
+    [{ words: [], marks: [{ mark: '!' }, { mark: '!', root: 'here' }] }, '`marks[1]` has a `root`. Leave it out: the rows are those of one root.'],
+  ])('fails for lists other than those the reduce asks for, and for a row that names its root: %j', async (rows, message) => {
+    expect(await reduce(rows)).toStrictEqual({ outcome: 'failed', code: 'CONFIG_INVALID', message, printed: [] });
+  });
+
+  it.each([
+    ['word_broken', 'reduces.yaml', 'tools/broken.ts:1', []],
+    ['word_stops', 'reduces.yaml', 'tools/stops.ts:1: It threw an error: Error: no', ['loading']],
+    ['word_unasked', 'reduces.yaml', 'resources.reduces.word_unasked.rows has no statement for `marks`', []],
+    ['toString', 'reduces.yaml', 'resources.reduces has no `toString`', []],
+    ['raw_words', 'vat.yaml', 'resources.reduces has no `raw_words`', []],
+    ['word_counts', 'gone-reduce.yaml', 'resources.reduces.word_counts.module names no file: ./tools/gone.ts', []],
+    ['raw_words', 'misspelled.yaml', 'modul', []],
+  ])('fails when a run could not use the reduce: %s in %s', async (name, config, words, printed) => {
+    expect(await reduce(WORDS, name, config)).toStrictEqual({ outcome: 'failed', code: 'CONFIG_INVALID', message: expect.stringContaining(words) as unknown, printed });
+  });
+});
+
+describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
+  it('passes the test the README writes for it', async () => {
+    const [test = ''] = EXAMPLE_TESTS;
+    await expect(import(adopter().urlOf(`example/${test}`).href)).resolves.toBeDefined();
+  });
+
+  it('gives the findings the README says its two files have', async () => {
+    const files = Object.fromEntries(EXAMPLE_SERVICES.map((path) => [path, README_EXAMPLE[path] ?? '']));
+    const { rows } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('example/vibe-agent-toolkit.config.yaml'), check: 'no-service-loops', files });
+    expect(rows).toStrictEqual([{ path: 'services/a.yaml', finding_line: 3, loop: 'a > b > a' }, { path: 'services/b.yaml', finding_line: 4, loop: 'b > a > b' }]);
+    expect(README).toContain('now reports `services/a.yaml` line 3,');
+    expect(README).toContain('`services/b.yaml` line 4.');
+  });
+
+  it('is the example of the skill too, with the same table of what each code asks', () => {
+    expect(Object.keys(EXAMPLE_PARTS)).toHaveLength(4);
+    expect(SKILL_EXAMPLE).toMatchObject(EXAMPLE_PARTS);
+    expect(CODES.readme.length).toBeGreaterThan(3);
+    expect(CODES.skill).toStrictEqual(CODES.readme);
   });
 });

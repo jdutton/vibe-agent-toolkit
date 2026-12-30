@@ -132,6 +132,26 @@ export const DATA_OUTPUT_CAPS: Readonly<Pick<ParseLimits, 'outputRows' | 'output
   outputBytes: 64 * 1024 * 1024,
 });
 
+/** What a reduce may be given and may return: for one root, but for its texts. Its time, heap and stack are every job's. */
+export interface ReduceCaps extends Pick<ParseLimits, 'outputRows' | 'outputBytes'> {
+  /** Over all its lists together. */
+  readonly inputRows: number;
+  /** The UTF-8 bytes of the different texts in the rows of every root of a run together, each root's its own, with a fixed cost for each text. */
+  readonly inputTextBytes: number;
+}
+
+/**
+ * The caps on a reduce, whose record is in `docs/architecture/fact-extractors-limits.md`. The texts may fill half of a
+ * job's heap: the run's own thread holds those of all roots at once, and nothing stops that one. It holds 8 bytes for each
+ * value too, which no cap counts over the roots.
+ */
+export const REDUCE_CAPS: Readonly<ReduceCaps> = Object.freeze({
+  inputRows: 1_000_000,
+  inputTextBytes: DEFAULT_PARSE_LIMITS.heapMb / 2 * 1024 * 1024,
+  outputRows: 100_000,
+  outputBytes: 16 * 1024 * 1024,
+});
+
 /**
  * The output caps a data-extractor job runs under, from what its caller named:
  * a row or byte cap the caller named applies as named, to data jobs as to every

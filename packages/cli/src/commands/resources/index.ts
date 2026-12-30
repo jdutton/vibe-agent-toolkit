@@ -337,6 +337,11 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
   data.maps:  For each map (resources.maps) the statement reaches, the files it
               read, and the files config chose whose kind its module does not
               take, by extension. Absent when it reaches none
+  data.reduces:
+              For each reduce (resources.reduces) the statement reaches, its
+              state ('ran'), the rows it was given, the rows it gave and the
+              seconds it took, loading its module included. Absent when it
+              reaches none
   data.rows:  The selected rows, exactly as SQLite holds them -- a boolean as
               0/1, a date and a JSON column as text. Values are NOT decoded,
               because decoding needs a table spec and arbitrary SQL has none
@@ -363,8 +368,10 @@ Exit Codes:
       (USAGE_INVALID) -- a derived relation it reads could not be evaluated
       (that relation's own code; a refused WORKSPACE_* relation is
       RUN_INCOMPLETE when a rerun may answer, INPUT_UNREADABLE otherwise),
-      a map it reaches cannot be used or is given no file, or the module
-      file of any map is not there (CONFIG_INVALID),
+      a map it reaches cannot be used or is given no file, a reduce it
+      reaches is wrong as written, or the module file of any map or reduce is
+      not there (CONFIG_INVALID), a reduce it reaches failed over the rows of
+      this run (INPUT_UNREADABLE) or ran out of time (RUN_INCOMPLETE),
       or [path] names no directory, or the
       crawl failed, or a --budget run was killed or died before it finished
       (RUN_INCOMPLETE)
@@ -391,8 +398,9 @@ Examples:
     .option('--debug', DEBUG_HELP)
     .option(
       '--check <name>',
-      'Run only this check, by its built-in name or its key in resources.checks.'
+      'Run only this check, by its built-in name or its key in resources.checks (repeatable).'
       + ' It answers as in a full run; broken inputs it does not read are not reported',
+      collectRepeated,
     )
     .addOption(baseOption())
     .option('-v, --verbose', 'Print warning and info findings on stderr too, not only the errors')
@@ -411,10 +419,11 @@ Description:
   Runs every check: VAT's built-in checks, plus every assertion declared
   under \`resources.checks\` in vibe-agent-toolkit.config.yaml, against the
   same projection \`vat resources query\` reads -- and fails the run when any
-  error-severity check is violated. --check <name> runs only that one
-  check, and evaluates only the lenses and relations its statements name.
+  error-severity check is violated. --check <name> runs only that check,
+  or each one named when given more than once, and evaluates only the
+  lenses and relations their statements name.
   DATA_FILE_NO_ROWS, TS_FILE_NO_ROWS, MAP_FILE_NO_ROWS and the data and map
-  routing warnings are then reported only for an instance or map it reads, so a passing --check run does not
+  routing warnings are then reported only for an instance or map they read, so a passing --check run does not
   say a full run passes.
 
   A query answers a question once. This runs the questions a project decided
@@ -516,7 +525,8 @@ Declaring a check:
   allowEmpty: true, whatever it counted.
   allowEmpty without examined is refused at config load. An examined
   statement that fails is RESOURCE_CHECK_BROKEN. A check that reads a table
-  of a map (resources.maps) and declares none gets the count of files its
+  of a map (resources.maps), itself or through a reduce
+  (resources.reduces), and declares none gets the count of files its
   maps read. Otherwise examined is OPTIONAL: a
   check without it can pass over an empty population. Declare it; a
   consumer can require it on every data.checks entry.
@@ -599,8 +609,8 @@ A run that HANGS is killed and reported, not waited on:
 
   The budget is time WITHOUT PROGRESS, not total runtime: the clock resets
   every time the run finishes a unit (the child's startup, the population,
-  then each check, then once more when the checks are done and the document
-  is being built). So a large repository with many rules is never at risk
+  then each reduce the checks reach, then each check, then once more when
+  the checks are done and the document is being built). So a large repository with many rules is never at risk
   while its rules keep finishing, and a slow boot on a loaded machine is not
   charged to the population. Default 300.
 
@@ -715,8 +725,9 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
   data.populationSecs, data.lensSecs, data.population, data.root:
              What the shared population cost, and where it came from. NOT
              charged to any check: every check's durationSecs is its own
-             statement and nothing else, so populationSecs + lensSecs are the
-             terms that reconcile them against durationMs. Null (all of them,
+             statement and nothing else, so populationSecs + lensSecs + the
+             secs of each entry in data.reduces are the terms that reconcile
+             them against durationMs. Null (all of them,
              with lensesEvaluated) only on a run interrupted before its
              population completed
   data.lensesEvaluated:
@@ -728,6 +739,11 @@ Output Fields (the shared report envelope; schema: packages/cli/schemas/resource
              as data.population is
   data.maps: Per map the checks read: the files it read, and those config chose
              whose kind its module does not take, by extension
+  data.reduces:
+             Per reduce the checks reach: its state ('ran'), the rows it was
+             given, the rows it gave and the seconds it took, loading its
+             module included. One that failed is in no entry: each check that
+             reaches it says why
 
 Exit Codes:
   0 - No error-severity findings
@@ -736,8 +752,8 @@ Exit Codes:
       read has no rows for, a routed data file with
       no rows (every one when any check the run runs names a data__*
       relation; only the files the workspace step reads when those checks
-      name only workspace_* relations; under --check, the one check
-      decides), no check having run at all, or a run killed by --budget,
+      name only workspace_* relations; under --check, the named
+      checks decide), no check having run at all, or a run killed by --budget,
       DEAD, or contradicted by its own exit once its population was in)
   2 - System error, an unknown --check name, a [path] that names no directory,
       an unusable --budget (an empty one, or one that means zero without being
@@ -749,6 +765,7 @@ Exit Codes:
 Examples:
   $ vat resources check
   $ vat resources check --check claude-rule-glob-inert   # one built-in
+  $ vat resources check --check one --check another      # two, in one run
   $ vat resources check --budget 60
 `
     );

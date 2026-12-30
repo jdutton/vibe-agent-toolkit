@@ -7,10 +7,10 @@
           "$ref": "#/definitions/__schema0"
         },
         {
-          "$ref": "#/definitions/__schema23"
+          "$ref": "#/definitions/__schema24"
         },
         {
-          "$ref": "#/definitions/__schema24"
+          "$ref": "#/definitions/__schema25"
         }
       ]
     },
@@ -459,6 +459,38 @@
             "additionalProperties": false
           }
         },
+        "reduces": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "ran"
+              },
+              "rowsIn": {
+                "$ref": "#/definitions/__schema22"
+              },
+              "rowsOut": {
+                "$ref": "#/definitions/__schema22"
+              },
+              "secs": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "state",
+              "rowsIn",
+              "rowsOut",
+              "secs"
+            ],
+            "additionalProperties": false
+          }
+        },
         "boundsStatement": {
           "type": "string"
         },
@@ -535,7 +567,7 @@
                 "minItems": 1,
                 "type": "array",
                 "items": {
-                  "$ref": "#/definitions/__schema22"
+                  "$ref": "#/definitions/__schema23"
                 }
               },
               "examinedNothing": {
@@ -564,9 +596,13 @@
       "additionalProperties": false
     },
     "__schema22": {
-      "type": "string"
+      "type": "integer",
+      "minimum": 0
     },
     "__schema23": {
+      "type": "string"
+    },
+    "__schema24": {
       "type": "object",
       "properties": {
         "status": {
@@ -606,7 +642,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema24": {
+    "__schema25": {
       "type": "object",
       "properties": {
         "status": {

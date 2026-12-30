@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ModuleJob, RunModuleJob } from '../src/modules/jobs.js';
+import { type ModuleJob, MAPS_A_FILE, type RunModuleJob } from '../src/modules/jobs.js';
 import { loadMap, type LoadedMap } from '../src/modules/load-map.js';
 import { mapFile, type MapOutcome } from '../src/modules/map-file.js';
 import { type ReadTree, runProgramJob } from '../src/modules/run-program.js';
@@ -55,6 +55,10 @@ describe('a file through its maps', () => {
     expect(await map([prints])).toStrictEqual([FACTS]);
     expect(await map([prints], undefined, undefined, true)).toStrictEqual([{ ...FACTS, printed: ['a'] }]);
   });
+});
+
+it('only a job that maps a file is counted as one', () => {
+  expect(Object.entries(MAPS_A_FILE).filter(([, maps]) => maps).map(([task]) => task)).toStrictEqual(['raw', 'data', 'ts']);
 });
 
 describe('an open program', () => {
@@ -157,10 +161,10 @@ describe("a failure of one map leaves the next one's rows alone", () => {
     ['a promise', answering('return 1;').replace('map: (', 'map: async ('), failed('defective', 'MAP_FAILED', 'It returned a promise: a map is synchronous')],
     ['a revoked proxy thrown', answering('const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); throw proxy;'), failed('defective', 'MAP_FAILED', 'It threw a value that is no `Error`, so VAT cannot tell its line')],
     ['a list with an iterator of its own', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new (class extends Array { *[Symbol.iterator]() { for (;;) yield { value: '' }; } })(1).fill({ value: 'one' })"), factsOf('one')],
-    ['a bad row', answering(String.raw`return text + '\0';`), failed('defective', 'MAP_FAILED', '`answers[0].value` holds a NUL, which SQLite would cut the text at')],
+    ['a bad row', answering(String.raw`return text + '\0';`), failed('defective', 'MAP_FAILED', 'The returned `answers[0].value` holds a NUL, which SQLite would cut the text at')],
     ['a copy of the file', answering("return 'x'.repeat(400);"), failed('defective', 'PARSE_LIMIT_EXCEEDED', 'It returned 400 bytes of free text, more than the 259 it may for this file: half of the file and 256')],
     ['a list that lies about its length', answering('return 1;').replace('[{ value: String(answer(text)) }]', "new Proxy([], { get: (list, key) => (key === 'length' ? Infinity : list[key]) })"), failed('defective', 'MAP_FAILED', expect.stringContaining('answers') as string)],
-    ['too many rows', answering('return 1;').replace('[{ value: String(answer(text)) }]', "Array(16385).fill({ value: '' })"), failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned 16385 rows, and may return at most 16384')],
+    ['too many rows', answering('return 1;').replace('[{ value: String(answer(text)) }]', "Array(16385).fill({ value: '' })"), failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned 16385 rows, and may return at most 16384: return fewer, or give one of its tables (a search has one for each pattern) a map of its own')],
     ['a full stack', answering('const f = () => f() + 1; return f();'), failed('refused', 'PARSE_LIMIT_EXCEEDED', 'The map ran out of its 4 MiB of stack: it called itself too deep, or passed too many arguments at once')],
   ])('%s', async (_what, source, outcome) => {
     expect(await map([await loaded(source), LENGTH])).toStrictEqual([outcome, FACTS]);
@@ -171,6 +175,24 @@ it('is refused past the bytes of rows it may return', async () => {
   const wide = await loaded(answering('return 1;').replace(JSON.stringify({ type: 'text', max: 1024 }), "{ type: 'text', oneOf: ['x'.repeat(50)] }").replace('String(answer(text))', "'x'.repeat(50)"));
   const runJob = jobsHere(undefined, undefined, { outputBytes: 60 });
   expect(await map([wide, LENGTH], undefined, runJob)).toStrictEqual([failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned 76 bytes of rows, and may return at most 60'), FACTS]);
+});
+
+it('is copied no further than the caps, however much there is', async () => {
+  const many = await loaded(answering('return 1;').replace('[{ value: String(answer(text)) }]', "Array(50).fill({ get value() { console.log('read'); return 'x'.repeat(100); } })"));
+  const past = (message: string, printed: readonly string[]): object => failed('defective', 'PARSE_LIMIT_EXCEEDED', message, { printed });
+  // At the least 109 bytes a row: the tenth is past 1000.
+  expect(await map([many], undefined, jobsHere(undefined, undefined, { outputBytes: 1000 }), true)).toStrictEqual([past('The map returned more than 1000 bytes of rows', Array(10).fill('read'))]);
+  expect(await map([many], undefined, jobsHere(undefined, undefined, { outputRows: 49 }), true)).toStrictEqual([past('The map returned 50 rows, and may return at most 49: return fewer, or give one of its tables (a search has one for each pattern) a map of its own', [])]);
+});
+
+it('is copied no further than the caps, though it asks about a name as it is copied', async () => {
+  const text = 'const a = 1; a;';
+  const asking = dataAnswering("(console.log(file.globalStatus(file.tree.statements[1].expression)), 'x'.repeat(100))", ['ts']);
+  const many = await loadedAs('ts', asking.replace('[{ value: ', 'Array(50).fill({ get value() { return ').replace(' }] }) });', '; } }) }) });'));
+  const outcomes = await mapFile(jobsHere(undefined, undefined, { outputBytes: 1000 }), [many], { kind: 'ts', text, byteLength: text.length }, { keepPrinted: true });
+  expect(outcomes).toStrictEqual([failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned more than 1000 bytes of rows', { printed: Array(10).fill('hidden') })]);
+  expect(await mapFile(jobsHere(undefined, undefined, { outputRows: 49 }), [many], { kind: 'ts', text, byteLength: text.length }, { keepPrinted: false }))
+    .toMatchObject([{ state: 'defective', code: 'PARSE_LIMIT_EXCEEDED', message: expect.stringContaining('returned 50 rows, and may return at most 49') }]);
 });
 
 it('a file named as a script that is no text, as a video is, has no rows', async () => {

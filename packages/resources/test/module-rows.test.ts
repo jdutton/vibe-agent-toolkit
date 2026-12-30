@@ -40,28 +40,28 @@ describe('the rows a map returns', () => {
     [{ marks: [] }, 'It returned no list for its table `others`'],
     [{ marks: [], others: { SECRET: 1 } }, 'It returned no list for its table `others`'],
     [{ marks: [], others: [], SECRET: [] }, 'It returned a table it does not declare'],
-    [{ marks: [null], others: [] }, '`marks[0]` is no object'],
-    [{ marks: [['SECRET']], others: [] }, '`marks[0]` is no object'],
+    [{ marks: [null], others: [] }, 'The returned `marks[0]` is no object'],
+    [{ marks: [['SECRET']], others: [] }, 'The returned `marks[0]` is no object'],
   ])('as %j are a misfit', (returned, problem) => {
     expect(checked(returned)).toStrictEqual({ outcome: 'misfit', problem });
   });
 
   it.each<readonly [string, object, string]>([
-    ['a column too many', { SECRET: 1 }, '`marks[1]` has a column its table does not declare'],
-    ['a column too many, with the name of a built-in', { toString: 1 }, '`marks[1]` has a column its table does not declare'],
-    ['a column missing', { name: undefined }, '`marks[1].name` must be text, or null'],
-    ['null where it may not be', { line: null }, '`marks[1].line` must be a safe integer'],
-    ['a fraction', { line: 1.5 }, '`marks[1].line` must be a safe integer'],
-    ['an unsafe integer', { line: 2 ** 53 }, '`marks[1].line` must be a safe integer'],
-    ['an infinity', { share: Infinity }, '`marks[1].share` must be a finite number'],
-    ['NaN', { share: Number.NaN }, '`marks[1].share` must be a finite number'],
-    ['1 for true', { open: 1 }, '`marks[1].open` must be true or false'],
-    ['a value not listed', { kind: 'SECRET' }, '`marks[1].kind` is not one of the texts its column lists'],
-    ['a number for text', { kind: 1 }, '`marks[1].kind` must be text'],
-    ['text too long', { name: 'SECRE' }, '`marks[1].name` has more than 4 UTF-16 units'],
-    ['a NUL', { name: NUL }, '`marks[1].name` holds a NUL, which SQLite would cut the text at'],
-    ['a lone surrogate', { name: LONE }, '`marks[1].name` holds half of a surrogate pair, which SQLite would replace'],
-    ['a text object', { name: Object('a') as unknown }, '`marks[1].name` must be text, or null'],
+    ['a column too many', { SECRET: 1 }, 'The returned `marks[1]` has a column its table does not declare'],
+    ['a column too many, with the name of a built-in', { toString: 1 }, 'The returned `marks[1]` has a column its table does not declare'],
+    ['a column missing', { name: undefined }, 'The returned `marks[1].name` must be text, or null'],
+    ['null where it may not be', { line: null }, 'The returned `marks[1].line` must be a safe integer, and is null'],
+    ['a fraction', { line: 1.5 }, 'The returned `marks[1].line` must be a safe integer'],
+    ['an unsafe integer', { line: 2 ** 53 }, 'The returned `marks[1].line` must be a safe integer'],
+    ['an infinity', { share: Infinity }, 'The returned `marks[1].share` must be a finite number'],
+    ['NaN', { share: Number.NaN }, 'The returned `marks[1].share` must be a finite number'],
+    ['1 for true', { open: 1 }, 'The returned `marks[1].open` must be true or false'],
+    ['a value not listed', { kind: 'SECRET' }, 'The returned `marks[1].kind` is not one of the texts its column lists'],
+    ['a number for text', { kind: 1 }, 'The returned `marks[1].kind` must be text'],
+    ['text too long', { name: 'SECRE' }, 'The returned `marks[1].name` has more than 4 UTF-16 units'],
+    ['a NUL', { name: NUL }, 'The returned `marks[1].name` holds a NUL, which SQLite would cut the text at'],
+    ['a lone surrogate', { name: LONE }, 'The returned `marks[1].name` holds half of a surrogate pair, which SQLite would replace'],
+    ['a text object', { name: Object('a') as unknown }, 'The returned `marks[1].name` must be text, or null'],
   ])('with %s are a misfit, named by place and rule', (_what, change, problem) => {
     expect(checked(withRow(change))).toStrictEqual({ outcome: 'misfit', problem });
   });

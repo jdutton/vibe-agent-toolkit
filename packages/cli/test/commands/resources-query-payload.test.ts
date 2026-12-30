@@ -32,7 +32,7 @@ import {
 } from '../../src/utils/projection-query.js';
 
 /** Every derived relation absent, as in a run whose statements named none of them. */
-const NONE_EVALUATED: UnhydratedRelations = { absent: new Set(allDerivedSpecs().map((spec) => spec.name)), withheld: new Map(), ofMaps: [], idleMaps: [] };
+const NONE_EVALUATED: UnhydratedRelations = { absent: new Set(allDerivedSpecs().map((spec) => spec.name)), withheld: new Map(), ofModules: [], idle: [] };
 /** Nothing absent: the compile probe, which carries every relation. */
 const ALL_PRESENT: UnhydratedRelations = NOTHING_UNHYDRATED;
 
@@ -67,7 +67,7 @@ function reportFor(overrides: Partial<ProjectionQueryPayloadInput> = {}): Resour
     // helper's `includes` on `undefined`, which typecheck cannot catch because
     // test files are not typechecked.
     lensesEvaluated: [],
-    maps: {},
+    maps: {}, reduces: {},
     rowSetFindings: [],
     ...overrides,
   });
@@ -231,7 +231,7 @@ describe('the failure message', () => {
     const held: UnhydratedRelations = {
       absent: new Set(['resources', ...allDerivedSpecs().map((spec) => spec.name)]),
       withheld: new Map(),
-      ofMaps: [], idleMaps: [],
+      ofModules: [], idle: [],
     };
     const message = describeQueryFailure(
       "SELECT pth FROM resource_realizations WHERE path LIKE 'packages/resources/%'",
@@ -284,7 +284,7 @@ describe('the failure message', () => {
   });
 
   it('treats an absent projection table exactly as an absent derived one, and lists none of its columns', () => {
-    const absent: UnhydratedRelations = { absent: new Set(['blobs']), withheld: new Map(), ofMaps: [], idleMaps: [] };
+    const absent: UnhydratedRelations = { absent: new Set(['blobs']), withheld: new Map(), ofModules: [], idle: [] };
     const message = describeQueryFailure('SELECT contentKey FROM blobs', 'no such table: blobs', absent);
 
     expect(message).toContain('blobs, which this run did not hydrate');
@@ -293,7 +293,7 @@ describe('the failure message', () => {
 
   it('names the spellings the planner reads, when a relation was reached only as a single-quoted string', () => {
     // SQLite takes `FROM 'blobs'` as the table; the planner reads a single-quoted name as a string.
-    const absent: UnhydratedRelations = { absent: new Set(['blobs']), withheld: new Map(), ofMaps: [], idleMaps: [] };
+    const absent: UnhydratedRelations = { absent: new Set(['blobs']), withheld: new Map(), ofModules: [], idle: [] };
     const message = describeQueryFailure("SELECT COUNT(*) FROM 'blobs'", 'no such table: blobs', absent);
 
     expect(message).toContain('blobs, "blobs", [blobs], `blobs`');
@@ -301,7 +301,7 @@ describe('the failure message', () => {
   });
 
   it('says the same of a table of a map no statement reaches, in any case, and only of a map config names', () => {
-    const idle: UnhydratedRelations = { absent: new Set(), withheld: new Map(), ofMaps: [], idleMaps: ['raw_words'] };
+    const idle: UnhydratedRelations = { absent: new Set(), withheld: new Map(), ofModules: [], idle: ['raw_words__<table>'] };
     const said = (table: string): string => describeQueryFailure(`SELECT 1 FROM '${table}'`, `no such table: ${table}`, idle);
 
     expect(said('Raw_words__hits')).toContain("A single-quoted 'Raw_words__hits' is a string, not a name");
@@ -312,7 +312,7 @@ describe('the failure message', () => {
     const withheld: UnhydratedRelations = {
       absent: new Set(['resource_realizations']),
       withheld: new Map([['resource_realizations', 'it has a root-relative path column and no `root` column']]),
-      ofMaps: [], idleMaps: [],
+      ofModules: [], idle: [],
     };
     const message = describeQueryFailure('SELECT path FROM resource_realizations', 'no such table: resource_realizations', withheld);
 

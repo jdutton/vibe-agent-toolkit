@@ -18,7 +18,7 @@
 export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'agent-skills': 50.7,
   'claude-marketplace': 42.6,
-  'cli': 43.2,
+  'cli': 42.2,
   // 29.7 → 31.7 when the 565-row unused-exports allowlist moved out of src
   // into a data file: those rows counted as CODE, so the seed was inflated by
   // ~1,000 lines of data and the ratio rose with no prose added. Banked to
@@ -26,7 +26,7 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'dev-tools': 28.3,
   'discovery': 42.1,
   'lab': 49.1,
-  'projection-sqlite': 52.6,
+  'projection-sqlite': 51.5,
   'rag': 47.4,
   'rag-lancedb': 41.4,
   'resource-compiler': 37.8,

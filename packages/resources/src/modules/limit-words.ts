@@ -44,5 +44,6 @@ export function pastLimitOfParsingJob(past: PastLimit): string {
 
 /** @returns As {@link pastLimitOfParsingJob}, on what a map alone did, or on a file too large for any */
 export function pastLimitOfMap(past: PastLimit): string {
-  return `The ${past.limit === 'inputBytes' ? 'file' : 'map'} ${pastLimitWords(past)}`;
+  const remedy = past.limit === 'outputRows' ? ': return fewer, or give one of its tables (a search has one for each pattern) a map of its own' : '';
+  return `The ${past.limit === 'inputBytes' ? 'file' : 'map'} ${pastLimitWords(past)}${remedy}`;
 }

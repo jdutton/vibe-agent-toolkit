@@ -2,11 +2,13 @@
 
 import type { DataKind, TsKind } from '@vibe-agent-toolkit/schema/module-types';
 
+import type { ReduceCaps } from '../parse-limits.js';
 import type { UnreadData } from '../projection/data-extractor.js';
 import type { UnreadTs } from '../projection/ts-extractor.js';
 
 import type { CompileAnswer, ModulePlace, PackedProgram } from './program.js';
-import type { OverLimit, RowsAnswer } from './rows.js';
+import type { HeldRows, OverLimit, RowsAnswer } from './rows.js';
+import type { PackedRows } from './sorted-rows.js';
 
 /**
  * Why a module stopped. `problem` is VAT's own sentence and quotes nothing. `words` are the module's error's, or the
@@ -21,8 +23,11 @@ export interface Stopped {
 
 /** What a module printed, a line each. */
 interface Printed { readonly printed: readonly string[] }
-export type DescribeAnswer = ({ readonly outcome: 'declared'; readonly declaration: unknown } | Stopped | OverLimit) & Printed;
+/** What a module's default export is, by the function that returned it. */
+export type MadeBy = 'map' | 'reduce';
+export type DescribeAnswer = ({ readonly outcome: 'declared'; readonly made: MadeBy; readonly declaration: unknown } | Stopped | OverLimit) & Printed;
 export type MapAnswer = (RowsAnswer | Stopped) & Printed;
+export type ReduceAnswer = (HeldRows | Stopped) & Printed;
 
 /** Compile one file, which TypeScript is loaded for. */
 export interface CompileJob { readonly task: 'compile'; readonly path: string; readonly content: string }
@@ -42,10 +47,20 @@ export interface DataJob extends MapJob { readonly task: 'data'; readonly kind: 
 /** As {@link DataJob}, for a script, which TypeScript is loaded for. */
 export interface TsJob extends MapJob { readonly task: 'ts'; readonly kind: TsKind }
 
-export type ModuleJob = CompileJob | DescribeJob | RawJob | DataJob | TsJob;
+/** Run a reduce over the rows of one root. */
+export interface ReduceJob {
+  readonly task: 'reduce';
+  readonly program: PackedProgram;
+  readonly rows: PackedRows;
+  /** Its own, in place of those the thread holds a parse to. */
+  readonly caps: Pick<ReduceCaps, 'outputRows' | 'outputBytes'>;
+  readonly keepPrinted: boolean;
+}
+
+export type ModuleJob = CompileJob | DescribeJob | RawJob | DataJob | TsJob | ReduceJob;
 
 /** Whether a job of each task maps a file, which a run reports as its progress: each task says so, or this does not compile. */
-export const MAPS_A_FILE: Readonly<Record<ModuleJob['task'], boolean>> = { compile: false, describe: false, raw: true, data: true, ts: true };
+export const MAPS_A_FILE: Readonly<Record<ModuleJob['task'], boolean>> = { compile: false, describe: false, raw: true, data: true, ts: true, reduce: false };
 
 /**
  * TypeScript threw in a map's question about a name, which leaves it unfit to read more, so the job ended with that map,
@@ -61,6 +76,7 @@ interface Answers {
   /** As for `raw`, or why no map could be given the file. */
   readonly data: readonly MapAnswer[] | UnreadData;
   readonly ts: readonly MapAnswer[] | UnreadTs | Spoiled;
+  readonly reduce: ReduceAnswer;
 }
 export type ModuleJobAnswer<Job extends ModuleJob = ModuleJob> = Answers[Job['task']];
 

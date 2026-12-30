@@ -50,7 +50,8 @@ import { z } from 'zod';
 import { turnEventLoop } from '../../utils/event-loop.js';
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
 import { mapsField, MapTallySchema } from '../../utils/projection-maps.js';
-import type { PopulationExtent, ProjectionProvenance, RowsWatch } from '../../utils/projection-query.js';
+import type { PopulatedProvenance, PopulationExtent, RowsWatch } from '../../utils/projection-query.js';
+import { type ReduceTallies, ReduceTallySchema } from '../../utils/projection-reduces.js';
 
 import { SUPERVISED_RUN_NOUN, type SupervisedChild, type SupervisedVerb } from './check-supervisor.js';
 
@@ -106,6 +107,21 @@ const PopulationEntrySchema = z.strictObject({
   typescriptVersion: z.string().optional(),
   /** What each map read; absent when the run's statements reach none. */
   maps: z.record(z.string(), MapTallySchema).optional(),
+});
+
+const REDUCE_START = 'reduce-start';
+
+/** A reduce of the adopter's is ABOUT to have its module loaded and its statements run: a kill from here on names it. */
+const ReduceStartEntrySchema = z.strictObject({
+  kind: z.literal(REDUCE_START),
+  name: z.string(),
+});
+
+/** It is done, and what it did, or why it has no rows. */
+const ReduceEntrySchema = z.strictObject({
+  kind: z.literal('reduce'),
+  name: z.string(),
+  did: z.discriminatedUnion('state', [ReduceTallySchema, z.strictObject({ state: z.literal('refused'), refused: z.string() })]),
 });
 
 /**
@@ -234,6 +250,8 @@ const ProgressEntrySchema = z.discriminatedUnion('kind', [
   MadeRowsEntrySchema,
   NotAdmittedEntrySchema,
   PopulationEntrySchema,
+  ReduceStartEntrySchema,
+  ReduceEntrySchema,
   StartEntrySchema,
   ExaminingEntrySchema,
   ConvertingEntrySchema,
@@ -259,6 +277,8 @@ export type ProgressEntry = z.infer<typeof ProgressEntrySchema>;
 export type UnitInFlight =
   | { readonly kind: 'startup' }
   | { readonly kind: 'population' }
+  /** `refused`: why each reduce before it that has no rows has none. */
+  | { readonly kind: 'reduce'; readonly name: string; readonly refused: readonly string[] }
   | { readonly kind: 'check'; readonly name: string }
   | { readonly kind: 'examining'; readonly name: string; readonly rows: number }
   | { readonly kind: 'converting'; readonly name: string; readonly rows: number }
@@ -272,7 +292,7 @@ export type UnitInFlight =
  * @param extent - How much of the tree it covered
  * @returns The entry
  */
-export function populationEntry(provenance: ProjectionProvenance, extent: PopulationExtent): ProgressEntry {
+export function populationEntry(provenance: PopulatedProvenance, extent: PopulationExtent): ProgressEntry {
   return {
     kind: 'population',
     population: provenance.population,
@@ -284,6 +304,11 @@ export function populationEntry(provenance: ProjectionProvenance, extent: Popula
     ...(provenance.typescriptVersion === undefined ? {} : { typescriptVersion: provenance.typescriptVersion }),
     ...mapsField(provenance.maps),
   };
+}
+
+/** What each reduce that ran did, of those that ended before the log did. */
+export function reducesOf(entries: readonly ProgressEntry[]): ReduceTallies {
+  return Object.fromEntries(entries.flatMap((entry) => (entry.kind === 'reduce' && entry.did.state === 'ran' ? [[entry.name, entry.did]] : [])));
 }
 
 /**
@@ -350,6 +375,11 @@ export function unitInFlight(entries: readonly ProgressEntry[]): UnitInFlight {
       ? { kind: 'population' }
       : { kind: 'startup' };
   }
+  // Every reduce runs before the first check, one after another.
+  const reduce = entries.findLast((entry) => entry.kind === REDUCE_START || entry.kind === 'reduce');
+  if (reduce !== undefined && reduce.kind !== 'reduce') {
+    return { kind: 'reduce', name: reduce.name, refused: entries.flatMap((entry) => (entry.kind === 'reduce' && entry.did.state === 'refused' ? [entry.did.refused] : [])) };
+  }
 
   const completed = new Set(
     entries.filter((entry) => entry.kind === 'check').map((entry) => entry.name),
@@ -407,14 +437,19 @@ export function createProgressWriter(
 }
 
 /**
- * What a supervised child gives the query lane for rows it computes again, or by an adopter's maps.
+ * What a supervised child gives the query lane for rows it computes again, or by an adopter's maps, and for its reduces.
  *
  * @param child - Where the supervisor is watching
- * @returns The directory the supervisor removes, and a report into the progress log for each file
+ * @returns The directory the supervisor removes, and a report into the progress log for each file and each reduce
  */
 export function rowsWatchOf(child: Pick<SupervisedChild, 'progressLog'>): RowsWatch {
   const write = createProgressWriter(child);
-  return { directory: dirname(child.progressLog), madeRows: () => { write({ kind: 'madeRows' }); } };
+  return {
+    directory: dirname(child.progressLog),
+    madeRows: () => { write({ kind: 'madeRows' }); },
+    reduceStarts: (name) => { write({ kind: REDUCE_START, name }); },
+    reduceEnds: (name, did) => { write({ kind: 'reduce', name, did: 'refused' in did ? { state: 'refused', refused: did.refused } : did }); },
+  };
 }
 
 /**

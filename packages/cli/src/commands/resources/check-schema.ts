@@ -18,6 +18,7 @@ import { z } from 'zod';
 
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
 import { MapTallySchema } from '../../utils/projection-maps.js';
+import { ReduceReportSchema } from '../../utils/projection-reduces.js';
 import { RUN_INTEGRITY_CODE, type ExaminedDeclaration } from '../../utils/run-integrity.js';
 
 /** What one rule cost, as the document publishes it. */
@@ -149,6 +150,8 @@ const CheckDataSchema = z.strictObject({
   typescriptVersion: z.string().optional(),
   /** What each map the checks reach read; absent when they reach none. A map that was refused is not in it. */
   maps: z.record(z.string(), MapTallySchema).optional(),
+  /** What each reduce the checks reach was given and gave, and what it took; absent when they reach none. One that was refused is not in it. */
+  reduces: z.record(z.string(), ReduceReportSchema).optional(),
   /**
    * The prose frame {@link CheckDataSchema.limits} is read under. Present
    * exactly when a lens with stated bounds was evaluated.

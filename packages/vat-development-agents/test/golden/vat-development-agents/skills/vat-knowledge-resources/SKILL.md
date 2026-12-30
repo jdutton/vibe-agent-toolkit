@@ -3,8 +3,9 @@ name: vat-knowledge-resources
 description: Use when working with VAT resource collections, per-directory
   frontmatter schema validation, link validation, or the vat resources commands.
   Covers collection configuration, schema mapping, validation modes, querying
-  the resource projection with SQL via `vat resources query`, and declaring
-  standing SQL assertions that gate CI via `vat resources check`.
+  the resource projection with SQL via `vat resources query`, declaring standing
+  SQL assertions that gate CI via `vat resources check`, and writing maps and
+  reduces for them (`resources.maps`, `resources.reduces`).
 ---
 
 # VAT Resources: Collections & Frontmatter Validation
@@ -539,9 +540,9 @@ Three consequences worth knowing:
 
 - Severity moves through the **code**, not through `CUSTOM:<name>`:
   `resources.validation.severity.CLAUDE_RULE_GLOB_INERT: ignore` (or `warning` / `error`).
-- `--check <name>` takes a built-in name exactly as it takes a config key. It costs what that check
+- `--check <name>` takes a built-in name exactly as it takes a config key, and may be given more than once. It costs what that check
   costs, so use it to iterate. Broken files the check does not read are not reported: gate on a full
-  run, not on one `--check`.
+  run, not on `--check`.
 - `data.checksRun` counts built-ins too, and each built-in's entry in `data.checks` carries
   `builtin: true`. A run that declares no checks of its own is **not** a refusal any more — you get
   a stderr warning, and `checksRun: 0` now means not even a built-in ran.
@@ -616,10 +617,149 @@ not complete cannot be downgraded to a warning, because the green would mean not
 
 **A rule about where text stands needs no script:** declare a map with `module: vat:text-search` under `resources.maps`, and
 each of its `parameters.patterns` is a table with the line and column of every match. A rule about how a JSON or YAML file is
-written (its lines, a repeated key, an alias) takes a map of your own, whose `input.kinds` lists `json`, `jsonc`, `jsonl` or `yaml` and which is given the file parsed. One about how TypeScript or JavaScript is written
+written (its lines, a repeated key, an alias) takes a map of your own, whose `input.kinds` lists `json`, `jsonc`, `jsonl` or `yaml` and which is given the file parsed: an object's `entries` hold each key as written. An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`. One about how TypeScript or JavaScript is written
 lists `ts`, `tsx`, `dts` or `js`, and is given TypeScript's own tree, with `declarationsOf(name)`, what the file
 declares for a name, and `globalStatus(name)`, whether a use may be the global of that name (null, which a rule skips, for what is no use of a name). To prove that a check fails when it should, call
 `runCheckOnFiles` of `vibe-agent-toolkit/testing` in a test, over files that break the rule.
+
+### A rule over several files: a map, a reduce and a check
+
+When a rule follows a chain from file to file (what depends on what, however far) and is to say which way it went, split it in three:
+
+- A **map** is a module that turns ONE file into rows. It never sees another file. Its rows are stored, so a later run maps only the files that changed.
+- A **reduce** is a module that turns rows of ALL files into rows. It gets them from SQL statements in config, one for each list
+  it declares under `input.rows`. It runs on every run in which a check or a query reaches it.
+- A **check** is SQL over the tables of either, each named `<map or reduce>__<table>`.
+
+To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
+cannot build up. A rule that one map and SQL can say needs none.
+
+This example finds services that need each other in a loop. `services/a.yaml` says `name: a` and `needs: [b]`; `b.yaml` needs `a` back.
+
+```ts
+// tools/service-needs.map.ts
+import { defineMap } from 'vibe-agent-toolkit/authoring';
+
+/** What each service says it needs, and on which line. */
+export default defineMap({
+  input: { kinds: ['yaml'] },
+  tables: {
+    needs: { service: { type: 'text', max: 64 }, target: { type: 'text', max: 64 }, line: { type: 'integer' } },
+  },
+  map: ({ tree, nodeAt, positionAt }) => ({
+    needs: tree.documents.flatMap((document) => {
+      const service = nodeAt(document, 'name')?.value;
+      const targets = nodeAt(document, 'needs')?.value;
+      if (typeof service !== 'string' || !Array.isArray(targets)) return [];
+      return targets.flatMap((target: unknown, index) => {
+        const at = nodeAt(document, 'needs', index);
+        return typeof target === 'string' && at !== null ? [{ service, target, line: positionAt(at.start).line }] : [];
+      });
+    }),
+  }),
+});
+```
+
+```ts
+// tools/service-loops.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text' } as const;
+
+/** Every need that leads back to the service that has it. */
+export default defineReduce({
+  input: { rows: { needs: { path: text, service: text, target: text, line: { type: 'integer' } } } },
+  tables: { loops: { path: { type: 'text', max: 1024 }, line: { type: 'integer' }, loop: { type: 'text', max: 512 } } },
+  reduce({ rows, bounded }) {
+    const needsOf = new Map<string, string[]>();
+    for (const { service, target } of rows.needs) needsOf.set(service, [...(needsOf.get(service) ?? []), target]);
+    const loops = rows.needs.flatMap(({ path, service, target, line }) => {
+      const cameFrom = new Map([[target, service]]);
+      for (const name of cameFrom.keys()) { // also visits the names added below
+        for (const next of needsOf.get(name) ?? []) if (!cameFrom.has(next)) cameFrom.set(next, name);
+      }
+      let at = cameFrom.get(service);
+      if (at === undefined) return [];
+      let loop = service;
+      for (; at !== undefined && at !== service; at = cameFrom.get(at)) loop = `${at} > ${loop}`;
+      return [{ path, line, loop: bounded(`${service} > ${loop}`, 512).text }];
+    });
+    return { loops };
+  },
+});
+```
+
+```yaml
+# vibe-agent-toolkit.config.yaml
+resources:
+  maps:
+    service_needs:
+      module: ./tools/service-needs.map.ts
+      include: ['services/*.yaml']
+  reduces:
+    service_loops:
+      module: ./tools/service-loops.reduce.ts
+      rows:
+        needs: SELECT root, path, service, target, line FROM service_needs__needs
+  checks:
+    no-service-loops:
+      description: No service needs itself through others
+      sql: SELECT path, line AS finding_line, loop FROM service_loops__loops
+      examined: SELECT count(*) FROM service_needs__needs
+```
+
+The finding is at `services/a.yaml` line 2, with `loop: a > b > a` as its evidence. VAT adds `root` and `path` to a map's rows but only
+`root` to a reduce's, so a reduce that is to name a file asks for `path` and gives it back.
+VAT's own count does not see a `rows` statement that selects nothing: declare `examined` over the reduce's input, selected the same way. Its own table serves only if it holds what was looked at, not just what was found.
+
+Test each piece alone before the whole. All three functions take the config file, so a piece runs with its real module and parameters:
+
+```js
+// test/service-loops.test.mjs
+import assert from 'node:assert/strict';
+import { runCheckOnFiles, runMapOnText, runReduceOnRows } from 'vibe-agent-toolkit/testing';
+
+const config = new URL('../vibe-agent-toolkit.config.yaml', import.meta.url);
+
+// The map, on one text.
+const mapped = await runMapOnText({ config, map: 'service_needs', kind: 'yaml', text: 'name: b\nneeds:\n  - a\n' });
+assert.deepEqual(mapped, { outcome: 'rows', tables: { needs: [{ service: 'b', target: 'a', line: 3 }] }, printed: [] });
+
+// The reduce, on rows, without the SQL that gets them in a run.
+const need = (service, target) => ({ path: `services/${service}.yaml`, service, target, line: 2 });
+const reduced = await runReduceOnRows({ config, reduce: 'service_loops', rows: { needs: [need('a', 'b'), need('b', 'a'), need('c', 'a')] } });
+assert.equal(reduced.outcome, 'rows');
+assert.deepEqual(reduced.tables.loops.map(({ loop }) => loop), ['a > b > a', 'b > a > b']);
+
+// All of it, SQL too, on files: some that break the rule, and some that keep it.
+const looped = await runCheckOnFiles({ config, check: 'no-service-loops', files: { 'services/a.yaml': 'name: a\nneeds: [b]\n', 'services/b.yaml': 'name: b\nneeds: [a]\n' } });
+assert.equal(looped.outcome, 'failed');
+assert.deepEqual(looped.rows[0], { path: 'services/a.yaml', finding_line: 2, loop: 'a > b > a' });
+const straight = await runCheckOnFiles({ config, check: 'no-service-loops', files: { 'services/a.yaml': 'name: a\nneeds: [b]\n' } });
+assert.equal(straight.outcome, 'passed');
+```
+
+Prove both ways: files that break the rule must fail, and files that keep it must pass. The functions withhold nothing of a
+text or a row, so use made-up tokens. A run drops what a module prints: read `printed` from these functions. The project needs
+`vibe-agent-toolkit` in its `devDependencies` for them and for the types.
+
+**When a piece fails,** its code is in `code` of the test's result or of one of its `findings`, and at `reason.refusal` of a report's
+`RESOURCE_CHECK_BROKEN`. For a file a map failed on, the finding is `MAP_FILE_NO_ROWS`, and the code is in its message. Fix it first, because a rule about what is missing may report falsely without that file's rows. `MAP_UNUSED` warns of a map or reduce no check reaches.
+
+| Code | What it asks of you |
+|---|---|
+| `CONFIG_INVALID` | Fix what you wrote. The module does not compile or stops as it loads; `parameters` do not fit; `rows` and `input.rows` name different lists; a statement of a reduce names a column that is not there, does not select exactly the declared columns, or calls a function like `random()`; or no file reaches the map: fix `include`, or set `allowEmpty: true` on the map if that is right. |
+| `RESOURCE_CHECK_BROKEN` with no `reason.refusal` | Fix the check's own SQL. |
+| `MAP_FAILED` | Fix the map, or `exclude` the file it is not for. It threw on that file or gave a row its `tables` do not allow, such as a text longer than `max`: cut it with `bounded`, or raise `max`. |
+| `INPUT_UNREADABLE`, message holding `REDUCE_FAILED` | The same for a reduce, over the rows of this run. Fix the module if it threw or gave a wrong row; fix the statement if a value it selects is not of the declared type, or allow it with `nullable: true`. |
+| `DATA_PARSE_ERROR`, `TS_PARSE_ERROR` | Fix the file, or `exclude` it: it does not parse. |
+| `PARSE_LIMIT_EXCEEDED` | Do what its message says: give fewer or shorter rows, or `exclude` the file. |
+| `MAP_CREDENTIAL_FILE` | `exclude` the file: VAT does not show a file that may hold secrets to a map that keeps its text. |
+| `RUN_INCOMPLETE` | Run again: the reduce ran out of time or lost its thread. If it stays, the reduce is too slow for its rows: select fewer. |
+
+Modules are held to strict rules: git content of this repository, relative imports with their extension, no clock, no file, no
+network, no npm package except types and `defineMap`/`defineReduce` from `vibe-agent-toolkit/authoring`. A reduce's statements may call only functions with a fixed
+answer, so no `random()` and no `date('now')`. The repository's `packages/cli/docs/resources.md` has every key.
 
 ### Declare what a check examined — an empty scan never passes
 
@@ -703,7 +843,7 @@ vat resources check --budget 0     # remove the bound; CAN then hang forever
 
 **Default 300 s, and it is time WITHOUT PROGRESS, not total runtime.** ⚠️ In practice those are
 nearly the same thing today: the population reports only when it is done, so for a cold run the
-budget IS effectively a total-runtime bound (it also reports each file a map runs on, and a run
+budget IS effectively a total-runtime bound (it also reports each file a map runs on, each reduce is a unit of its own, and a run
 that finds its cache failed, or too full for the rows of data and TypeScript files, reports each file from then on). Size it against your population, not against your SQL —
 on a large adopter tree the population is essentially the whole check run while the SQL itself is
 milliseconds; `vat resources check --help` states the reference timings.

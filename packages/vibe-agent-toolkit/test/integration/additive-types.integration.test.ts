@@ -8,15 +8,18 @@ import { describe, expect, it } from 'vitest';
 
 import { exportedNames, importedNames, refusals, TODAY } from '../compile-modules.js';
 import { ADDITIONS, ASYNC_MAP, changed, type Change, NEW_NODE } from '../later-types.js';
-import { README_MAPS } from '../readme-maps.js';
+import { README_EXAMPLE, README_MAPS } from '../readme-maps.js';
 
 const LATER = changed(TODAY, ADDITIONS.flatMap(({ changes }) => changes));
 
 /** Files of `test/modules` that compile whatever is added. */
 const MODULES = { 'bare-fetch.map.ts': null, 'guarded-calls.map.ts': null, 'paired-marks.map.ts': null, 'types.ts': null, 'written-values.map.ts': null };
 
-/** The README's own. */
-const README = Object.fromEntries(README_MAPS.map((code, at) => [`readme-${String(at)}.ts`, code]));
+/** The README's own: its maps, and the map and the reduce of its worked example. */
+const README = Object.fromEntries([
+  ...README_MAPS.map((code, at) => [`readme-${String(at)}.ts`, code] as const),
+  ...Object.entries(README_EXAMPLE).filter(([path]) => path.endsWith('.ts')).map(([path, code]) => [path.replace('tools/', 'readme-'), code] as const),
+]);
 
 /** One module for each addition, that needs it. */
 const USES = Object.fromEntries(ADDITIONS.map(({ use }, at) => [`use-${String(at)}.ts`, use]));

@@ -200,11 +200,11 @@ export function formatConfigValidationError(
 }
 
 /**
- * Whether an issue is a key VAT ignores with a warning. A map's own keys are not: one was never silently dropped before,
- * and a map with a misread key would answer a check from the wrong rows.
+ * Whether an issue is a key VAT ignores with a warning. A map's or a reduce's own keys are not: one was never silently
+ * dropped before, and one misread would answer a check from the wrong rows.
  */
 function isIgnoredKey(issue: z.core.$ZodIssue): issue is z.core.$ZodIssueUnrecognizedKeys {
-  return issue.code === 'unrecognized_keys' && !(issue.path[0] === 'resources' && issue.path[1] === 'maps');
+  return issue.code === 'unrecognized_keys' && !(issue.path[0] === 'resources' && (issue.path[1] === 'maps' || issue.path[1] === 'reduces'));
 }
 
 /**
@@ -318,7 +318,7 @@ export const CONFIG_LOAD_CODE = 'CONFIG_LOAD';
  * {@link formatConfigValidationError}) and still wrong: legibility is not the
  * same as proportionality.
  *
- * ⚠️ **Only unrecognized keys are downgraded, and not a map's ({@link isIgnoredKey}).** A missing required field, a
+ * ⚠️ **Only unrecognized keys are downgraded, and not a map's or a reduce's ({@link isIgnoredKey}).** A missing required field, a
  * wrong type, a bad enum — anything that means VAT would act on a config it
  * misread — still throws. The distinction is exactly the one the old behaviour
  * collapsed: "I do not know this word" is not "I misunderstood your

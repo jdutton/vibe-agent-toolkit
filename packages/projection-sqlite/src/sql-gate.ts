@@ -18,6 +18,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import {
   identifierSpellings,
+  PROJECTION_ROWS_UNREADABLE_CODE,
   PROJECTION_STATEMENT_REFUSED_CODE,
   queryableRelationNames,
   quoteIdentifier,
@@ -29,8 +30,9 @@ import {
   type SqlToken,
   sqlTokens,
 } from '@vibe-agent-toolkit/resources';
-import { countWork, VatError } from '@vibe-agent-toolkit/utils';
+import { countWork, isVatError, VatError } from '@vibe-agent-toolkit/utils';
 
+import { assertCallsNoneOfVats, isFixed, NUL_FOUND_CODE, nulRefusal, refusingNuls, withFixedDates } from './fixed-functions.js';
 import type { SqliteValue } from './values.js';
 
 /** The leading run of letters, which is the only thing the statement-kind gate reads. */
@@ -803,6 +805,16 @@ function withEmptyStrings(sql: string, literals: readonly SqlToken[]): string {
   return rewritten + sql.slice(at);
 }
 
+/** The opcodes that call a function: of one row, or over a group or a window. */
+const CALL_OPCODES: ReadonlySet<unknown> = new Set(['Function', 'PureFunc', 'AggStep', 'AggStep1', 'AggInverse', 'AggValue', 'AggFinal']);
+
+/** Refuses a statement that calls a function whose answer more than its arguments decides ({@link isFixed}). */
+function assertCallsFixed({ database }: GateConnection, sql: string): void {
+  const called = explain(database, sql).filter(({ opcode }) => CALL_OPCODES.has(opcode)).map(({ p4 }) => functionNameOf(p4));
+  const refused = called.find((name) => !isFixed(name));
+  if (refused !== undefined) throw new VatError(PROJECTION_STATEMENT_REFUSED_CODE, `This statement calls ${refused}(), and a reduce's may call only functions whose answer the rows alone decide, on every machine.`);
+}
+
 /**
  * Refuse one opcode of a caller's program; see {@link assertProgramAdmitted}.
  *
@@ -992,29 +1004,128 @@ export function runGated<T>(
   step: (statement: StatementSync) => T,
 ): T {
   const { database } = gate;
-  assertNoNul(sql);
-  assertSingleStatement(sql);
-  assertIsQuery(sql);
+  assertRunnable(database, sql);
   assertParametersBound(sql, parameters);
-  assertNoAttachedSchema(database);
+  return readOnly(database, () => step(compiled(gate, sql)));
+}
+
+/** Runs `read` while the connection takes no write. */
+function readOnly<T>(database: DatabaseSync, read: () => T): T {
   database.exec('PRAGMA query_only = 1');
   let failed = false;
   try {
-    assertProgramAdmitted(gate, sql);
-    const statement = database.prepare(sql);
-    assertResultColumns(statement);
-    return step(statement);
+    return read();
   } catch (error) {
     failed = true;
-    // The engine refusing the CALLER'S statement — a name the schema lacks, a
-    // write `query_only` stopped — is the same claim the gates above make, so it
-    // carries the same code. Anything else — a corrupt file, a lock timeout, a
-    // full disk — is the STORE failing and propagates as it was thrown.
-    if (isStatementRefusal(error)) throw new VatError(PROJECTION_STATEMENT_REFUSED_CODE, error.message, { cause: error });
-    throw error;
+    throw asRefusal(error);
   } finally {
     restoreConnection(database, failed);
   }
+}
+
+/** What the text of a statement alone, and the connection, are refused for before anything compiles. */
+function assertRunnable(database: DatabaseSync, sql: string): void {
+  assertNoNul(sql);
+  assertSingleStatement(sql);
+  assertIsQuery(sql);
+  assertCallsNoneOfVats(sql);
+  assertNoAttachedSchema(database);
+}
+
+function compiled(gate: GateConnection, sql: string): StatementSync {
+  assertProgramAdmitted(gate, sql);
+  const statement = gate.database.prepare(sql);
+  assertResultColumns(statement);
+  return statement;
+}
+
+/**
+ * The engine refusing the CALLER'S statement — a name the schema lacks, a write `query_only` stopped — is the same claim
+ * the gates make, so it carries the same code. Anything else — a corrupt file, a lock timeout, a full disk — is the STORE
+ * failing and propagates as it was thrown.
+ */
+function asRefusal(error: unknown): unknown {
+  if (!isStatementRefusal(error)) return error;
+  const { errcode } = error as Error & { readonly errcode?: unknown };
+  return new VatError(PROJECTION_STATEMENT_REFUSED_CODE, errcode === MISMATCH ? `In this statement ${NO_LIMIT}.` : error.message, { cause: error });
+}
+
+/** SQLite's `datatype mismatch`, which in a statement that only reads is a bad limit. */
+const MISMATCH = 20;
+const NO_LIMIT = 'a LIMIT or an OFFSET is no whole number';
+
+/** A reduce's statement as it is run, once its text alone is judged: nothing is bound to it, and its dates are VAT's. */
+function fixedText(database: DatabaseSync, sql: string): string {
+  assertRunnable(database, sql);
+  const { slots, unreachable } = countBoundParameters(sql);
+  if (slots > 0 || unreachable !== undefined) {
+    throw new VatError(PROJECTION_STATEMENT_REFUSED_CODE, `This statement has the placeholder \`${unreachable ?? '?'}\`, and nothing is bound to a reduce's: write the value into the statement.`);
+  }
+  return withFixedDates(sql);
+}
+
+/** The columns of a statement that {@link compiled} admits as `fixed`, and whose functions all have a fixed answer. */
+function fixedColumns(gate: GateConnection, sql: string, fixed: string): readonly string[] {
+  // VAT's date functions take any number of arguments: SQLite's own refuse a wrong one here.
+  gate.database.prepare(sql);
+  const statement = compiled(gate, fixed);
+  assertCallsFixed(gate, fixed);
+  return statement.columns().map(({ name }) => name);
+}
+
+/**
+ * The columns of a reduce's statement, held to all that {@link fixedRowsGated} holds it to before its first row.
+ *
+ * @throws VatError `PROJECTION_STATEMENT_REFUSED`
+ */
+export function fixedColumnsGated(gate: GateConnection, sql: string): readonly string[] {
+  const fixed = fixedText(gate.database, sql);
+  return readOnly(gate.database, () => fixedColumns(gate, sql, fixed));
+}
+
+/**
+ * The rows of a reduce's statement, one at a time: gated as {@link runGated} gates one, held to functions whose answer is
+ * fixed, and with what is wrong as it is written told apart from what fails on a value. The connection takes no write
+ * until the reader is done or stops.
+ *
+ * @throws VatError `PROJECTION_STATEMENT_REFUSED` before the first row, `PROJECTION_ROWS_UNREADABLE` from then on
+ */
+export function* fixedRowsGated(gate: GateConnection, sql: string): Generator<Record<string, unknown>, void> {
+  const { database } = gate;
+  const fixed = fixedText(database, sql);
+  const body = statementBody(fixed);
+  let columns: readonly string[] = [];
+  database.exec('PRAGMA query_only = 1');
+  let [failed, isRunning] = [false, false];
+  try {
+    columns = fixedColumns(gate, sql, fixed);
+    const statement = database.prepare(refusingNuls(body, columns));
+    isRunning = true;
+    yield* statement.iterate() as Iterable<Record<string, unknown>>;
+  } catch (error) {
+    failed = true;
+    if (isVatError(error, NUL_FOUND_CODE)) throw nulRefusal(database, body, columns);
+    throw isRunning ? asUnreadable(error) : asRefusal(error);
+  } finally {
+    restoreConnection(database, failed);
+  }
+}
+
+/** What a statement failed on as it ran, by the code of the error; the words of SQLite and of `regexp()` may quote the value. */
+const FAILED_ON: Readonly<Record<string, string>> = {
+  1: 'a function was given a value it does not take, such as text that is not JSON or an ESCAPE of more than one character, or a sum is past what a whole number holds',
+  18: 'a text or a blob is past the length SQLite allows',
+  [MISMATCH]: NO_LIMIT,
+  ERR_OUT_OF_RANGE: 'a whole number is past what a row may hold',
+  [PROJECTION_STATEMENT_REFUSED_CODE]: 'regexp() was given a pattern or flags it cannot use, in the statement or in a row',
+};
+
+/** A failure of a statement as it runs, when a value is what it failed on, without that value. */
+function asUnreadable(error: unknown): unknown {
+  if (!(error instanceof Error) || isVatError(error, PROJECTION_ROWS_UNREADABLE_CODE)) return error;
+  const { code, errcode } = error as Error & { readonly code?: unknown; readonly errcode?: unknown };
+  const what = FAILED_ON[String(code === 'ERR_SQLITE_ERROR' ? errcode : code)];
+  return what === undefined ? error : new VatError(PROJECTION_ROWS_UNREADABLE_CODE, `It failed on a row: ${what}.`);
 }
 
 /**
@@ -1081,9 +1192,8 @@ function restoreConnection(database: DatabaseSync, stepFailed: boolean): void {
  * - `SQLITE_TOOBIG` (18) — the statement built a string or blob over SQLite's
  *   length limit (`zeroblob(2147483647)`, a `group_concat` over a large corpus)
  * - `SQLITE_RANGE` (25) — a bind index out of range
- *
- * `SQLITE_MISMATCH` (20) is deliberately absent: only a write raises it (a
- * non-integer rowid), and `query_only` refuses every write first, as 8.
+ * - `SQLITE_MISMATCH` (20) — a `LIMIT` or an `OFFSET` that is no whole number;
+ *   a write raises it too, and `query_only` refuses each of those first, as 8
  *
  * 🚨 Never masked to the primary code. `& 0xff` folds whole families in, and
  * the READONLY family is mostly the ENVIRONMENT: `READONLY_RECOVERY`,
@@ -1092,7 +1202,7 @@ function restoreConnection(database: DatabaseSync, stepFailed: boolean): void {
  * `ERROR_RETRY` (513) and `ERROR_SNAPSHOT` (769) are not the statement's
  * fault either.
  */
-const STATEMENT_REFUSAL_RESULT_CODES: ReadonlySet<number> = new Set([1, 8, 18, 25, 257]);
+const STATEMENT_REFUSAL_RESULT_CODES: ReadonlySet<number> = new Set([1, 8, 18, 20, 25, 257]);
 
 /**
  * Whether `error` is SQLite refusing the caller's statement, as opposed to the

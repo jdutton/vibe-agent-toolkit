@@ -4,7 +4,7 @@
  */
 
 import { mkdtempSync, rmSync } from 'node:fs';
-import { StatementSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import {
   type ContentKey,
@@ -149,6 +149,23 @@ describe('the tables of a map', () => {
   it('are filled in the order of the routes, then of the rows, by the statement itself: SQLite gives it today unasked, and need not', () => {
     const sql = insertMapTableSql(mapTableSpec('m', 'marks', TABLES['marks'] ?? {}), 'm__routes', { in: 'run' });
     expect(sql).toMatch(/ ORDER BY r\.rowid, \S*"seq"$/u);
+  });
+
+  it('are joined on `root`, `path` and `seq` by their key, which needs no `variant`', async () => {
+    const files: File[] = [{ path: 'b.txt', key: B }, { path: 'a.txt', key: A }];
+    const rows = [A, B].flatMap((key) => encodedRows(idOf(key), TABLES, { values: [], marks: [{ whole: 1 }, { whole: 0 }] }));
+    const join = 'SELECT l.path, l.seq, r.seq AS other FROM m__marks l JOIN m__marks r ON r.root = l.root AND r.path = l.path AND r.seq = l.whole ORDER BY l.path, l.seq';
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    try {
+      await withMaps([relationsOf(files, { rows })], (database) => {
+        expect(database.query(join)).toEqual([['a.txt', 0, 1], ['a.txt', 1, 0], ['b.txt', 0, 1], ['b.txt', 1, 0]].map(([path, seq, other]) => ({ path, seq, other })));
+        const connection = prepare.mock.contexts.at(-1) as DatabaseSync;
+        const plan = connection.prepare(`EXPLAIN QUERY PLAN ${join}`).all().map(({ detail }) => String(detail));
+        expect(plan).toContainEqual(expect.stringMatching(/^SEARCH r USING .*\(root=\? AND path=\? AND seq=\?\)$/u));
+      });
+    } finally {
+      prepare.mockRestore();
+    }
   });
 
   it('give no statement the function that filled them', async () => {

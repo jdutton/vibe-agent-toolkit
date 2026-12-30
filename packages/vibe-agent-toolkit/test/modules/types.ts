@@ -1,8 +1,8 @@
 /** What the types accept and refuse, today and after every addition `later-types.ts` lists. */
 
 import {
-  defineMap, type AskGlobal, type ColumnSpec, type DataKind, type DataNode, type DataTree, type DeclarationsOf, type Defined, type GlobalStatus, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
-  type Parsed, type ReadColumn, type Row, type Rows, type Source, type TableSpecs, type ts, type TsApi, type TsKind,
+  defineMap, defineReduce, type AskGlobal, type ColumnSpec, type DataKind, type DataNode, type DataTree, type DeclarationsOf, type Defined, type GlobalStatus, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
+  type Parsed, type ReadColumn, type ReduceInput, type ReduceSpec, type Row, type Rows, type RowSpecs, type Source, type TableSpecs, type ts, type TsApi, type TsKind,
 } from 'vibe-agent-toolkit/authoring';
 
 declare function take(value: unknown): void;
@@ -173,13 +173,48 @@ export function fixedParameters(values: Parameters<{ scope: { type: 'text' }; li
   values.limits.push(1);
 }
 
+// ---- a reduce: its rows and parameters are typed by what it declares
+export const loops = defineReduce({
+  input: { rows: { needs: { path: { type: 'text' }, line: { type: 'integer', nullable: true }, open: { type: 'boolean' }, kind: { type: 'text', oneOf: ['old', 'new'] } }, typeOnly: { isType: { type: 'real' } } } },
+  tables: { loops: { line: { type: 'integer', nullable: true }, kind: { type: 'text', oneOf: ['old', 'new', 'none'] }, path: { type: 'text', max: 9 } } },
+  parameters: { most: { type: 'integer' } },
+  reduce({ rows, parameters, bounded }) {
+    const open: readonly boolean[] = rows.needs.map((need) => need.open);
+    const share: number | undefined = rows.typeOnly[0]?.isType;
+    // @ts-expect-error a nullable column may be null
+    take(rows.needs[0]?.line.toFixed());
+    // @ts-expect-error a list the reduce did not ask for
+    take(rows.others);
+    // @ts-expect-error a column it did not declare: it is never told its root
+    take(rows.needs[0]?.root);
+    // @ts-expect-error rows are read-only
+    rows.needs.push(...rows.needs);
+    return { loops: rows.needs.slice(0, parameters.most + (share ?? open.length)).map(({ line, kind, path }) => ({ line, kind, path: bounded(path, 9).text })) };
+  },
+});
+const asked = { needs: { path: { type: 'text' } } } as const satisfies RowSpecs;
+const reads = { rows: asked } as const satisfies ReduceSpec;
+/** A helper shared by reduces takes the input of one, or its rows alone. */
+export const paths = ({ rows: { needs } }: ReduceInput<typeof reads>): readonly string[] => needs.map(({ path }) => path);
+export const firstPath = (given: Rows<typeof asked>): string | undefined => given.needs[0]?.path;
+
 // ---- only VAT calls a module, so one that answers later can be added
 const defined: Defined = defineMap({ input: raw, tables: one, map: () => ({ a: [{ n: 1 }] }) });
 // @ts-expect-error a map is not called
 take(defined.map);
+// Its type is the one `defineReduce` gives: naming it here would hide a wider one.
+const reducer = defineReduce({ input: reads, tables: one, reduce: () => ({ a: [{ n: 1 }] }) });
+// @ts-expect-error nor is a reduce
+take(reducer.reduce);
 
-// ---- what `defineMap` refuses
+// ---- what `defineMap` and `defineReduce` refuse
 export const refused = [
+  // @ts-expect-error a value outside the closed list
+  defineReduce({ input: reads, tables: { a: { form: { type: 'text', oneOf: ['x'] } } }, reduce: () => ({ a: [{ form: 'z' }] }) }),
+  // @ts-expect-error a missing table
+  defineReduce({ input: reads, tables: one, reduce: () => ({}) }),
+  // @ts-expect-error a reduce that asks for no rows
+  defineReduce({ input: {}, tables: one, reduce: () => ({ a: [] }) }),
   // @ts-expect-error a value outside the closed list
   defineMap({ input: raw, tables: { a: { form: { type: 'text', oneOf: ['x'] } } }, map: () => ({ a: [{ form: 'z' }] }) }),
   // @ts-expect-error a missing column

@@ -1,4 +1,4 @@
-/** Checks what a map returned against the tables it declares, on a parse thread. */
+/** Checks what a map or a reduce returned against the tables it declares, on a parse thread; the run's own thread takes its rules for what a reduce is given. */
 
 import type { ColumnSpec, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 import { VatError } from '@vibe-agent-toolkit/utils';
@@ -17,14 +17,15 @@ export interface OverLimit {
   readonly found?: number;
 }
 
-export type RowsAnswer =
+export type HeldRows =
   /** `bytes`: the rows' size as JSON. */
   | { readonly outcome: 'rows'; readonly rows: MapRows; readonly bytes: number }
   /** What the declaration does not allow. `problem` names the place and the rule, never a value or an undeclared name. */
   | { readonly outcome: 'misfit'; readonly problem: string }
-  | OverLimit
-  /** More of the file's own text, in bytes, than a map may store. */
-  | { readonly outcome: 'free-text'; readonly found: number; readonly cap: number };
+  | OverLimit;
+/** More of the file's own text, in bytes, than a map may store. */
+interface OverFreeText { readonly outcome: 'free-text'; readonly found: number; readonly cap: number }
+export type RowsAnswer = HeldRows | OverFreeText;
 
 /** The bytes of free text every file may give, beside half of its own. */
 const FREE_TEXT_BYTES = 256;
@@ -37,16 +38,27 @@ class Misfit extends VatError {
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** What the message about a value its column may not hold ends with: a null is no value, and is said to be one. */
+export const saidNull = (value: unknown): string => (value === null ? ', and is null' : '');
+
+const NUL = 'a NUL';
+/** What `text` holds that SQLite does not keep as it is, if anything. */
+export function changedBySqlite(text: string): string | undefined {
+  if (text.includes('\0')) return NUL;
+  return text.isWellFormed() ? undefined : 'half of a surrogate pair';
+}
+
 function textProblem(spec: Extract<ColumnSpec, { type: 'text' }>, value: string): string | undefined {
   if ('oneOf' in spec) return spec.oneOf.includes(value) ? undefined : 'is not one of the texts its column lists';
   if (value.length > spec.max) return `has more than ${String(spec.max)} UTF-16 units`;
-  if (value.includes('\0')) return 'holds a NUL, which SQLite would cut the text at';
-  return value.isWellFormed() ? undefined : 'holds half of a surrogate pair, which SQLite would replace';
+  const changed = changedBySqlite(value);
+  if (changed === undefined) return undefined;
+  return `holds ${changed}, which SQLite would ${changed === NUL ? 'cut the text at' : 'replace'}`;
 }
 
-const FORMS = { integer: 'a safe integer', real: 'a finite number', boolean: 'true or false', text: 'text' } as const;
+export const FORMS = { integer: 'a safe integer', real: 'a finite number', boolean: 'true or false', text: 'text' } as const;
 
-function hasForm(type: ColumnSpec['type'], value: unknown): value is RowValue {
+export function hasForm(type: ColumnSpec['type'], value: unknown): value is RowValue {
   switch (type) {
     case 'integer': return Number.isSafeInteger(value);
     case 'real': return Number.isFinite(value);
@@ -57,17 +69,17 @@ function hasForm(type: ColumnSpec['type'], value: unknown): value is RowValue {
 
 function valueOf(spec: ColumnSpec, value: unknown, place: string): RowValue {
   if (value === null && spec.nullable === true) return null;
-  if (!hasForm(spec.type, value)) throw new Misfit(`\`${place}\` must be ${FORMS[spec.type]}${spec.nullable === true ? ', or null' : ''}`);
+  if (!hasForm(spec.type, value)) throw new Misfit(`The returned \`${place}\` must be ${FORMS[spec.type]}${spec.nullable === true ? ', or null' : ''}${saidNull(value)}`);
   const problem = spec.type === 'text' ? textProblem(spec, value as string) : undefined;
-  if (problem !== undefined) throw new Misfit(`\`${place}\` ${problem}`);
+  if (problem !== undefined) throw new Misfit(`The returned \`${place}\` ${problem}`);
   // SQLite has no -0.
   return value === 0 ? 0 : value;
 }
 
 function rowOf(columns: readonly (readonly [string, ColumnSpec])[], row: unknown, place: string): MapRow {
-  if (!isObject(row)) throw new Misfit(`\`${place}\` is no object`);
+  if (!isObject(row)) throw new Misfit(`The returned \`${place}\` is no object`);
   const checked = Object.fromEntries(columns.map(([column, spec]) => [column, valueOf(spec, row[column], `${place}.${column}`)]));
-  if (Object.keys(row).some((column) => !Object.hasOwn(checked, column))) throw new Misfit(`\`${place}\` has a column its table does not declare`);
+  if (Object.keys(row).some((column) => !Object.hasOwn(checked, column))) throw new Misfit(`The returned \`${place}\` has a column its table does not declare`);
   return checked;
 }
 
@@ -99,12 +111,30 @@ function freeTextCap(text: string): number {
   return Math.floor(bytes / 2) + FREE_TEXT_BYTES;
 }
 
-function capped(tables: TableSpecs, rows: MapRows, text: string, limits: Pick<ParseLimits, 'outputBytes'>): RowsAnswer {
+function overFreeText(tables: TableSpecs, rows: MapRows, text: string): OverFreeText | undefined {
   const free = Object.entries(tables).reduce((bytes, [table, columns]) => bytes + freeTextBytes(columns, rows[table] ?? []), 0);
   const cap = free > FREE_TEXT_BYTES ? freeTextCap(text) : FREE_TEXT_BYTES;
-  if (free > cap) return { outcome: 'free-text', found: free, cap };
+  return free > cap ? { outcome: 'free-text', found: free, cap } : undefined;
+}
+
+function sized(rows: MapRows, limits: Pick<ParseLimits, 'outputBytes'>): HeldRows {
   const bytes = Buffer.byteLength(JSON.stringify(rows));
   return bytes > limits.outputBytes ? { outcome: 'over-limit', limit: 'outputBytes', value: limits.outputBytes, found: bytes } : { outcome: 'rows', rows, bytes };
+}
+
+/** What a module returned, held to the tables it declares. */
+function fitted(tables: TableSpecs, returned: unknown): { readonly outcome: 'fits'; readonly rows: MapRows } | Extract<HeldRows, { outcome: 'misfit' }> {
+  try {
+    const lists = listsOf(tables, returned);
+    const rows = Object.fromEntries(lists.map(([table, given]) => {
+      const columns = Object.entries(tables[table] ?? {});
+      return [table, given.map((row, index) => rowOf(columns, row, `${table}[${String(index)}]`))];
+    }));
+    return { outcome: 'fits', rows };
+  } catch (error) {
+    if (error instanceof Misfit) return { outcome: 'misfit', problem: error.message };
+    throw error;
+  }
 }
 
 /**
@@ -113,15 +143,12 @@ function capped(tables: TableSpecs, rows: MapRows, text: string, limits: Pick<Pa
  * @param text - The file's text, which bounds how much of it the rows may repeat
  */
 export function checkRows(tables: TableSpecs, returned: unknown, text: string, limits: Pick<ParseLimits, 'outputBytes'>): RowsAnswer {
-  try {
-    const lists = listsOf(tables, returned);
-    const rows = Object.fromEntries(lists.map(([table, given]) => {
-      const columns = Object.entries(tables[table] ?? {});
-      return [table, given.map((row, index) => rowOf(columns, row, `${table}[${String(index)}]`))];
-    }));
-    return capped(tables, rows, text, limits);
-  } catch (error) {
-    if (error instanceof Misfit) return { outcome: 'misfit', problem: error.message };
-    throw error;
-  }
+  const fit = fitted(tables, returned);
+  return fit.outcome === 'misfit' ? fit : overFreeText(tables, fit.rows, text) ?? sized(fit.rows, limits);
+}
+
+/** As {@link checkRows}, for a reduce, whose rows repeat no one file. */
+export function checkReducedRows(tables: TableSpecs, returned: unknown, limits: Pick<ParseLimits, 'outputBytes'>): HeldRows {
+  const fit = fitted(tables, returned);
+  return fit.outcome === 'misfit' ? fit : sized(fit.rows, limits);
 }

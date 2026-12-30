@@ -1924,6 +1924,17 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   suffixes (`micromark-util-edit-map`); then raise the `micromark` range. A `patchedDependencies`
   entry would fix this repository's own tree only, never an adopter's install.
 
+## Queries and checks
+
+### On Node 22 a check or a query is given a text only up to its first NUL
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, a text shorter than it is, with no error
+- **Mechanism:** `node:sqlite` of Node 22 ends a text it returns at the first NUL; Node 24 returns it whole. The rows
+  of a reduce's statements are judged in SQL and refused (`refusingNuls`); those of a check or a query are not.
+- **Reproduce:** `vat resources query "SELECT 'a' || char(0) || 'b' AS x"` gives `a` on Node 22.
+- **Where:** [`sql-gate.ts`](../../packages/projection-sqlite/src/sql-gate.ts) (`runGated`)
+- **Fix:** judge the columns of those statements too, or require a Node that returns such a text whole.
+
 ## Maps
 
 ### A file whose path holds a line break reaches no map

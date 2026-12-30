@@ -17,7 +17,7 @@ interface Seen { readonly ran: boolean[]; readonly reached: boolean[]; /** Wheth
 /** What is said of each use that `/*U*` + `/` marks. */
 export function statusesOf({ text, kind }: { readonly text: string; readonly kind?: 'ts' | 'js' }, by?: TypeScriptOfNames): (string | null)[] {
   const { tree, names, all } = namesIn(kind ?? 'ts', text, by);
-  return all.filter((name) => name.text === 'fetch' && tree.text.slice(0, name.getStart(tree)).endsWith('/*U*/')).map(names.globalStatus);
+  return all.filter((name) => name.text === 'fetch' && tree.text.slice(0, name.getStart(tree)).endsWith('/*U*/')).map((name) => names.globalStatus(name));
 }
 
 /** What an older target has no form for: these are compiled for each target that treats one of them in its own way. */
@@ -120,12 +120,11 @@ export function judged<One extends Pick<Program, 'text'> & { readonly kind?: 'ts
   const unrun: string[] = [];
   let [hidden, tooSoonToRun] = [0, 0];
   for (const program of programs) {
-    const statuses = statusesOf(program);
     // Only these two can be wrong, so only their programs are run.
-    if (!statuses.some(isClaimed)) continue;
+    const claimed = statusesOf(program).flatMap((status, use) => (isClaimed(status) ? [use] : []));
+    if (claimed.length === 0) continue;
     const { ran, reached, tooSoon } = seenOf(program);
-    for (const [use, status] of statuses.entries()) {
-      if (!isClaimed(status)) continue;
+    for (const use of claimed) {
       if (ran[use] === true) hidden += 1;
       else if (tooSoon) tooSoonToRun += 1;
       else unrun.push(`use ${String(use)} of ${program.text}`);

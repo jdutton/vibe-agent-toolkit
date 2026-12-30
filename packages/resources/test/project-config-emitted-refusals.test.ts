@@ -1,11 +1,11 @@
 /**
- * The PUBLISHED `project-config.json` refuses what `loadConfig` refuses about `resources.checks`.
+ * The PUBLISHED `project-config.json` refuses what `loadConfig` refuses about `resources.checks` and `resources.reduces`.
  *
- * Two of the config's refusals are Zod refinements — a check named like a built-in, and
- * `allowEmpty` without `examined` — and `toJsonSchema` drops every refinement. An editor or
+ * Three of the config's refusals are Zod refinements — a check named like a built-in,
+ * `allowEmpty` without `examined`, and a reduce with no statement — and `toJsonSchema` drops every refinement. An editor or
  * CI step validating against the committed artifact then accepted a config `loadConfig` refused.
  * These cases validate the COMMITTED file with a real JSON Schema validator, so they fail the day
- * the generator stops emitting either constraint.
+ * the generator stops emitting one of them.
  */
 
 import { readFileSync } from 'node:fs';
@@ -50,5 +50,11 @@ describe('the published project-config schema', () => {
 
   it('refuses allowEmpty without examined, as loadConfig does', () => {
     expect(verdicts(withChecks({ mine: { ...CHECK, allowEmpty: true } }))).toStrictEqual({ published: false, runtime: false });
+  });
+
+  it('refuses a reduce with no statement, as loadConfig does', () => {
+    const withRows = (rows: object): Record<string, unknown> => ({ resources: { reduces: { all_loops: { module: './a.ts', rows } } } });
+    expect(verdicts(withRows({ needs: 'SELECT 1 AS n' }))).toStrictEqual({ published: true, runtime: true });
+    expect(verdicts(withRows({}))).toStrictEqual({ published: false, runtime: false });
   });
 });

@@ -14,7 +14,7 @@ export class RefusedSyntax extends VatError {
   }
 }
 
-const FROM_A_PACKAGE = `A module imports by relative path, and from a package only types and \`defineMap\` of \`${AUTHORING_SPECIFIER}\`; mark a type with \`import type\``;
+const FROM_A_PACKAGE = `A module imports by relative path, and from a package only types, and \`defineMap\` and \`defineReduce\` of \`${AUTHORING_SPECIFIER}\`; mark a type with \`import type\``;
 const notErasable = (what: string): string => `It uses ${what}. Its TypeScript must be erasable: types that can be taken out and leave JavaScript`;
 
 /** Text to put in place of a stretch of the module. It never spans a line break the module has: see {@link SyntaxReader.edited}. */
@@ -212,10 +212,9 @@ class SyntaxReader implements ModuleSyntax {
   }
 
   #fromAuthoring(node: ts.Node, name: string): void {
-    if (name === 'defineMap') return;
-    if (name === 'defineReduce') throw new RefusedSyntax(node, 'This version of VAT does not build `defineReduce`');
-    const what = name === '*' ? 'import `defineMap` by name' : `it has no \`${name}\``;
-    throw new RefusedSyntax(node, `\`${AUTHORING_SPECIFIER}\` gives a module \`defineMap\` and types: ${what}`);
+    if (name === 'defineMap' || name === 'defineReduce') return;
+    const what = name === '*' ? 'import one by name' : `it has no \`${name}\``;
+    throw new RefusedSyntax(node, `\`${AUTHORING_SPECIFIER}\` gives a module \`defineMap\`, \`defineReduce\` and types: ${what}`);
   }
 
   lineOf(node: ts.Node): number {

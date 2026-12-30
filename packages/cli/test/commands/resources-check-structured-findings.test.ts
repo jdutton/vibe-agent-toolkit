@@ -71,7 +71,7 @@ function publish(
   const { issues, costs } = runProjectChecks({
     warn: () => undefined,
     columnsOf: options.columnsOf ?? NO_COLUMNS,
-    maps: {},
+    filesReadFor: () => undefined,
     builtins: options.builtins ?? [],
     checks,
     only: undefined,
@@ -79,7 +79,7 @@ function publish(
     validation: undefined,
     membersEnumerated,
   });
-  return buildCheckOutputData({ root: '/corpus', durationMs: 3, issues, costs, populated: { ...POPULATED, membersEnumerated } });
+  return buildCheckOutputData({ root: '/corpus', durationMs: 3, issues, costs, populated: { ...POPULATED, reduces: {}, membersEnumerated } });
 }
 
 /** The findings of a document, as plain records. */
@@ -117,7 +117,7 @@ function rebuiltFromLog(
   runProjectChecks({
     warn: () => undefined,
     columnsOf,
-    maps: {},
+    filesReadFor: () => undefined,
     builtins: [],
     checks,
     only: undefined,
@@ -268,7 +268,7 @@ describe('a killed run rebuilds the check entry a completed run publishes', () =
     const ran = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
-      maps: MAPS_READ,
+      filesReadFor: (sql) => (sql.includes('raw_words__') ? MAPS_READ.raw_words.files : undefined),
       builtins: [],
       checks: { c: { description: 'd', ...declared, allowEmpty: true } as ResourceCheck },
       only: undefined,
@@ -279,15 +279,18 @@ describe('a killed run rebuilds the check entry a completed run publishes', () =
       onProgress: (entry) => progress.push(entry),
     });
     const populated = { ...POPULATED, maps: MAPS_READ };
-    const completed = buildCheckOutputData({ root: '/corpus', durationMs: 3, ...ran, populated });
+    const ranFirst = { state: 'ran', rowsIn: 3, rowsOut: 2, ms: 41 } as const;
+    const completed = buildCheckOutputData({ root: '/corpus', durationMs: 3, ...ran, populated: { ...populated, reduces: { all_words: ranFirst } } });
     const killedAfter = progress.findIndex((entry) => entry.kind === stage);
-    const rebuilt = interruptedReport([{ kind: 'population', ...populated }, ...progress.slice(0, killedAfter + 1)]);
+    const rebuilt = interruptedReport([{ kind: 'population', ...populated }, { kind: 'reduce', name: 'all_words', did: ranFirst }, ...progress.slice(0, killedAfter + 1)]);
 
     // A kill mid-statement cannot know that statement's time; everything else must agree.
     const withoutTime = (report: CheckReport): unknown[] => (report.data?.checks ?? []).map(({ durationSecs: _t, ...entry }) => entry);
     expect(killedAfter).toBeGreaterThan(-1);
     expect(withoutTime(rebuilt)).toStrictEqual(withoutTime(completed));
     expect(rebuilt.data?.maps).toStrictEqual(MAPS_READ);
+    expect(rebuilt.data?.reduces).toStrictEqual({ all_words: { state: 'ran', rowsIn: 3, rowsOut: 2, secs: 0.041 } });
+    expect(rebuilt.data?.reduces).toStrictEqual(completed.data?.reduces);
     expectValid(rebuilt);
   });
 });
@@ -380,7 +383,7 @@ describe('a near miss of a reserved column is published on its check\'s entry', 
     const warnings: string[] = [];
     const ran = runProjectChecks({
       columnsOf: (sql) => (sql === 'V' ? ['path', 'Finding_Line'] : ['path']),
-      maps: {},
+      filesReadFor: () => undefined,
       builtins: [],
       checks: { near: { description: 'd', sql: 'V' }, clean: { description: 'd', sql: 'C' } },
       only: undefined,
@@ -389,7 +392,7 @@ describe('a near miss of a reserved column is published on its check\'s entry', 
       membersEnumerated: POPULATED.membersEnumerated,
       warn: (message) => warnings.push(message),
     });
-    const report = buildCheckOutputData({ root: '/corpus', durationMs: 3, ...ran, populated: POPULATED });
+    const report = buildCheckOutputData({ root: '/corpus', durationMs: 3, ...ran, populated: { ...POPULATED, reduces: {} } });
 
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('"Finding_Line"');
@@ -436,7 +439,7 @@ describe('a near miss of a reserved column is published on its check\'s entry', 
     runProjectChecks({
       warn: () => undefined,
       columnsOf: NEAR_COLUMNS,
-      maps: {},
+      filesReadFor: () => undefined,
       builtins: [],
       checks: { near: { description: 'd', sql: 'V', examined: 'E' } },
       only: undefined,

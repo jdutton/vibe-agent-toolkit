@@ -41,9 +41,10 @@ must start fast, because it does not load Zod.
 
 - `@vibe-agent-toolkit/schema/module-types` - types only: the words a module declares its tables and parameters in, the
   type each declaration stands for, a parsed data file, and what a name in a script refers to. Modules import them from `vibe-agent-toolkit/authoring`,
-  which adds what a map receives.
+  which adds what a map and a reduce receive.
 - `@vibe-agent-toolkit/schema/module-parameters` - `AdopterNameSchema` is the rule for every name an adopter writes,
-  `ParameterSpecsSchema` checks what a module declares, and
+  `ParameterSpecsSchema` checks the parameters a module declares, `ReadColumnSchema` a column of the rows a reduce reads, and
+  `OneOfSchema` the closed list of texts of either or of a column it writes.
   `readParameters` holds the parameters config gives to it: every unknown, missing and misfit one is in one problem,
   which never quotes a value.
 

@@ -1,10 +1,36 @@
-/** The maps the README shows, as an adopter would copy them, so that none goes stale. */
+/** The code the README shows, as an adopter would copy it, so that none goes stale. */
 
 import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 
-const README = readFileSync(resolveFromImportMeta(import.meta.url, '../README.md'), 'utf8');
+const textOf = (path: string): string => readFileSync(resolveFromImportMeta(import.meta.url, path), 'utf8').replaceAll('\r\n', '\n');
+export const README = textOf('../README.md');
+/** The skill that shows the same example to an agent. */
+const SKILL = textOf('../../vat-development-agents/resources/skills/vat-knowledge-resources.md');
 
-/** The text of each `ts` block that defines a map, in the README's order. */
-export const README_MAPS: readonly string[] = [...README.matchAll(/^```(?:ts|typescript)\r?\n([\s\S]*?)^```/gm)].flatMap(([, code = '']) => (code.includes('defineMap({') ? [code] : []));
+/** The path a block's first line gives it, in a comment. */
+const pathOf = (code: string): string | undefined => /^(?:\/\/|#) (\S+\.\w+)\n/.exec(code)?.[1];
+const blocksOf = (text: string): readonly string[] => [...text.matchAll(/^```\w+\n([\s\S]*?)^```/gm)].map(([, code = '']) => code);
+const filesOf = (text: string): Readonly<Record<string, string>> => Object.fromEntries(blocksOf(text).flatMap((code) => {
+  const path = pathOf(code);
+  return path === undefined ? [] : [[path, code]];
+}));
+/** The table of what each code asks, row by row. */
+const codesOf = (text: string): readonly string[] => (text.split('| Code | What it asks of you |\n')[1]?.split('\n\n')[0] ?? '').split('\n');
+
+/** Every block that defines a map and says no path, in the README's order. */
+export const README_MAPS: readonly string[] = blocksOf(README).filter((code) => code.includes('defineMap({') && pathOf(code) === undefined);
+
+/** The files of the README's worked example, by path. */
+export const README_EXAMPLE: Readonly<Record<string, string>> = filesOf(README);
+const inFolder = (folder: string): readonly string[] => Object.keys(README_EXAMPLE).filter((path) => dirname(path) === folder);
+export const EXAMPLE_SERVICES = inFolder('services');
+export const EXAMPLE_TESTS = inFolder('test');
+/** All but the services: the map, the reduce, the config and the test. */
+export const EXAMPLE_PARTS = Object.fromEntries(Object.entries(README_EXAMPLE).filter(([path]) => !EXAMPLE_SERVICES.includes(path)));
+
+/** The files of the skill's example, which shows no service, and the table of codes of each. */
+export const SKILL_EXAMPLE: Readonly<Record<string, string>> = filesOf(SKILL);
+export const CODES = { readme: codesOf(README), skill: codesOf(SKILL) };

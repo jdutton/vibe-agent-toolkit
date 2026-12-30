@@ -1,6 +1,6 @@
 /**
  * Which files each map in `resources.maps` gets, decided by path alone, and the findings config and paths alone decide:
- * a glob that matches nothing, a map no check reaches. What a map then says of a file is `map-stage.ts`'s.
+ * a glob that matches nothing, a map or reduce no check reaches. What a map then says of a file is `map-stage.ts`'s.
  */
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -9,10 +9,10 @@ import type { MapKind } from '@vibe-agent-toolkit/schema/module-types';
 import type { MapKinds } from '../modules/declaration.js';
 import type { ProjectConfig } from '../schemas/project-config.js';
 
+import { reachOf } from './adopter-reach.js';
 import { credentialFileOf } from './data-credential-files.js';
 import type { PlacedPath } from './extent-roots.js';
 import { compileGlobs, IN_NODE_MODULES, mapKindFor, type PathMatcher } from './router.js';
-import { mapsReachedBy } from './statement-relations.js';
 
 interface NamedGlob { readonly glob: string; readonly matches: PathMatcher }
 
@@ -103,14 +103,14 @@ export function mapGlobInertFindings(paths: readonly string[], reached: readonly
   ];
 }
 
-/** One `MAP_UNUSED` for each map no declared check names a table of. Config alone decides, so no module is loaded. */
+/** One `MAP_UNUSED` for each map and reduce no declared check reaches. Config alone decides, so no module is loaded. */
 export function mapUnusedFindings(config: ProjectConfig | undefined): ValidationIssue[] {
-  const maps = Object.keys(config?.resources?.maps ?? {});
-  const statements = Object.values(config?.resources?.checks ?? {}).flatMap(({ sql, examined }) => (examined === undefined ? [sql] : [sql, examined]));
-  const used = new Set(statements.flatMap((sql) => mapsReachedBy(sql, maps)));
-  return maps.filter((map) => !used.has(map)).map((map) => createRegistryIssue(
+  const { maps = {}, reduces = {}, checks = {} } = config?.resources ?? {};
+  const used = reachOf(Object.values(checks).flatMap(({ sql, examined }) => (examined === undefined ? [sql] : [sql, examined])), { maps, reduces });
+  const unused = (kind: 'map' | 'reduce', declared: object, reached: readonly string[]): ValidationIssue[] => Object.keys(declared).filter((name) => !reached.includes(name)).map((name) => createRegistryIssue(
     'MAP_UNUSED',
-    `No check names a table of the map \`${map}\`, so no check runs it. Name one of its \`${map}__\` tables in a check, or remove the map.`,
-    { field: `resources.maps.${map}` },
+    `No check names a table of the ${kind} \`${name}\`, nor of a reduce that reads one, so no check runs it. Name one of its \`${name}__\` tables in a check, or remove the ${kind}.`,
+    { field: `resources.${kind}s.${name}` },
   ));
+  return [...unused('map', maps, used.maps), ...unused('reduce', reduces, used.reduces)];
 }

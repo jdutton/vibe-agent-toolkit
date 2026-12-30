@@ -106,6 +106,9 @@ import { findingLocation } from './finding-location.js';
  */
 export const PROJECTION_STATEMENT_REFUSED_CODE = 'PROJECTION_STATEMENT_REFUSED';
 
+/** The code of a reduce's statement that is right as written, and failed on a value as it ran. */
+export const PROJECTION_ROWS_UNREADABLE_CODE = 'PROJECTION_ROWS_UNREADABLE';
+
 /**
  * The column names a check's row reads as something other than evidence.
  *

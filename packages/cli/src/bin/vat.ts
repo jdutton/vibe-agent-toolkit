@@ -58,7 +58,7 @@ const { superviseCli } = await import('./supervise-cli.js');
 const stdioBlocking = makeStdioBlocking();
 
 /**
- * Report whether the streams above actually went blocking.
+ * Report a stream above that did not go blocking.
  *
  * A free function rather than an inline `if` in `main()` because `main()` is
  * already at the cognitive-complexity ceiling, and because reaching through an
@@ -66,9 +66,8 @@ const stdioBlocking = makeStdioBlocking();
  * Windows — the diagnostic must not be the first thing dropped to save a branch.
  */
 function reportStdioBlocking(debug: boolean): void {
-  if (debug) {
-    console.error(`[vat debug] ${describeStdioBlocking(stdioBlocking)}`);
-  }
+  const problem = describeStdioBlocking(stdioBlocking);
+  if (debug && problem !== undefined) console.error(`[vat debug] ${problem}`);
 }
 
 // This process only resolves and spawns the CLI, which files its own dump; the

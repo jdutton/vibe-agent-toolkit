@@ -273,6 +273,8 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * declares; `map.filesMapped` each distinct content one map gave rows for. Both are 0 in a run whose
  * statements name no map's table, and in one the store serves all its maps' rows. A row set of a map
  * the store serves counts in `rowSet.storeServed`; one made anew counts here, never in `rowSet.extracted`.
+ * `reduce.modulesLoaded` and `reduce.run` count each adopter reduce whose module a run loaded, and each it then ran, all
+ * its roots as one. Both are 0 in a run whose statements reach no reduce.
  *
  * `dataSchema.verdicts.*` counts the validate lane's data-schema verdicts, one per distinct (row
  * set, schema set) pair asked, with the store on or off: `served` from the store, `computed` from
@@ -363,6 +365,8 @@ export const WORK_COUNTER_NAMES = [
   'rowSet.rows.decoded',
   'map.modulesLoaded',
   'map.filesMapped',
+  'reduce.modulesLoaded',
+  'reduce.run',
   'dataSchema.claimed',
   'dataSchema.extracted',
   'dataSchema.validated',

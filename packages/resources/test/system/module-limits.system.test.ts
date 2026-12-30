@@ -41,7 +41,7 @@ describe('a map on a parse thread', () => {
   it("that gives the file's text for every line is told which column is too long, not that memory ran out", () => {
     const whole = answering('').replace('[{ value: String(answer(text)) }]', 'Array.from({ length: 60 }, () => ({ value: text }))');
     expect(inChild([`return mapped(openPool(${limits({ heapMb: 64 })}), [docs.whole, docs.length], ['x'.repeat(500000) + String.fromCodePoint(8212)]);`], { whole }))
-      .toStrictEqual([['MAP_FAILED: `answers[0].value` has more than 1024 UTF-16 units', '500001']]);
+      .toStrictEqual([['MAP_FAILED: The returned `answers[0].value` has more than 1024 UTF-16 units', '500001']]);
   });
 
   it('that asks for one buffer larger than the engine can count throws, and its process stands', () => {

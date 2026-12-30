@@ -18,6 +18,10 @@ import { queryProjectionOf } from '@vibe-agent-toolkit/resources/testing';
 import { createLogger } from '../../src/utils/logger.js';
 import { askPopulatedProjection } from '../../src/utils/projection-query.js';
 
+type Asked = typeof askPopulatedProjection;
+/** What a test asks, given the lane's asker and the findings of the files that have no rows. */
+type AskedWork<T> = (ask: Parameters<Parameters<Asked>[1]>[0], rowSetFindings: Parameters<NonNullable<Parameters<Asked>[0]['onPopulated']>>[0]['rowSetFindings']) => T;
+
 /** The paths a fixture realizes, with the state the population left each in. Every one unkeyed; an unreadable one was found gone. */
 export type Realized = ReadonlyArray<readonly [path: string, state: ContentState]>;
 
@@ -47,7 +51,7 @@ function projectionOf(root: string, realized: Realized): QueryProjection {
  */
 export function askOverRealized<T>(
   options: { readonly root: string; readonly realized: Realized; readonly statements: readonly string[] },
-  work: Parameters<typeof askPopulatedProjection<T>>[1],
+  work: AskedWork<T>,
 ): Promise<T> {
   const { root, realized, statements } = options;
   return askOverProjection({ root, projection: projectionOf(root, realized), statements, privateDirectory: undefined }, work);
@@ -67,8 +71,9 @@ export function askOverRealized<T>(
  */
 export function askOverProjection<T>(
   options: Pick<Parameters<typeof askPopulatedProjection<T>>[0], 'root' | 'projection' | 'statements' | 'privateDirectory'>,
-  work: Parameters<typeof askPopulatedProjection<T>>[1],
+  work: AskedWork<T>,
 ): Promise<T> {
+  let findings: Parameters<AskedWork<T>>[1] = [];
   return withPopulationRun(NO_GIT_MEMBERS, (populationRun) => askPopulatedProjection(
     {
       ...options,
@@ -78,11 +83,12 @@ export function askOverProjection<T>(
       base: undefined,
       cache: undefined,
       keepsRowSetsPrivately: options.privateDirectory !== undefined,
-      foundTooFull: () => undefined, modulesPrinted: undefined,
+      foundTooFull: () => undefined, watched: undefined, modulesPrinted: undefined,
+      onPopulated: ({ rowSetFindings }) => { findings = rowSetFindings; },
       populationRun,
       populationStart: performance.now(),
     },
-    work,
+    (ask) => work(ask, findings),
   ));
 }
 

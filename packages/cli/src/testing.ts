@@ -64,7 +64,7 @@ async function runOver(root: string, { config }: Parameters<typeof withGivenConf
   let rows: readonly SqlRow[] = [];
   try {
     const outcome = await runOutcome({
-      root, checks, only: name, base: undefined, logger: SILENT, validation: config.resources?.validation, onProgress: undefined, watched: undefined,
+      root, checks, only: [name], base: undefined, logger: SILENT, validation: config.resources?.validation, onProgress: undefined, watched: undefined,
       observed: {
         selected: (sql, selected) => { if (sql === checks[name]?.sql) rows = selected.map((row) => ({ ...row }) as SqlRow); },
         printed: (lines) => { appendAll(printed, lines); },
@@ -79,8 +79,8 @@ async function runOver(root: string, { config }: Parameters<typeof withGivenConf
 /**
  * The check as a run would give it, over a repository that holds only `files`, by path.
  *
- * The repository is a real one, in a temporary folder, removed after. The check, its maps and their parameters are the ones
- * `config`, the adopter's config file, names; the modules of the maps are read where they stand. Nothing is stored, in either cache VAT keeps on disk. What a
+ * The repository is a real one, in a temporary folder, removed after. The check, its maps and reduces and their parameters are the
+ * ones `config`, the adopter's config file, names; their modules are read where they stand. Nothing is stored, in either cache VAT keeps on disk. What a
  * run withholds of a credential file is withheld here too. An `unmapped` glob that meets none of `files` is not reported.
  *
  * @throws When git gives no answer, or a path is not one a repository can hold. A config file that is missing or wrong is a `broken` result

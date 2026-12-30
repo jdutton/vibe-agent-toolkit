@@ -24,7 +24,7 @@ const TYPES = "import('@vibe-agent-toolkit/schema/module-types')";
 const IMPORT = "import { defineMap } from 'vibe-agent-toolkit/authoring';\n";
 
 /** A `map` that answers later. Only an opaque `Defined` lets it be added. */
-export const ASYNC_MAP: Change = ['authoring', '): Rows<NoInfer<S>>;', '): Rows<NoInfer<S>> | Promise<Rows<NoInfer<S>>>;'];
+export const ASYNC_MAP: Change = ['authoring', 'map(input: MapInput<I, P>): Rows<NoInfer<S>>;', 'map(input: MapInput<I, P>): Rows<NoInfer<S>> | Promise<Rows<NoInfer<S>>>;'];
 
 /** A new type of node, which is no addition: a module that names every type stops compiling. */
 export const NEW_NODE: Change = ['module-types', '| DataScalar | DataAlias;', "| DataScalar | DataAlias | (Spanned & { readonly type: 'timestamp'; readonly value: string });"];
@@ -90,17 +90,14 @@ type Brought<I> = I extends { readonly trees: infer R }
     use: `${IMPORT}export default defineMap({ input: { kinds: ['raw'] }, tables: { t: { n: { type: 'integer' } } }, map: async () => ({ t: [{ n: 1 }] }) });`,
   },
   {
-    name: 'a second kind of module',
-    changes: [['authoring', '/** Defines a map', `type RowSpecs = Readonly<Record<string, Readonly<Record<string, ${TYPES}.ReadColumn>>>>;
-interface ReduceModule<R extends RowSpecs, S extends TableSpecs, P extends ParameterSpecs> extends Module<S, P> {
-  readonly input: { readonly rows: R };
-  reduce(input: { readonly rows: Rows<R> } & ${TYPES}.Given<P>): Rows<NoInfer<S>>;
-}
-export declare function defineReduce<const R extends RowSpecs, const S extends TableSpecs, const P extends ParameterSpecs>(module: ReduceModule<R, S, P>): Defined;
-/** Defines a map`]],
+    name: 'an asynchronous reduce, and more that it asks for',
+    changes: [
+      ['authoring', 'reduce(input: ReduceInput<I, P>): Rows<NoInfer<S>>;', 'reduce(input: ReduceInput<I, P>): Rows<NoInfer<S>> | Promise<Rows<NoInfer<S>>>;'],
+      ['module-types', '  readonly rows: RowSpecs;\n', "  readonly rows: RowSpecs;\n  readonly each?: 'package';\n"],
+    ],
     use: `import { defineReduce } from 'vibe-agent-toolkit/authoring';
-      export default defineReduce({ input: { rows: { marks: { name: { type: 'text' } } } }, tables: { t: { n: { type: 'integer' } } },
-        reduce: ({ rows }) => ({ t: rows.marks.map(({ name }) => ({ n: name.length })) }) });`,
+      export default defineReduce({ input: { rows: { marks: { name: { type: 'text' } } }, each: 'package' }, tables: { t: { n: { type: 'integer' } } },
+        reduce: async ({ rows }) => ({ t: rows.marks.map(({ name }) => ({ n: name.length })) }) });`,
   },
 ];
 

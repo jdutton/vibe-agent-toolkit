@@ -18,7 +18,7 @@ The `vat` CLI provides command-line access to vibe-agent-toolkit capabilities fo
 ### Umbrella Package: `vibe-agent-toolkit`
 
 User-facing package that provides the `vat` command, and `vibe-agent-toolkit/authoring`, which an
-adopter's modules import: `defineMap` and its types. `vibe-agent-toolkit/testing` runs one map or one check in an
+adopter's modules import: `defineMap`, `defineReduce` and their types. `vibe-agent-toolkit/testing` runs one map or one check in an
 adopter's tests; the check half is `@vibe-agent-toolkit/cli/testing`.
 
 **Installation:**
@@ -551,9 +551,9 @@ parses.
 
 #### A narrowed run answers its check whole and says less about inputs
 
-`--check <name>` runs one check, declared or built in, and plans from that check's statements alone
-(`plannedFor`): its `sql` and its `examined`. It hydrates, extracts and evaluates only the relations
-they name, so it costs what that check costs. A built-in names none.
+`--check <name>` runs one check, declared or built in, or each one named when it is given more than once,
+and plans from the statements of those alone (`plannedFor`): their `sql` and their `examined`. It hydrates, extracts and
+evaluates only the relations they name, so it costs what those checks cost. A built-in names none.
 
 - **The check answers as it does in a full run**: the same findings, codes and severities, the same
   row count and examined count, `RESOURCE_CHECK_EXAMINED_NOTHING` included. A statement reads only

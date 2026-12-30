@@ -1046,12 +1046,12 @@ export const CODE_REGISTRY = {
     'map_glob_inert',
   ),
 
-  // Found from config alone, so a map whose module is broken still warns.
+  // Found from config alone, so one whose module is broken still warns.
   MAP_UNUSED: entry(
     'finding',
     'warning',
-    'No declared check names a table of this map, so vat resources check and vat validate never run it.',
-    'Name one of its tables in a check, or remove the map. If only vat resources query uses it, set resources.validation.severity.MAP_UNUSED to ignore, which silences it for every map.',
+    'No declared check names a table of this map or reduce, nor of a reduce that reads one, so vat resources check and vat validate never run it.',
+    'Name one of its tables in a check, or remove it. If only vat resources query uses it, set resources.validation.severity.MAP_UNUSED to ignore, which silences it for every map and reduce.',
     'map_unused',
   ),
 

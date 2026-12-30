@@ -1560,9 +1560,11 @@ export const NODE_FATAL_ABORT_EXIT_CODE = 134;
  */
 export function interruptionMessage(inFlight: UnitInFlight, ending: RunEnding): string {
   const where = inFlightPhrase(inFlight, ending.invocation);
-  return ending.kind === 'budget'
+  const message = ending.kind === 'budget'
     ? budgetKillMessage(inFlight, ending, where)
     : deathMessage(ending.death, where, ending.invocation);
+  // No check ran, so nothing else of the report says it.
+  return inFlight.kind === 'reduce' && inFlight.refused.length > 0 ? `${message} Refused before that: ${inFlight.refused.join(' ')}` : message;
 }
 
 /**
@@ -1605,6 +1607,7 @@ function raiseBoundSentence(invocation: RunInvocation): string {
 function inFlightPhrase(inFlight: UnitInFlight, invocation: RunInvocation): string {
   if (inFlight.kind === 'startup') return 'before the child process had finished starting';
   if (inFlight.kind === 'population') return 'before its population completed';
+  if (inFlight.kind === 'reduce') return `while \`resources.reduces.${inFlight.name}\` was running`;
   if (invocation === 'query') {
     return inFlight.kind === 'reporting'
       ? 'after the statement had returned, while its answer was being written'
@@ -1982,7 +1985,7 @@ function checkBudgetKillMessage(inFlight: UnitInFlight, killed: string, raise: s
       + ' one row per violation rather than one per member), or give the document more time to'
       + ` be written.${raise}`;
   }
-  return `${killed}, so the checks after it never executed and this document is not a verdict.`
+  return `${killed}, so ${inFlight.kind === 'reduce' ? 'no check ran' : 'the checks after it never executed'} and this document is not a verdict.`
     + CANNOT_STOP_IN_PROCESS
     + raise
     + (invocation === 'standalone'

@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -24,11 +25,15 @@ interface Adopter {
   readonly remove: () => void;
 }
 
-/** @param files - By path, in the root or in `tools/` */
+/** @param files - By path */
 async function link(files: Readonly<Record<string, string>>): Promise<Adopter> {
   const root = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-testing-'));
-  for (const name of ['node_modules', 'tools']) mkdirSyncReal(safePath.join(root, name));
-  for (const [name, text] of Object.entries({ '.gitignore': 'node_modules\n', ...files })) writeFileSync(safePath.join(root, name), text);
+  mkdirSyncReal(safePath.join(root, 'node_modules'));
+  for (const [name, text] of Object.entries({ '.gitignore': 'node_modules\n', ...files })) {
+    const path = safePath.join(root, name);
+    mkdirSyncReal(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  }
   spawnSync(gitExecutable(), ['init', '-q', root], { stdio: 'ignore' });
   if (linking === null) throw new Error('This machine makes no links: skip the suite by `CAN_LINK`');
   createSymlink(linking, PACKAGE, safePath.join(root, 'node_modules/vibe-agent-toolkit'), 'junction');

@@ -1,12 +1,14 @@
-/** Checks what a module gave `defineMap`: a module may be plain JavaScript, and TypeScript lets some extra keys by. */
+/** Checks what a module gave `defineMap` or `defineReduce`: a module may be plain JavaScript, and TypeScript lets some extra keys by. */
 
 import { keyedRecord } from '@vibe-agent-toolkit/schema';
-import { AdopterNameSchema, ParameterSpecsSchema } from '@vibe-agent-toolkit/schema/module-parameters';
-import type { MapKind, ParameterSpecs, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
+import { AdopterNameSchema, OneOfSchema, ParameterSpecsSchema, ReadColumnSchema } from '@vibe-agent-toolkit/schema/module-parameters';
+import type { MapKind, ParameterSpecs, RowSpecs, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 import { z } from 'zod';
 
 /** What the rows of every map carry beside its own columns. */
 export const ADDED_COLUMNS: ReadonlySet<string> = new Set(['root', 'path', 'variant', 'seq']);
+/** What the rows of every reduce carry beside its own columns. */
+const ADDED_TO_REDUCE: ReadonlySet<string> = new Set(['root', 'seq']);
 const TEXT_MAX = 1024;
 
 const quoted = (values: readonly unknown[]): string => values.map((value) => `\`${String(value)}\``).join(', ');
@@ -19,18 +21,21 @@ const ColumnSchema = z.discriminatedUnion('type', [
     nullable,
     type: z.literal('text'),
     max: z.exactOptional(z.int({ error: wholeMax }).min(1, wholeMax).max(TEXT_MAX, wholeMax)),
-    oneOf: z.exactOptional(z.array(z.string().refine((text) => !text.includes('\0') && text.isWellFormed(), 'SQLite would change a text with a NUL or half of a surrogate pair')).min(1, 'List a text')),
+    oneOf: z.exactOptional(OneOfSchema),
   }).refine(({ max, oneOf }) => (max === undefined) !== (oneOf === undefined), 'Give text either `max` or `oneOf`'),
 ]);
 
 /** The name of a map's table. */
 export const TableNameSchema = AdopterNameSchema.refine((name) => name !== 'routes', 'VAT keeps the name `routes` for its own table of each map');
 
-const TablesSchema = keyedRecord(
+const holdsAny = (record: object): boolean => Object.keys(record).length > 0;
+
+/** @param added - The columns VAT adds to each row, which no table may declare */
+const tablesSchema = (added: ReadonlySet<string>) => keyedRecord(
   TableNameSchema,
-  keyedRecord(AdopterNameSchema.refine((name) => !ADDED_COLUMNS.has(name), 'VAT adds a column of this name to the row'), ColumnSchema)
-    .refine((columns) => Object.keys(columns).length > 0, 'Declare a column'),
-).refine((tables) => Object.keys(tables).length > 0, 'Declare a table');
+  keyedRecord(AdopterNameSchema.refine((name) => !added.has(name), 'VAT adds a column of this name to the row'), ColumnSchema)
+    .refine(holdsAny, 'Declare a column'),
+).refine(holdsAny, 'Declare a table');
 
 /** The kinds of input this version builds. */
 const KINDS: Readonly<Record<MapKind, true>> = { json: true, jsonc: true, jsonl: true, yaml: true, ts: true, tsx: true, dts: true, js: true, raw: true };
@@ -43,17 +48,33 @@ const KindSchema = z.string().refine((kind) => Object.hasOwn(KINDS, kind), { err
 /** What `defineMap` is given, but for `map`: also how a store keeps it. */
 export const MapDeclarationSchema = z.strictObject({
   input: z.strictObject({ kinds: z.array(KindSchema).min(1, 'List a kind') }),
-  tables: TablesSchema,
+  tables: tablesSchema(ADDED_COLUMNS),
   parameters: ParameterSpecsSchema.default({}),
 });
 
-/** What a map declares. */
-export interface DeclaredByMap {
-  readonly kinds: MapKinds;
+/** What `defineReduce` is given, but for `reduce`. The columns only read keep the names their SQL gives them. */
+const ReduceDeclarationSchema = z.strictObject({
+  input: z.strictObject({
+    rows: keyedRecord(
+      AdopterNameSchema,
+      keyedRecord(z.string().refine((name) => name !== 'root', 'VAT runs a reduce once for each root and does not tell it which: leave `root` out here, and select it in the SQL'), ReadColumnSchema)
+        .refine(holdsAny, 'Declare a column'),
+    ).refine(holdsAny, 'Name a list of rows'),
+  }),
+  tables: tablesSchema(ADDED_TO_REDUCE),
+  parameters: ParameterSpecsSchema.default({}),
+});
+
+/** What every module declares. */
+export interface DeclaredByModule {
   readonly tables: TableSpecs;
   readonly parameters: ParameterSpecs;
 }
-type MapDeclaration = { readonly ok: true } & DeclaredByMap | { readonly ok: false; readonly problem: string };
+/** What a map declares. */
+export interface DeclaredByMap extends DeclaredByModule { readonly kinds: MapKinds }
+/** What a reduce declares. */
+interface DeclaredByReduce extends DeclaredByModule { readonly rows: RowSpecs }
+export type ReadDeclaration<Declared extends DeclaredByModule> = { readonly ok: true; readonly declared: Declared } | { readonly ok: false; readonly problem: string };
 
 const COLUMN_TYPES = ['integer', 'real', 'boolean', 'text'];
 
@@ -72,12 +93,17 @@ function sentenceOf(issue: z.core.$ZodIssue): string {
   return place === '' ? remedyOf(issue) : `\`${place}\`: ${remedyOf(issue)}`;
 }
 
-/** @param declared - What `defineMap` was given, but for `map` */
-export function readMapDeclaration(declared: unknown): MapDeclaration {
-  const read = MapDeclarationSchema.safeParse(declared);
-  if (!read.success) return { ok: false, problem: read.error.issues.map(sentenceOf).join('; ') };
-  return { ok: true, ...declaredBy(read.data) };
+function read<Given, Declared extends DeclaredByModule>(schema: z.ZodType<Given>, given: unknown, declaredIn: (given: Given) => Declared): ReadDeclaration<Declared> {
+  const parsed = schema.safeParse(given);
+  return parsed.success ? { ok: true, declared: declaredIn(parsed.data) } : { ok: false, problem: parsed.error.issues.map(sentenceOf).join('; ') };
 }
+
+/** @param given - What `defineMap` was given, but for `map` */
+export const readMapDeclaration = (given: unknown): ReadDeclaration<DeclaredByMap> => read(MapDeclarationSchema, given, declaredBy);
+
+/** @param given - What `defineReduce` was given, but for `reduce` */
+export const readReduceDeclaration = (given: unknown): ReadDeclaration<DeclaredByReduce> => read(ReduceDeclarationSchema, given, ({ input, tables, parameters }) =>
+  ({ rows: input.rows as RowSpecs, tables: tables as TableSpecs, parameters: parameters as ParameterSpecs }));
 
 /** What a checked declaration says. */
 export function declaredBy({ input, tables, parameters }: z.infer<typeof MapDeclarationSchema>): DeclaredByMap {

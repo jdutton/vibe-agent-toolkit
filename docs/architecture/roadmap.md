@@ -88,10 +88,10 @@ lets a project delete, and a guard that needs a later item's part waits for it:
      map's failure would fail it for that file. Same file only: a map that read another file's facts
      would be a reduce, and an edit there would leave its row stale. What would settle it: the
      built-output check below, whose map needs the import a name is bound to.
-9. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
-   check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
+9. **Code reduces.** A project's judge as code over named SQL inputs, returning rows that a
+   check reads: for a rule SQL says badly (a worklist, a fixed point over names), with no
    copy of the judge left in the project's scripts. It lets a project delete its data-flow guards
-   whose judge is a worklist. Per-file map documents are built here, and only if the proving reduce
+   whose judge is a worklist. Built, but for keeping what a slow one returned. Per-file map documents are built here, and only if the proving reduce
    needs them.
 
 ### The check language: rules a project can move out of its own scripts

@@ -59,7 +59,7 @@ interface StoredDeclarations {
 /**
  * Looks up what each of these modules declared.
  *
- * @param files - Read through {@link readingOnce}
+ * @param files - Each reads the same however often it is read, as through {@link readingOnce}
  * @param store - With none, nothing is served and nothing filed
  */
 export async function storedDeclarations(modules: readonly string[], files: ModuleFiles, store: MapStore | undefined): Promise<StoredDeclarations> {

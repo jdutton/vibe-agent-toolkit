@@ -64,6 +64,7 @@ import {
   declaredTsconfigsOf,
   definesCteNamed,
   DERIVED_TABLES,
+  filesOfModules,
   gitContentListing,
   identifierSpellings,
   instanceDemanded,
@@ -121,8 +122,10 @@ import {
   type LensEvaluation,
   type LensRefusal,
   type LensRows,
+  type StatementRefusal,
 } from './projection-lenses.js';
-import { mapNamesIn, mapsGiven, mapsReachedIn, type MapTallies, type PrintedSink, reachMaps, refusalByMaps, requireMapModules, type RunMaps } from './projection-maps.js';
+import { idleRelationsIn, mapsGiven, type MapTallies, moduleCteOf, modulesRootOf, namesModule, type PrintedSink, reachIn, reachMaps, refusalByModules, requireModules } from './projection-maps.js';
+import { type AskableModules, type ReducesWatch, type ReduceTallies, runReduces } from './projection-reduces.js';
 import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, runtimeDigest, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
 
@@ -276,6 +279,9 @@ export interface ProjectionProvenance {
    * not take. Empty when they reach none, and without a map that was refused.
    */
   readonly maps: MapTallies;
+
+  /** Each reduce the run's statements reach and that ran, and what it cost, which neither `populationMs` nor `lensMs` holds. */
+  readonly reduces: ReduceTallies;
 }
 
 /**
@@ -364,14 +370,14 @@ export function describedFailure(sql: string, error: unknown, unhydrated: Unhydr
 export interface UnhydratedRelations {
   readonly absent: ReadonlySet<string>;
   readonly withheld: ReadonlyMap<string, string>;
-  /** The relations of the run's maps, which no registry lists. */
-  readonly ofMaps: readonly DerivedTableSpec[];
-  /** The maps config names that the run did not run, whose tables only their modules say. */
-  readonly idleMaps: readonly string[];
+  /** The relations of the run's maps and reduces, which no registry lists. */
+  readonly ofModules: readonly DerivedTableSpec[];
+  /** The relations of the maps and reduces config names and the run did not run, whose tables only their modules say: `<map>__<table>`. */
+  readonly idle: readonly string[];
 }
 
 /** What the compile probe lacks: nothing, since it holds every queryable relation, and is asked of no map. */
-export const NOTHING_UNHYDRATED: UnhydratedRelations = { absent: new Set(), withheld: new Map(), ofMaps: [], idleMaps: [] };
+export const NOTHING_UNHYDRATED: UnhydratedRelations = { absent: new Set(), withheld: new Map(), ofModules: [], idle: [] };
 
 /** A resolve step's relations, by SQL name: refused together when the step refuses. */
 function relationsProducedBy(producer: 'workspace' | 'tsconfig' | 'tsResolve'): readonly string[] {
@@ -424,18 +430,22 @@ const REFUSABLE_RELATIONS: readonly string[] = [...lensRelationNames(CHANGED_FIL
  * `refusal` is narrowed to {@link LensRefusalCode}, so the check lane can publish it as a broken
  * check's `reason.refusal` and the type proves the value is one that field admits.
  */
-export class RelationRefusedError extends CommandRefusalError {
+export class RelationRefusedError extends CommandRefusalError implements StatementRefusal {
   declare readonly refusal: LensRefusalCode;
 
   /**
    * @param refusal - The code
    * @param message - What the statement read, and why it has no rows
    * @param path - The file the relation was refused over, relative to its root; undefined when no one file was
+   * @param isStatementsFault - Whether no relation is to blame but the statement: see {@link reservedName}
    */
-  constructor(refusal: LensRefusalCode, message: string, readonly path?: string) {
+  constructor(refusal: LensRefusalCode, message: string, readonly path?: string, readonly isStatementsFault = false) {
     super(refusal, message);
   }
 }
+
+/** The refusal of a statement that gives a CTE a name VAT keeps. */
+const reservedName = (name: string): RelationRefusedError => new RelationRefusedError('USAGE_INVALID', `\`${name}\` is a reserved relation name; rename the CTE.`, undefined, true);
 
 /**
  * The refusal for a statement that names a relation the run REFUSED to fill — decided from the
@@ -450,19 +460,19 @@ export function refusedStatement(sql: string, refusals: ReadonlyMap<string, Lens
   // A CTE in a refusable relation's name either shadows the relation or trips its refusal, whose
   // remedy (`--base`) would be wrong: the fix is the statement's, so it is refused first, either way.
   const reserved = REFUSABLE_RELATIONS.find((name) => definesCteNamed(sql, name));
-  if (reserved !== undefined) {
-    return new RelationRefusedError('USAGE_INVALID', `\`${reserved}\` is a reserved relation name; rename the CTE.`);
-  }
+  if (reserved !== undefined) return reservedName(reserved);
   const [relation] = relationsNamedBy(sql, refusals.keys());
   const refused = relation === undefined ? undefined : refusals.get(relation);
   if (relation === undefined || refused === undefined) return undefined;
   return new RelationRefusedError(refused.refusal, `This statement reads ${relation}, a derived relation that could not be evaluated for this run: ${refused.refused}`, refused.path);
 }
 
-/** {@link refusedStatement}, for a statement that reaches a map. */
-function refusedByMaps(sql: string, maps: RunMaps): RelationRefusedError | undefined {
-  const refused = refusalByMaps(sql, maps);
-  return refused === undefined ? undefined : new RelationRefusedError(refused.refusal, refused.refused);
+/** {@link refusedStatement}, for a statement that reaches a map or a reduce. */
+function refusedByModules(root: string, sql: string, refusals: ReadonlyMap<string, LensRefusal>): RelationRefusedError | undefined {
+  const reserved = moduleCteOf(root, sql);
+  if (reserved !== undefined) return reservedName(reserved);
+  const refused = refusalByModules(sql, refusals);
+  return refused === undefined ? undefined : new RelationRefusedError(refused.refusal, refused.refused, refused.path);
 }
 
 /**
@@ -503,11 +513,11 @@ function refusedByMaps(sql: string, maps: RunMaps): RelationRefusedError | undef
  *
  * @param statements - Every statement the run will ask, in any order, each with
  *   the values it will bind
- * @param idleMaps - The maps config names, for a refusal to list: these statements reach none
+ * @param idle - The relations of the maps and reduces config names, for a refusal to list: these statements reach none
  * @throws The same legible failure `ask` throws, for the first statement that
  *   does not compile or does not pair its placeholders with its values
  */
-export async function assertQueriesCompile(statements: readonly PreflightStatement[], idleMaps: readonly string[]): Promise<void> {
+export async function assertQueriesCompile(statements: readonly PreflightStatement[], idle: readonly string[]): Promise<void> {
   if (statements.length === 0) return;
   // 🔑 A compile PROBE, not the run database: this runs before any lens is
   // evaluated, and the run database has no table for an unevaluated relation.
@@ -519,7 +529,7 @@ export async function assertQueriesCompile(statements: readonly PreflightStateme
       try {
         probe.assertCompiles(sql, parameters);
       } catch (error) {
-        throw describedFailure(sql, error, { ...NOTHING_UNHYDRATED, idleMaps });
+        throw describedFailure(sql, error, { ...NOTHING_UNHYDRATED, idle });
       }
     }
   } finally {
@@ -546,8 +556,28 @@ function blobRowsFor(options: { readonly perFileRows: PerFileRows; readonly stat
   return options.perFileRows === 'as-named' && readsPathsOnly(options.statements) ? 'unread' : 'copy';
 }
 
-/** What a supervised run tells its supervisor of the rows it makes. */
-export interface RowsWatch {
+/** What a run knows of how its projection was obtained once it is populated, before a reduce runs. */
+export type PopulatedProvenance = Omit<ProjectionProvenance, 'reduces'>;
+
+/** What a verb is told once the projection can be asked, and before the adopter's reduces run. */
+interface Populated {
+  readonly provenance: PopulatedProvenance;
+  readonly extent: PopulationExtent;
+  readonly projection: QueryProjection | PathProjection;
+  /**
+   * 🔑 One `DATA_FILE_NO_ROWS` or `TS_FILE_NO_ROWS` error finding per routed file of a row-set
+   * instance that has no rows this run, empty when no statement names a relation of either. Every
+   * relation of the instance answers without such a file, so the caller must publish these: they are
+   * what keeps one broken file failing the run.
+   * Beside them, one `MAP_FILE_NO_ROWS` for each file and code a map the statements reach has no rows for.
+   */
+  readonly rowSetFindings: readonly ValidationIssue[];
+  /** One `MAP_GLOB_INERT` for each glob of those maps that matches nothing: said, and no failure by itself. */
+  readonly inertMapGlobs: readonly ValidationIssue[];
+}
+
+/** What a supervised run tells its supervisor of the rows it makes and the reduces it runs. */
+export interface RowsWatch extends ReducesWatch {
   /** The directory the supervisor removes however the run ends: where the run's private file goes. */
   readonly directory: string;
   /** Called for each file the run makes rows of: of an adopter's maps, always; its own, once the store has failed or proved too full to keep them. */
@@ -574,6 +604,7 @@ export interface RowsWatch {
  *   given none. REQUIRED, so no caller can drop the person's `--base` and still compile
  * @param options.watched - What a supervised run tells its supervisor, or undefined when nothing
  *   bounds the run. REQUIRED: a supervised caller that left it out would be killed as silent
+ * @param options.onPopulated - Called before the reduces run, so that a run killed in one has a population to report on; undefined for a caller that reports none
  * @param options.modulesPrinted - Takes what the maps of an adopter's print, or undefined to drop it, as every verb does
  * @param work - Given the asker, where its rows came from, how much of the tree
  *   they cover, and the ROWS THEMSELVES. The run database is open for exactly this call
@@ -591,11 +622,12 @@ export async function withQueriedProjection<T>(
     statements: readonly string[];
     base: string | undefined;
     watched: RowsWatch | undefined;
+    onPopulated: ((ready: Populated) => void) | undefined;
     modulesPrinted: PrintedSink | undefined;
   },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
-  const { root, logger, watched, modulesPrinted } = options;
+  const { root, logger, watched, onPopulated, modulesPrinted } = options;
 
   // 🔑 BEFORE the clock and before the population, because being before the
   // population is the entire point — see {@link assertQueriesCompile}. It is an
@@ -603,11 +635,11 @@ export async function withQueriedProjection<T>(
   // else here is shared: a verb that forgot it would silently go back to paying
   // a full population to learn about a typo, and nothing in its output would say
   // so.
-  // What config alone shows wrong with a map refuses the run here too. A map's tables are known only
+  // What config alone shows wrong with a map or a reduce refuses the run here too. The tables of one are known only
   // once its module has run, so a statement that reaches one is compiled when it is asked.
-  requireMapModules(root);
-  await assertQueriesCompile((options.preflight ?? []).filter(({ sql }) => mapsReachedIn(root, [sql]).length === 0), mapNamesIn(root));
-  const blobRows = blobRowsFor(options);
+  requireModules(root);
+  await assertQueriesCompile((options.preflight ?? []).filter(({ sql }) => !namesModule(root, sql)), idleRelationsIn(root, []));
+  const blobRows = blobRowsFor({ perFileRows: options.perFileRows, statements: reachIn(root, options.statements).statements });
 
   // 🚨 OUTSIDE `withPopulationCache`, and it must stay outside. That helper
   // awaits `openPopulationCache` — a `git write-tree` spawn plus the backend's
@@ -637,7 +669,7 @@ export async function withQueriedProjection<T>(
     // before: while the store has room without pushing rows out, the budget holds the run as a whole.
     // A file an adopter's maps run on is always told: how long a first run over all of them takes is theirs to decide.
     if (watched !== undefined) populationRun.dispatcher.reportFilesTo((isMapped) => { if (isMapped || tooFull || lost()) watched.madeRows(); });
-    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull, modulesPrinted };
+    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull, modulesPrinted, watched, onPopulated };
     // A hit copies `blob_references` inside SQLite. A lens that populates after it reads, through
     // the run's one reader, only the reference forms the query population left out.
     const unrepeated = sayingOnce(logger);
@@ -683,6 +715,8 @@ interface QueryRun {
   readonly foundTooFull: () => void;
   /** Takes what the run's maps print, or undefined to drop it. */
   readonly modulesPrinted: PrintedSink | undefined;
+  readonly watched: ReducesWatch | undefined;
+  readonly onPopulated: ((ready: Populated) => void) | undefined;
   readonly populationRun: PopulationRun;
   readonly populationStart: number;
 }
@@ -733,14 +767,6 @@ type QueriedProjectionWork<T> = (
   projection: QueryProjection | PathProjection,
   // The shape of an answer, which its rows cannot carry when there are none.
   columnsOf: ColumnsOfStatement,
-  // 🔑 One `DATA_FILE_NO_ROWS` or `TS_FILE_NO_ROWS` error finding per routed file of a row-set
-  // instance that has no rows this run, empty when no statement names a relation of either. Every
-  // relation of the instance answers without such a file, so the caller must publish these: they are
-  // what keeps one broken file failing the run.
-  // Beside them, one `MAP_FILE_NO_ROWS` for each file and code a map the statements reach has no rows for.
-  rowSetFindings: readonly ValidationIssue[],
-  // One `MAP_GLOB_INERT` for each glob of those maps that matches nothing: said, and no failure by itself.
-  inertMapGlobs: readonly ValidationIssue[],
 ) => Promise<T> | T;
 
 /**
@@ -763,6 +789,8 @@ type QueriedProjectionWork<T> = (
  * @param run.keepsRowSetsPrivately - Whether a run with no `cache` keeps its row sets in a private file
  * @param run.privateDirectory - Where that file's directory is made
  * @param run.modulesPrinted - Takes what the run's maps print, or undefined
+ * @param run.watched - Told of each reduce, or undefined when nothing bounds the run
+ * @param run.onPopulated - Called once every relation but a reduce's has its rows
  * @param run.populationRun - The population run the projection was read through, so a
  *   lens's own population reads and parses through the same one
  * @param run.populationStart - When the population clock started (`performance.now()`)
@@ -780,8 +808,9 @@ export async function askPopulatedProjection<T>(
   const { projection, outcome, root, logger, cache } = run;
   // 🔑 What the statements NAME, and nothing else — the projection tables to
   // hydrate, the lenses to evaluate, and what this run withholds. zones.md §2
-  // carries why the lens half is narrowed.
-  const plan = planHydration({ statements: run.statements, roots: projection.roots });
+  // carries why the lens half is narrowed. What a reduce they reach reads is named too.
+  const reach = reachIn(root, run.statements);
+  const plan = planHydration({ statements: reach.statements, roots: projection.roots });
   // The run's git content, once per run, before the data stage that may read it. A run served its
   // extent from the store never enumerated, so the listing checks the tree is still listable.
   const listed = plan.gitContent ? listGitContent(root, { roots: projection.roots, extentServed: outcome.population === 'store' }) : undefined;
@@ -790,9 +819,11 @@ export async function askPopulatedProjection<T>(
   // no listing neither the tsconfig nor the resolve step runs, and their relations are refused with `git_content`.
   const unlisted = listed !== undefined && 'refused' in listed ? listed : undefined;
   const demand = unlisted === undefined ? plan.rowSets : withoutGitContentSteps(plan.rowSets);
+  const around = filesOfModules(() => modulesRootOf(root, run.populationRun));
   const reached = await reachMaps({
     root,
-    statements: run.statements,
+    around,
+    names: reach.maps,
     projection,
     populationRun: run.populationRun,
     store: async () => (cache === undefined ? undefined : { reads: run.populationRun.stored.of(cache.store), runtimeDigest: await runtimeDigest() }),
@@ -817,7 +848,7 @@ export async function askPopulatedProjection<T>(
     return { data: staged, runDatabase: hydrated, maps: given };
   });
   try {
-    const ofMaps = maps.relations.flatMap(({ routes, tables }) => [...tables, routes.spec]);
+    const askable: AskableModules = { refusals: new Map(maps.refusals), relations: maps.relations.flatMap(({ routes, tables }) => [...tables, routes.spec]) };
     // 🚨 The population clock STOPS HERE, before the lens runs, so
     // `populationSecs` never contains `lensSecs`: the two are published side by
     // side to compare a served population against a derived one, and must not
@@ -863,43 +894,58 @@ export async function askPopulatedProjection<T>(
     // a descheduled thread put inside the span (2.97 ms on a loaded runner) as
     // lens cost.
     const lensMs = lenses.length === 0 ? 0 : performance.now() - lensStart;
+    const refusedBy = (sql: string): RelationRefusedError | undefined => refusedStatement(sql, refusals) ?? refusedByModules(root, sql, askable.refusals);
+    const failureOf = (sql: string, error: unknown): Error =>
+      describedFailure(sql, error, { absent, withheld: plan.withheld, ofModules: askable.relations, idle: idleRelationsIn(root, askable.relations.map(({ name }) => name)) });
+    const provenance: PopulatedProvenance = {
+      population: outcome.population,
+      lensPopulation: lensPopulationOf(lensPopulations),
+      populationMs,
+      lensMs,
+      // Only the lenses that ANSWERED: a refused one produced no relation.
+      lensesEvaluated: evaluated,
+      ...(data.typescriptVersion === undefined ? {} : { typescriptVersion: data.typescriptVersion }),
+      maps: maps.tallies,
+    };
+    // Read off the PROJECTION rather than counted back out of the run database with
+    // a `SELECT COUNT(*)`: a count that travelled through the same `ask` the
+    // caller's statements do would be broken by the very schema drift it
+    // exists to survive, and it is the population's size either way.
+    const extent = { membersEnumerated: projection.resourceRealizations.length };
+    const rowSetFindings = [...data.findings, ...maps.noRows];
+    run.onPopulated?.({ provenance, extent, projection, rowSetFindings, inertMapGlobs: maps.inertGlobs });
+    // After the lenses: a reduce may read what one derived.
+    const reduces = await runReduces({
+      root,
+      names: reach.reduces,
+      roots: projection.roots.map(({ id }) => id),
+      populationRun: run.populationRun,
+      database: runDatabase,
+      askable,
+      around,
+      refusedBy,
+      failureOf,
+      readsCredentials: maps.readsCredentials,
+      gitNoAnswer: (error) => gitNoAnswerRefusal(root, error),
+      modulesPrinted: run.modulesPrinted,
+      watched: run.watched,
+    });
     // The shared setup is done. Everything after this line is the caller's.
 
-    /** Run one statement against the run database, unless it names a relation a lens or a map refused. */
+    /** Run one statement against the run database, unless it names a relation a lens, a map or a reduce refused. */
     const guarded = <R>(sql: string, execute: () => R): R => {
-      const refused = refusedStatement(sql, refusals) ?? refusedByMaps(sql, maps);
+      const refused = refusedBy(sql);
       if (refused !== undefined) throw refused;
       try {
         return execute();
       } catch (error) {
-        throw describedFailure(sql, error, { absent, withheld: plan.withheld, ofMaps, idleMaps: mapNamesIn(root).filter((name) => !Object.hasOwn(maps.tallies, name)) });
+        throw failureOf(sql, error);
       }
     };
     const ask: AskProjection = (sql, ...parameters) => guarded(sql, () => runDatabase.query(sql, ...parameters));
     const columnsOf: ColumnsOfStatement = (sql, ...parameters) => guarded(sql, () => runDatabase.columns(sql, ...parameters));
 
-    return await work(
-      ask,
-      {
-        population: outcome.population,
-        lensPopulation: lensPopulationOf(lensPopulations),
-        populationMs,
-        lensMs,
-        // Only the lenses that ANSWERED: a refused one produced no relation.
-        lensesEvaluated: evaluated,
-        ...(data.typescriptVersion === undefined ? {} : { typescriptVersion: data.typescriptVersion }),
-        maps: maps.tallies,
-      },
-      // Read off the PROJECTION rather than counted back out of the run database with
-      // a `SELECT COUNT(*)`: a count that travelled through the same `ask` the
-      // caller's statements do would be broken by the very schema drift it
-      // exists to survive, and it is the population's size either way.
-      { membersEnumerated: projection.resourceRealizations.length },
-      projection,
-      columnsOf,
-      [...data.findings, ...maps.noRows],
-      maps.inertGlobs,
-    );
+    return await work(ask, { ...provenance, reduces }, extent, projection, columnsOf);
   } finally {
     // Closed however the work ends. An in-memory database is reclaimed with the
     // process either way, but a command that runs several of these in one
@@ -1325,13 +1371,13 @@ export function describeQueryFailure(sql: string, message: string, unhydrated: U
   //
   // Which relations the statement names is read by the scan the planner and the gate share, so a
   // relation spelled only inside a literal or a comment is not listed as one the statement reads.
-  const askable: readonly Pick<DerivedTableSpec, 'name' | 'columns'>[] = [...queryableRelationSpecs(), ...unhydrated.ofMaps];
+  const askable: readonly Pick<DerivedTableSpec, 'name' | 'columns'>[] = [...queryableRelationSpecs(), ...unhydrated.ofModules];
   const held = askable.filter((spec) => !unhydrated.absent.has(spec.name));
   const namedNames = new Set(relationsNamedBy(sql, held.map((spec) => spec.name)));
   const named = held.filter((spec) => namedNames.has(spec.name));
   const surface = named.length > 0
     ? named.map((spec) => `  ${spec.name}(${spec.columns.join(', ')})`).join('\n')
-    : [...askable.map(({ name }) => name), ...unhydrated.idleMaps.flatMap((map) => [`${map}__routes`, `${map}__<table>`])].map((name) => `  ${name}`).join('\n');
+    : [...askable.map(({ name }) => name), ...unhydrated.idle].map((name) => `  ${name}`).join('\n');
   const heading = named.length > 0
     ? 'The tables this statement names hold these columns:'
     : 'This tree is queryable through these relations:';
@@ -1360,8 +1406,8 @@ function missingNameOf(message: string): string | undefined {
  * Why the engine found no table for a relation this run database does not hold, or undefined when
  * the table it named is no queryable relation. Read ONLY from the engine's `no such table`: a
  * withheld relation names its reason; any other names the spellings a statement reads it by. A
- * statement that names a table of a map as an identifier reaches the map, so a table of an idle
- * map can be missing only because it was spelled as a string.
+ * statement that names a table of a map or reduce as an identifier reaches it, so a table of an idle
+ * one can be missing only because it was spelled as a string.
  *
  * @param message - What the engine said
  * @param unhydrated - What the run database does not hold
@@ -1374,7 +1420,7 @@ function unhydratedRelationOf(message: string, unhydrated: UnhydratedRelations):
   const missing = queryableRelationNames().find((name) => name.toLowerCase() === lower) ?? spelled;
   const reason = unhydrated.withheld.get(missing);
   if (reason !== undefined) return `This statement reads ${missing}, which this run withheld: ${reason}.`;
-  if (!unhydrated.absent.has(missing) && !unhydrated.idleMaps.some((map) => lower.startsWith(`${map}__`))) return undefined;
+  if (!unhydrated.absent.has(missing) && !unhydrated.idle.some((relation) => lower.startsWith(relation.slice(0, relation.indexOf('__') + 2)))) return undefined;
   return `This statement reads ${missing}, which this run did not hydrate: a statement reads a relation only when`
     + ` it names it itself as an identifier — ${identifierSpellings(missing).join(', ')}.`
     + ` A single-quoted '${missing}' is a string, not a name. Name it as an identifier in this statement.`;

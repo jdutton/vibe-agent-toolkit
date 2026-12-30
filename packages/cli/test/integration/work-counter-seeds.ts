@@ -63,8 +63,11 @@ const SEEDED_COUNTER_NAMES: readonly SeededCounter[] = WORK_COUNTER_NAMES.filter
 /** The fact store's counters. */
 type StoreLaneCounter = Extract<WorkCounter, `store.${'rows' | 'reads' | 'writes'}.${string}`>;
 
+/** An adopter's reduces': counted with the maps they run after. */
+type AdopterReduceCounter = 'reduce.modulesLoaded' | 'reduce.run';
+
 /** The stored reduce's counters: what each step serves from the store and what it computes. */
-type ReduceCounter = Extract<WorkCounter, `reduce.${string}`>;
+type ReduceCounter = Exclude<Extract<WorkCounter, `reduce.${string}`>, AdopterReduceCounter>;
 
 /** The parse route's and the content key's counters. */
 type ParseCounter = Extract<WorkCounter, `parse.${string}` | `content.${string}`>;
@@ -659,7 +662,7 @@ function queryOf(root: string, statement: string): () => Promise<ActResult> {
   return async () => {
     const lines: string[] = [];
     await withQueriedProjection(
-      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined, watched: undefined , modulesPrinted: undefined},
+      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined, watched: undefined , onPopulated: undefined, modulesPrinted: undefined},
       (ask) => {
         lines.push(JSON.stringify(ask(statement)));
       },
@@ -1298,8 +1301,8 @@ const VALIDATED_SEED: Seed = claimingSeed({
 });
 
 /**
- * One statement over two tables of one map that is given two files, asked again of a primed tree:
- * the module loaded once and each file mapped once, whatever the store holds.
+ * One statement over two tables of one map that is given two files, and over a reduce of its rows, asked again of a
+ * primed tree: each module loaded once, each file mapped once and the reduce run once, whatever the store holds.
  */
 const MAPPED_SEED: Seed = {
   prepare: async (scope) => {
@@ -1308,15 +1311,18 @@ const MAPPED_SEED: Seed = {
       'b.txt': 'b',
       'same-as-b.txt': 'b',
       'sizes.ts': "import { defineMap } from 'vibe-agent-toolkit/authoring';\nexport default defineMap({ input: { kinds: ['raw'] }, tables: { sizes: { size: { type: 'integer' } } }, map: ({ text }) => ({ sizes: [{ size: text.length }] }) });\n",
-      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    raw_sizes: { module: ./sizes.ts, include: ["*.txt"] }\n',
+      'total.ts': "import { defineReduce } from 'vibe-agent-toolkit/authoring';\nexport default defineReduce({ input: { rows: { of: { n: { type: 'integer' } } } }, tables: { total: { n: { type: 'integer' } } }, reduce: ({ rows }) => ({ total: rows.of }) });\n",
+      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    raw_sizes: { module: ./sizes.ts, include: ["*.txt"] }\n  reduces:\n    all_total: { module: ./total.ts, rows: { of: "SELECT root, size AS n FROM raw_sizes__sizes" } }\n',
     });
-    // The population alone: no statement of it names the map, so the store holds none of its rows.
+    // The population alone: no statement of it names the map or the reduce, so the store holds none of its rows.
     await query();
-    return queryOf(root, 'SELECT size FROM raw_sizes__sizes JOIN raw_sizes__routes USING (path)');
+    return queryOf(root, 'SELECT size FROM raw_sizes__sizes JOIN raw_sizes__routes USING (path) WHERE size IN (SELECT n FROM all_total__total)');
   },
   delta: {
     'map.modulesLoaded': 1,
     'map.filesMapped': 2,
+    'reduce.modulesLoaded': 1,
+    'reduce.run': 1,
     // A row of each file.
     'store.rows.written.persistent': 2,
     'store.writes.persistent': 1,
@@ -1324,14 +1330,15 @@ const MAPPED_SEED: Seed = {
     'content.gitRead': 2,
     'content.gitSized': 2,
     'fs.stat': 2,
-    // A served population's three, the listing a module's files are held to, and the reader above.
+    // A served population's three, which links are checked out as files, for the map's module and the reduce's alike, and the reader above.
     'git.calls': 5,
     'git.snapshots': 1,
     'extent.served': 1,
     'store.reads.extent': 1,
     'store.reads.blob': 1,
-    'store.rows.decoded.persistent': 28,
-    'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
+    'store.rows.decoded.persistent': 32,
+    // The query, and the reduce's own statement twice as it is judged and twice as it is read: for what it opens, and for the functions it calls.
+    'statement.explained': explained({ handles: 1, gatedCalls: 5 }),
     // The population's, and the check that no link stands on the way to the module.
     'fs.lstat': 2 * GIT_MARKER_LSTATS,
   },
@@ -1641,6 +1648,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
   },
   'map.modulesLoaded': MAPPED_SEED,
   'map.filesMapped': MAPPED_SEED,
+  'reduce.modulesLoaded': MAPPED_SEED,
+  'reduce.run': MAPPED_SEED,
   'skillText.storeMiss': skillTextScanSeed(true),
   'skillText.noStore': skillTextScanSeed(false),
   'skillText.storeUnopened': skillTextStoreUnopenedSeed(),

@@ -70,6 +70,16 @@ export interface LensRefusal {
   readonly path?: string;
 }
 
+/** Why one statement is not run. */
+export interface StatementRefusal {
+  readonly refusal: LensRefusalCode;
+  readonly message: string;
+  /** The file it is about, relative to its root; undefined when it is about no one file. */
+  readonly path?: string | undefined;
+  /** Whether the statement is wrong as it is written, and not over what it reads. */
+  readonly isStatementsFault: boolean;
+}
+
 /** What evaluating one lens produced: its rows, or why it has none. */
 export type LensOutcome = LensEvaluation | LensRefusal;
 

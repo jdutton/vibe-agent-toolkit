@@ -641,13 +641,17 @@ export {
 export type { RowSetDemand } from './projection/row-set-instances.js';
 // The maps an adopter wrote (`resources.maps`): which of them a statement reaches, loading those, and
 // running them over the files each one gets. Their relations' specs are made in the run.
-export { mapCtesOf, mapsReachedBy } from './projection/statement-relations.js';
-export { absentMapModule, loadMaps, type MapRefusal } from './projection/map-loading.js';
+export { ownerCtesOf, ownersNamedBy } from './projection/statement-relations.js';
+export { type Reach, reachOf } from './projection/adopter-reach.js';
+export { absentModule, filesOfModules, loadMaps, type MapRefusal, reduceLoader } from './projection/map-loading.js';
 export type { MapStore } from './projection/map-declarations.js';
 export { mapsRoutingFor, mapUnusedFindings } from './projection/map-routing.js';
-export type { MapRelations } from './projection/map-relations.js';
+export type { MapRelations, SqlTable } from './projection/map-relations.js';
+export { type ReachedReduce, runReachedReduce } from './projection/reduce-in-a-run.js';
 export { MAP_ROW_SET_TABLES, type MapFailureRow, type MapRowRow, storedRowSetSpecs, type StoredRowSetSpec } from './projection/map-row-sets.js';
-export { type Printed, runMapOnText, type RunResult, type SqlRow, type SqlRows } from './projection/run-map-on-text.js';
+export type { Printed, RunResult, SqlRow, SqlRows } from './projection/named-in-config.js';
+export { runMapOnText } from './projection/run-map-on-text.js';
+export { runReduceOnRows } from './projection/run-reduce-on-rows.js';
 export { MapStage, routeMaps, type RoutedMaps, type StagedMap } from './projection/map-stage.js';
 // The workspace resolve step's answer (`DataStageResult.workspace`).
 export type { WorkspaceAnswer } from './projection/workspace-packages.js';
@@ -1108,6 +1112,7 @@ export {
   issuesFromCheckRows,
   LENS_REFUSAL_CODES,
   nearMissesOf,
+  PROJECTION_ROWS_UNREADABLE_CODE,
   PROJECTION_STATEMENT_REFUSED_CODE,
   uninterpretableRowsReason,
 } from './projection/sql-checks.js';

@@ -173,15 +173,16 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   its parameters, which no module's can, so VAT writes the module's text from them, and that text is loaded, isolated,
   limited, stored and routed as any map's: there is no second path. Its identity is that text, so a changed pattern is
   a changed module, and two entries with the same patterns share rows. Its tables hold a line and a column, never text.
-- **A test runs the run's own code.** `runCheckOnFiles` (`cli/src/testing.ts`) makes a git repository of the test's files and
+- **A test runs the run's own code.** `runMapOnText` and `runReduceOnRows` (`resources/src/projection`) load the module config names and run
+  its one job, without routing, statements or the store. `runCheckOnFiles` (`cli/src/testing.ts`) makes a git repository of the test's files and
   runs `vat resources check`'s own function over it with nothing kept on disk (`withoutDiskCaches`), so no rule of a run is written twice. The adopter's config is given
-  to that repository from outside (`withGivenConfig`); only a map's `module` is still read where it stands.
+  to that repository from outside (`withGivenConfig`); only the `module` of a map or a reduce is still read where it stands.
 - **Loading an adopter map.** Only a named map is loaded (I9). A map is a TypeScript or JavaScript
   module of the repository. VAT compiles it with its vendored TypeScript on a parse thread, one file
   at a time and with no type check, so it needs no build step, no installed package and no Node flag.
   It may import other modules and JSON files of the repository by relative path with their extension,
-  types from anywhere if they are marked `type`, and as a value only `defineMap` of
-  `vibe-agent-toolkit/authoring` (`defineReduce` is refused as not built). A declaration file is refused. Every
+  types from anywhere if they are marked `type`, and as a value only `defineMap` and `defineReduce` of
+  `vibe-agent-toolkit/authoring`. A declaration file is refused. Every
   other import is refused by name, npm packages and Node's built-ins included, and so is a module or
   import that is not git content, lies outside the repository, is reached through a symbolic link or
   is a credential file. Modules run as the language says: a name imported stays live, `const` stays constant, and
@@ -261,16 +262,29 @@ fills `mapsBelowDigest`, empty until then.
 
 - **SQL reduce.** A statement over relations: today's checks (`vat resources check`) and queries
   (`vat resources query`). Built.
-- **Code reduce.** Adopter code that declares named SQL inputs over any relation (map tables, the
-  resolved import graph, `data__*`, `workspace_*`, `tsconfig_*`) and returns findings, so a rule whose judge is a
-  worklist or a fixed point SQL says badly is still one reduce. It receives rows only, never the
-  store or a file, and demand is the relations its inputs name. It loads only because config names
-  it and is admitted like a map, and it runs under the check supervisor
-  (`check-supervisor.ts`) and its budget, its findings validated against the check finding schema
-  (`CHECK_FINDING_SCHEMA`, `check-schema.ts`). Caching its findings is optional at first: when
-  built, its key is the reduce's code digest, the check entry's stated options, and, for each named
-  input, a digest of its name, its column names and the rows it delivered, never the map row keys
-  alone, which a rename leaves unchanged while the delivered paths move. Planned.
+- **Code reduce.** Adopter code that declares the columns of each list of rows it reads, which config's SQL gives from any
+  relation (map tables, the resolved import graph, `data__*`, `workspace_*`, `tsconfig_*`) and returns rows of the tables it declares, never
+  findings: a check reads them as it reads a map's. So a rule whose judge is a worklist or a fixed point SQL says
+  badly is still one reduce. It receives rows only, never the store or a file.
+  - **Loaded and run as a map is** (`loadReduce`, `modules/load-map.ts`; `runReduce`, `modules/run-reduce.ts`): the same
+    refusals, the same frozen context, modules run afresh, one job on the parse pool under its time, heap and stack, and
+    what it returns held to its declared columns by the same code (`modules/rows.ts`). A job runs one reduce over the
+    rows of one root, which it is not told. Built.
+  - **Its rows** (`packRows`, `modules/reduce-rows.ts`): each has exactly the declared columns, checked as it arrives, a
+    boolean true or false. They are sorted by the first column, then the next: nulls, numbers, then text by its UTF-8
+    bytes (`modules/sorted-rows.ts`), so the order in which SQL gave them decides nothing. A column
+    named by a whole number comes before the others, wherever it is declared: JavaScript puts such keys first. They cross to the thread as numbers in
+    shared memory with each different text once, and the frozen rows are made in the reduce's own context: sent as JSON or
+    as cloned objects, the same rows took more than twice the processor time. Built.
+  - **A failure** begins `REDUCE_FAILED: ` and quotes no value; what the module's own error said is kept apart. Past its
+    time, or with its thread lost, the code is `RUN_INCOMPLETE`: another run may do better. For all else it is
+    `INPUT_UNREADABLE`. The caps are in [the limits record](./fact-extractors-limits.md#the-reduce-caps). Built.
+  - **In a run** (`reduce-in-a-run.ts`, `projection-reduces.ts` of the CLI): config names it (`resources.reduces`) with a statement
+    for each list. Its relations are its demand. It runs once, after the lenses and after each reduce it reads, over the
+    run database, and its tables are written there. Its statements may call only functions with a fixed answer: an allowlist
+    (`fixed-functions.ts`), read off the compiled statement. A date function is evaluated in a generated column, where SQLite
+    itself refuses the clock and the time zone. It runs on every run. Built.
+  - **Planned:** keeping what a slow one returned, as a stored reduce is kept: under the inputs it recorded, never under the rows it was given.
 - **Stored reduce.** A derived relation computed from many files and stored per subject under the
   digest of everything the computation observed. Built for the TypeScript resolve
   step (`ts-resolve-step.ts`, subject: one demanded config) and the tsconfig step
@@ -455,7 +469,8 @@ and writes nothing. Built for the built-in instances and resolve steps (`rowSetD
 `data-stage.ts`): an instance no statement demands is neither routed nor extracted, a run that names
 only `data__*` relations loads no TypeScript, and a run that names no row-set relation reads, decodes,
 extracts and writes no row set (the `rowSet.*` work counters stay zero). Built for stored reduces, held by the `reduce.*` work counters, and for
-adopter maps, held by the `map.*` ones (`mapsReachedBy`); planned: the same rule for code reduces.
+adopter maps and code reduces, held by the `map.*` ones, `reduce.modulesLoaded` and `reduce.run` (`reachOf`, `adopter-reach.ts`): a map read only by a reduce that
+is demanded is demanded too.
 
 ### The store and the run database
 
@@ -726,8 +741,8 @@ document's bytes, and for the write scan of a cold store-on run (it loads the pa
 for the root's own location) (`module-load-budget.integration.test.ts`, `ts-thread-hook.integration.test.ts`).
 *Amended 2026-11-28:* a stored reduce served whole from the store loads no TypeScript, validation
 included; only a subject whose recorded calls changed does (built, `module-load-budget.integration.test.ts`).
-Adopter maps load the same way (built, `maps-in-a-run.integration.test.ts`): only because config names
-them, and only when a statement of the run demands them. Planned: code reduces.
+Adopter maps and code reduces load the same way (built, `maps-in-a-run.integration.test.ts`, `reduces-in-a-run.integration.test.ts`): only because config names
+them, and only when a statement of the run demands them.
 
 **I10. The warm path is bounded by the change, plus the rows the statements read.** A warm unchanged run
 extracts only pairs with no stored outcome servable under its limit (each counted and named) and writes only the lease

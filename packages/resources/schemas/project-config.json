@@ -1957,7 +1957,7 @@
               "additionalProperties": false
             },
             "maps": {
-              "description": "Maps this project wrote, by name. Each one's tables are `<map>__<table>` in a check or a query, beside `<map>__routes`, which says what became of each file. A map runs only when a check or query names one of its tables.",
+              "description": "Maps this project wrote, by name. Each one's tables are `<map>__<table>` in a check or a query, beside `<map>__routes`, which says what became of each file. A map runs only when a check or query names one of its tables, or a reduce that runs does.",
               "type": "object",
               "propertyNames": {
                 "type": "string",
@@ -2096,6 +2096,147 @@
                 ],
                 "additionalProperties": false,
                 "description": "One map: a module that turns one file into rows"
+              }
+            },
+            "reduces": {
+              "description": "Reduces this project wrote, by name. Each one's tables are `<reduce>__<table>` in a check, a query or another reduce, with `root` and `seq` beside the columns it declares. A reduce runs, every time, only when a check or query names one of its tables, or another reduce that runs does. It shares no name with a map, and none may read itself through others.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?!.*__)"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "[^_]$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?!vat_)"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "_"
+                  }
+                ]
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "module": {
+                    "type": "string",
+                    "minLength": 1,
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?![/\\\\]|[a-zA-Z]:)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!(?:@[^/]+\\/[^/]+|[a-zA-Z0-9][\\w.-]*)\\/.)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^\\\\]*$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!vat:)"
+                      }
+                    ],
+                    "description": "The TypeScript or JavaScript file whose default export is a `defineReduce({...})`, relative to this config file's directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file."
+                  },
+                  "rows": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!.*__)"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "[^_]$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!vat_)"
+                        }
+                      ]
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minProperties": 1,
+                    "description": "For each list of rows the module asks for, by its name, the SQL statement that gives them. It may read whatever a check may, another reduce's tables included, and calls only functions whose answer is fixed: nothing random, no clock or time zone, and none of SQLite's mathematical functions, `floor` and `mod` included. A date function takes a stored date, and not `now`. Its columns are those the module declares for the list, and `root`, by which VAT splits the rows, for a reduce runs once for each root; a run of one root may leave `root` out."
+                  },
+                  "parameters": {
+                    "description": "A value for each parameter the module declares: a scalar or a list of them.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!.*__)"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "[^_]$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!vat_)"
+                        }
+                      ]
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "null"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "module",
+                  "rows"
+                ],
+                "additionalProperties": false,
+                "description": "One reduce: a module that turns the rows of many files into rows"
               }
             },
             "unmapped": {

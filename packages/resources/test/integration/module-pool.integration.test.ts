@@ -75,7 +75,7 @@ describe('a map on a parse thread', () => {
 
   it('is held to the limits of its pool: its rows, its file and its module', async () => {
     const rows = answering('return 1;').replace('[{ value: String(answer(text)) }]', "Array(1001).fill({ value: '' })");
-    expect(await mapped(shared(), [rows, LENGTH])).toStrictEqual([{ ...refused('The map returned 1001 rows, and may return at most 1000'), state: 'defective' }, facts('8')]);
+    expect(await mapped(shared(), [rows, LENGTH])).toStrictEqual([{ ...refused('The map returned 1001 rows, and may return at most 1000: return fewer, or give one of its tables (a search has one for each pattern) a map of its own'), state: 'defective' }, facts('8')]);
     expect(await mapped(tight({ inputBytes: 2000 }), [LENGTH], ['x'.repeat(2001)])).toStrictEqual([{ ...refused('The file is larger than the 2000 bytes VAT reads'), state: 'defective' }]);
     expect(await load(tight({ inputBytes: 10 }), LENGTH)).toMatchObject({ ok: false, refusal: { message: `${ENTRY}: It could not be loaded: it is larger than the 10 bytes VAT reads` } });
   });

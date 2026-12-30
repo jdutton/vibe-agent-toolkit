@@ -7,10 +7,10 @@
           "$ref": "#/definitions/__schema0"
         },
         {
-          "$ref": "#/definitions/__schema7"
+          "$ref": "#/definitions/__schema8"
         },
         {
-          "$ref": "#/definitions/__schema8"
+          "$ref": "#/definitions/__schema9"
         }
       ]
     },
@@ -251,6 +251,38 @@
             "additionalProperties": false
           }
         },
+        "reduces": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "const": "ran"
+              },
+              "rowsIn": {
+                "$ref": "#/definitions/__schema7"
+              },
+              "rowsOut": {
+                "$ref": "#/definitions/__schema7"
+              },
+              "secs": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "state",
+              "rowsIn",
+              "rowsOut",
+              "secs"
+            ],
+            "additionalProperties": false
+          }
+        },
         "boundsStatement": {
           "type": "string"
         },
@@ -297,6 +329,10 @@
       "additionalProperties": false
     },
     "__schema7": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "__schema8": {
       "type": "object",
       "properties": {
         "status": {
@@ -336,7 +372,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema8": {
+    "__schema9": {
       "type": "object",
       "properties": {
         "status": {

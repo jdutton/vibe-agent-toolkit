@@ -59,7 +59,7 @@ export function marksOperandRefusalByHand(command: Command): Command {
  *    without the login or query of a URL in the argument it quotes. Same per-node reason.
  *
  * 4. **An option that keeps one value is given once.** Commander keeps the last value of a repeated
- *    option and says nothing: `vat resources check --check a --check b` ran only `b` and exited 0.
+ *    option and says nothing: `--format json --format yaml` would print YAML and exit 0.
  *    See {@link refuseRepeatedOptions}.
  *
  * This must run AFTER the lazy dispatcher in `bin.ts` has added whichever

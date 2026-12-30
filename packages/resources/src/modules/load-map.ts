@@ -1,14 +1,14 @@
-/** Loads an adopter's map: reads and compiles its modules, runs them once, and checks what the map declares. */
+/** Loads an adopter's map or reduce: reads and compiles its modules, runs them once, and checks what it declares. */
 
 import { type ParameterValue, readParameters } from '@vibe-agent-toolkit/schema/module-parameters';
-import type { MapKind, ParameterSpecs, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
+import type { MapKind, ParameterSpecs, RowSpecs, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 import { VatError, visibleText } from '@vibe-agent-toolkit/utils';
 
 import { isParseLimitError, isParseWorkerDiedError } from '../parse-limits.js';
 
-import { type MapKinds, readMapDeclaration } from './declaration.js';
+import { type DeclaredByModule, type MapKinds, type ReadDeclaration, readMapDeclaration, readReduceDeclaration } from './declaration.js';
 import type { ModuleFiles } from './files.js';
-import type { ModuleJob, ModuleJobAnswer, RunModuleJob } from './jobs.js';
+import type { MadeBy, ModuleJob, ModuleJobAnswer, RunModuleJob } from './jobs.js';
 import { type PastLimit, pastLimitWords } from './limit-words.js';
 import { Linker, type ModuleFile, pathOf } from './link.js';
 import { type CompiledModule, type ModulePlace, packProgram, type PackedProgram, spelledPlace } from './program.js';
@@ -25,25 +25,32 @@ export interface ModuleRefusal {
   readonly printed: readonly string[];
 }
 
-/** A module that has been compiled, run once and checked, ready to map files. */
-export interface LoadedMap<Kind extends MapKind = never> {
-  /** The kinds it lists: those of `Kind` for certain. {@link reads} tells the others. */
-  readonly kinds: MapKinds & Readonly<Record<Kind, true>>;
+/** A module that has been compiled, run once and checked. */
+interface LoadedModule {
   readonly tables: TableSpecs;
   /** The parameters it declares, and what it is given for them. */
   readonly takes: ParameterSpecs;
   readonly parameters: Readonly<Record<string, ParameterValue>>;
-  /** Everything the map's answer depends on but the file and the runtime; `id` is a digest of it. */
+  /** Everything its answer depends on but what it is given, a file or rows, and the runtime; `id` is a digest of it. */
   readonly program: PackedProgram;
 }
-export type MapLoad = { readonly ok: true; readonly map: LoadedMap } | { readonly ok: false; readonly refusal: ModuleRefusal };
+/** A map, ready for files. */
+export interface LoadedMap<Kind extends MapKind = never> extends LoadedModule {
+  /** The kinds it lists: those of `Kind` for certain. {@link reads} tells the others. */
+  readonly kinds: MapKinds & Readonly<Record<Kind, true>>;
+}
+/** A reduce, ready for the rows it asks for. */
+export interface LoadedReduce extends LoadedModule { readonly rows: RowSpecs }
+interface NotLoaded { readonly ok: false; readonly refusal: ModuleRefusal }
+export type MapLoad = { readonly ok: true; readonly map: LoadedMap } | NotLoaded;
+export type ReduceLoad = { readonly ok: true; readonly reduce: LoadedReduce } | NotLoaded;
 
 /** Whether a map lists a kind, and so may be given files as it. */
 export function reads<Kind extends MapKind>(map: LoadedMap, kind: Kind): map is LoadedMap<Kind> {
   return map.kinds[kind] === true;
 }
 
-interface MapToLoad {
+interface ModuleToLoad {
   /** The module's file, relative to the repository, with `/`. */
   readonly module: string;
   /** What config gives; `{}` when it gives none. */
@@ -81,9 +88,23 @@ const importsOf = (path: string, { imports }: CompiledModule): Wanted[] => impor
 /**
  * Loads one map. What is wrong with the module or its parameters is an answer; only a fault of VAT's own throws.
  */
-export async function loadMap(from: LoadsFrom, wanted: MapToLoad): Promise<MapLoad> {
+export async function loadMap(from: LoadsFrom, wanted: ModuleToLoad): Promise<MapLoad> {
+  const load = await loadModule(from, wanted, 'map', readMapDeclaration);
+  return load.ok ? { ok: true, map: { ...load.module, kinds: load.declared.kinds } } : load;
+}
+
+/** Loads one reduce, as {@link loadMap} does a map. */
+export async function loadReduce(from: LoadsFrom, wanted: ModuleToLoad): Promise<ReduceLoad> {
+  const load = await loadModule(from, wanted, 'reduce', readReduceDeclaration);
+  return load.ok ? { ok: true, reduce: { ...load.module, rows: load.declared.rows } } : load;
+}
+
+interface Loaded<Declared> { readonly declared: Declared; readonly module: LoadedModule }
+
+/** @param read - Checks what a module of this kind declares */
+async function loadModule<Declared extends DeclaredByModule>(from: LoadsFrom, wanted: ModuleToLoad, kind: MadeBy, read: (given: unknown) => ReadDeclaration<Declared>): Promise<{ readonly ok: true } & Loaded<Declared> | NotLoaded> {
   try {
-    return { ok: true, map: await new MapLoader(from, wanted.module).load(wanted.parameters) };
+    return { ok: true, ...await new ModuleLoader(from, wanted.module).load(wanted.parameters, kind, read) };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     const { at, message, thrown, printed } = error;
@@ -92,7 +113,7 @@ export async function loadMap(from: LoadsFrom, wanted: MapToLoad): Promise<MapLo
   }
 }
 
-class MapLoader {
+class ModuleLoader {
   readonly #from: LoadsFrom;
   readonly #entry: string;
   readonly #loaded = new Map<string, ModuleFile>();
@@ -102,7 +123,7 @@ class MapLoader {
     this.#entry = entry;
   }
 
-  async load(given: Readonly<Record<string, unknown>>): Promise<LoadedMap> {
+  async load<Declared extends DeclaredByModule>(given: Readonly<Record<string, unknown>>, kind: MadeBy, readDeclaration: (given: unknown) => ReadDeclaration<Declared>): Promise<Loaded<Declared>> {
     await this.#read([{ path: this.#entry, importer: null }]);
     const linker = new Linker(this.#loaded);
     const missing = linker.missing();
@@ -116,12 +137,14 @@ class MapLoader {
     const { printed } = answer;
     if (answer.outcome === 'over-limit') throw pastLimit(this.#entry, answer, printed);
     if (answer.outcome === 'stopped') throw new Refused(answer.at ?? this.#whole(), answer.problem, answer.words, printed);
-    const declared = readMapDeclaration(answer.declaration);
-    if (!declared.ok) throw new Refused(this.#whole(), declared.problem, null, printed);
+    if (answer.made !== kind) throw new Refused(this.#whole(), `It is a ${answer.made}, and config names it as a ${kind}`, null, printed);
+    const declares = readDeclaration(answer.declaration);
+    if (!declares.ok) throw new Refused(this.#whole(), declares.problem, null, printed);
+    const { declared } = declares;
     const read = readParameters(declared.parameters, given);
     if (!read.ok) throw new Refused(this.#whole(), `Config gives parameters that do not fit it: ${read.problem}`, null, printed);
-    const { kinds, tables } = declared;
-    return { kinds, tables, takes: declared.parameters, parameters: read.parameters, program: packProgram({ entry: this.#entry, files, tables, parameters: read.parameters }) };
+    const { tables } = declared;
+    return { declared, module: { tables, takes: declared.parameters, parameters: read.parameters, program: packProgram({ entry: this.#entry, files, tables, parameters: read.parameters }) } };
   }
 
   #whole(): ModulePlace {

@@ -8,6 +8,7 @@ import { describeStdioBlocking, makeStdioBlocking } from '../src/stdio-blocking.
  * these tests.
  */
 interface StreamWithHandle {
+  _type?: string | undefined;
   _handle?: { setBlocking?: (blocking: boolean) => unknown } | undefined;
 }
 
@@ -71,8 +72,8 @@ describe('makeStdioBlocking', () => {
   });
 
   it('reports a stream UNswitched when its handle exposes no setBlocking', () => {
-    // A handle without `setBlocking` is how a redirect-to-file (and, per Node's
-    // own issue history, some Windows named pipes) presents. Silently returning
+    // A handle without `setBlocking` is how, per Node's own issue history, some
+    // Windows named pipes present. Silently returning
     // void here is what let the truncation bug reappear with no signal.
     const out = workingHandle();
 
@@ -81,6 +82,17 @@ describe('makeStdioBlocking', () => {
     );
 
     expect(result).toEqual({ stdout: true, stderr: false });
+  });
+
+  it('counts a stream that goes to a file as blocking: each write is done when it returns', () => {
+    const out = process.stdout as unknown as StreamWithHandle;
+    const type = out._type;
+    out._type = 'fs';
+    try {
+      expect(withHandles({ stdout: undefined, stderr: {} }, () => makeStdioBlocking())).toEqual({ stdout: true, stderr: false });
+    } finally {
+      out._type = type;
+    }
   });
 
   it('reports a stream UNswitched when the handle is absent entirely', () => {
@@ -122,18 +134,12 @@ describe('makeStdioBlocking', () => {
 });
 
 /**
- * These assert on the clause that NAMES THE FAILING STREAMS, not merely on the
- * presence of the words "stdout"/"stderr"/"truncate" — the healthy message
- * mentions all three ("…are blocking; process.exit cannot truncate output"), so
- * a looser assertion passes against a formatter that always claims success and
- * proves nothing. The wording coupling is the point: the warning is the payload.
+ * These assert on the clause that NAMES THE FAILING STREAMS: the wording is the
+ * point, for the warning is the payload.
  */
 describe('describeStdioBlocking', () => {
-  it('states plainly that output is safe when both streams switched', () => {
-    const message = describeStdioBlocking({ stdout: true, stderr: true });
-
-    expect(message).not.toMatch(/\bNOT\b/);
-    expect(message).toMatch(/cannot truncate/i);
+  it('says nothing when both streams switched, which is every ordinary run', () => {
+    expect(describeStdioBlocking({ stdout: true, stderr: true })).toBeUndefined();
   });
 
   it('names the ONE stream that failed, and warns its output may be truncated', () => {

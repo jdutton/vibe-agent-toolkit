@@ -22,7 +22,7 @@ const DECLARED = declaredBy({ input: { kinds: ['raw'] }, tables: TABLES, paramet
 function declaredBy(declaration: unknown): DeclaredByMap {
   const read = readMapDeclaration(declaration);
   if (!read.ok) throw new Error(read.problem);
-  return { kinds: read.kinds, tables: read.tables, parameters: read.parameters };
+  return read.declared;
 }
 const TEXTS = { [MODULE]: 'the module', 'tools/words.ts': 'an import', 'tools/data.json': '{}' };
 

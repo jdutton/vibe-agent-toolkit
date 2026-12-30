@@ -1240,7 +1240,7 @@ A rules file with a `paths:` list is **path-scoped**: Claude Code does not load 
 
 ## Map Codes
 
-*Fire from the project's own `resources.maps`: maps, modules of the project that turn one file into rows.*
+*Fire from the project's own `resources.maps`, modules that turn one file into rows, and `resources.reduces`, modules that turn rows into rows.*
 
 ### `MAP_GLOB_INERT`
 
@@ -1253,10 +1253,10 @@ A rules file with a `paths:` list is **path-scoped**: Claude Code does not load 
 ### `MAP_UNUSED`
 
 - **Default:** `warning`
-- **What:** No declared check names a table of this map, in its `sql` or its `examined`, so no check runs it. Found from config alone: the module is not loaded, so one that could not be is still named.
-- **Why `warning`:** the map may serve `vat resources query` alone, which config cannot show.
+- **What:** No declared check names a table of this map or reduce, in its `sql` or its `examined`, nor of a reduce that reads one, so no check runs it. A map that only an unused reduce reads is unused too. Found from config alone: the module is not loaded, so one that could not be is still named.
+- **Why `warning`:** it may serve `vat resources query` alone, which config cannot show.
 - **Emitted by:** `vat resources check`, and `vat validate`'s `checks` phase. A run narrowed by `--check` does not ask.
-- **Fix:** Name one of its tables in a check, or remove the map. If only `vat resources query` uses it, set `resources.validation.severity.MAP_UNUSED` to `ignore`, which silences it for every map.
+- **Fix:** Name one of its tables in a check, or remove it. If only `vat resources query` uses it, set `resources.validation.severity.MAP_UNUSED` to `ignore`, which silences it for every map and reduce.
 
 ## Meta Codes
 
@@ -1467,7 +1467,7 @@ the moved-aside entry. There is no partial remove: an entry is on its path, whol
   - **Rows the check could not interpret.** The statement ran, but a row's reserved column holds a value it cannot mean — `finding_severity` other than exactly `error`, `warning` or `info` (`'high'`, `'Error'`, `'ignore'`, a number), a `finding_line` or `finding_column` that is not a positive integer, or a `finding_column` with no `finding_line`. The message names the row and the value ("ran and selected N rows, but row 3's finding_severity = "high" is not one of error | warning | info"), none of that check's rows are reported, and its cost record carries `broken: true` **with** `rows` — `rows` is present exactly when the statement completed.
   - **A run stopped while a check's rows were being converted.** The statement had finished; turning its rows into findings runs in this process, and a budget kill or death there records that check as `broken` with its `rows`, beside the run's own interrupted-run finding.
   - **An `examined` statement with no count.** A check's declared `examined` statement failed, or returned anything but one row of one column holding a non-negative integer (the finding then carries `reason: {statement: "examined", rows, columns?, value?, allowed}`). The violations statement ran, but nothing says what it ranged over, so none of its rows are reported and its cost record carries `broken: true` with `rows` and no `examined`.
-  - **A derived relation it reads refused.** The statement names a relation a lens could not evaluate — `changed_files` without `--base`, with a ref that names no commit or shares no history with HEAD, outside a git working tree, or a statement defining a CTE named `changed_files`, `git_content` or a `tsconfig_*` relation ("`changed_files` is a reserved relation name; rename the CTE"), or a `workspace_*` relation the workspace step refused (see the workspace refusals below), or a `tsconfig_*` relation its step refused, or `git_content` or a `tsconfig_*` relation in a tree that is not a git repository (a real repository with no git binary fails the whole run instead; see known-defects.md). The finding carries `reason: {refusal: <code>}` — `USAGE_INVALID`, `CONFIG_INVALID` (a [map](#map-codes-of-one-file) whose module cannot be used, or that no file reaches), `BACKEND_UNAVAILABLE`, `INPUT_UNREADABLE` or `RUN_INCOMPLETE` (a refusal a rerun may answer: a workspace root's input or a `tsconfig_*` parse that hit the time cap, changed under the run, lost its parse worker, or met a busy file or a machine out of open files; a heap, stack or byte cap is the same every run, so it is `INPUT_UNREADABLE`), the code `vat resources query` exits with for the same statement — and the message names the cause and its fix (for `changed_files`, the merge base of `<ref>` and HEAD is what it diffs against). Only the checks that read the relation are broken; the rest of the run is unaffected.
+  - **A derived relation it reads refused.** The statement names a relation a lens could not evaluate — `changed_files` without `--base`, with a ref that names no commit or shares no history with HEAD, outside a git working tree, or a statement defining a CTE named `changed_files`, `git_content` or a `tsconfig_*` relation ("`changed_files` is a reserved relation name; rename the CTE"), or a `workspace_*` relation the workspace step refused (see the workspace refusals below), or a `tsconfig_*` relation its step refused, or `git_content` or a `tsconfig_*` relation in a tree that is not a git repository (a real repository with no git binary fails the whole run instead; see known-defects.md). The finding carries `reason: {refusal: <code>}` — `USAGE_INVALID`, `CONFIG_INVALID` (a [map](#map-codes-of-one-file) whose module cannot be used, or that no file reaches, or a [reduce](#codes-of-a-reduce) that is wrong as written), `BACKEND_UNAVAILABLE`, `INPUT_UNREADABLE` or `RUN_INCOMPLETE` (a refusal a rerun may answer: a workspace root's input or a `tsconfig_*` parse that hit the time cap, changed under the run, lost its parse worker, or met a busy file or a machine out of open files; a heap, stack or byte cap is the same every run, so it is `INPUT_UNREADABLE`; for a [reduce](#codes-of-a-reduce), either code), the code `vat resources query` exits with for the same statement — and the message names the cause and its fix (for `changed_files`, the merge base of `<ref>` and HEAD is what it diffs against). Only the checks that read the relation are broken; the rest of the run is unaffected.
 - **Why it matters:** A `vat resources check` violation carries `CUSTOM:<name>`, which an adopter may downgrade or ignore. If "the check is broken" shared that code, `severity: { 'CUSTOM:foo': ignore }` would also silence "foo could not run", and a renamed projection column would end a gate at exit 0.
 - **Fix:** Fix the check or the population the message names. This code cannot be downgraded or waived, by design.
 
@@ -1880,6 +1880,21 @@ given), breaks every check that reaches it (`RESOURCE_CHECK_BROKEN`, with the co
 one no file reaches: a check's own `allowEmpty` does not. What config alone shows refuses the whole
 run: an unknown key of a map, a bad name, a glob that starts with `!`, a `module` file that is not there. A key of
 `resources` misspelt, `unmaped` for `unmapped`, is only warned of on stderr, and the maps then get the files it was to keep out.
+
+### Codes of a reduce
+
+A reduce is a module `resources.reduces` names ([how to configure one](../packages/cli/docs/resources.md#reduces-rows-from-rows)).
+One with no rows to give breaks every check that reaches it, through another reduce or not (`RESOURCE_CHECK_BROKEN`, with
+the code in `reason.refusal`), and `vat resources query` exits with it. Other checks run.
+
+| Code | When |
+|---|---|
+| `CONFIG_INVALID` | It is wrong as written: its module cannot be used, `rows` and the module's `input.rows` name different lists, or a statement does not compile, calls a function whose answer is not fixed (`random()`, `date('now')`), or does not select exactly the columns its list declares, and `root` in a run of several roots. The rows do not matter: it is refused over none too |
+| `INPUT_UNREADABLE` | It failed over the rows of this run. The message holds `REDUCE_FAILED`: a statement failed on a value (a date function given `'now'` out of a column, a `root` that is null or no root of the run), a text holds a NUL, a value is not of its column's type, a cap was passed, or the module threw or returned a row its tables do not allow |
+| `RUN_INCOMPLETE` | It ran out of time, or its thread was lost. Run again |
+| The code of what it reads | A map, a reduce or a relation below it has no rows to give. The message names each reduce on the way |
+
+What config alone shows refuses the whole run (`CONFIG_INVALID`): an unknown key, a bad name, one a map has, reduces that read each other, a `module` file that is not there.
 
 **Declared reads.** A relation computed by a resolve step reads only the files its own inputs name,
 and only as the routing already reads them: no file is extracted on request.

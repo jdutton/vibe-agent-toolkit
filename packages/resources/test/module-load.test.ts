@@ -116,8 +116,8 @@ describe('a module that is refused', () => {
     ['a module that writes to a built-in', '\nArray.prototype.last = 1;', 'tools/rule.ts:2: It threw an error', 'TypeError: Cannot add property last, object is not extensible'],
     ['what is not an object given', `${HEAD} export default defineMap(null);`, 'tools/rule.ts: It gives `defineMap` no `map` function', null],
     ['a default passed on by `export *`', "import d from './all.ts';", 'tools/rule.ts:1: `./all.ts` exports no `default`. If it is a type, mark it with `import type`', null, { 'tools/all.ts': "export * from './a.ts';", 'tools/a.ts': 'export default 1;' }],
-    ['no default export', 'export const a = 1;', 'tools/rule.ts: Its default export is not what `defineMap` returns', null],
-    ['a default export of its own', 'export default { map: () => ({}) };', 'tools/rule.ts: Its default export is not what `defineMap` returns', null],
+    ['no default export', 'export const a = 1;', 'tools/rule.ts: Its default export is not what `defineMap` or `defineReduce` returns', null],
+    ['a default export of its own', 'export default { map: () => ({}) };', 'tools/rule.ts: Its default export is not what `defineMap` or `defineReduce` returns', null],
   ])('for %s', async (_what, source, message, thrown, others = {}) => {
     const refusal = await refused(source, { others });
     expect(refusal).toMatchObject({ code: 'CONFIG_INVALID', message, thrown });

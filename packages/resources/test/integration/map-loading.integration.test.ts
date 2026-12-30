@@ -8,12 +8,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ModuleJob } from '../../src/modules/jobs.js';
 import { runRootOf } from '../../src/projection/identity.js';
-import { absentMapModule, loadMaps } from '../../src/projection/map-loading.js';
+import { absentModule, filesOfModules, loadMaps, reduceLoader } from '../../src/projection/map-loading.js';
 import type { RowSetDigests } from '../../src/projection/row-set-id.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
 import type { MapConfig } from '../../src/schemas/project-config.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { answering, jobsHere } from '../helpers/map-modules.js';
+import { reducing } from '../helpers/reduce-modules.js';
 import { createGitRepo } from '../test-helpers.js';
 
 const TOKEN = 'made-up-token-41';
@@ -35,6 +36,7 @@ const FILES = {
   'tools/imports-credentials.ts': importing('../credentials.json'),
   'tools/imports-link.ts': importing('./data.json'),
   'credentials.json': JSON.stringify({ token: TOKEN }),
+  'tools/sum.ts': reducing('return { seen: [] };', "{ input: { rows: { needs: { path: { type: 'text' } } } }, tables: { seen: { n: { type: 'integer' } } } }"),
 };
 let repo = '';
 let outer = '';
@@ -69,7 +71,7 @@ const searchOf = (match: string): MapConfig => ({ module: 'vat:text-search', inc
 /** What came of a map whose config, in `project/`, names this module: loaded, or why not. */
 async function loading(module: string, root = repo, configDir = safePath.join(root, 'project')): Promise<string> {
   const maps = { raw_sizes: { module, include: ['**'] } };
-  const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, root: runRootOf(root), runJob: jobsHere(), store: undefined });
+  const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, around: filesOfModules(() => runRootOf(root)), runJob: jobsHere(), store: undefined });
   return loaded[0]?.name ?? refused.get('raw_sizes')?.message ?? 'neither';
 }
 
@@ -113,14 +115,42 @@ describe('a map\'s module', () => {
   it('is not looked for when it is the search VAT ships, so no file of the project is listed', async () => {
     const snapshots = (): number | undefined => readWorkCounters()['git.snapshots'];
     const before = snapshots();
-    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, root: runRootOf(repo), runJob: jobsHere(), store: undefined });
+    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, around: filesOfModules(() => runRootOf(repo)), runJob: jobsHere(), store: undefined });
     expect([loaded.map(({ name }) => name), snapshots()]).toEqual([['repo_text'], before]);
   });
 
   it('that is no file is known from config', () => {
     const maps = { raw_here: { module: '../tools/plain.ts', include: ['**'] }, raw_gone: { module: './gone.ts', include: ['**'] } };
-    expect(absentMapModule(maps, safePath.join(repo, 'project'))).toBe('resources.maps.raw_gone.module names no file: ./gone.ts');
-    expect(absentMapModule({ repo_text: searchOf('a') }, repo)).toBeUndefined();
+    expect(absentModule({ maps }, safePath.join(repo, 'project'))).toBe('resources.maps.raw_gone.module names no file: ./gone.ts');
+    expect(absentModule({ maps: { repo_text: searchOf('a') }, reduces: { all_gone: { module: './gone.ts', rows: { needs: 'SELECT 1' } } } }, repo)).toBe('resources.reduces.all_gone.module names no file: ./gone.ts');
+    expect(absentModule({ maps: { repo_text: searchOf('a') } }, repo)).toBeUndefined();
+  });
+});
+
+describe('a reduce', () => {
+  const SQL = { needs: 'SELECT path FROM git_content' };
+
+  it('is loaded from where a map\'s module may be, once each, and refused by the same words', async () => {
+    const reduces = Object.fromEntries(([
+      ['sum_plain', 'sum.ts', SQL], ['sum_ignored', 'ignored.ts', SQL], ['sum_hidden', '.env.ts', SQL], ['sum_map', 'plain.ts', SQL], ...(linking === null ? [] : [['sum_linked', 'linked.ts', SQL] as const]),
+      ['sum_more', 'sum.ts', { ...SQL, neds: 'SELECT 1' }], ['sum_less', 'sum.ts', { neds: 'SELECT 1' }],
+    ] as const).map(([name, file, rows]) => [name, { module: `../tools/${file}`, rows }]));
+    const before = readWorkCounters()['reduce.modulesLoaded'];
+    const load = reduceLoader({ reduces, configDir: safePath.join(repo, 'project'), around: filesOfModules(() => runRootOf(repo)), runJob: jobsHere() });
+    const said = Object.fromEntries(await Promise.all(Object.keys(reduces).map(async (name) => {
+      const answer = await load(name);
+      return [name, answer.ok ? answer.reached.statements : answer.refusal.message] as const;
+    })));
+    expect(said).toEqual({
+      sum_plain: SQL,
+      sum_ignored: expect.stringMatching(/^The reduce `sum_ignored` cannot be used\. tools\/ignored\.ts: /u),
+      sum_hidden: expect.stringContaining('tools/.env.ts: It is a credential file'),
+      sum_map: expect.stringContaining('It is a map, and config names it as a reduce'),
+      ...(linking === null ? {} : { sum_linked: expect.stringContaining('tools/linked.ts: It is reached through a symbolic link') }),
+      sum_more: 'The reduce `sum_more` cannot be used. resources.reduces.sum_more.rows gives `neds`, which its module does not ask for: it asks for `needs`',
+      sum_less: 'The reduce `sum_less` cannot be used. resources.reduces.sum_less.rows has no statement for `needs`, which its module asks for',
+    });
+    expect(readWorkCounters()['reduce.modulesLoaded'] - before).toBe(Object.keys(reduces).length);
   });
 });
 
@@ -136,7 +166,7 @@ let store: FakeFactStore;
 /** Loads both maps as a run does. */
 function loadBoth(seen: (job: ModuleJob) => void, parameters: Record<string, number> = { limit: 1 }, runtimeDigest = 'one'): ReturnType<typeof loadMaps> {
   const maps = { raw_rule: { module: `./${RULE}`, include: ['**'], parameters }, raw_other: { module: './tools/other.ts', include: ['**'] } };
-  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, root: runRootOf(edited), runJob: jobsHere(seen), store: { reads: runStoredReads().of(store), runtimeDigest } });
+  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => runRootOf(edited)), runJob: jobsHere(seen), store: { reads: runStoredReads().of(store), runtimeDigest } });
 }
 /** A run of both maps: what identifies the rows of each, why one is refused, and how many modules it ran. */
 async function reached({ parameters = { limit: 1 }, runtimeDigest = 'one' }: { parameters?: Record<string, number>; runtimeDigest?: string } = {}): Promise<{ rule: RowSetDigests | undefined; other: RowSetDigests | undefined; refusal: string | undefined; ran: number }> {
@@ -220,7 +250,7 @@ describe('what identifies a map\'s rows, over a store that holds what its module
   it('is, for a search, what its patterns make it, and one of the same patterns shares them', async () => {
     let ran = 0;
     const search = async (maps: Record<string, MapConfig>): Promise<(RowSetDigests | undefined)[]> => {
-      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, root: runRootOf(edited), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
+      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => runRootOf(edited)), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
       return loaded.map(({ digests }) => digests);
     };
     const [first, same, other] = await search({ text_one: searchOf('a'), text_same: searchOf('a'), text_other: searchOf('b') });
