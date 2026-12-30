@@ -13,7 +13,7 @@ import { README_MAPS } from '../readme-maps.js';
 const LATER = changed(TODAY, ADDITIONS.flatMap(({ changes }) => changes));
 
 /** Files of `test/modules` that compile whatever is added. */
-const MODULES = { 'paired-marks.map.ts': null, 'types.ts': null, 'written-values.map.ts': null };
+const MODULES = { 'bare-fetch.map.ts': null, 'guarded-calls.map.ts': null, 'paired-marks.map.ts': null, 'types.ts': null, 'written-values.map.ts': null };
 
 /** The README's own. */
 const README = Object.fromEntries(README_MAPS.map((code, at) => [`readme-${String(at)}.ts`, code]));

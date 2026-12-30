@@ -34,7 +34,7 @@ on every run. As a map and a reduce, intended and not yet written:
 3. **Finding.** It names the file and the missing read, in the check finding format.
 
 Edit one file and only its map re-runs; the join runs over stored rows. This map is the kind a
-project writes for itself: it takes `ts` and reads the file's syntax tree. Until it is written the test stays as it is.
+project writes for itself: it takes `ts`, reads the file's syntax tree and asks what a name in it refers to. Until it is written the test stays as it is.
 
 ## Which tool to reach for
 

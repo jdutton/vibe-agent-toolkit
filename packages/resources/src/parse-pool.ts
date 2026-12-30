@@ -2270,6 +2270,7 @@ function leavesParserDirty(response: ParseWorkerAnswerBody): boolean {
   if (!('module' in response)) return false;
   const { module } = response;
   if ('threw' in module) return module.threw;
+  if ('outcome' in module && module.outcome === 'spoiled') return true;
   return (Array.isArray(module) ? module as readonly MapAnswer[] : [module]).some((answer) => 'limit' in answer && answer.limit === 'stackMb');
 }
 

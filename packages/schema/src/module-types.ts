@@ -90,3 +90,23 @@ export type DataNode = DataObject | DataArray | DataScalar | DataAlias;
 export interface DataTree { readonly documents: readonly DataNode[] }
 /** The node at a path, or null. A number is a list's index, or the key with that text; a string is only a key. An alias at the end is itself the answer. */
 export type NodeAt = (from: DataNode, ...path: readonly (string | number)[]) => DataNode | null;
+
+/**
+ * - `hidden`: this file declares it, in a form VAT has on its list of those that hide a global. It says nothing of the
+ *   value: `const { fetch } = globalThis` hides the name and holds the global.
+ * - `imported`: it comes from another module, and `declarationsOf` gives the import. Were that only types or `const enum`s
+ *   there, or only a value where a type is needed, the global would be used after all.
+ * - `possiblyGlobal`: anything else, a `declare` and what VAT does not recognise included. A rule about a global reports it.
+ */
+export type GlobalStatus = 'hidden' | 'imported' | 'possiblyGlobal';
+export type StatusFor<Name> =
+  /** How a use of a name stands to the global of that name. Null for what is no such use, as a member or the name in a declaration: a rule skips it. VAT's guide to maps has the whole list. */
+  (name: Name) => GlobalStatus | null;
+export type DeclarationsFor<Name, Declaration> =
+  /**
+   * What this file declares for a name, imports included, in source order. Empty when it declares nothing with the
+   * meaning this use needs: a type does not answer a value, nor a type-only import a use that runs. Null where no scope
+   * decides, as for a member. Where a name is declared, the answer is that
+   * declaration and those it merges with. It never says what exists at run time. To ask about a global, use `globalStatus`.
+   */
+  (name: Name) => readonly Declaration[] | null;

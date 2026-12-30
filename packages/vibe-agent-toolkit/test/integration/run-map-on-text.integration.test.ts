@@ -4,22 +4,12 @@
  * Integration tier: it reads the build, starts parse threads and asks git what the repository holds.
  */
 
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
-
-import { safePath } from '@vibe-agent-toolkit/utils';
-import { createSymlink, mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type * as Testing from '../../src/testing.js';
 import { memberNames } from '../compile-modules.js';
+import { CAN_LINK, linkedAdopter } from '../linked-adopter.js';
 import { README_MAPS } from '../readme-maps.js';
-
-const PACKAGE = resolveFromImportMeta(import.meta.url, '../..');
-const linking = symlinkCapability();
 
 const MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({
@@ -60,9 +50,9 @@ const README_CASES = [
   { kind: 'raw', parameters: { limit: 4 }, text: 'four\nfives\n', tables: { long_lines: [{ line: 2, length: 5 }] } },
   { kind: 'yaml', parameters: {}, text: COMPOSE, tables: { ports: [{ line: 6, port: '8080:80' }, { line: 7, port: '9000' }, ...[1, 2].flatMap(() => [{ line: 2, port: '80:80' }, { line: 2, port: '443' }])] } },
   { kind: 'ts', parameters: {}, text: "const { env } = process;\nexport const home = process.env.HOME ?? process.env['HOME'];\n", tables: { reads: [{ line: 2, name: 'HOME' }] } },
+  { kind: 'js', parameters: {}, text: "var fetch = require('node-fetch');\nvar WebSocket = require('ws'), WebSocket = globalThis.WebSocket;\nfetch('/a');\nnew WebSocket('/b');\n", tables: { globals: [{ line: 4, name: 'WebSocket' }] } },
 ];
 const FILES = {
-  '.gitignore': 'node_modules\n',
   'vat.yaml': `resources:
   maps:
     raw_words: { module: ./tools/words.ts, include: ['nowhere/**'], parameters: { limit: 3 } }
@@ -92,28 +82,12 @@ export default defineMap({ input: { kinds: ['ts'] }, tables: { names: { name: { 
   'tools/stops.ts': "console.log('loading'); throw new Error('no');\n",
 };
 
-let adopter = '';
-let testing: typeof Testing;
-
-beforeAll(async () => {
-  adopter = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-testing-'));
-  for (const name of ['node_modules', 'tools']) mkdirSyncReal(safePath.join(adopter, name));
-  for (const [name, text] of Object.entries(FILES)) writeFileSync(safePath.join(adopter, name), text);
-  spawnSync(gitExecutable(), ['init', '-q', adopter], { stdio: 'ignore' });
-  if (linking === null) return;
-  createSymlink(linking, PACKAGE, safePath.join(adopter, 'node_modules/vibe-agent-toolkit'), 'junction');
-  const require = createRequire(safePath.join(adopter, 'package.json'));
-  testing = await import(pathToFileURL(require.resolve('vibe-agent-toolkit/testing')).href) as typeof Testing;
-});
-
-afterAll(() => {
-  rmSync(adopter, { recursive: true, force: true });
-});
+const adopter = linkedAdopter(FILES);
 
 const run = (text: string, map = 'raw_words', config = 'vat.yaml', kind = 'raw'): ReturnType<typeof Testing.runMapOnText> =>
-  testing.runMapOnText({ config: pathToFileURL(safePath.join(adopter, config)), map, kind: kind as 'raw', text });
+  adopter().testing.runMapOnText({ config: adopter().urlOf(config), map, kind: kind as 'raw', text });
 
-describe.skipIf(linking === null)('runMapOnText', () => {
+describe.skipIf(!CAN_LINK)('runMapOnText', () => {
   it('gives the rows a run would store, with the parameters of config, and what the module printed', async () => {
     const result = await run('a long -');
 
@@ -187,10 +161,10 @@ describe.skipIf(linking === null)('runMapOnText', () => {
   });
 });
 
-describe.skipIf(linking === null)('runCheckOnFiles', () => {
+describe.skipIf(!CAN_LINK)('runCheckOnFiles', () => {
   it('gives the check over the files, by the name a package that links this one imports', async () => {
     const files = { 'docs/a.md': '/home/someone\n' };
-    expect(await testing.runCheckOnFiles({ config: pathToFileURL(safePath.join(adopter, 'search.yaml')), check: 'no-home-paths', files }))
+    expect(await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('search.yaml'), check: 'no-home-paths', files }))
       .toStrictEqual({ outcome: 'failed', rows: [{ path: 'docs/a.md', finding_line: 1 }], findings: [], examined: 1, printed: [] });
   });
 });

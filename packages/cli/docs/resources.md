@@ -1354,6 +1354,35 @@ resources:
   file with an error or with newer syntax fails its maps with `TS_PARSE_ERROR`. All of it is frozen: a write throws, and so does `tree.update`.
   `positionAt(node.getStart())` is a node's line and column. Take the types from `vibe-agent-toolkit/authoring`
   (`import { type ts }`), so that they are those of the trees. Test a list of the tree's with `Array.isArray`, and an error a `ts` function throws by its `name`: neither is `instanceof` the `Array` or `Error` of your module. TypeScript is loaded only when a script has no stored rows. There is no type checker: a map sees one file.
+- **What a name in a script refers to.** `declarationsOf(name)` gives what the file declares for it, imports included: an empty list when
+  it declares nothing the use needs (a type does not answer a value, nor `import type` a use that runs), and null where no scope decides.
+  Where a file declares a name twice against the rules (`const fetch = 1; class fetch {}`), only the first is given. Plain JavaScript is read
+  as strict code: a function in a block is not seen outside it. Of a `var` and a function with one name, only the function is given.
+  A rule about a global asks `globalStatus(name)`, and skips a null: that is no use of a name the file could declare, but a member (`api.fetch`), a key, a label,
+  a name in `export ... from`, or the name in a declaration (for that last one `declarationsOf` gives the declaration). A use gets one of three:
+  - `hidden`: the file's own declaration hides the global, though its value may still be the global's (`const { fetch } = globalThis`).
+  - `imported`: it is whatever the other module has under that name. Were that only a type or a `const enum` there, or a namespace
+    of nothing else, the global could be used after all: this one file cannot tell.
+  - `possiblyGlobal`: anything else and whatever is in doubt, so report it.
+
+  VAT says `hidden` or `imported` only where its own reading of the file and TypeScript's agree; otherwise the answer is `possiblyGlobal`.
+  Both are said of the file as written, and as TypeScript 6.0.3 emits it, for a program that compiles without errors, to CommonJS or ES modules for the
+  targets ES2015 to ESNext. They do not cover System, AMD or UMD output, another compiler's or another version's, or a script that holds
+  `<!--` or `-->`, which a browser takes for a comment. They rest on the forms of code VAT has tried, so they are no proof against code written to deceive.
+  In doubt are, among others:
+  - a use with a second declaration of the name near it that TypeScript could take for the one meant, as in
+    `import { fetch } from 'm'; function get(a = fetch) { function fetch() {} }`;
+  - a `declare`, a `const enum`, a class expression's own name, and any name inside `with`;
+  - a `var`, function or `enum` at the top level of a file with no `import` or `export`. So a use of `var fetch = require('node-fetch')` is
+    `possiblyGlobal`: a rule can allow it by the `require` in what `declarationsOf` gives ([an example](../../vibe-agent-toolkit/README.md#writing-a-map));
+  - a namespace used as a value or in `import a = N`, and an enum's member used as a type (`let a: E.A`);
+  - a name that TypeScript may move when it compiles for an older target: one that a pattern in a function's parameters declares, used
+    elsewhere in those parameters (`({ fetch }, get = fetch) => get`), one that a `for...of` declares, used in what it goes over, and one that a script's top-level `catch` takes apart;
+  - in a class with decorators, a type in a signature, unless a class or an `enum` of the file's own declares it;
+  - an import in the key of a `declare` or `abstract` member (`@d declare [fetch]: string`).
+
+  Compare the spelling first, then ask: the first question about a file parses it once more, and up to twice more when it is
+  plain JavaScript or has no `import` or `export`. For a very large file that takes memory too, out of what one file may use.
 - **Nothing runs that no statement names.** A map no check names is the
   [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
 - **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they

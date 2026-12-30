@@ -1,12 +1,12 @@
 /** What a module of an adopter's is written with: `defineMap`, and the types of what it declares, receives and returns. `ts` is the types of TypeScript 6.0.3, which VAT parses with. */
 
 import type {
-  DataKind, DataTree, Defined, Given, MapKind, MapSpec, NodeAt, NoParameters, ParameterSpecs, Rows, Source, TableSpecs, TsKind,
+  DataKind, DataTree, DeclarationsFor, Defined, Given, MapKind, MapSpec, NodeAt, NoParameters, ParameterSpecs, Rows, Source, StatusFor, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
 import type * as ts from 'typescript';
 
 export type {
-  ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, Json, MapKind, MapSpec, NodeAt, Parameters,
+  ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, GlobalStatus, Json, MapKind, MapSpec, NodeAt, Parameters,
   ParameterSpec, ParameterSpecs, ReadColumn, Row, Rows, Source, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
 
@@ -17,8 +17,11 @@ export type MapInput<I extends MapSpec, P extends ParameterSpecs = NoParameters>
   Parsed<I['kinds'][number]> & Source & Given<P>;
 export type Parsed<K extends MapKind> =
   K extends DataKind ? { readonly kind: K; readonly tree: DataTree; readonly nodeAt: NodeAt }
-  : K extends TsKind ? { readonly kind: K; readonly tree: ts.SourceFile; readonly ts: TsApi }
+  : K extends TsKind ? { readonly kind: K; readonly tree: ts.SourceFile; readonly ts: TsApi; readonly declarationsOf: DeclarationsOf; readonly globalStatus: AskGlobal }
   : K extends 'raw' ? { readonly kind: K; readonly binary: boolean } : never;
+
+export type DeclarationsOf = DeclarationsFor<ts.Identifier, ts.Declaration>;
+export type AskGlobal = StatusFor<ts.Identifier>;
 
 /** Tests TypeScript 7.1 has under no such name, so `TsApi`, which it has all of, leaves them out: compare `node.kind`. */
 type Renamed = 'isAccessor' | 'isAssertClause' | 'isAssertEntry' | 'isBuildCommand' | 'isBundle' | 'isClassLike' | 'isCommaListExpression'

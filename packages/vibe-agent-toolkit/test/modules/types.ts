@@ -1,7 +1,7 @@
 /** What the types accept and refuse, today and after every addition `later-types.ts` lists. */
 
 import {
-  defineMap, type ColumnSpec, type DataKind, type DataNode, type DataTree, type Defined, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
+  defineMap, type AskGlobal, type ColumnSpec, type DataKind, type DataNode, type DataTree, type DeclarationsOf, type Defined, type GlobalStatus, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
   type Parsed, type ReadColumn, type Row, type Rows, type Source, type TableSpecs, type ts, type TsApi, type TsKind,
 } from 'vibe-agent-toolkit/authoring';
 
@@ -63,6 +63,8 @@ export function receives(file: MapInput<typeof raw>): number {
 export function receivesData(file: MapInput<{ readonly kinds: readonly ['json', 'yaml', 'raw'] }>): number {
   // @ts-expect-error only a parsed file has a tree
   take(file.tree);
+  // @ts-expect-error only a script has names in a scope
+  take(file.declarationsOf);
   if (file.kind === 'raw') return file.binary ? 0 : file.text.length;
   const kind: DataKind = file.kind;
   const { documents: [first] }: DataTree = file.tree;
@@ -102,6 +104,23 @@ export function receivesTree(file: MapInput<{ readonly kinds: readonly ['ts', 't
 export function staticMembers(tree: ts.SourceFile, api: TsApi): number {
   const members = tree.statements.flatMap((statement) => (api.isClassDeclaration(statement) ? [...statement.members] : []));
   return members.filter((member) => api.canHaveModifiers(member) && (member.modifiers ?? []).some(({ kind }) => kind === api.SyntaxKind.StaticKeyword)).length;
+}
+/** What a name refers to, for a file of any kind that TypeScript reads. */
+export function resolvesNames(file: MapInput<{ readonly kinds: readonly ['ts', 'tsx', 'dts', 'js'] }>, name: ts.Identifier): GlobalStatus | null {
+  const [of, ask]: [DeclarationsOf, AskGlobal] = [file.declarationsOf, file.globalStatus];
+  const found = of(name);
+  // @ts-expect-error no scope may decide
+  take(found.length);
+  // @ts-expect-error the list is not the map's to change
+  found?.push(name);
+  // @ts-expect-error a node that is no name
+  ask(file.tree);
+  // @ts-expect-error nor is there always a status
+  const status: GlobalStatus = ask(name);
+  take(status);
+  // @ts-expect-error an answer VAT does not give
+  if (ask(name) === 'global') return null;
+  return found?.some((each) => file.ts.isImportSpecifier(each)) === true ? 'imported' : ask(name);
 }
 /** What the tree's own compiler offers and a map does not get. */
 export function notOffered(node: ts.Node, api: TsApi): void {

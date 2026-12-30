@@ -1,14 +1,8 @@
 /**
  * The ONE severity vocabulary a VAT finding carries.
  *
- * 🔑 There were seven. `error|warning|info` was declared three separate times
- * (`OkfSeverity`, `ConsistencyIssueSeverity`, `ProjectionConditionSeveritySchema`),
- * two lanes used the two-member prefix, `vat claude context` spelled the middle
- * level `warn` and kept a translation function as "the one place the two meet",
- * and three producers typed the field `string`. Every renderer and every CI
- * adapter was written per vocabulary. This module is the definition every one of
- * them now imports; a lane that wants a fourth level, or a different spelling,
- * has to change it here where every other lane will see the diff.
+ * A lane that wants a fourth level, or a different spelling, changes it here,
+ * where every other lane sees the diff.
  *
  * Its own module, and a leaf one, on purpose: `validation-codes.ts` derives
  * `IssueSeverity` (this plus `ignore`) from it and `report.ts` builds the finding
@@ -51,11 +45,8 @@ export function compareSeverity(a: RankedSeverity, b: RankedSeverity): number {
 /**
  * The stronger of two severities.
  *
- * The one operation a lane that raises a stored severity needs. ⛔ It grades
- * UPWARD only, by construction: the result is never weaker than either input,
- * so a caller cannot use it to demote a finding — a defect this repo shipped
- * once, when `vat claude context` re-derived a severity from the code alone and
- * silently reported an `error` condition as `info`.
+ * It grades upward only: the result is never weaker than either input, so a
+ * caller cannot use it to demote a finding.
  *
  * @param a - One severity
  * @param b - Another

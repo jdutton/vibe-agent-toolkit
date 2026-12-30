@@ -47,6 +47,12 @@ export type ModuleJob = CompileJob | DescribeJob | RawJob | DataJob | TsJob;
 /** Whether a job of each task maps a file, which a run reports as its progress: each task says so, or this does not compile. */
 export const MAPS_A_FILE: Readonly<Record<ModuleJob['task'], boolean>> = { compile: false, describe: false, raw: true, data: true, ts: true };
 
+/**
+ * TypeScript threw in a map's question about a name, which leaves it unfit to read more, so the job ended with that map,
+ * and so must its thread. `answer` is the map's: it failed, whether or not it caught the error.
+ */
+export interface Spoiled { readonly outcome: 'spoiled'; readonly answer: MapAnswer }
+
 interface Answers {
   readonly compile: CompileAnswer;
   readonly describe: DescribeAnswer;
@@ -54,7 +60,7 @@ interface Answers {
   readonly raw: readonly MapAnswer[];
   /** As for `raw`, or why no map could be given the file. */
   readonly data: readonly MapAnswer[] | UnreadData;
-  readonly ts: readonly MapAnswer[] | UnreadTs;
+  readonly ts: readonly MapAnswer[] | UnreadTs | Spoiled;
 }
 export type ModuleJobAnswer<Job extends ModuleJob = ModuleJob> = Answers[Job['task']];
 

@@ -28,13 +28,14 @@ const SMALL: Script = { kind: 'ts', text: 'a;' };
 /** Each pool has one thread, so its files share it unless it is ended. A parked one would serve the next pool. */
 afterEach(__closeParkedParseWorkersForTest);
 const pools = limitedPools();
-const compiles = sharedPool();
+/** What compiles the maps, and then reads one file after another. */
+const shared = sharedPool();
 let map: LoadedMap<'ts' | 'js'>;
 let second: LoadedMap<'ts' | 'js'>;
 let overflows: LoadedMap<'ts' | 'js'>;
 
 async function mapOf(body: string): Promise<LoadedMap<'ts' | 'js'>> {
-  const load = await loadMap({ files: filesOf({ [ENTRY]: dataAnswering(body, ['ts', 'js']) }), runJob: compiles().runModuleJob }, { module: ENTRY, parameters: {} });
+  const load = await loadMap({ files: filesOf({ [ENTRY]: dataAnswering(body, ['ts', 'js']) }), runJob: shared().runModuleJob }, { module: ENTRY, parameters: {} });
   if (!load.ok || !reads(load.map, 'ts') || !reads(load.map, 'js')) throw new Error('It did not load');
   return load.map;
 }
@@ -52,6 +53,7 @@ type Read = (pool: ParsePool, script: Script) => Promise<unknown>;
 const mapped = (pool: ParsePool, { kind, text }: Script, maps = [map]): Promise<readonly MapOutcome[]> => mapFile(pool.runModuleJob, maps, { kind, text, byteLength: text.length }, { keepPrinted: false });
 const rows: Read = (pool, { kind, text }) => pool.rowSets({ parser: 'ts', variant: kind, consumers: ['ts'] }, text, text.length, false);
 const compiled: Read = (pool, { kind, text }) => pool.runModuleJob({ task: 'compile', path: `tools/rule.${kind}`, content: text }, text.length);
+const overflowed = { state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message: expect.stringMatching(/^The map ran out of its 1 MiB of stack: it called itself too deep/) as unknown };
 const refused = { state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message: 'Reading the file or mapping it ran out of its 1 MiB of stack' };
 const STACK = { limit: 'stackMb' };
 
@@ -61,17 +63,16 @@ describe.each<readonly [string, Read, refusal: unknown, readonly Pair[]]>([
   // It reads the second pair right either way.
   ['the compiler of a module', compiled, { problem: 'It is nested too deep to compile' }, [PAIRS[0], PAIRS[2]]],
 ])('after a file that overflowed the stack, %s', (_who, read, refusal, pairs) => {
-  const pool = sharedPool();
   const alone = new Map<Script, unknown>();
-  beforeAll(async () => { for (const [, , next] of pairs) alone.set(next, await read(pool(), next)); });
+  beforeAll(async () => { for (const [, , next] of pairs) alone.set(next, await read(shared(), next)); });
 
   it.each(pairs)('read the next as they do alone, though the parser was left %s', async (_what, first, next) => {
-    expect(await read(pool(), first).catch((error: unknown) => error)).toMatchObject(refusal as object);
-    expect(await read(pool(), next)).toStrictEqual(alone.get(next));
+    expect(await read(shared(), first).catch((error: unknown) => error)).toMatchObject(refusal as object);
+    expect(await read(shared(), next)).toStrictEqual(alone.get(next));
   });
 });
 
-describe('a thread whose job overflowed the stack', () => {
+describe('a thread whose job was stopped', () => {
   it('is replaced once for a file, however many maps read it, and leaves the jobs behind it to the next', async () => {
     const pool = pools();
     started = 0;
@@ -84,7 +85,7 @@ describe('a thread whose job overflowed the stack', () => {
   it('is replaced when a map itself overflowed, and the map beside it keeps its rows', async () => {
     const pool = pools();
     started = 0;
-    expect(await mapped(pool, SMALL, [overflows, second])).toMatchObject([{ state: 'refused', code: 'PARSE_LIMIT_EXCEEDED' }, factsOf('second')]);
+    expect(await mapped(pool, SMALL, [overflows, second])).toMatchObject([overflowed, factsOf('second')]);
     expect(await mapped(pool, SMALL, [second])).toStrictEqual([factsOf('second')]);
     expect(started).toBe(2);
   });

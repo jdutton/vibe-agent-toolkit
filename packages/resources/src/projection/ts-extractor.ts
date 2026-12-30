@@ -286,6 +286,17 @@ export function extractTsRowSets(typescript: VendoredTypeScript, input: TsExtrac
 }
 
 /**
+ * @param typescript - The loaded TypeScript
+ * @param input - The decoded text and its variant
+ * @returns What `createSourceFile` is called with. A map's question about a name (`modules/inside-names.ts`) parses the
+ *   text again by these, for the same tree
+ */
+export function parseArguments(typescript: VendoredTypeScript, { text, variant }: TsExtractInput): Parameters<VendoredTypeScript['createSourceFile']> {
+  const options = { languageVersion: typescript.ScriptTarget.Latest, jsDocParsingMode: typescript.JSDocParsingMode.ParseForTypeErrors };
+  return [SYNTHETIC_NAMES[variant], text, options, false, scriptKindOf(typescript, variant)];
+}
+
+/**
  * Parse one file: the nesting pre-scan, then the parse, then its diagnostics. A map's tree
  * (`modules/closed-typescript.ts`) comes from here too, so both read and refuse alike.
  *
@@ -302,13 +313,7 @@ export function parseTs(loaded: VendoredTypeScript, input: TsExtractInput, limit
   const deep = factsOutputBreach({}, limits, { rows: 0, bytes: 0, depth });
   if (deep !== undefined) return { outcome: 'breach', limit: deep.limit, found: deep.found };
 
-  const sourceFile = typescript.createSourceFile(
-    SYNTHETIC_NAMES[input.variant],
-    input.text,
-    { languageVersion: typescript.ScriptTarget.Latest, jsDocParsingMode: typescript.JSDocParsingMode.ParseForTypeErrors },
-    false,
-    scriptKindOf(typescript, input.variant),
-  );
+  const sourceFile = typescript.createSourceFile(...parseArguments(typescript, input));
   const first = firstDefect(input.variant, parseDiagnosticsOf(sourceFile));
   if (first !== undefined) {
     return placedDefect('TS_PARSE_ERROR', `TS${String(first.code)}`, first.start, lineStarts(input.text));

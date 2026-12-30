@@ -41,7 +41,7 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   `ts` route no file in common, so today each such job has one consumer. A `.npmrc` has no parsed
   form to share: its reader scans the text. Adopter maps share one parse among themselves, in a job of their own
   (`map-stage.ts`): a file that `data` or `ts` and a map both read is parsed once for each, by the same parser
-  (`data-extractor.ts`, `ts-extractor.ts`). Planned: maps as consumers of the built-in instances' own jobs.
+  (`data-extractor.ts`, `ts-extractor.ts`). A question about a name parses a script once more (see [What VAT deliberately does not do](#what-vat-deliberately-does-not-do)). Planned: maps as consumers of the built-in instances' own jobs.
 - **A map may consume several kinds.** A map declares the kinds it consumes. It runs once per file
   of each kind, on that kind's tree, and writes one set of declared tables whose rows carry the kind
   they came from, so a guard that scans identifiers, Markdown, HCL, KQL and YAML alike is one map
@@ -60,7 +60,7 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
 - **Input.** A map receives the file in memory, never its path: its kind's tree (the parser map's
   tree for an adopter kind, the text for `raw`), its parameters, VAT's line helper and
   text-bounding helper as capabilities, and, for a TypeScript kind, the functions of
-  TypeScript that read a node. Nothing else. Paths join the rows at copy time through the extent, as the
+  TypeScript that read a node and the two that say what a name refers to (`declarationsOf`, `globalStatus`, below). Nothing else. Paths join the rows at copy time through the extent, as the
   built-in row sets do, so identical bytes at two paths share one row set and a rename with
   unchanged bytes moves no row (I2; settled: TypeScript facts come from per-file syntax). A map never
   reads a file, the environment, the network or the clock.
@@ -90,6 +90,32 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   [facade](#soundness-a-served-answer-equals-a-cold-recompute) of the stored reduces, whose members resolve modules. A map
   takes line and column from the line helper it receives, under VAT's line rule: 1-based, the column in UTF-16 code units, CR, LF
   and CRLF one break each, and U+2028 and U+2029 not breaks. The tree's own line methods answer by the same breaks, from 0 as TypeScript's do.
+- **What a name refers to.** A map of a TypeScript kind may ask what the file declares for a name (`declarationsOf`) and how a use
+  stands to the global of that name (`globalStatus`). Built (`modules/inside-names.ts`): the first question about a file parses its
+  text once more, runs TypeScript's binder over that private tree and asks TypeScript's own scope walk, which needs no type
+  checker; the answers are nodes of the frozen tree. A file no map asks about is parsed once. The second tree is there because the
+  binder writes on the one it is given. **Plain JavaScript is bound as TypeScript is.** For JavaScript alone the binder takes `require`,
+  `exports.a =`, `this.a =` and comments for declarations, and puts some where no program has them: a `const` made by a `require` in the
+  function around its block. So the private tree's mark of JavaScript is taken off before it is bound. The type checker shares that
+  binder, so ESLint's scope analysis is the judge there. The walk is corrected in one place: a declaration in a function's body does not answer in that
+  function's parameters or computed name, where the running program cannot see it. **`hidden` and `imported` need two readings to agree.** The program that runs
+  is the one TypeScript emits, and it leaves no local for an exported variable or an import: it rewrites each use it finds by a walk of its own, uncorrected.
+  So the answer is `possiblyGlobal` when the walk met any other declaration of the name on its way, and, for JavaScript and scripts, when the text parsed and bound
+  once more as TypeScript compiles it (with the mark, and not strict) gives another declaration. That third parse is made only for a file with such an answer to
+  confirm. `declarationsOf` keeps the first reading. Agreement is not enough by itself: the declaration must also be of a form that was compiled and run
+  beside a planted global, or for types compiled, and seen to hide it. Those programs are the file as written, and as TypeScript 6.0.3 emits it, for a program that compiles without errors, to CommonJS or ES modules
+  for the targets ES2015 to ESNext. System, AMD and UMD output and other compilers' are not judged, and the answers are no proof against code written to deceive.
+  Of a namespace in several blocks, what the use's own block exports by that name must hide it, because TypeScript takes it for a local there, even where it leaves nothing behind; a variable is the exception. What the top level of a
+  CommonJS file declares is not called `hidden`, since what loads it decides whether that is the global scope. **Nor is what TypeScript may move.** For
+  an older target it takes a pattern out of a function's parameters, and the variable out of a `for...of`, into the body, and leaves what stands
+  beside them. So a name that a parameter's pattern declares is not `hidden` in the rest of those parameters, nor the variable of a `for...of` in what
+  it goes over, nor a pattern's name in a `catch` at a script's top level, where it may become a `var`. **A type or a namespace that runs needs a value to
+  hide it:** `import a = N` and `import a = N.b` keep `N`, and `emitDecoratorMetadata` keeps the types in the signatures of a class that has a decorator. **An import is not called `imported` in the key of a
+  `declare` or `abstract` member:** TypeScript drops an import that nothing else uses, and keeps the key when the member has a decorator. Which kinds of node hold a name, and as
+  what, is a table (`modules/name-kinds.ts`), and a kind it lacks is an error. **What it rests on in TypeScript is in no published
+  type** (`NAME_INTERNALS`, checked as TypeScript loads), so these suites guard an upgrade: cases by hand with each internal broken in turn
+  (`names-internals.test.ts`), the type checker's own answers (`names-checker.system.test.ts`), ESLint's for JavaScript (`names-in-javascript.system.test.ts`), and programs run beside a global
+  (`names-in-programs.system.test.ts`, `names-in-classes.system.test.ts`, and `names-between.system.test.ts` for a second declaration in the way).
 - **Output.** A map declares its outputs, and the declaration is part of its identity. **Tables** are
   the default: strict columns, each text column with a declared length limit, written as rows into
   the store at map time, once per changed file
@@ -537,10 +563,11 @@ replay: it keeps the 50 commits with headroom, and a run needs the live set only
   git content (settled: TypeScript facts come from per-file syntax). Per-program checker memos and
   whole-guard memos are the adopter's (the grain table above).
 - **Parse a file twice for one kind, for a map.** Every map of a kind runs on the one parse of that
-  kind. Two exceptions stand today. A built-in instance (`data` or `ts`) and the maps each parse a file both read, by the one
+  kind. Three exceptions stand today. A built-in instance (`data` or `ts`) and the maps each parse a file both read, by the one
   parser, as each files its own rows and either may be served from the store without the other. And the
   tsconfig step parses each config's text again (`parseJsonText` in `tsconfig-parse.ts`) beside the
-  `data` instance's `jsonc` parse of the same file. A richer fact later comes from a parse level: the level joins
+  `data` instance's `jsonc` parse of the same file. And the first question a map asks about a name in a script parses
+  that file once more, and plain JavaScript or a file with no module syntax up to twice more, for its thread alone: TypeScript's binder writes on the tree it is given, and the one the maps share is frozen. A richer fact later comes from a parse level: the level joins
   the row-set key, a richer level serves a plainer demand, and raising it re-parses each file once.
   Planned only when a built-in fact gets expensive.
 
@@ -550,7 +577,8 @@ replay: it keeps the 50 commits with headroom, and a run needs the live set only
   relation or map name only.
 - **A second parse of one kind** for a richer fact or for an adopter map. One parse per file per kind;
   a richer fact is a parse level, and a kind VAT does not parse has one parser map feeding any number
-  of consumer maps.
+  of consumer maps. The private parse behind the questions about a name is not one: it is of the same text in the same
+  way, no map sees it, and it is there only because the binder writes on its tree.
 - **One map per kind**, each guard's facts folded into it. Two guards would then share a cache key
   and a failure, and editing one would re-map the other's rows; consumer maps share only the parse.
 - **Giving a map the file's path.** Its rows would depend on where the bytes sit, so identical bytes
@@ -732,7 +760,7 @@ parse path imports.
 All are held by `dev-tools/test/parser-import-boundary.test.ts`.
 *Amended 2026-11-28:* the extractor contract is the map contract. A built-in instance and an
 adopter map reach the store through it alike, and a map runs on the one parse made of the file for its kind, never a
-parse of its own: VAT's parse, or, for a kind VAT does not parse, the one parser map whose tree that kind's consumer
+parse of its own (what a name refers to is asked of a second, private one, which no map sees): VAT's parse, or, for a kind VAT does not parse, the one parser map whose tree that kind's consumer
 maps share. Built for `data` and `ts`: the row-set stage is typed for neither, serves the entries it is given
 (`row-set-instances.ts`), and one contract runs over both and over a test-only entry sharing `data`'s parse
 (`resources/test/row-set-entry-contract.test.ts`, `shared-parse.test.ts`). Planned for adopter maps and parser maps.

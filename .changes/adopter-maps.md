@@ -2,7 +2,8 @@
 
 - **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
   makes of each file: its text (`raw`), or a JSON, JSON Lines or YAML file parsed (`json`, `jsonc`, `jsonl`, `yaml`), with where each
-  value is written, or a TypeScript or JavaScript file as TypeScript's own tree (`ts`, `tsx`, `dts`, `js`). The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
+  value is written, or a TypeScript or JavaScript file as TypeScript's own tree (`ts`, `tsx`, `dts`, `js`), with what a name
+  in it refers to and whether it may be a global. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
   files from every map. See `packages/cli/docs/resources.md`.
 - **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test,
   and `runCheckOnFiles`, which runs one check over files the test gives.

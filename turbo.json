@@ -449,8 +449,20 @@
       "env": ["VAT_TEST_SHARD"]
     },
     // resources: `external-url-validation.system.test.ts` runs the cli's `dist/bin/vat.js`.
+    // `names-checker.system.test.ts` compares every name in half of the files that ship, so those are its input.
+    // `names-in-javascript.system.test.ts` reads ESLint's own files, which its version decides.
     "@vibe-agent-toolkit/resources#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/*/src/**",
+        "$TURBO_ROOT$/packages/*/eslint/**",
+        "!$TURBO_ROOT$/packages/*/src/vendor/**",
+        "!$TURBO_ROOT$/packages/{dev-tools,lab}/**",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/packages/{schema,utils,resources}/tsconfig.json",
+        "$TURBO_ROOT$/node_modules/eslint/package.json"
+      ],
       "outputs": [],
       "cache": true,
       "env": ["VAT_TEST_SHARD"]

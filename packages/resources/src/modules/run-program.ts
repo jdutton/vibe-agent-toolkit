@@ -14,7 +14,7 @@ import type { UnreadTs } from '../projection/ts-extractor.js';
 import type { ReadScript } from './closed-typescript.js';
 import { type ModuleContext, openModuleContext, settlePromises } from './frozen-context.js';
 import type { InsideDeclared, InsideMapped, InsideProgram, InsideScript, InsideStop } from './inside-context.js';
-import type { DataJob, DescribeAnswer, DescribeJob, MapAnswer, ModuleJobAnswer, RawJob, Stopped, TsJob } from './jobs.js';
+import type { DataJob, DescribeAnswer, DescribeJob, MapAnswer, ModuleJobAnswer, RawJob, Spoiled, Stopped, TsJob } from './jobs.js';
 import type { LateFailure } from './late-failures.js';
 import { DEFAULT_NAME, type ModulePlace, NAMED, PASS_ON, type PackedProgram, type Program, type ProgramFile, unpackProgram } from './program.js';
 import { checkRows, type OverLimit } from './rows.js';
@@ -36,6 +36,8 @@ interface MappedFile {
   readonly starts: () => readonly number[];
   /** Has an open program map it as its kind, and answer with an {@link InsideMapped}. */
   readonly ask: (given: ModuleContext['given'], rowsMax: number) => string;
+  /** What TypeScript threw in a map's question about a name, if it did. */
+  readonly threw?: InsideScript['names']['threw'];
 }
 
 /** A file that arrives as it is. */
@@ -48,7 +50,7 @@ function mappedData(text: string, kind: DataKind, tree: string): MappedFile {
   return { text, starts: once(() => lineStarts(text)), ask: ({ data }, rowsMax) => data(kind, text, tree, rowsMax) };
 }
 function mappedScript(text: string, parsed: InsideScript): MappedFile {
-  return { text, starts: once(() => lineStarts(text)), ask: ({ script }, rowsMax) => script(parsed, text, rowsMax) };
+  return { text, starts: once(() => lineStarts(text)), ask: ({ script }, rowsMax) => script(parsed, text, rowsMax), threw: parsed.names.threw };
 }
 
 /** The file of a job, ready to be mapped, or why it cannot be read. */
@@ -137,13 +139,17 @@ export class OpenProgram {
     // A module may give its promise any prototype. One that is nobody's is its own: nothing else has run.
     const failure = (await late()).find(({ of }) => ((of === null ? undefined : owners.get(of)) ?? this) === this);
     if (failure === undefined || (answer.outcome !== 'rows' && answer.outcome !== 'declared')) return answer;
-    const { given } = this.#context;
-    const stop = JSON.parse(given.late(failure.reason)) as InsideStop;
+    const stopped = this.inPlaceOf(failure.reason, answer, limits);
     // That may have run the module's code once more.
     settlePromises(this.#context);
     await late();
-    given.printed();
-    return { ...this.#whyStopped(stop, limits), printed: answer.printed };
+    this.#context.given.printed();
+    return stopped;
+  }
+
+  /** What stands in place of `answer` for a module that `reason` stopped. */
+  inPlaceOf<Answer extends DescribeAnswer | MapAnswer>(reason: unknown, { printed }: Answer, limits: ModuleLimits): WhyStopped & Pick<Answer, 'printed'> {
+    return { ...this.#whyStopped(JSON.parse(this.#context.given.late(reason)) as InsideStop, limits), printed };
   }
 
   /** Asks the context for an answer once every file is compiled. */
@@ -213,10 +219,14 @@ export async function runProgramJob(job: DescribeJob | RawJob | DataJob | TsJob,
   const file = fileOf(job, readTree);
   if ('outcome' in file) return file;
   // One after the other: each is settled before the next runs.
-  return await job.programs.reduce<Promise<MapAnswer[]>>(async (before, packed) => {
+  return await job.programs.reduce<Promise<MapAnswer[] | Spoiled>>(async (before, packed) => {
     const answers = await before;
+    if ('outcome' in answers) return answers;
     const program = opened(packed);
-    answers.push(await program.settled(program.map(file, limits, job.keepPrinted), late, limits));
+    const answer = await program.settled(program.map(file, limits, job.keepPrinted), late, limits);
+    const threw = file.threw?.();
+    if (threw !== undefined) return { outcome: 'spoiled', answer: program.inPlaceOf(threw.error, answer, limits) };
+    answers.push(answer);
     return answers;
   }, Promise.resolve([]));
 }

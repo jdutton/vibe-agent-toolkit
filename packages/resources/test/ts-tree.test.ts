@@ -3,6 +3,7 @@
 import type { TsKind } from '@vibe-agent-toolkit/schema/module-types';
 import { describe, expect, it } from 'vitest';
 
+import type { ReadScript } from '../src/modules/closed-typescript.js';
 import { mapFile, type MapOutcome } from '../src/modules/map-file.js';
 import { DEFAULT_PARSE_LIMITS, type ParseLimits } from '../src/parse-limits.js';
 import type ts from '../src/vendor/typescript.cjs';
@@ -14,9 +15,9 @@ import { unfrozenIn } from './helpers/unfrozen.js';
 const KINDS: readonly TsKind[] = ['ts', 'tsx', 'dts', 'js'];
 
 /** What each map says, whose `bodies` answer in turn for one `file`. */
-async function answered(bodies: readonly string[], text: string, kind: TsKind = 'ts', limits: Partial<ParseLimits> = {}): Promise<readonly MapOutcome[]> {
+async function answered(bodies: readonly string[], text: string, kind: TsKind = 'ts', limits: Partial<ParseLimits> = {}, read?: () => ReadScript): Promise<readonly MapOutcome[]> {
   const maps = await Promise.all(bodies.map((body) => loadedAs(kind, dataAnswering(body, KINDS))));
-  return mapFile(jobsHere(undefined, undefined, limits), maps, { kind, text, byteLength: Buffer.byteLength(text) }, { keepPrinted: true });
+  return mapFile(jobsHere(undefined, undefined, limits, read), maps, { kind, text, byteLength: Buffer.byteLength(text) }, { keepPrinted: true });
 }
 async function said(body: string, text: string, kind: TsKind = 'ts'): Promise<unknown> {
   const [outcome] = await answered([body], text, kind);
@@ -144,13 +145,14 @@ describe('nothing a map is given can be changed', () => {
   const given = (text: string, kind: TsKind) => {
     const made = scripts()(text, kind, DEFAULT_PARSE_LIMITS);
     if (made.outcome !== 'script') throw new Error(JSON.stringify(made));
-    return made.script as { readonly tree: ts.Node; readonly ts: Readonly<Record<string, unknown>> };
+    const { tree, ts, names: { declarationsOf, globalStatus } } = made.script;
+    return { tree: tree as ts.Node, api: Object.freeze({ __proto__: null, ...ts, ts, declarationsOf, globalStatus }) };
   };
 
   it('by rule, whatever the kind of node', async () => {
     const swept = ([['ts', TEXT], ['tsx', JSX], ['dts', DTS], ['js', JS]] as const).map(([kind, text]) => {
-      const { tree, ts } = given(text, kind);
-      return unfrozenIn(tree, ts);
+      const { tree, api } = given(text, kind);
+      return unfrozenIn(tree, api);
     });
     expect(swept.map(({ open }) => open)).toStrictEqual([[], [], [], []]);
     const { SyntaxKind } = await loadVendoredTypeScript();
@@ -180,6 +182,8 @@ describe('nothing a map is given can be changed', () => {
     ['what reads the stack of an error of TypeScript\'s', "try { file.ts.isIdentifier(undefined); } catch (error) { Object.getOwnPropertyDescriptor(error, 'stack').get.leak = 'z'; }"],
     ['what reads the tree', 'file.ts.isClassDeclaration = () => false'],
     ['the names of the kinds', 'file.ts.SyntaxKind.ClassDeclaration = 0'],
+    ['what declares a name', 'file.declarationsOf(file.tree.statements[0].name).pop()'],
+    ['what answers for a name', 'file.declarationsOf.call = () => null'],
     ['a built-in of TypeScript\'s', 'Object.getPrototypeOf(file.tree.statements).map = () => []'],
   ])('%s: the write throws, and the next map says what it says alone', async (_what, write) => {
     const text = '/// <reference path="./a.d.ts" />\nclass A {}\nclass B {}\n';
@@ -204,8 +208,8 @@ describe('what TypeScript refuses, no map gets', () => {
 });
 
 describe('a promise of a map\'s', () => {
-  it.each(['file.ts.isStatement', '(node) => file.ts.isStatement(node)'])('goes on after `then(%s)`, and what fails there fails the map', async (handler) => {
-    const waits = `(async () => { const node = async () => file.tree.statements[0]; for (let n = 0; n < 3; n += 1) await node().then(${handler}); throw new Error('late'); })()`;
+  it.each(['file.ts.isStatement', '(node) => file.ts.isStatement(node)', 'file.declarationsOf', 'file.globalStatus'])('goes on after `then(%s)`, and what fails there fails the map', async (handler) => {
+    const waits = `(async () => { const node = async () => file.tree.statements[0].expression; for (let n = 0; n < 3; n += 1) await node().then(${handler}); throw new Error('late'); })()`;
     const waiting = await loadedAs('ts', dataAnswering(`(${waits}, 'x')`, KINDS));
     expect(await withLateFailures((next) => mapFile(jobsHere(undefined, next), [waiting], { kind: 'ts', text: 'a;', byteLength: 2 }, { keepPrinted: false }))).toMatchObject([{ state: 'defective', code: 'MAP_FAILED', thrown: 'Error: late' }]);
   });
@@ -225,5 +229,50 @@ describe('an error of TypeScript\'s own in a map', () => {
   it('is a full stack when the stack is full, whatever hides it', async () => {
     const deep = "(() => { const walk = () => file.tree.forEachChild(walk); try { walk(); } catch {} return 'whole'; })()";
     expect(await answered([deep], 'a;')).toMatchObject([{ state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message: expect.stringMatching(/^The map ran out of its \d+ MiB of stack/) as unknown }]);
+  });
+});
+
+describe('a question about a name', () => {
+  const NAMES = `${ALL}.filter((node) => file.ts.isIdentifier(node))`;
+
+  it('is answered with nodes of the tree the map holds, by an equal answer each time', async () => {
+    const text = "import { a } from 'm';\nfunction f(a: string) { return a; }\nf(a);";
+    expect(await said(`JSON.stringify(${NAMES}.map((name) => { const made = file.declarationsOf(name); return [name.text, file.globalStatus(name), made.length, made.every((each) => ${ALL}.includes(each)), made === file.declarationsOf(name)]; }))`, text))
+      .toStrictEqual([['a', null, 1, true, true], ['f', null, 1, true, true], ['a', null, 1, true, true], ['a', 'hidden', 1, true, true], ['f', 'hidden', 1, true, true], ['a', 'imported', 1, true, true]]);
+  });
+
+  it('is answered over a tree of each kind of file, whatever a name stands in', async () => {
+    for (const [kind, text] of [['ts', TEXT], ['tsx', JSX], ['dts', DTS], ['js', JS]] as const) {
+      expect(await said(`JSON.stringify(${NAMES}.every((name) => (file.declarationsOf(name) === null) <= (file.globalStatus(name) === null)))`, text, kind)).toBe(true);
+    }
+  });
+
+  /** As {@link scripts}, but TypeScript throws in every question. */
+  const throwing: ReadScript = (text, kind, limits) => {
+    const made = scripts()(text, kind, limits);
+    if (made.outcome !== 'script') return made;
+    const { isIdentifier } = made.script.ts as { readonly isIdentifier: (node?: object) => boolean };
+    let threw: { readonly error: unknown } | undefined;
+    const ask = (): never => {
+      try {
+        isIdentifier();
+      } catch (error) {
+        threw = { error };
+        throw error;
+      }
+      throw new Error('It read nothing');
+    };
+    return { outcome: 'script', script: { ...made.script, names: { declarationsOf: ask, globalStatus: ask, threw: () => threw } } };
+  };
+  it.each([
+    ['', '\nfile.declarationsOf(file.tree.statements[0].expression)', []],
+    [', though the map caught it, and keeps what that printed', "(() => { console.log('asking'); try {\nfile.declarationsOf(file.tree.statements[0].expression); } catch {} return 'whole'; })()", ['asking']],
+    [', though a helper the map did not wait for caught it', "(() => { (async () => { await null; try {\nfile.globalStatus(file.tree.statements[0].expression); } catch {} })(); return 'whole'; })()", []],
+  ])('that TypeScript throws in fails the map alone%s', async (_how, asks, printed) => {
+    expect(await answered(["'before'", asks, "'after'"], 'a;', 'ts', {}, () => throwing)).toMatchObject([
+      { state: 'facts', rows: { answers: [{ value: 'before' }] } },
+      { state: 'defective', code: 'MAP_FAILED', message: 'tools/rule.ts:3: It threw an error', thrown: expect.stringMatching(/^TypeError: /) as unknown, printed },
+      { state: 'facts', rows: { answers: [{ value: 'after' }] } },
+    ]);
   });
 });

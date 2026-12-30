@@ -32,7 +32,7 @@ export const COMMENT_DENSITY_CEILINGS: Readonly<Record<string, number>> = {
   'resource-compiler': 37.8,
   // 54.7 -> 54.8 when `cache-root.ts` moved to utils (`io/fs/cache-root.ts`): the ratio rose
   // with no prose added, as for `dev-tools` above.
-  'resources': 53.4,
+  'resources': 52.4,
   'schema': 41,
   'utils': 51.2,
   'vibe-agent-toolkit': 10,

@@ -11,12 +11,14 @@ import type { TsKind } from '@vibe-agent-toolkit/schema/module-types';
 
 import type { OutputLimitName, ParseLimits } from '../parse-limits.js';
 import { lineStarts } from '../projection/line-index.js';
-import { parseTs, type UnreadTs } from '../projection/ts-extractor.js';
+import { parseArguments, parseTs, type UnreadTs } from '../projection/ts-extractor.js';
 import type ts from '../vendor/typescript.cjs';
-import { evaluateVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
+import { evaluateVendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
 
 import { closeContext, compileInside, newContext } from './frozen-context.js';
 import type { InsideScript } from './inside-context.js';
+import { insideNames, NAME_INTERNALS, type NamesOf, type TypeScriptWithNames } from './inside-names.js';
+import { NAME_KINDS } from './name-kinds.js';
 import { TS_API_NAMES } from './ts-api-names.js';
 
 /** Parses a script, or says why it cannot be read. */
@@ -28,26 +30,36 @@ interface Internals {
   /** Works out a node's modifiers and keeps them on it. */
   getSyntacticModifierFlags(node: ts.Node): number;
 }
-type WithInternals = VendoredTypeScript & Internals;
+type WithInternals = TypeScriptWithNames & Internals;
+
+/** What `typescript` lacks of all that is used of it outside its public typings, or nothing. */
+function lackingInternal(typescript: object): string | undefined {
+  const given = typescript as Partial<WithInternals>;
+  return (['objectAllocator', 'getSyntacticModifierFlags', ...NAME_INTERNALS] as const).find((name) => given[name] === undefined)
+    ?? ((given.NodeFlags as Partial<TypeScriptWithNames['NodeFlags']> | undefined)?.Ambient === undefined ? 'NodeFlags.Ambient' : undefined);
+}
 
 /** @throws {ParserUnavailableError} If the vendored file is not there, or is not the TypeScript this was written against */
-export function openClosedTypeScript(): ReadScript {
+export const openClosedTypeScript = (): ReadScript => closeTypeScript(evaluateVendoredTypeScript);
+
+/** @param evaluated - Gives the TypeScript of the vendored file, which it has the function it is given evaluate */
+export function closeTypeScript(evaluated: typeof evaluateVendoredTypeScript): ReadScript {
   const { global, errors } = newContext();
-  const typescript = evaluateVendoredTypeScript((code) => {
+  const typescript = evaluated((code) => {
     const module = compileInside(global, (): { exports: unknown } => ({ exports: {} }))();
     (vm.compileFunction(code, ['exports', 'module'], { parsingContext: global, filename: 'typescript' }) as (exports: unknown, of: object) => void)(module.exports, module);
     return module.exports;
   }) as WithInternals;
-  for (const name of ['objectAllocator', 'getSyntacticModifierFlags'] as const) {
-    if (typescript[name] === undefined) throw vendoredTypeScriptLacks(name, 'the closed TypeScript');
-  }
+  const lacking = lackingInternal(typescript);
+  if (lacking !== undefined) throw vendoredTypeScriptLacks(lacking, 'the closed TypeScript');
   const { freezeTree, api, roots } = compileInside(global, insideTypeScript)(typescript, TS_API_NAMES);
+  const namesOf: NamesOf = compileInside(global, insideNames)(typescript, NAME_KINDS);
   closeContext(global, [errors, api, ...roots]);
   return (text, kind, limits) => {
     const parsed = parseTs(typescript, { text, variant: kind }, limits);
     if (parsed.outcome !== 'parsed') return parsed;
     freezeTree(parsed.sourceFile, lineStarts(text));
-    return { outcome: 'script', script: { kind, tree: parsed.sourceFile, ts: api, errors } };
+    return { outcome: 'script', script: { kind, tree: parsed.sourceFile, ts: api, names: namesOf(parsed.sourceFile, parseArguments(typescript, { text, variant: kind })), errors } };
   };
 }
 

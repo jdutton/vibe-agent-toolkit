@@ -16,9 +16,3 @@ export function alone(file: MapInput<typeof raw>): void {
   // @ts-expect-error the types have no word for other maps' rows
   take(file.rows);
 }
-export function unresolved(file: MapInput<{ readonly kinds: readonly ['ts'] }>): void {
-  // @ts-expect-error nor for what a name refers to
-  take(file.declarationsOf);
-  // @ts-expect-error nor for whether it is a global
-  take(file.globalStatus);
-}

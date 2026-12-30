@@ -18,6 +18,7 @@ import type { DataKind, DataNode, DataObject, DataTree, Json, TsKind } from '@vi
 import type { PackedTree } from '../projection/data-tree.js';
 
 import type { ErrorsOfContext, Frames } from './error-frames.js';
+import type { FileNames } from './inside-names.js';
 import type { ProgramFile } from './program.js';
 
 /** What the context asks of its host, which answers with numbers. */
@@ -76,6 +77,8 @@ export interface InsideScript {
   readonly tree: object;
   /** The functions that read a tree, and TypeScript's names for its numbers. */
   readonly ts: object;
+  /** What answers for a name of the tree. */
+  readonly names: FileNames;
   /** An error of TypeScript's own is none of the module's context. */
   readonly errors: ErrorsOfContext;
 }
@@ -655,9 +658,9 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       }),
       raw: (text, binary, rowsMax) => mapped(text, rowsMax, () => ({ kind: 'raw', binary })),
       data: (kind, text, tree, rowsMax) => mapped(text, rowsMax, () => ({ kind, tree: treeOf(tree), nodeAt })),
-      script: ({ kind, tree, ts, errors: ofTypeScript }, text, rowsMax) => {
+      script: ({ kind, tree, ts, names: { declarationsOf, globalStatus }, errors: ofTypeScript }, text, rowsMax) => {
         contexts = [ownErrors, ofTypeScript];
-        return mapped(text, rowsMax, () => ({ kind, tree, ts }));
+        return mapped(text, rowsMax, () => ({ kind, tree, ts, declarationsOf, globalStatus }));
       },
       late: (reason) => answer(() => stopOf(reason)),
       printed: () => {

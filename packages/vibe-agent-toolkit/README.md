@@ -118,6 +118,49 @@ those of the `typescript` 6.0.3 this package depends on. Errors such as "Propert
 type 'TsApi'" or "has no exported member 'Node'" mean that `vibe-agent-toolkit` finds no `typescript`, or version 7: let it
 resolve 6.0.3, for one by lifting an override of it. An override to 5.9.3 compiles, against types the trees may not match.
 
+Two more functions say what a name in the file refers to. `declarationsOf(name)` gives what the file declares for it, imports
+included, as nodes of the same tree. `globalStatus(name)` says how a use stands to the global of that name: `hidden` by the file's own
+declaration, `imported`, or `possiblyGlobal`, which is also the answer in doubt. It is null for what is no use of a name, which a rule
+skips ([both in full](../cli/docs/resources.md#maps-rows-of-your-own)):
+
+```ts
+import { defineMap, type ts } from 'vibe-agent-toolkit/authoring';
+
+const NETWORK = new Set(['fetch', 'WebSocket']);
+
+/** Each place that may use the network by a global. */
+export default defineMap({
+  input: { kinds: ['ts', 'tsx', 'js'] },
+  tables: { globals: { line: { type: 'integer' }, name: { type: 'text', oneOf: ['fetch', 'WebSocket'] } } },
+  map({ tree, ts, declarationsOf, globalStatus, positionAt }) {
+    const globals: { line: number; name: 'fetch' | 'WebSocket' }[] = [];
+    /** `require('m')`, which leaves the answer in doubt: see below. */
+    const isRequire = (node: ts.Expression | undefined): boolean =>
+      node !== undefined && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require';
+    /** By every declaration it has: another may give it the global. */
+    const isRequired = (name: ts.Identifier): boolean => {
+      const made = declarationsOf(name) ?? [];
+      return made.length > 0 && made.every((each) => ts.isVariableDeclaration(each) && isRequire(each.initializer));
+    };
+    const visit = (node: ts.Node): void => {
+      // The spelling first: to ask is dearer.
+      if (ts.isIdentifier(node) && NETWORK.has(node.text) && globalStatus(node) === 'possiblyGlobal' && !isRequired(node)) {
+        globals.push({ line: positionAt(node.getStart()).line, name: node.text as 'fetch' | 'WebSocket' });
+      }
+      node.forEachChild(visit);
+    };
+    visit(tree);
+    return { globals };
+  },
+});
+```
+
+At the top level of a file with no `import` or `export`, a `var`, a function or an `enum` may be the global itself, so a use of it is
+`possiblyGlobal`: `var fetch = require('node-fetch')` too, which this map allows by what declares it. A `const` or `let` there is `hidden`,
+unless the file has a top-level `using`.
+`globalThis.fetch` is a member, so no use of a name: finding it is the map's own work. The two read one file, with no
+type checker, so where an import leads is a question for SQL over the rows. A map that asks neither pays nothing for them.
+
 What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
 Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, and its tables are SQL relations
 ([how](../cli/docs/resources.md#maps-rows-of-your-own)).
