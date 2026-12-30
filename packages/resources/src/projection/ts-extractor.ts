@@ -70,7 +70,7 @@ import type {
 import type ts from '../vendor/typescript.cjs';
 import { loadVendoredTypeScript, type VendoredTypeScript, vendoredTypeScriptLacks } from '../vendored-typescript.js';
 
-import type { RowSetExtraction } from './data-extractor.js';
+import type { RowSetExtraction, Unread } from './data-extractor.js';
 import { placedDefect, settleRows } from './data-row-rules.js';
 import { lineStarts } from './line-index.js';
 import { consumed, type ConsumerExtraction, once, type RowSetConsumers } from './row-set-consumers.js';
@@ -105,6 +105,9 @@ export const TS_DEFECT_CODES = ['TS_PARSE_ERROR'] as const;
 
 /** One {@link TS_DEFECT_CODES} member. */
 export type TsDefectCode = (typeof TS_DEFECT_CODES)[number];
+
+/** Why one file has no tree. */
+export type UnreadTs = Unread<TsDefectCode>;
 
 /** What one `ts` extraction answers: the rows, a `TS_PARSE_ERROR`, or the output cap breached. */
 export type TsExtraction = RowSetExtraction<ExtractedTsRows, TsDefectCode>;
@@ -255,7 +258,7 @@ interface TsParse {
   readonly input: TsExtractInput;
   /** The output caps the job runs under. */
   readonly limits: Limits;
-  readonly tree: () => ParsedTs | Exclude<TsExtraction, { readonly outcome: 'rows' }>;
+  readonly tree: () => ParsedTs | UnreadTs;
 }
 
 /** @returns A file's parse, not made yet */
@@ -283,7 +286,8 @@ export function extractTsRowSets(typescript: VendoredTypeScript, input: TsExtrac
 }
 
 /**
- * Parse one file: the nesting pre-scan, then the parse, then its diagnostics.
+ * Parse one file: the nesting pre-scan, then the parse, then its diagnostics. A map's tree
+ * (`modules/closed-typescript.ts`) comes from here too, so both read and refuse alike.
  *
  * @param loaded - The loaded TypeScript
  * @param input - The decoded text and its variant
@@ -291,7 +295,7 @@ export function extractTsRowSets(typescript: VendoredTypeScript, input: TsExtrac
  * @returns The tree, a `TS_PARSE_ERROR`, or the `outputDepth` breach
  * @throws {ParserUnavailableError} If an internal the extraction reads is missing
  */
-function parseTs(loaded: VendoredTypeScript, input: TsExtractInput, limits: Limits): ReturnType<TsParse['tree']> {
+export function parseTs(loaded: VendoredTypeScript, input: TsExtractInput, limits: Limits): ParsedTs | UnreadTs {
   const typescript = internalsOf(loaded);
   const depth = nestingDepth(typescript, input.text, input.variant);
   // The one cap rule, applied to the depth alone before anything recurses.

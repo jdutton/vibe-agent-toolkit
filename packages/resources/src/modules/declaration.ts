@@ -33,7 +33,7 @@ const TablesSchema = keyedRecord(
 ).refine((tables) => Object.keys(tables).length > 0, 'Declare a table');
 
 /** The kinds of input this version builds. */
-const KINDS: Readonly<Record<MapKind, true>> = { json: true, jsonc: true, jsonl: true, yaml: true, raw: true };
+const KINDS: Readonly<Record<MapKind, true>> = { json: true, jsonc: true, jsonl: true, yaml: true, ts: true, tsx: true, dts: true, js: true, raw: true };
 export const MAP_KINDS: readonly string[] = Object.keys(KINDS);
 /** The kinds a map lists. */
 export type MapKinds = Readonly<Partial<Record<MapKind, true>>>;

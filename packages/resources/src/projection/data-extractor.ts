@@ -147,8 +147,11 @@ export type RowSetExtraction<Rows, Code extends string> =
   | PlacedDefect<Code>
   | { readonly outcome: 'breach'; readonly limit: OutputLimitName; readonly found: number };
 
-/** Why a data file has no rows and no tree. */
-export type UnreadData = Exclude<RowSetExtraction<never, DataDefectCode>, { readonly outcome: 'rows' }>;
+/** Why a file has no rows and no tree. */
+export type Unread<Code extends string> = Exclude<RowSetExtraction<never, Code>, { readonly outcome: 'rows' }>;
+
+/** {@link Unread}, of a data file. */
+export type UnreadData = Unread<DataDefectCode>;
 
 /** What one data extraction answers ({@link RowSetExtraction}). */
 export type DataExtraction = RowSetExtraction<ExtractedDataRows, DataDefectCode>;

@@ -1,7 +1,7 @@
 /**
- * What a module of an adopter's declares, the TypeScript type each declaration stands for, and what
- * the module receives, which VAT builds from these same types. Types only, so an adopter's compiler
- * reaches nothing else through them; `vibe-agent-toolkit/authoring` publishes them.
+ * What a module of an adopter's declares, the type each declaration stands for, and the tree of a data file, which VAT
+ * builds from these same types. `vibe-agent-toolkit/authoring` publishes them, and has the types that name TypeScript's.
+ * Types only, so an adopter's compiler reaches nothing else through them.
  */
 
 interface Nullable { readonly nullable?: true }
@@ -44,16 +44,16 @@ export interface Defined { readonly tables: TableSpecs }
 
 // ---- A map: one file in, rows out
 /** The list grows, so a helper shared by maps names the kinds it takes, never `MapKind`. */
-export type MapKind = DataKind | 'raw';
+export type MapKind = DataKind | TsKind | 'raw';
 /** A parsed data file. VAT's own `data` also reads `.npmrc` and Yarn settings; a map gets those as `raw` only. */
 export type DataKind = 'json' | 'jsonc' | 'jsonl' | 'yaml';
+/** A parsed script. A declaration file (`.d.ts`) is `dts` alone, and `js` takes JSX. */
+export type TsKind = 'ts' | 'tsx' | 'dts' | 'js';
 /** What a map asks for. A later version may take more kinds: type a helper by its own, as `MapInput<{ readonly kinds: readonly ['raw'] }>`. */
 export interface MapSpec {
   /** A file's path decides its one kind. It arrives as that kind when it is listed, else as `raw` when that is, unparsed. */
   readonly kinds: readonly [MapKind, ...MapKind[]];
 }
-export type MapInput<I extends MapSpec, P extends ParameterSpecs = NoParameters> =
-  Parsed<I['kinds'][number]> & Source & Given<P>;
 
 /** Text, and where an offset into it lies in the file. */
 export interface Source {
@@ -61,10 +61,6 @@ export interface Source {
   /** Exactly these two fields, for ever. Both count from 1; a column counts UTF-16 units. */
   positionAt(offset: number): { readonly line: number; readonly column: number };
 }
-/** One member per kind, so checking `kind` narrows the rest. */
-export type Parsed<K extends MapKind> =
-  K extends DataKind ? { readonly kind: K; readonly tree: DataTree; readonly nodeAt: NodeAt }
-  : K extends 'raw' ? { readonly kind: K; readonly binary: boolean } : never;
 
 // ---- The tree of a data file
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };

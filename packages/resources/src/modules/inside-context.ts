@@ -7,13 +7,17 @@
  * handed JSON text. The host hands over text, numbers, and functions the engine has just compiled. The host's own code
  * holds a module's value in one place, a late failure's reason, and passes it on unread.
  *
+ * TypeScript's syntax trees are the one exception in the other direction: they are made in a context of their own
+ * (`closed-typescript.ts`), frozen through, and arrive here as they are.
+ *
  * `insideContext` is taken as text, so it can name nothing outside itself: what it needs, it is given.
  */
 
-import type { DataKind, DataNode, DataObject, DataTree, Json } from '@vibe-agent-toolkit/schema/module-types';
+import type { DataKind, DataNode, DataObject, DataTree, Json, TsKind } from '@vibe-agent-toolkit/schema/module-types';
 
 import type { PackedTree } from '../projection/data-tree.js';
 
+import type { ErrorsOfContext, Frames } from './error-frames.js';
 import type { ProgramFile } from './program.js';
 
 /** What the context asks of its host, which answers with numbers. */
@@ -57,8 +61,7 @@ export type InsideStop =
     readonly outcome: 'threw';
     readonly isError: boolean;
     readonly words: string | null;
-    /** The places the throw passed, the innermost first. */
-    readonly frames: readonly (readonly [path: string, line: number, column: number])[];
+    readonly frames: Frames;
   };
 export type InsideDeclared = { readonly outcome: 'declared'; readonly declaration: unknown } | InsideStop;
 export type InsideMapped =
@@ -66,6 +69,16 @@ export type InsideMapped =
   | { readonly outcome: 'returned'; readonly returned: unknown }
   | { readonly outcome: 'over-rows'; readonly found: number }
   | InsideStop;
+
+/** A parsed script, made and frozen in TypeScript's own context. */
+export interface InsideScript {
+  readonly kind: TsKind;
+  readonly tree: object;
+  /** The functions that read a tree, and TypeScript's names for its numbers. */
+  readonly ts: object;
+  /** An error of TypeScript's own is none of the module's context. */
+  readonly errors: ErrorsOfContext;
+}
 
 /** What the host may ask of the context. Every answer is JSON text. */
 export interface Inside {
@@ -82,6 +95,8 @@ export interface Inside {
    * @returns An {@link InsideMapped}
    */
   readonly data: (kind: DataKind, text: string, tree: string, rowsMax: number) => string;
+  /** @returns An {@link InsideMapped} */
+  readonly script: (script: InsideScript, text: string, rowsMax: number) => string;
   /** @returns The {@link InsideStop} of what a promise failed with */
   readonly late: (reason: unknown) => string;
   /** @returns The lines printed since it was last asked */
@@ -89,7 +104,7 @@ export interface Inside {
 }
 
 /** What {@link insideContext} leaves for the host to prune and freeze. */
-export interface Made {
+interface Made {
   readonly inside: Inside;
   /** Does what must wait until nothing more is taken away. */
   readonly lift: () => void;
@@ -101,8 +116,9 @@ export interface Made {
  * Runs before anything is pruned or frozen; the functions it returns run after.
  *
  * @param global - The context's own global object
+ * @param ownErrors - What tells the context's own errors
  */
-export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes }: InsideOptions): Made {
+export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes }: InsideOptions, ownErrors: ErrorsOfContext): Made {
   type Loose = Record<PropertyKey, unknown>;
   type Callable = (...given: unknown[]) => unknown;
   type Read = () => unknown;
@@ -146,13 +162,15 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   };
   const passOn = (thrown: unknown): void => { if (isOverflow(thrown)) throw thrown; };
 
-  // `catch`, `finally` and the functions of `Promise` all go through `then`; `await` is behind the module's own `catch`.
+  // `catch`, `finally` and the functions of `Promise` all go through `then`; `await` is behind the module's own `catch`. The
+  // engine queues a handler where the handler was made, and nothing runs TypeScript's queue: so none but one made here.
   const { then: plainThen } = promises;
   const { name: thenName } = plainThen;
   const { [thenName]: guardedThen } = {
     [thenName](this: unknown, onFulfilled: unknown, onRejected: unknown): unknown {
       const guarded = isCallable(onRejected) ? (reason: unknown) => { passOn(reason); return onRejected(reason); } : onRejected;
-      return apply(plainThen, this, [onFulfilled, guarded]);
+      const own = isCallable(onFulfilled) ? (value: unknown) => onFulfilled(value) : onFulfilled;
+      return apply(plainThen, this, [own, guarded]);
     },
   };
   Reflect.defineProperty(promises, thenName, { value: guardedThen });
@@ -165,22 +183,6 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     const found = new Error(problem);
     vatProblems.set(found, { outcome: 'problem', problem, path });
     throw found;
-  };
-  const framesOf = new WeakMap<object, [string, number, number][]>();
-  Error.stackTraceLimit = 100;
-  // A module may call it itself, with anything.
-  Error.prepareStackTrace = (error: unknown, frames: unknown) => {
-    const places: [string, number, number][] = [];
-    if (Array.isArray(frames)) {
-      for (let index = 0; index < frames.length && index < 100; index += 1) {
-        const frame = frames[index] as NodeJS.CallSite;
-        const [path, line, column] = [frame.getFileName(), frame.getLineNumber(), frame.getColumnNumber()];
-        if (typeof path === 'string' && typeof line === 'number' && typeof column === 'number') places.push([path, line, column]);
-      }
-    }
-    if (isObject(error)) framesOf.set(error, places);
-    const { name, message } = error as Error;
-    return `${String(name)}: ${String(message)}`;
   };
   /** What `read` gives, or `instead` if a module's code throws in it. A full stack is thrown on. */
   const reading = <Value>(read: () => Value, instead: Value): Value => {
@@ -207,11 +209,14 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       throw error_;
     }
   };
+  /** The contexts whose errors a module may meet: its own, and TypeScript's once it has mapped a script. */
+  let contexts = [ownErrors];
+  const isAnError = (value: unknown): value is Error => contexts.some(({ isOne }) => isOne(value));
   const threwOf = (thrown: unknown): InsideStop => {
-    const isError = reading(() => thrown instanceof Error, false);
+    const isError = reading(() => isAnError(thrown), false);
     // Reading `stack` for the first time is what has the engine hand over the frames.
     if (isError) reading(() => (thrown as Error).stack, undefined);
-    return { outcome: 'threw', isError, words: reading(() => wordsOf(thrown, isError), null), frames: framesOf.get(thrown as object) ?? [] };
+    return { outcome: 'threw', isError, words: reading(() => wordsOf(thrown, isError), null), frames: contexts.map(({ framesOf }) => framesOf(thrown)).find((frames) => frames !== undefined) ?? [] };
   };
   const answer = (work: () => InsideDeclared | InsideMapped): string => {
     try {
@@ -240,7 +245,7 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     budget.left -= 1 + (typeof value === 'string' ? value.length : 0);
     if (typeof value === 'string') return value.slice(0, whole);
     if (!isObject(value) || value instanceof RegExp) return shownAlone(value);
-    if (value instanceof Error) return wordsOf(value, true);
+    if (isAnError(value)) return wordsOf(value, true);
     if (holders.includes(value)) return '[circular]';
     if (holders.length === DEEPEST) return '[...]';
     const inner = [...holders, value];
@@ -488,8 +493,8 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
     }
     return node ?? null;
   };
-  const inputOf = (text: string, own: object): object => freeze({
-    ...own, text, parameters, bounded,
+  const inputOf = (text: string, ofKind: object): object => freeze({
+    ...ofKind, text, parameters, bounded,
     positionAt: freeze((offset: unknown) => {
       if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > text.length) throw new RangeError('positionAt takes an offset into the text');
       let place: readonly [number, number];
@@ -584,10 +589,10 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
 
   // --- What a map returned.
 
-  /** Has the program map one file, given what is its kind's `own`. */
-  const mapped = (text: string, rowsMax: number, own: () => object): string => answer(() => {
+  /** Has the program map one file, given what only its kind has. */
+  const mapped = (text: string, rowsMax: number, ofKind: () => object): string => answer(() => {
     const { module, map } = entryModule();
-    const returned = apply(map, module, [inputOf(text, own())]);
+    const returned = apply(map, module, [inputOf(text, ofKind())]);
     if (isObject(returned) && isCallable(returned['then'])) stop('It returned a promise: a map is synchronous', null);
     return returnedOf(returned, rowsMax);
   });
@@ -650,6 +655,10 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       }),
       raw: (text, binary, rowsMax) => mapped(text, rowsMax, () => ({ kind: 'raw', binary })),
       data: (kind, text, tree, rowsMax) => mapped(text, rowsMax, () => ({ kind, tree: treeOf(tree), nodeAt })),
+      script: ({ kind, tree, ts, errors: ofTypeScript }, text, rowsMax) => {
+        contexts = [ownErrors, ofTypeScript];
+        return mapped(text, rowsMax, () => ({ kind, tree, ts }));
+      },
       late: (reason) => answer(() => stopOf(reason)),
       printed: () => {
         const said = JSON.stringify(lines);
@@ -662,6 +671,6 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       lift(Object.prototype, Reflect.ownKeys(Object.prototype));
       for (const kind of errors) lift(kind.prototype, ['name', 'message', 'toString', 'constructor']);
     },
-    hidden: [passOn, defineMap, authoring, bounded, nodeAt, ...Object.values(Object.getOwnPropertyDescriptor(new Error('Read for its stack'), 'stack') ?? {}) as unknown[]],
+    hidden: [passOn, defineMap, authoring, bounded, nodeAt],
   };
 }

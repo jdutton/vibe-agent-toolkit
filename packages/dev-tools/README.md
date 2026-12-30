@@ -45,9 +45,12 @@ TypeScript upgrade is a parser change. The owner holds it on the 6.0.x line: Dep
 patches alone, in their own group, and ignores minors and majors.
 
 - **Move together:** `devDependencies.typescript` in the root `package.json`,
-  `packages/dev-tools/package.json` and `packages/resources/package.json`, each one exact version,
-  then `bun install`. `single-typescript.test.ts` fails on any other shape, and the script refuses
+  `packages/dev-tools/package.json` and `packages/resources/package.json`, and `dependencies.typescript` in
+  `packages/vibe-agent-toolkit/package.json`, which adopters install for the types of the trees maps are given: each one
+  exact version, then `bun install`. The version is also named in that package's `README.md` and in the header of its `src/authoring.ts`.
+  `single-typescript.test.ts` fails on any other shape, and the script refuses
   to vendor a resolved copy that differs from `resources`' pin.
+- **Changelog:** list the upgrade under Breaking, a patch too: an adopter's maps read the new version's trees and types.
 - **Re-measure:** the install size in `packages/resources/README.md` (`npm pack --dry-run --json`
   with and without `dist/vendor`), and the pin test's first load against its tier's per-file budget.
 - **Re-check:** that `lib/typescript.js` still ends in the one `//# sourceMappingURL=` line the

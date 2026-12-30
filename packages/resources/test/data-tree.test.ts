@@ -191,8 +191,8 @@ describe('what `data` refuses, no map gets', () => {
     expect(await said(body, text)).toStrictEqual(['string', '\uD800', null]);
   });
 
-  it.each([['yaml', ' An alias that holds itself has no end'], ['json', '']] as const)('too deep, says so in %s, and speaks of aliases only where there are any', async (kind, alias) => {
-    expect(await answered('1', `${'['.repeat(3)}${']'.repeat(3)}`, kind, { outputDepth: 2 })).toMatchObject({ code: 'PARSE_LIMIT_EXCEEDED', message: `The file is 3 levels deep or more, past what VAT reads.${alias}` });
+  it.each([['yaml', '. An alias that holds itself has no end'], ['json', '']] as const)('too deep, says so in %s, and speaks of aliases only where there are any', async (kind, alias) => {
+    expect(await answered('1', `${'['.repeat(3)}${']'.repeat(3)}`, kind, { outputDepth: 2 })).toMatchObject({ code: 'PARSE_LIMIT_EXCEEDED', message: `The file is 3 levels deep or more, past what VAT reads${alias}` });
   });
 
   it('is held to no number of rows: a map gives its own', async () => {

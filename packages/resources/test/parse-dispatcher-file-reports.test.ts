@@ -60,9 +60,8 @@ describe('ParseDispatcher.reportFilesTo', () => {
     parses.reportFilesTo((isMapped) => reported.push(isMapped));
 
     await parses.rowSets({} as never, FILE);
-    await expect(parses.moduleJob({ task: 'raw' } as never, 2)).rejects.toBe(REFUSED);
-    await expect(parses.moduleJob({ task: 'describe' } as never, 2)).rejects.toBe(REFUSED);
-    expect(reported).toEqual([false, true, false]);
+    for (const task of ['raw', 'data', 'ts', 'describe', 'compile']) await expect(parses.moduleJob({ task } as never, 2)).rejects.toBe(REFUSED);
+    expect(reported).toEqual([false, true, true, true, false, false]);
   });
 
   it('reports a file git holds once for each parse it runs, and never while a parse is stuck', async () => {

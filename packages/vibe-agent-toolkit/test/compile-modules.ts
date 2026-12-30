@@ -31,12 +31,22 @@ const { options } = ts.parseJsonConfigFileContent(
 /** The language's own declarations, parsed once: no copy of the types changes them. */
 const parsed = new Map<string, ts.SourceFile | undefined>();
 
-/** Every name `vibe-agent-toolkit/authoring` exports, types included, as the compiler lists them. */
-export function exportedNames(): string[] {
+/** What `vibe-agent-toolkit/authoring` exports, and the compiler that lists it. */
+function authoringExports(): { readonly checker: ts.TypeChecker; readonly exported: readonly ts.Symbol[] } {
   const program = ts.createProgram([SOURCES.authoring], options);
+  const checker = program.getTypeChecker();
   const file = program.getSourceFile(SOURCES.authoring);
-  const symbol = file === undefined ? undefined : program.getTypeChecker().getSymbolAtLocation(file);
-  return symbol === undefined ? [] : program.getTypeChecker().getExportsOfModule(symbol).map(({ name }) => name);
+  const symbol = file === undefined ? undefined : checker.getSymbolAtLocation(file);
+  return { checker, exported: symbol === undefined ? [] : checker.getExportsOfModule(symbol) };
+}
+
+/** Every name `vibe-agent-toolkit/authoring` exports, types included, as the compiler lists them. */
+export const exportedNames = (): string[] => authoringExports().exported.map(({ name }) => name);
+
+/** The names of the members of a type it exports. */
+export function memberNames(type: string): string[] {
+  const { checker, exported } = authoringExports();
+  return exported.filter(({ name }) => name === type).flatMap((symbol) => checker.getDeclaredTypeOfSymbol(symbol).getProperties().map(({ name }) => name));
 }
 
 /** Every name the files `names` of `test/modules` import. One they do not use fails to compile. */

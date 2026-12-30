@@ -995,8 +995,8 @@ measured as its UTF-8 bytes (`inMemoryContent`), and a ZIP entry by its declared
 (`parseInputRefusal`). `ParseDispatcher.parse` refuses in-memory content before the cache is
 consulted, and `parseFrontmatter` refuses the whole content before it cuts out the block, so no
 lane parses part of an oversize document. A cache hit is held to the dispatcher's own output caps.)
-Time and heap breaches kill and replace the worker; stack and output breaches are reported by it.
-Either way the job rejects with `ParseLimitError`. A projection realization refused at the input cap
+Time and heap breaches kill and replace the worker; stack and output breaches are reported by it, and after a
+stack breach it is then ended and replaced, because its parser may keep what the overflow left. Either way the job rejects with `ParseLimitError`. A projection realization refused at the input cap
 is `contentState: 'oversize'` with no blob, reported as `RESOURCE_PARSE_LIMIT_EXCEEDED` like the
 registry lane's refusal of the same file. The projection lane refuses that one blob
 (`BLOB_PARSE_LIMIT_EXCEEDED`, a per-run code `storableBlobFacts` never stores); the registry lane

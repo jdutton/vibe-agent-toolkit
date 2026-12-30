@@ -5,8 +5,9 @@
  * Integration tier: it reads the build and runs the TypeScript compiler.
  */
 
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -32,14 +33,40 @@ afterAll(() => {
   rmSync(adopter, { recursive: true, force: true });
 });
 
+/** An adopter's options. Library declarations are checked too: a type the package cannot reach is then an error, not a silent `any`. */
+const OPTIONS: ts.CompilerOptions = {
+  strict: true, noEmit: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, types: [],
+  target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+};
+
+/** What the compiler refuses of the adopter's modules, as `<file>: <message>`. */
+const refused = (host: ts.CompilerHost, more: ts.CompilerOptions = {}): string[] =>
+  ts.getPreEmitDiagnostics(ts.createProgram(MODULE_FILES.map((name) => safePath.join(adopter, name)), { ...OPTIONS, ...more }, host))
+    .map(({ file, messageText }) => `${file === undefined ? 'options' : basename(file.fileName)}: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`);
+
 describe.skipIf(linking === null)('vibe-agent-toolkit/authoring', () => {
-  // Library declarations are checked too: a type the package cannot reach is then an error, not a silent `any`.
   it('compiles a map, and refuses what the types refuse, from a package linked to this one', () => {
-    const program = ts.createProgram(MODULE_FILES.map((name) => safePath.join(adopter, name)), {
-      strict: true, noEmit: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, types: [],
-      target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-    });
-    expect(ts.getPreEmitDiagnostics(program).map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, ' '))).toStrictEqual([]);
+    expect(refused(ts.createCompilerHost(OPTIONS))).toStrictEqual([]);
+  });
+
+  it('has the same types where the project allows no default import of TypeScript', () => {
+    expect(refused(ts.createCompilerHost(OPTIONS), { allowSyntheticDefaultImports: false, ignoreDeprecations: '6.0' })).toStrictEqual([]);
+  });
+
+  it('depends on the TypeScript whose trees a map is given', () => {
+    const manifest = (folder: string): { dependencies: object; devDependencies: Record<string, string> } => JSON.parse(readFileSync(safePath.join(PACKAGE, folder, 'package.json'), 'utf8')) as never;
+    // The version `resources` pins is the one it vendors.
+    expect(manifest('.').dependencies).toMatchObject({ typescript: manifest('../resources').devDependencies['typescript'] });
+  });
+
+  it('says that `TsApi` lacks its tests where `typescript` is out of the package\'s reach', () => {
+    const host = ts.createCompilerHost(OPTIONS);
+    host.resolveModuleNameLiterals = (literals, from, redirected, options) => literals.map(({ text }) =>
+      (text === 'typescript' ? { resolvedModule: undefined } : ts.resolveModuleName(text, from, options, host, undefined, redirected)));
+    expect(refused(host)).toStrictEqual(expect.arrayContaining([
+      expect.stringMatching(/^authoring\.d\.ts: Cannot find module 'typescript'/) as unknown,
+      expect.stringMatching(/^types\.ts: Property 'isClassDeclaration' does not exist on type 'TsApi'/) as unknown,
+    ]));
   });
 
   it('is found by Node, beside the manifest the launcher looks for, and offers one function', async () => {

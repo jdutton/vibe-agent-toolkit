@@ -1,8 +1,9 @@
 /** What a parse thread is asked to do with an adopter's module, and what it answers. */
 
-import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
+import type { DataKind, TsKind } from '@vibe-agent-toolkit/schema/module-types';
 
 import type { UnreadData } from '../projection/data-extractor.js';
+import type { UnreadTs } from '../projection/ts-extractor.js';
 
 import type { CompileAnswer, ModulePlace, PackedProgram } from './program.js';
 import type { OverLimit, RowsAnswer } from './rows.js';
@@ -38,10 +39,13 @@ export interface RawJob extends MapJob { readonly task: 'raw' }
 /** Parse one data file, and map what it holds by each program, one after the other. */
 export interface DataJob extends MapJob { readonly task: 'data'; readonly kind: DataKind }
 
-export type ModuleJob = CompileJob | DescribeJob | RawJob | DataJob;
+/** As {@link DataJob}, for a script, which TypeScript is loaded for. */
+export interface TsJob extends MapJob { readonly task: 'ts'; readonly kind: TsKind }
+
+export type ModuleJob = CompileJob | DescribeJob | RawJob | DataJob | TsJob;
 
 /** Whether a job of each task maps a file, which a run reports as its progress: each task says so, or this does not compile. */
-export const MAPS_A_FILE: Readonly<Record<ModuleJob['task'], boolean>> = { compile: false, describe: false, raw: true, data: true };
+export const MAPS_A_FILE: Readonly<Record<ModuleJob['task'], boolean>> = { compile: false, describe: false, raw: true, data: true, ts: true };
 
 interface Answers {
   readonly compile: CompileAnswer;
@@ -50,6 +54,7 @@ interface Answers {
   readonly raw: readonly MapAnswer[];
   /** As for `raw`, or why no map could be given the file. */
   readonly data: readonly MapAnswer[] | UnreadData;
+  readonly ts: readonly MapAnswer[] | UnreadTs;
 }
 export type ModuleJobAnswer<Job extends ModuleJob = ModuleJob> = Answers[Job['task']];
 

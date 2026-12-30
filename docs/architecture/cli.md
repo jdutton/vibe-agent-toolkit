@@ -27,7 +27,7 @@ npm install -g vibe-agent-toolkit
 ```
 
 **Responsibility:** Lightweight delegation to `@vibe-agent-toolkit/cli`, and the published address of the
-authoring types, which live in `@vibe-agent-toolkit/schema`
+authoring types: `src/authoring.ts` has what a map receives, and the rest live in `@vibe-agent-toolkit/schema`
 
 ### Implementation Package: `@vibe-agent-toolkit/cli`
 

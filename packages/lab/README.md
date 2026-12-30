@@ -516,6 +516,18 @@ vat-lab perf arms ../subject --build cand=dist:/path/to/packages/cli/dist \
   --arm cand:marks-count:warm --arm cand:marks-count:warm-edit1 --out ./marks
 ```
 
+### One map of scripts
+
+The sequence `env-reads-count` does the same for a map over the subject's parsed TypeScript and JavaScript. The subject's
+config declares it: `env_reads`, with the table `reads`, as the README of `vibe-agent-toolkit` shows it. A run that maps
+nothing loads no TypeScript, so `warm` minus `floor-count:warm` is the cost of the module and of reading the rows.
+
+```bash
+vat-lab perf arms ../subject --build cand=dist:/path/to/packages/cli/dist \
+  --arm cand:floor-count:cold --arm cand:floor-count:warm --arm cand:env-reads-count:cold \
+  --arm cand:env-reads-count:warm --arm cand:env-reads-count:warm-edit1 --out ./env-reads
+```
+
 ### Touched LFS files
 
 `lfs-touch` builds a scratch repository whose `filter.lfs.clean` and `filter.lfs.smudge` run a

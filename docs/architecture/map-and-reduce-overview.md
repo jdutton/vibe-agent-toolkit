@@ -22,7 +22,7 @@ follows the change, not the size of the repository. Nothing runs unless some red
 [`parse-refusal-readers.test.ts`](../../packages/dev-tools/test/parse-refusal-readers.test.ts)
 holds a rule today as a 600-line test: every source file that crawls resources must read the log of
 refused parses, or be listed as a file that reports them another way. It re-reads every source file
-on every run. As a map and a reduce, intended and not yet built:
+on every run. As a map and a reduce, intended and not yet written:
 
 1. **Map, per source file.** One row per fact the file states in code, comments excluded: it calls
    a crawl method, it calls the refusal-log reader, it defines function `f`, it calls function `g`.
@@ -34,9 +34,7 @@ on every run. As a map and a reduce, intended and not yet built:
 3. **Finding.** It names the file and the missing read, in the check finding format.
 
 Edit one file and only its map re-runs; the join runs over stored rows. This map is the kind a
-project writes for itself. Project maps read a file's text today; its syntax tree is phase 3
-([roadmap](./roadmap.md#map-and-reduce-guards-as-maps-over-one-parse-and-reduces-over-the-facts),
-item 8). Until then the test stays as it is.
+project writes for itself: it takes `ts` and reads the file's syntax tree. Until it is written the test stays as it is.
 
 ## Which tool to reach for
 
@@ -45,7 +43,7 @@ item 8). Until then the test stays as it is.
 | A fact VAT already extracts (links, headings, imports, JSON and YAML values) | A **built-in map**: query its table | Built |
 | A join, count or filter over rows | A **SQL rule**: `vat resources check` or `query` | Built |
 | Where a pattern stands in a file's text | **`vat:text-search`**, a map VAT ships: name the patterns in config | Built |
-| A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Built for a file's text (`raw`) and for parsed JSON and YAML |
+| A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Built for a file's text (`raw`) and for parsed JSON, YAML, TypeScript and JavaScript |
 | A judge SQL says badly: a worklist, a fixed point over names | A **code rule** (code reduce) over named SQL inputs | Planned |
 | A derived relation computed from many files, where redoing it each run is the cost | A **stored reduce**: kept per subject, recomputed only when an input it read changed | Built for the TypeScript import graph and the tsconfig relations; yours would use the recorder library (`@vibe-agent-toolkit/utils/recorded-calls`), not yet wired into config |
 | What a running process, the clock, the network, gitignored build output or a type checker answers | **Stay outside VAT** | VAT stores facts about git content only |

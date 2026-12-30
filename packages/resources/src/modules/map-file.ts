@@ -1,15 +1,17 @@
 /** Maps one file by the maps that take it, all as one kind. */
 
-import type { DataKind, MapKind } from '@vibe-agent-toolkit/schema/module-types';
+import type { DataKind, MapKind, TsKind } from '@vibe-agent-toolkit/schema/module-types';
 import { visibleText } from '@vibe-agent-toolkit/utils';
 
 import { isParseLimitError, isParseWorkerDiedError, OUTPUT_LIMIT_NAMES, type ParseLimitName, type PerRunParseRefusal } from '../parse-limits.js';
 import { BLOB_NOT_TEXT } from '../projection/blob-condition-codes.js';
 import type { DataDefectCode, UnreadData } from '../projection/data-extractor.js';
 import { looksBinary } from '../projection/document-facts.js';
+import type { TsDefectCode, UnreadTs } from '../projection/ts-extractor.js';
+import { TsVariantSchema } from '../schemas/projection-ts.js';
 
 import type { MapAnswer, RunModuleJob } from './jobs.js';
-import { type PastLimit, pastLimitOfDataJob, pastLimitOfMap } from './limit-words.js';
+import { type PastLimit, pastLimitOfMap, pastLimitOfParsingJob } from './limit-words.js';
 import type { LoadedMap } from './load-map.js';
 import { type ModulePlace, spelledPlace } from './program.js';
 import type { MapRows } from './rows.js';
@@ -30,7 +32,7 @@ interface MapFacts {
 interface MapFailure {
   /** `defective`: the file's text decides it, so it fails on every run. `refused`: this run's time, heap, stack or thread. */
   readonly state: 'defective' | 'refused';
-  readonly code: 'MAP_FAILED' | 'PARSE_LIMIT_EXCEEDED' | 'PARSE_WORKER_DIED' | DataDefectCode | typeof BLOB_NOT_TEXT;
+  readonly code: 'MAP_FAILED' | 'PARSE_LIMIT_EXCEEDED' | 'PARSE_WORKER_DIED' | DataDefectCode | TsDefectCode | typeof BLOB_NOT_TEXT;
   /** VAT's own words, which quote no value. */
   readonly message: string;
   /** The module's line that threw, or null. */
@@ -63,10 +65,10 @@ const pastLimit = ({ limit }: PastLimit, message: string): MapFailure => ({
 
 /** What the file is refused for, before any map is given it: its own text decides it. */
 const unreadable = (code: MapFailure['code'], message: string): MapOutcome => ({ state: 'defective', code, message, at: null, thrown: null, printed: [] });
-function unreadData(unread: UnreadData, kind: MapKind): MapOutcome {
+function unreadOutcome(unread: UnreadData | UnreadTs, kind: MapKind): MapOutcome {
   if (unread.outcome !== 'breach') return unreadable(unread.code, unread.message);
-  const alias = kind === 'yaml' ? ' An alias that holds itself has no end' : '';
-  return unreadable('PARSE_LIMIT_EXCEEDED', `The file is ${String(unread.found)} levels deep or more, past what VAT reads.${alias}`);
+  const alias = kind === 'yaml' ? '. An alias that holds itself has no end' : '';
+  return unreadable('PARSE_LIMIT_EXCEEDED', `The file is ${String(unread.found)} levels deep or more, past what VAT reads${alias}`);
 }
 
 function outcomeOf(answer: MapAnswer): MapFacts | MapFailure {
@@ -84,21 +86,25 @@ function outcomeOf(answer: MapAnswer): MapFacts | MapFailure {
 
 /** The one failure of a job that gave no answer. A thread's own error may name a host path, so it is not repeated. */
 function stoppedOutcome(error: PerRunParseRefusal, kind: MapKind): MapOutcome {
-  if (isParseLimitError(error)) return { ...pastLimit(error, kind === 'raw' ? pastLimitOfMap(error) : pastLimitOfDataJob(error)), printed: [] };
+  if (isParseLimitError(error)) return { ...pastLimit(error, kind === 'raw' ? pastLimitOfMap(error) : pastLimitOfParsingJob(error)), printed: [] };
   return { state: 'refused', code: 'PARSE_WORKER_DIED', message: 'The thread that mapped it died', at: null, thrown: null, printed: [] };
 }
 
+const isTsKind = (kind: MapKind): kind is TsKind => TsVariantSchema.safeParse(kind).success;
+
 /** Has one job do for all the maps. */
-async function answersOf<Kind extends MapKind>(runJob: RunModuleJob, maps: readonly LoadedMap<Kind>[], { kind, text, byteLength }: FileToMap<Kind>, keepPrinted: boolean): Promise<readonly MapAnswer[] | UnreadData> {
+function answersOf<Kind extends MapKind>(runJob: RunModuleJob, maps: readonly LoadedMap<Kind>[], { kind, text, byteLength }: FileToMap<Kind>, keepPrinted: boolean): Promise<readonly MapAnswer[] | UnreadData | UnreadTs> {
   const asked = { programs: maps.map(({ program }) => program), content: text, keepPrinted };
-  return kind === 'raw' ? await runJob({ task: 'raw', ...asked }, byteLength) : await runJob({ task: 'data', kind: kind as DataKind, ...asked }, byteLength);
+  if (kind === 'raw') return runJob({ task: 'raw', ...asked }, byteLength);
+  return isTsKind(kind) ? runJob({ task: 'ts', kind, ...asked }, byteLength) : runJob({ task: 'data', kind: kind as DataKind, ...asked }, byteLength);
 }
 
 interface MapOptions { readonly keepPrinted: boolean }
 
 /**
  * Maps one file, in one job for all its maps. A job stopped for its time, heap or thread is run again a map at a
- * time, so only the map that stopped it has no rows. Bytes that are no text are no data: every map fails with
+ * time, so only the map that stopped it has no rows. One that overflowed is not: a map's own overflow is in its answer,
+ * so the job's came from reading the file, which every map would repeat. Bytes that are no text do not parse: every map fails with
  * `BLOB_NOT_TEXT`, and the caller has those that list `raw` map the file as that.
  *
  * @returns One outcome for each map, in the order given
@@ -109,12 +115,13 @@ export async function mapFile<Kind extends MapKind>(runJob: RunModuleJob, maps: 
   if (file.kind !== 'raw' && looksBinary(file.text)) return maps.map(() => unreadable(BLOB_NOT_TEXT, 'Its bytes are not text'));
   try {
     const answers = await answersOf(runJob, maps, file, options.keepPrinted);
-    if (!('length' in answers)) return maps.map(() => unreadData(answers, file.kind));
+    if (!('length' in answers)) return maps.map(() => unreadOutcome(answers, file.kind));
     return answers.map((answer) => ({ ...outcomeOf(answer), printed: answer.printed }));
   } catch (error) {
     if (!isParseLimitError(error) && !isParseWorkerDiedError(error)) throw error;
     const outcome = stoppedOutcome(error, file.kind);
-    if (maps.length === 1 || outcome.state === 'defective') return maps.map(() => outcome);
+    const overflowed = isParseLimitError(error) && error.limit === 'stackMb';
+    if (maps.length === 1 || overflowed || outcome.state === 'defective') return maps.map(() => outcome);
     return (await Promise.all(maps.map((map) => mapFile(runJob, [map], file, options)))).flat();
   }
 }

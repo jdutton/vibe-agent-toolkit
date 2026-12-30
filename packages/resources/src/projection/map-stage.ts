@@ -99,9 +99,9 @@ const ROUTE_AWAY = 'keep it from the map with the map\'s `exclude`, or from ever
 const FIX_DEFECTIVE = `fix the map or the file, or ${ROUTE_AWAY}`;
 const RUN_AGAIN = 'run again; if it is refused on every run,';
 const FIX_REFUSED = `${RUN_AGAIN} have the map do less, or ${ROUTE_AWAY}`;
-/** A data file is read in the job that maps it, and that may be what was too much. */
-const FIX_REFUSED_DATA = `${RUN_AGAIN} ${ROUTE_AWAY}, split the file, or have the map do less`;
-const refusedFix = (kind: MapKind): string => (kind === 'raw' ? FIX_REFUSED : FIX_REFUSED_DATA);
+/** A parsed file is read in the job that maps it, and that may be what was too much. */
+const FIX_REFUSED_PARSED = `${RUN_AGAIN} ${ROUTE_AWAY}, split the file, or have the map do less`;
+const refusedFix = (kind: MapKind): string => (kind === 'raw' ? FIX_REFUSED : FIX_REFUSED_PARSED);
 
 const CREDENTIAL_WORDS = {
   'keeps text': 'and a column of the map keeps free text',
@@ -453,7 +453,7 @@ export class MapStage implements MapRowSets {
     };
     const routed = this.#left(new Set());
     await make(routed);
-    // Those needed now that a data file's bytes turned out to be no text.
+    // Those needed now that a parsed file's bytes turned out to be no text.
     await make(this.#left(new Set(routed)));
     for (const { rowSet, of } of inHand?.settled() ?? []) this.#settle(rowSet, of);
   }

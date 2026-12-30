@@ -54,7 +54,9 @@ import { readEnv } from '@vibe-agent-toolkit/utils/io';
 import { deferWorkerIo, giveBackWorkerIo, takeWorkerIo } from '@vibe-agent-toolkit/utils/worker-io';
 
 import type { ParseResult } from './link-parser.js';
+import type { ModuleJob } from './modules/jobs.js';
 import { LateFailures } from './modules/late-failures.js';
+import type { ReadTree } from './modules/run-program.js';
 import { ParseCache, persistFromWorker, type ParserModuleKind } from './parse-cache.js';
 import { acquireCollector } from './parse-collector.js';
 import {
@@ -93,7 +95,7 @@ import {
   recordTierPass,
   TierPass,
 } from './parse-timing.js';
-import { loadDataExtractor, loadDataTreeReader, loadHarnessReader, loadModuleCompiler, loadModuleRunner, loadParser, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
+import { loadDataExtractor, loadDataTreeReader, loadHarnessReader, loadModuleCompiler, loadModuleRunner, loadParser, loadScriptReader, loadTsconfigParser, loadTsExtractor } from './parser-loader.js';
 import type { ExtractedDataRows } from './projection/data-extractor.js';
 import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 
@@ -369,13 +371,26 @@ async function answerModule({ id, job }: Extract<JobRequest, { type: 'module' }>
     announceLoaded('typescript', id);
     return { response: { id, module: compile(job.path, job.content) }, measures: [] };
   }
-  const [run, readTree] = await Promise.all([loadModuleRunner(), job.task === 'data' ? loadDataTreeReader() : undefined]);
-  announceLoaded('maps', id);
-  const module = await run(job, workerLimits(), lateFailures.next, (text, kind) => {
-    if (readTree === undefined) throw new Error(`No reader of data files was loaded for a job \`${job.task}\``);
-    return fromTheBytes(() => readTree(text, kind, workerLimits()));
-  });
+  const [run, readTree] = await Promise.all([loadModuleRunner(), loadTreeReader(job)]);
+  announceLoaded(job.task === 'ts' ? 'maps-ts' : 'maps', id);
+  const module = await run(job, workerLimits(), lateFailures.next, () => fromTheBytes(readTree));
   return { response: { id, module }, measures: [] };
+}
+
+/** Load what parses the file of `job`, if any of its maps is given a parsed one. */
+async function loadTreeReader(job: Exclude<ModuleJob, { readonly task: 'compile' }>): Promise<() => ReturnType<ReadTree>> {
+  switch (job.task) {
+    case 'data': {
+      const read = await loadDataTreeReader();
+      return () => read(job.content, job.kind, workerLimits());
+    }
+    case 'ts': {
+      const read = await loadScriptReader();
+      return () => read(job.content, job.kind, workerLimits());
+    }
+    case 'describe':
+    case 'raw': return () => { throw new Error(`A job \`${job.task}\` parses no file`); };
+  }
 }
 
 /**

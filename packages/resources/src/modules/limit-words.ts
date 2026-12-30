@@ -29,15 +29,15 @@ export function pastLimitWords(past: PastLimit): string {
   return `${WORDS[past.limit](past.value, past.found)}${cause}`;
 }
 
-/** The limits that reading a data file and mapping it are held to together: the job that passes one does not say in which. */
+/** The limits that parsing a file and mapping it are held to together: the job that passes one does not say in which. */
 const SHARED_WITH_READING: ReadonlySet<ParseLimitName> = new Set(['timeMs', 'heapMb', 'stackMb']);
 
-/** @returns A sentence, without its full stop, on what stopped a job that reads a data file, then maps it */
-export function pastLimitOfDataJob(past: PastLimit): string {
+/** @returns A sentence, without its full stop, on what stopped a job that parses a file, then maps it */
+export function pastLimitOfParsingJob(past: PastLimit): string {
   return SHARED_WITH_READING.has(past.limit) ? `Reading the file or mapping it ${WORDS[past.limit](past.value, past.found)}` : pastLimitOfMap(past);
 }
 
-/** @returns As {@link pastLimitOfDataJob}, on what a map alone did, or on a file too large for any */
+/** @returns As {@link pastLimitOfParsingJob}, on what a map alone did, or on a file too large for any */
 export function pastLimitOfMap(past: PastLimit): string {
   return `The ${past.limit === 'inputBytes' ? 'file' : 'map'} ${pastLimitWords(past)}`;
 }

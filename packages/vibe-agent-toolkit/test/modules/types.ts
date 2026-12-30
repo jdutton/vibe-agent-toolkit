@@ -2,7 +2,7 @@
 
 import {
   defineMap, type ColumnSpec, type DataKind, type DataNode, type DataTree, type Defined, type Json, type MapInput, type MapKind, type MapSpec, type NodeAt, type Parameters, type ParameterSpec, type ParameterSpecs,
-  type Parsed, type ReadColumn, type Row, type Rows, type Source, type TableSpecs,
+  type Parsed, type ReadColumn, type Row, type Rows, type Source, type TableSpecs, type ts, type TsApi, type TsKind,
 } from 'vibe-agent-toolkit/authoring';
 
 declare function take(value: unknown): void;
@@ -83,6 +83,36 @@ export function fixedNodes(node: DataNode): void {
   if (node.type === 'array') node.value.push(1);
   // @ts-expect-error and a list of nodes
   if (node.type === 'array') node.items.push(node);
+}
+/** A TypeScript file arrives as TypeScript's own tree, with the tests that read it. */
+export function receivesTree(file: MapInput<{ readonly kinds: readonly ['ts', 'tsx', 'dts', 'js', 'raw'] }>): number {
+  if (file.kind === 'raw') return file.text.length;
+  const kind: TsKind = file.kind;
+  const tree: ts.SourceFile = file.tree;
+  // @ts-expect-error a tree is no number: it is not `any`
+  const wrong: number = file.tree;
+  take(wrong);
+  // @ts-expect-error a script has no `nodeAt`
+  take(file.nodeAt);
+  // @ts-expect-error a number is no node: with TypeScript out of reach every node would be `any`
+  const node: ts.Node = 1;
+  return kind === 'dts' ? node.kind : staticMembers(tree, file.ts);
+}
+/** The modifiers of a class's members, by the test that tells which nodes may have them. */
+export function staticMembers(tree: ts.SourceFile, api: TsApi): number {
+  const members = tree.statements.flatMap((statement) => (api.isClassDeclaration(statement) ? [...statement.members] : []));
+  return members.filter((member) => api.canHaveModifiers(member) && (member.modifiers ?? []).some(({ kind }) => kind === api.SyntaxKind.StaticKeyword)).length;
+}
+/** What the tree's own compiler offers and a map does not get. */
+export function notOffered(node: ts.Node, api: TsApi): void {
+  // @ts-expect-error a test TypeScript 7.1 has under no such name
+  take(api.isParameter(node));
+  // @ts-expect-error nor the tests of JSDoc
+  take(api.isJSDoc(node));
+  // @ts-expect-error nor what parses
+  take(api.createSourceFile);
+  // @ts-expect-error a list of nodes is read-only
+  node.getSourceFile().statements.push(1);
 }
 /** A helper asks for the part it needs. */
 export const lineOf = ({ positionAt }: Source, at: number): number => positionAt(at).line;

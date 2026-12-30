@@ -11,7 +11,7 @@ import type { ProjectConfig } from '../schemas/project-config.js';
 
 import { credentialFileOf } from './data-credential-files.js';
 import type { PlacedPath } from './extent-roots.js';
-import { compileGlobs, dataKindFor, IN_NODE_MODULES, type PathMatcher } from './router.js';
+import { compileGlobs, IN_NODE_MODULES, mapKindFor, type PathMatcher } from './router.js';
 import { mapsReachedBy } from './statement-relations.js';
 
 interface NamedGlob { readonly glob: string; readonly matches: PathMatcher }
@@ -72,7 +72,7 @@ export function routeForMap(file: PlacedPath, mime: string | null, map: string, 
   const { path } = file;
   const globs = routing.maps.get(map);
   if (globs === undefined || IN_NODE_MODULES(path) || routing.unmapped(path) || globs.exclude(path) || !globs.include(path)) return { became: 'not chosen' };
-  const own = dataKindFor(path, mime, routing.jsonc);
+  const own = mapKindFor(path, mime, routing.jsonc);
   const parsed = own !== undefined && kinds[own] === true ? own : undefined;
   const kind = parsed ?? (kinds.raw === true ? 'raw' : undefined);
   if (kind === undefined) return { became: 'dropped' };

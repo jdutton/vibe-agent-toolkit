@@ -39,10 +39,11 @@ const PRINTS = moduleOf('{ hits: { at: { type: \'integer\' } } }', 'console.log(
 /** The names at the top of each document, of data alone, and of data beside every other file. */
 const NAMES = moduleOf('{ names: { name: { type: \'text\', max: 64 } } }', "return { names: tree.documents.flatMap(({ entries = [] }) => entries.map(({ key }) => ({ name: String(key.value) }))) };").replace("['raw']", "['json', 'jsonc', 'yaml']").replace('{ text, binary }', '{ tree }');
 const ARRIVED = moduleOf('{ arrived: { kind: { type: \'text\', oneOf: [\'json\', \'raw\', \'binary\'] } } }', "return { arrived: [{ kind: binary ? 'binary' : kind }] };").replace("['raw']", "['json', 'raw']").replace('{ text, binary }', '{ kind, binary }');
+const SCRIPTS_ARRIVED = ARRIVED.replaceAll("'json'", "'ts'");
 /** One that reads data and fails on every other file. */
 const DATA_ONLY = moduleOf('{ hits: { at: { type: \'integer\' } } }', "if (kind === 'raw') throw new Error('no data'); return { hits: [] };").replace("['raw']", "['json', 'raw']").replace('{ text, binary }', '{ kind }');
 
-const MODULES = { data_names: NAMES, data_arrived: ARRIVED, data_only: DATA_ONLY, raw_prints: PRINTS, raw_lines: LINES, raw_fails: FAILS, raw_nuls: NULS, raw_kinds: KINDS, raw_marked: MARKED, raw_maybe: MAYBE };
+const MODULES = { data_names: NAMES, data_arrived: ARRIVED, ts_arrived: SCRIPTS_ARRIVED, data_only: DATA_ONLY, raw_prints: PRINTS, raw_lines: LINES, raw_fails: FAILS, raw_nuls: NULS, raw_kinds: KINDS, raw_marked: MARKED, raw_maybe: MAYBE };
 type Name = keyof typeof MODULES;
 const loaded = new Map<Name, LoadedMap>();
 beforeAll(async () => {
@@ -308,6 +309,8 @@ describe('a map of parsed data', () => {
     const result = await staged({ maps: { data_names: {}, data_arrived: {} }, files: { 'a.json': NUL, 'b.md': 'x', 'c.json': '1' } });
     expect(routesOf(result, 'data_names')).toEqual([['a.json', 'defective', 'BLOB_NOT_TEXT'], ['c.json', 'facts', null]]);
     expect(rowsOf(result, 'data_arrived', 'arrived')).toMatchObject([{ path: 'a.json', variant: 'raw', kind: 'binary' }, { path: 'b.md', variant: 'raw', kind: 'raw' }, { path: 'c.json', variant: 'json', kind: 'json' }]);
+    // A video is named `.ts` too.
+    expect(rowsOf(await staged({ maps: { ts_arrived: {} }, files: { 'a.ts': NUL, 'b.ts': 'b;' } }), 'ts_arrived', 'arrived')).toMatchObject([{ path: 'a.ts', variant: 'raw', kind: 'binary' }, { path: 'b.ts', variant: 'ts', kind: 'ts' }]);
   });
 
   it('has each file under the kind its module was given, on a first run and from the store alike', async () => {

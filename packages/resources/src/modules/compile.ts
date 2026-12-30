@@ -34,8 +34,8 @@ export function compileModule(ts: VendoredTypeScript, path: string, content: str
   const compiled = file.ok ? attempt(() => compiledFile(ts, file.value)) : file;
   if (compiled.ok) return compiled.value;
   const { thrown } = compiled;
-  if (file.ok && thrown instanceof RefusedSyntax) return { ok: false, line: lineAt(file.value, thrown.node.getStart(file.value)), problem: thrown.message };
-  return { ok: false, line: null, problem: isStackOverflow(thrown) ? 'It is nested too deep to compile' : 'TypeScript cannot compile it' };
+  if (file.ok && thrown instanceof RefusedSyntax) return { ok: false, line: lineAt(file.value, thrown.node.getStart(file.value)), problem: thrown.message, threw: false };
+  return { ok: false, line: null, problem: isStackOverflow(thrown) ? 'It is nested too deep to compile' : 'TypeScript cannot compile it', threw: true };
 }
 
 const lineAt = (file: ts.SourceFile, position: number): number => file.getLineAndCharacterOfPosition(position).line + 1;
@@ -44,7 +44,7 @@ function compiledFile(ts: VendoredTypeScript, file: ts.SourceFile): CompileAnswe
   const options = { fileName: file.fileName, compilerOptions: ts.convertCompilerOptionsFromJson(COMPILER_OPTIONS, '').options };
   // A diagnostic with no file is about the options above: TypeScript calls an `esModuleInterop` of false deprecated.
   const broken = ts.transpileModule(file.text, { ...options, reportDiagnostics: true }).diagnostics?.find((each) => each.file !== undefined);
-  if (broken !== undefined) return { ok: false, line: lineAt(file, broken.start ?? 0), problem: `It does not parse: ${ts.flattenDiagnosticMessageText(broken.messageText, ' ')}` };
+  if (broken !== undefined) return { ok: false, line: lineAt(file, broken.start ?? 0), problem: `It does not parse: ${ts.flattenDiagnosticMessageText(broken.messageText, ' ')}`, threw: false };
   const syntax = readModuleSyntax(ts, file);
   const { specifiers, imports, exports, stars } = syntax;
   // Computed keys, because a plain `__proto__` would set the prototype.

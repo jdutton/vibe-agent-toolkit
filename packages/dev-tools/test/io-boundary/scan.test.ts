@@ -245,6 +245,82 @@ describe('scanSources: the type of the whole TypeScript module', () => {
     expect(usesIn(narrows, 'packages/resources/src/vendored-typescript.ts')).toEqual([]);
     expect(usesIn(narrows, 'packages/resources/src/other.ts')).toEqual([WHOLE]);
   });
+
+  describe('in the module that publishes it to maps', () => {
+    const PUBLISHER = 'packages/vibe-agent-toolkit/src/authoring.ts';
+    const BESIDE = 'packages/vibe-agent-toolkit/src/testing.ts';
+    const takes = "import type * as ts from 'typescript';";
+    const publishes = `${takes} export type { ts }; export type TsApi = Readonly<Pick<typeof ts, 'SyntaxKind' | 'NodeFlags'>> & { readonly [K in keyof typeof ts as K extends \`is\${string}\` ? (typeof ts)[K] extends () => boolean ? K : never : never]: (typeof ts)[K] };`;
+
+    it('is no use where that module takes it, publishes it as `ts` and narrows it to `TsApi`, and is one in any other file', () => {
+      expect(usesIn(publishes, PUBLISHER)).toEqual([]);
+      expect(usesIn(publishes, BESIDE)).toEqual([WHOLE]);
+    });
+
+    it.each([
+      ['a cast', 'export function read(given: unknown, p: string) { return (given as typeof ts).sys.readFile(p); }', WHOLE],
+      ['another type', 'export type Whole = typeof ts;', WHOLE],
+      ['another name', 'export type { ts as whole };', WHOLE],
+      ['another name for the module', "export type * as whole from 'typescript';", WHOLE],
+      ['no name', "export type * from 'typescript';", WHOLE],
+      ['its I/O member', 'export type Sys = typeof ts.sys;', SYS],
+    ])('is a use there in %s', (_form, body, use) => {
+      expect(usesIn(`${publishes} ${body}`, PUBLISHER)).toEqual([use]);
+    });
+
+    it.each([
+      ['`TsApi` is all of it', 'export type TsApi = typeof ts;', WHOLE],
+      ['`TsApi` is all of it, in brackets', 'export type TsApi = (typeof ts);', WHOLE],
+      ['`TsApi` is all of it, read-only', 'export type TsApi = Readonly<typeof ts>;', WHOLE],
+      ['`TsApi` is all of it and more', 'export type TsApi = typeof ts & {};', WHOLE],
+      ['`TsApi` holds it', 'export type TsApi = { all: typeof ts };', WHOLE],
+      ['`TsApi` picks its I/O member', "export type TsApi = Pick<typeof ts, 'SyntaxKind' | 'sys'>;", WHOLE],
+      ['`TsApi` picks the member that is all of it', "export type TsApi = Pick<typeof ts, 'SyntaxKind' | 'default'>;", WHOLE],
+      ['`TsApi` picks a member no map is given', "export type TsApi = Pick<typeof ts, 'SyntaxKind' | 'factory'>;", WHOLE],
+      ['`TsApi` picks by an imported `Pick`', "import type { Pick } from './pick.js'; export type TsApi = Pick<typeof ts, 'SyntaxKind'>;", WHOLE],
+      ['`TsApi` picks by a global `Pick` of its own', "declare global { type Pick<T, _K> = T; } export type TsApi = Pick<typeof ts, 'SyntaxKind'>;", WHOLE],
+      ['`TsApi` picks what another type names', "export type TsApi = Pick<typeof ts, Names>; type Names = 'sys';", WHOLE],
+      ['`TsApi` picks from more than it', "export type TsApi = Pick<{ all: typeof ts }, 'all'>;", WHOLE],
+      ['`TsApi` picks by a `Pick` of its own', "type Pick<T, _K> = T; export type TsApi = Pick<typeof ts, 'SyntaxKind'>;", WHOLE],
+      ['`TsApi` has its I/O member', 'export type TsApi = { sys: typeof ts.sys };', SYS],
+      ['`TsApi` has its I/O member by index', "export type TsApi = { sys: (typeof ts)['sys'] };", WHOLE],
+      ['`TsApi` has every member', 'export type TsApi = { [K in keyof typeof ts]: (typeof ts)[K] };', WHOLE],
+      ['`TsApi` has every member but the tests', 'export type TsApi = { [K in keyof typeof ts as K extends `is${string}` ? never : K]: (typeof ts)[K] };', WHOLE],
+      ['`TsApi` has every member under another start', 'export type TsApi = { [K in keyof typeof ts as K extends `s${string}` ? K : never]: (typeof ts)[K] };', WHOLE],
+      ['`TsApi` has every member under a test\'s name', 'export type TsApi = { [K in keyof typeof ts as K extends `is${string}` ? K : never]: (typeof ts)[keyof typeof ts] };', WHOLE],
+      ['`TsApi` holds it under a test\'s name', 'export type TsApi = { [K in keyof typeof ts as K extends `is${string}` ? K : never]: typeof ts };', WHOLE],
+      ['`TsApi` has a member of another key by that name', 'export type TsApi = { [K in keyof typeof ts as K extends `is${string}` ? K : never]: { [K in "sys"]: (typeof ts)[K] } };', WHOLE],
+      ['`TsApi` is not exported', "type TsApi = Pick<typeof ts, 'SyntaxKind'>;", WHOLE],
+      ['`TsApi` is a type of a function\'s', "export function f(given: unknown) { type TsApi = { all: typeof ts }; return (given as TsApi).all.sys.readFile('a'); }", WHOLE],
+    ])('is a use there where %s', (_form, body, use) => {
+      expect(usesIn(`${takes} ${body}`, PUBLISHER)).toEqual([use]);
+    });
+
+    it.each(['./authoring', './authoring.ts', '../dist/authoring.js', '../dist/authoring.d.ts', '../dist/authoring'])('is seen in a file that takes it by `%s`', (specifier) => {
+      expect(usesIn(`import type { ts } from '${specifier}'; const a = loaded as typeof ts;`, BESIDE)).toEqual([WHOLE]);
+    });
+
+    it('is a use where a type of that module gives it to another', () => {
+      const uses = scanSources(new Map([
+        [PUBLISHER, `${publishes} export type Whole = typeof ts;`],
+        [BESIDE, "import type { Whole } from './authoring.js'; export const read = (x: object) => (x as unknown as Whole).sys.readFile('a');"],
+      ])).uses;
+      expect(uses.map(({ file, member }) => [file, member])).toEqual([[PUBLISHER, 'typescript#*']]);
+    });
+
+    it.each([
+      ['a file that takes it from there', "import type { ts } from './authoring.js'; const a = loaded as typeof ts;", [WHOLE]],
+      ['its I/O member taken from there by name', "import type { ts } from 'vibe-agent-toolkit/authoring'; const a = loaded as { sys: typeof ts.sys }; let b: ts.Node;", [SYS]],
+      ['a re-export of it', "export type { ts } from './authoring.js';", [WHOLE]],
+      ['a star re-export of types', "export type * from './authoring.js';", [WHOLE]],
+      ['a star re-export', "export * from './authoring.js';", [WHOLE]],
+      ['a star re-export by the package\'s name', "export type * from 'vibe-agent-toolkit/authoring';", [WHOLE]],
+      ['a star re-export of TypeScript', "export type * from 'typescript';", [WHOLE]],
+      ['no other name of it', "export type { MapInput } from './authoring.js'; import { defineMap, type TsApi } from './authoring.js';", []],
+    ])('is seen in %s', (_form, body, uses) => {
+      expect(usesIn(body, BESIDE)).toEqual(uses);
+    });
+  });
 });
 
 describe('scanSources: process', () => {

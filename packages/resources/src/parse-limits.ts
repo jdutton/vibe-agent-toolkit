@@ -856,11 +856,12 @@ export function overflowMessage(): string {
  * @returns True for a stack overflow
  */
 export function isStackOverflow(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if (error.name === 'YAMLParseError') return (error as { code?: unknown }).code === 'RESOURCE_EXHAUSTION';
-  if (!(error instanceof RangeError)) return false;
+  // By its name, not its class: TypeScript may have thrown it in a context of its own.
+  const { name, code, message } = (error ?? {}) as { readonly name?: unknown; readonly code?: unknown; readonly message?: unknown };
+  if (name === 'YAMLParseError') return code === 'RESOURCE_EXHAUSTION';
+  if (name !== 'RangeError') return false;
   const signature = overflowMessage();
-  return signature !== '' && error.message === signature;
+  return signature !== '' && message === signature;
 }
 
 /** The `code` every {@link ParseWorkerDiedError} carries. */

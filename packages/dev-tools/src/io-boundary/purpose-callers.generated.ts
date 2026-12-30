@@ -17,6 +17,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/cli/src/version.ts',
     'packages/resources/src/cache-namespace.ts',
     'packages/resources/src/link-auth/expand-macro.ts',
+    'packages/resources/src/vendored-typescript.ts',
   ],
   vatState: [
     'packages/agent-skills/src/skill-source/fetch-cache.ts',

@@ -1,11 +1,34 @@
-/** What a module of an adopter's is written with: `defineMap`, and the types of what it declares, receives and returns. */
+/** What a module of an adopter's is written with: `defineMap`, and the types of what it declares, receives and returns. `ts` is the types of TypeScript 6.0.3, which VAT parses with. */
 
-import type { Defined, MapInput, MapSpec, NoParameters, ParameterSpecs, Rows, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
+import type {
+  DataKind, DataTree, Defined, Given, MapKind, MapSpec, NodeAt, NoParameters, ParameterSpecs, Rows, Source, TableSpecs, TsKind,
+} from '@vibe-agent-toolkit/schema/module-types';
+import type * as ts from 'typescript';
 
 export type {
-  ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, Json, MapInput, MapKind, MapSpec, NodeAt, Parameters,
-  ParameterSpec, ParameterSpecs, Parsed, ReadColumn, Row, Rows, Source, TableSpecs,
+  ColumnSpec, DataAlias, DataArray, DataKind, DataNode, DataObject, DataScalar, DataTree, Defined, Json, MapKind, MapSpec, NodeAt, Parameters,
+  ParameterSpec, ParameterSpecs, ReadColumn, Row, Rows, Source, TableSpecs, TsKind,
 } from '@vibe-agent-toolkit/schema/module-types';
+
+// eslint-disable-next-line unicorn/prefer-export-from -- `export type * as ts` does not compile, TypeScript being an `export =` module (TS2498), and its default export is missing for a project without `allowSyntheticDefaultImports`
+export type { ts };
+
+export type MapInput<I extends MapSpec, P extends ParameterSpecs = NoParameters> =
+  Parsed<I['kinds'][number]> & Source & Given<P>;
+export type Parsed<K extends MapKind> =
+  K extends DataKind ? { readonly kind: K; readonly tree: DataTree; readonly nodeAt: NodeAt }
+  : K extends TsKind ? { readonly kind: K; readonly tree: ts.SourceFile; readonly ts: TsApi }
+  : K extends 'raw' ? { readonly kind: K; readonly binary: boolean } : never;
+
+/** Tests TypeScript 7.1 has under no such name, so `TsApi`, which it has all of, leaves them out: compare `node.kind`. */
+type Renamed = 'isAccessor' | 'isAssertClause' | 'isAssertEntry' | 'isBuildCommand' | 'isBundle' | 'isClassLike' | 'isCommaListExpression'
+  | 'isGetAccessor' | 'isImportTypeAssertionContainer' | 'isInternalDeclaration' | 'isMethodSignature' | 'isParameter' | 'isParseTreeNode'
+  | 'isPropertySignature' | 'isSetAccessor' | 'isStringLiteralLike' | 'isTypeAssertionExpression';
+export type TsApi = Readonly<Pick<typeof ts, 'SyntaxKind' | 'NodeFlags' | 'canHaveModifiers' | 'canHaveDecorators' | 'getNameOfDeclaration'
+  | 'tokenToString' | 'getLeadingCommentRanges' | 'getTrailingCommentRanges'>> & {
+  readonly [K in keyof typeof ts as K extends `is${string}` ? K extends `isJSDoc${string}` | Renamed ? never
+    : (typeof ts)[K] extends (node: never) => boolean ? K : never : never]: (typeof ts)[K];
+};
 
 interface Module<S extends TableSpecs, P extends ParameterSpecs> {
   readonly tables: S;

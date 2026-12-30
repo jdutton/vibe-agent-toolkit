@@ -65,7 +65,8 @@ export function spelledPlace({ path, line }: ModulePlace): string {
 
 export type CompileAnswer =
   | { readonly ok: true; readonly compiled: CompiledModule }
-  | { readonly ok: false; readonly line: number | null; readonly problem: string };
+  /** `threw`: TypeScript did, and not as VAT has it refuse a module, so its thread reads nothing more. */
+  | { readonly ok: false; readonly line: number | null; readonly problem: string; readonly threw: boolean };
 
 /** Where an exported name is really declared. */
 export interface Declared {

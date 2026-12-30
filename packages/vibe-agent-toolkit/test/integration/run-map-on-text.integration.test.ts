@@ -15,6 +15,7 @@ import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type * as Testing from '../../src/testing.js';
+import { memberNames } from '../compile-modules.js';
 import { README_MAPS } from '../readme-maps.js';
 
 const PACKAGE = resolveFromImportMeta(import.meta.url, '../..');
@@ -58,6 +59,7 @@ services:
 const README_CASES = [
   { kind: 'raw', parameters: { limit: 4 }, text: 'four\nfives\n', tables: { long_lines: [{ line: 2, length: 5 }] } },
   { kind: 'yaml', parameters: {}, text: COMPOSE, tables: { ports: [{ line: 6, port: '8080:80' }, { line: 7, port: '9000' }, ...[1, 2].flatMap(() => [{ line: 2, port: '80:80' }, { line: 2, port: '443' }])] } },
+  { kind: 'ts', parameters: {}, text: "const { env } = process;\nexport const home = process.env.HOME ?? process.env['HOME'];\n", tables: { reads: [{ line: 2, name: 'HOME' }] } },
 ];
 const FILES = {
   '.gitignore': 'node_modules\n',
@@ -67,6 +69,7 @@ const FILES = {
     raw_broken: { module: ./tools/broken.ts, include: ['**'] }
     port_lines: { module: ./tools/ports.ts, include: ['**/*.yaml'] }
     yaml_or_raw: { module: ./tools/kinds.ts, include: ['**/*.yaml'] }
+    ts_names: { module: ./tools/names.ts, include: ['**/*.ts'] }
     raw_stops: { module: ./tools/stops.ts, include: ['**'] }
 `,
   'search.yaml': `resources:
@@ -83,6 +86,8 @@ const FILES = {
   'tools/ports.ts': PORTS,
   'tools/kinds.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({ input: { kinds: ['yaml', 'raw'] }, tables: { given: { kind: { type: 'text', oneOf: ['yaml', 'raw'] } } }, map: ({ kind }) => ({ given: [{ kind }] }) });\n`,
+  'tools/names.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({ input: { kinds: ['ts'] }, tables: { names: { name: { type: 'text', max: 60 } } }, map: ({ ts }) => ({ names: Object.keys(ts).filter((name) => ts[name] !== undefined).map((name) => ({ name })) }) });\n`,
   'tools/broken.ts': 'export default = ;\n',
   'tools/stops.ts': "console.log('loading'); throw new Error('no');\n",
 };
@@ -143,6 +148,16 @@ describe.skipIf(linking === null)('runMapOnText', () => {
     expect(await ports('ports: [80, 443]\n', 'yaml')).toStrictEqual(rows);
     expect(await ports('{"ports":[80, 443]}', 'json')).toMatchObject({ outcome: 'rows', tables: { ports: [{ port: 80, column: 11 }, { port: 443, column: 15 }] } });
     expect(await ports('ports: [80\n', 'json')).toMatchObject({ outcome: 'failed', code: 'DATA_PARSE_ERROR', printed: [] });
+  });
+
+  it('gives a map of a script exactly the functions the types name', async () => {
+    // A file long enough for a map to answer with that much text.
+    const result = await run(`/*${' '.repeat(20_000)}*/`, 'ts_names', 'vat.yaml', 'ts');
+    expect(result.outcome === 'rows' ? new Set(result.tables['names']?.map(({ name }) => name)) : result).toStrictEqual(new Set(memberNames('TsApi')));
+  });
+
+  it('fails for a script that does not parse, at the place that stops it', async () => {
+    expect(await run('let a;\nlet b = = 1;', 'ts_names', 'vat.yaml', 'ts')).toStrictEqual({ outcome: 'failed', code: 'TS_PARSE_ERROR', message: 'TS1109 at line 2, column 9', printed: [] });
   });
 
   it('answers for each map the README shows as the README says', async () => {

@@ -1,6 +1,7 @@
 /**
- * The one context a map's modules run in, on one parse thread. Its built-ins are pruned to a fixed list and
- * frozen, so running the modules again gives each file fresh state without the cost of a new context.
+ * The contexts a parse thread maps in: one for each map's modules, and one for the TypeScript whose trees they are given
+ * (`closed-typescript.ts`). Their built-ins are pruned to a fixed list and frozen, so running the modules again gives
+ * each file fresh state without the cost of a new context.
  *
  * It keeps accidents out of a map's answer: state carried between files, a clock, the host's locale. It is
  * no security boundary, and `node:vm` is not one.
@@ -10,7 +11,8 @@ import vm from 'node:vm';
 
 import { NODE_TYPES } from '../projection/data-tree.js';
 
-import { type ContextHost, type Inside, insideContext, type InsideOptions, type Made } from './inside-context.js';
+import { type ErrorsOfContext, errorsOfContext } from './error-frames.js';
+import { type ContextHost, type Inside, insideContext, type InsideOptions } from './inside-context.js';
 import { LISTED_BY_SYNTAX, LISTED_GLOBALS, type ListedMembers, spelled } from './listed-globals.js';
 import { attempt } from './thrown.js';
 
@@ -32,13 +34,26 @@ const OPTIONS: Omit<InsideOptions, 'overflow'> = {
   nodeTypes: NODE_TYPES,
 };
 
-/** @param overflow - What the engine says when a stack is full */
-export function openModuleContext(host: ContextHost, overflow: string): ModuleContext {
+/** A new context, and what tells its errors. Nothing is taken from it yet: {@link closeContext} does that. */
+export function newContext(): { readonly global: vm.Context; readonly errors: ErrorsOfContext } {
   // Promises left running settle when a script ends, so {@link settlePromises} can finish them with the file that made them.
   const global = vm.createContext(vm.constants.DONT_CONTEXTIFY, { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' });
-  const { prototype: promises } = Reflect.get(global, 'Promise') as PromiseConstructor;
-  const open = vm.compileFunction(`'use strict'; return (${insideContext.toString()})(global, host, options);`, ['global', 'host', 'options'], { parsingContext: global, filename: 'vat' }) as typeof insideContext;
-  const { inside, lift, hidden }: Made = open(global, host, { ...OPTIONS, overflow });
+  return { global, errors: compileInside(global, errorsOfContext)() };
+}
+
+/** `code` as a function of the context `global`: it is taken as text, so it can name nothing outside itself. */
+export function compileInside<Code extends (...given: never[]) => unknown>(global: vm.Context, code: Code): Code {
+  const make = vm.compileFunction(`'use strict'; return (${code.toString()});`, [], { parsingContext: global, filename: 'vat' }) as () => Code;
+  return make();
+}
+
+/**
+ * Takes from a context every built-in that is not listed, and freezes the rest.
+ *
+ * @param roots - What was made in the context and is given out, frozen with all it leads to
+ * @param lift - Does what must wait until nothing more is taken away
+ */
+export function closeContext(global: vm.Context, roots: readonly unknown[], lift: () => void = () => undefined): void {
   const bySyntax = [...LISTED_BY_SYNTAX].flatMap(([expression, members]) => {
     // An older engine cannot parse one of them, and has nothing there to prune.
     const reach = attempt(() => vm.compileFunction(`return ${expression};`, [], { parsingContext: global }));
@@ -49,7 +64,15 @@ export function openModuleContext(host: ContextHost, overflow: string): ModuleCo
   });
   pruneGlobals(global);
   lift();
-  freezeAll([global, inside, ...bySyntax, ...hidden]);
+  freezeAll([global, ...roots, ...bySyntax]);
+}
+
+/** @param overflow - What the engine says when a stack is full */
+export function openModuleContext(host: ContextHost, overflow: string): ModuleContext {
+  const { global, errors } = newContext();
+  const { prototype: promises } = Reflect.get(global, 'Promise') as PromiseConstructor;
+  const { inside, lift, hidden } = compileInside(global, insideContext)(global, host, { ...OPTIONS, overflow }, errors);
+  closeContext(global, [inside, errors, ...hidden], lift);
   return { global, given: inside, promises };
 }
 

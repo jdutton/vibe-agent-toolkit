@@ -4,6 +4,7 @@ import vm from 'node:vm';
 
 import type { MapKind, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 
+import { openClosedTypeScript, type ReadScript } from '../../src/modules/closed-typescript.js';
 import { compileModule } from '../../src/modules/compile.js';
 import type { ModuleFiles } from '../../src/modules/files.js';
 import type { MapAnswer, ModuleJob, RunModuleJob } from '../../src/modules/jobs.js';
@@ -15,9 +16,12 @@ import { AUTHORING_SPECIFIER, type CompiledModule, packProgram, type PackedProgr
 import { mappedFile, OpenProgram, runProgramJob } from '../../src/modules/run-program.js';
 import { DEFAULT_PARSE_LIMITS, type ParseLimits } from '../../src/parse-limits.js';
 import { readDataTree } from '../../src/projection/data-extractor.js';
+import { once } from '../../src/projection/row-set-consumers.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 
 const typescript = await loadVendoredTypeScript();
+/** What parses a script for the maps, opened by the first test that maps one. */
+export const scripts: () => ReadScript = once(openClosedTypeScript);
 
 /** Whether this engine has `using`. Node 22 gives its own `Symbol` a `dispose` that its engine lacks, so a new context is asked. */
 export const LANGUAGE_HAS_USING = vm.runInNewContext("'dispose' in Symbol") === true;
@@ -101,7 +105,7 @@ export function jobsHere(seen: (job: ModuleJob) => void = () => undefined, late:
   const held = { ...DEFAULT_PARSE_LIMITS, ...limits };
   const run = (job: ModuleJob): Promise<unknown> => {
     seen(job);
-    return job.task === 'compile' ? Promise.resolve(compileModule(typescript, job.path, job.content)) : runProgramJob(job, held, late, (text, kind) => readDataTree(text, kind, held));
+    return job.task === 'compile' ? Promise.resolve(compileModule(typescript, job.path, job.content)) : runProgramJob(job, held, late, (of) => (of.task === 'ts' ? scripts()(of.content, of.kind, held) : readDataTree(of.content, of.kind, held)));
   };
   return run as RunModuleJob;
 }

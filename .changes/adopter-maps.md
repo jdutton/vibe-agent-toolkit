@@ -2,7 +2,7 @@
 
 - **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
   makes of each file: its text (`raw`), or a JSON, JSON Lines or YAML file parsed (`json`, `jsonc`, `jsonl`, `yaml`), with where each
-  value is written. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
+  value is written, or a TypeScript or JavaScript file as TypeScript's own tree (`ts`, `tsx`, `dts`, `js`). The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
   files from every map. See `packages/cli/docs/resources.md`.
 - **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test,
   and `runCheckOnFiles`, which runs one check over files the test gives.
@@ -11,11 +11,17 @@
 
 ### Changed
 
+- **`vibe-agent-toolkit` installs `typescript` 6.0.3**, 24 MB on disk, also where no map is written: `vibe-agent-toolkit/authoring`
+  takes from it the types of the trees a map is given.
 - **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
   version, are named by line and column alone, because either could be a secret. Their codes are the same.
 
 ### Fixed
 
+- **`ts__*` rows of a valid file could be wrong after another file overflowed the parser:** TypeScript keeps some of its state from
+  one file to the next, so a file nested too deep for its thread could give a later one wrong rows or a false `TS_PARSE_ERROR`, or end
+  the run. The thread is now ended after such a file. Wrong rows may be stored: if a run ever refused a script for its `stackMb`,
+  run `vat cache clear`.
 - **A project inside a credentials folder had its secrets stored as `data` rows:** the rule missed `config.json` when the
   project itself lay in `.docker`, or `gh/hosts.yml` in `.config`. If yours does: rotate those tokens, delete its CI
   caches and run `vat cache clear`. Now a file is judged by its real path and by the path you give the

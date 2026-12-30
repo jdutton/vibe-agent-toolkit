@@ -1336,18 +1336,24 @@ resources:
   [`MAP_GLOB_INERT`](../../../docs/validation-codes.md#map_glob_inert) warning; an `exclude` glob that matches
   nothing is not reported. Globs start at the project root, `src/**` for a folder, and any one that matches is
   enough, so one that starts with `!` is refused: use `exclude`.
-- **Kinds.** The module's `input.kinds` says what it takes: `raw`, any file as text, or a parsed data file, `json`, `jsonc`,
-  `jsonl` or `yaml`. A path has the kind `data` would read it as (`tsconfig.json` is `jsonc`), `resources.extractors.data.jsonc`
+- **Kinds.** The module's `input.kinds` says what it takes: `raw`, any file as text, or a file parsed: a data file, `json`, `jsonc`,
+  `jsonl` or `yaml`, or a script, `ts`, `tsx`, `dts` or `js`. A path has the kind `data` would read it as (`tsconfig.json` is `jsonc`), `resources.extractors.data.jsonc`
   included. One thing differs: a collection's `mimeType` decides for a map, where `data` goes by the extension. So a `.json`
   file typed `text/markdown` is no data file, and a `.conf` typed `application/json` is `json`. A type VAT has no name for
   (`application/schema+json`, `text/yaml`) changes nothing, and neither does any type for a file on the `jsonc` list or one
-  `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A data file whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's data kind
+  `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A script typed as any script (`text/x-typescript` or `text/javascript`) keeps the kind its name gives. A script has the kind `ts` reads it as: `.mts` and `.cts` are `ts`, a
+  declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
   gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out.
-- **A parsed file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
+- **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
   and `value`, its plain meaning; an object also has `entries` and an array `items`, as written, so a repeated key shows twice and
   an alias is an `alias` node. `nodeAt(node, 'a', 0)` finds a node by its path, `positionAt(node.start)` its line and column. The values are those
   of `data__values`, and a file `data` could not parse fails its maps with the same code. The row caps of `data` do not apply, but a YAML
   key that holds itself (`? &x [*x]`) is refused for a map, though `data` admits it.
+- **A parsed script** is `tree`, TypeScript's own `SourceFile` with each node's parent, and `ts`, the functions that read one, as
+  `ts.isCallExpression`. It is parsed as for `ts__imports`: by the TypeScript VAT ships, whatever version the project has, and a
+  file with an error or with newer syntax fails its maps with `TS_PARSE_ERROR`. All of it is frozen: a write throws, and so does `tree.update`.
+  `positionAt(node.getStart())` is a node's line and column. Take the types from `vibe-agent-toolkit/authoring`
+  (`import { type ts }`), so that they are those of the trees. Test a list of the tree's with `Array.isArray`, and an error a `ts` function throws by its `name`: neither is `instanceof` the `Array` or `Error` of your module. TypeScript is loaded only when a script has no stored rows. There is no type checker: a map sees one file.
 - **Nothing runs that no statement names.** A map no check names is the
   [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
 - **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
@@ -1356,8 +1362,8 @@ resources:
   or the file, or keep it out with `exclude` or `unmapped`
   ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
 - **Credential files** never reach a map that keeps free text: the list above, and `.yarnrc.yml`, `.yarnrc.yaml`,
-  `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. A map of a data kind that
-  does not list `raw` is never given `.yarnrc.yml` or a data file on that list, whatever it keeps: the file fails it. For such a file VAT withholds what the module's own
+  `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. A map of parsed files that
+  does not list `raw` is never given `.yarnrc.yml`, or a data file or script on that list (`.env.ts`), whatever it keeps: the file fails it. For such a file VAT withholds what the module's own
   error said.
 - **The module** and all it imports, JSON included, must be git content of this repository, reached
   through no symbolic link, and no credential file. To share a module, copy it.

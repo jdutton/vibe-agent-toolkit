@@ -28,16 +28,20 @@
  * ## Deferred
  *
  * Importing this module loads no TypeScript (it imports only `cache-namespace.js`,
- * `memoized-load.js`, `parse-cache.js` and `node:url`): the `import()` is inside
+ * `memoized-load.js`, `parse-cache.js`, the utilities that read a file, and `node:url`): the `import()` is inside
  * {@link loadVendoredTypeScript}, so a run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
  * tsconfig parse (`projection/tsconfig-parse.ts`), the `ts` extractor (`projection/ts-extractor.ts`) and the compile
- * of an adopter's module (`modules/compile.ts`), which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
+ * of an adopter's module (`modules/compile.ts`) and the TypeScript maps are given trees by (`modules/closed-typescript.ts`,
+ * which evaluates the file in a context of its own), which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
  * (`projection/ts-resolve-step.ts`), which loads it only when a statement names a resolved-graph
  * relation; and the TypeScript facade (`ts-facade.ts`), which takes its refusal for a missing member from here.
  * `parser-import-boundary.test.ts` holds that list, both ways.
  */
 
 import { fileURLToPath } from 'node:url';
+
+import { decodeTextContent } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
 
 import { ownManifest } from './cache-namespace.js';
 import { memoizedLoad } from './memoized-load.js';
@@ -72,8 +76,11 @@ const VENDORED_TYPESCRIPT_SPECIFIER = './vendor/typescript.cjs';
  * @returns The error to throw
  */
 function vendoredTypeScriptUnavailable(loaderError: unknown): ParserUnavailableError {
-  const file = fileURLToPath(new URL(VENDORED_TYPESCRIPT_SPECIFIER, import.meta.url));
-  return new ParserUnavailableError('typescript', file, loaderError);
+  return new ParserUnavailableError('typescript', vendoredFile(), loaderError);
+}
+
+function vendoredFile(): string {
+  return fileURLToPath(new URL(VENDORED_TYPESCRIPT_SPECIFIER, import.meta.url));
 }
 
 /**
@@ -144,6 +151,27 @@ async function importVendoredTypeScript(): Promise<VendoredTypeScript> {
   } catch (error) {
     throw vendoredTypeScriptUnavailable(error);
   }
+  return checkedShape(loaded);
+}
+
+/**
+ * The same file evaluated by `evaluate`, for a caller that needs its values to be of a context of its own.
+ *
+ * @param evaluate - Runs the file's code as the CommonJS module it is, and returns its `module.exports`
+ * @throws {ParserUnavailableError} As {@link loadVendoredTypeScript}
+ */
+export function evaluateVendoredTypeScript(evaluate: (code: string) => unknown): VendoredTypeScript {
+  let evaluated: unknown;
+  try {
+    evaluated = evaluate(decodeTextContent(outside.readFileSync('vatAsset', vendoredFile())).text);
+  } catch (error) {
+    throw vendoredTypeScriptUnavailable(error);
+  }
+  return checkedShape(evaluated as Partial<VendoredTypeScript> | undefined);
+}
+
+/** @throws {ParserUnavailableError} If what the file held is not TypeScript */
+function checkedShape(loaded: Partial<VendoredTypeScript> | undefined): VendoredTypeScript {
   if (!isTypeScriptModule(loaded)) {
     const shapeError = new Error(
       'the file imported, but its default export has no createSourceFile function and string version ' +

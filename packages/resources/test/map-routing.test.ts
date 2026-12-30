@@ -73,6 +73,26 @@ describe('the kind a file arrives as', () => {
       .toEqual(['mapped jsonc', 'mapped jsonc', 'mapped jsonc']);
   });
 
+  const SCRIPTS = { ts: true, tsx: true, dts: true, js: true } as const;
+
+  it('is what `ts` reads its path as: by its extension, in the letters TypeScript takes', () => {
+    expect(['a.ts', 'a.mts', 'a.cts', 'a.d.ts', 'a.d.json.ts', 'a.tsx', 'a.js', 'a.jsx', 'a.mjs', 'a.cjs', 'a.TS', 'a.json'].map((path) => arrives(path, SCRIPTS)))
+      .toEqual([...['ts', 'ts', 'ts', 'dts', 'dts', 'tsx', 'js', 'js', 'js', 'js'].map((kind) => `mapped ${kind}`), 'dropped', 'dropped']);
+  });
+
+  it('is only `dts` for a declaration file: a map of `ts` alone drops it', () => {
+    expect([arrives('a.d.ts', { ts: true }), arrives('a.d.ts', { ts: true, raw: true })]).toEqual(['dropped', 'mapped raw']);
+  });
+
+  it.each(['text/x-typescript', 'text/javascript'])('is what its path says of a script that a collection types as a script: %s', (mime) => {
+    expect(['a.ts', 'a.tsx', 'a.d.ts', 'a.mts', 'a.cts', 'a.js', 'a.jsx'].map((path) => arrives(path, SCRIPTS, {}, mime))).toEqual(['ts', 'tsx', 'dts', 'ts', 'ts', 'js', 'js'].map((kind) => `mapped ${kind}`));
+  });
+
+  it('is what a collection types it as, where the path is no script\'s or the type takes it from being one', () => {
+    expect([arrives('bin/tool', SCRIPTS, {}, 'text/javascript'), arrives('a.txt', SCRIPTS, {}, 'text/x-typescript'), arrives('a.ts', { ...SCRIPTS, raw: true }, {}, 'text/markdown'), arrives('a.ts', SCRIPTS, {}, 'text/markdown')])
+      .toEqual(['mapped js', 'mapped ts', 'mapped raw', 'dropped']);
+  });
+
   it('is `raw` only for a map that does not list its own', () => {
     expect([arrives('a.json', { json: true, raw: true }), arrives('a.json', { yaml: true, raw: true }), arrives('a.json', RAW), arrives('a.md', { yaml: true, raw: true }), arrives('a.json', YAML)])
       .toEqual(['mapped json', 'mapped raw', 'mapped raw', 'mapped raw', 'dropped']);

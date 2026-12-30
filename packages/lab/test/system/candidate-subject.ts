@@ -36,7 +36,7 @@ const CONFIG = [
   '',
 ].join('\n');
 
-/** What the sequences that count a map's rows read: ten searches, and a map of the parsed data files. */
+/** What the sequences that count a map's rows read: ten searches, a map of the parsed data files and one of the scripts. */
 const MAPS = [
   '  maps:',
   ...Array.from({ length: 10 }, (_, at) => [
@@ -48,6 +48,9 @@ const MAPS = [
   '    public_marks:',
   '      module: ./tools/marks.ts',
   '      include: ["data/**"]',
+  '    env_reads:',
+  '      module: ./tools/env-reads.ts',
+  '      include: ["tools/**"]',
   '',
 ].join('\n');
 
@@ -56,6 +59,14 @@ export default defineMap({
   input: { kinds: ['json'] },
   tables: { sites: { documents: { type: 'integer' } } },
   map: ({ tree }) => ({ sites: [{ documents: tree.documents.length }] }),
+});
+`;
+
+const ENV_READS_MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({
+  input: { kinds: ['ts'] },
+  tables: { reads: { statements: { type: 'integer' } } },
+  map: ({ tree }) => ({ reads: [{ statements: tree.statements.length }] }),
 });
 `;
 
@@ -87,6 +98,7 @@ export function sequencesSubject(): string {
   return candidateSubject({
     'vibe-agent-toolkit.config.yaml': CONFIG.replace('resources:\n', `resources:\n${MAPS}`),
     'tools/marks.ts': MARKS_MAP,
+    'tools/env-reads.ts': ENV_READS_MAP,
     'data/mark.json': '{}\n',
   });
 }

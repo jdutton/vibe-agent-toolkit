@@ -728,6 +728,20 @@ describe('who threw a failure', () => {
     expect(outcome).toMatchObject({ name: 'TypeError', message: 'bad bytes', code: 'ERR_X' });
   });
 
+  it.each([
+    ['ends the thread of one the parser threw', ', fromDocument: true', 2],
+    ['keeps the thread of any other', '', 1],
+  ])('%s', async (_what, brand, threads) => {
+    await seedWorkerEntry(failingWith(`{ name: 'Error', message: 'thrown'${brand} }`));
+    const pool = trackedPool(1);
+    const before = readWorkCounters()['io.process.threads'];
+
+    const outcomes = [await outcomeOf(pool, '# a\n'), await outcomeOf(pool, '# b\n')];
+
+    expect(outcomes.map((outcome) => (outcome as Error).message)).toStrictEqual(['thrown', 'thrown']);
+    expect(readWorkCounters()['io.process.threads'] - before).toBe(threads);
+  });
+
   it('never revives an unbranded failure as the parser\'s', async () => {
     await seedWorkerEntry(failingWith("{ name: 'Error', message: 'could not post the reply' }"));
     const pool = trackedPool(1);
@@ -3479,7 +3493,10 @@ function markdownDocuments(dump: ParseTimingDump, index: number): number {
 }
 
 describe('the parse-timing seam', () => {
-  it('reports a worker thread’s counters to the parent, which writes the only dump', async () => {
+  it.each([
+    ['', 0],
+    [', a thread the pool ended after an overflow included', 1],
+  ])('reports a worker thread’s counters to the parent, which writes the only dump%s', async (_what, overflows) => {
     const directory = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-timing-'));
     const previous = process.env['VAT_PARSE_TIMING'];
     // The worker reads this at ITS module load, from the copy of `process.env`
@@ -3493,8 +3510,10 @@ describe('the parse-timing seam', () => {
 
     try {
       stubParkingMachine();
-      const pool = createParsePool({ size: 1 });
+      const pool = createParsePool({ size: 1, limits: TIGHT_LIMITS });
       await pool.parse('markdown', MARKDOWN_RICH, Buffer.byteLength(MARKDOWN_RICH));
+      const deep = `${'!'.repeat(100_000)}a;`;
+      for (let each = 0; each < overflows; each += 1) expect(await limitStoppedAt(pool.rowSets({ parser: 'ts', variant: 'ts', consumers: ['ts'] }, deep, deep.length, false))).toBe('stackMb');
       await pool.shutdown();
       // A timed run parks nothing: a parked thread's counters would reach no dump.
       expect(__parkedParseWorkerCountForTest()).toBe(0);

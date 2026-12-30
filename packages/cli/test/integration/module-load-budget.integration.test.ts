@@ -725,6 +725,7 @@ describe('module load budget: where the ts instance loads TypeScript (integratio
     expect(cold.urls.some((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'the worker list holds the load').toBe(true);
     expect(cold.mainThreadUrls.filter((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE))).toEqual([]);
     expect(cold.mainThreadUrls.filter((url) => url.includes(PARSE_WORKER_NEEDLE))).toEqual([]);
+    expect(cold.urls.filter((url) => url.includes(CLOSED_TYPESCRIPT_NEEDLE)), 'the second TypeScript, which maps alone need').toEqual([]);
 
     // The rows are now stored: each statement names only warm rows, so no worker and no load.
     for (const [name, sql] of Object.entries({ routes: TS_STATEMENTS.routes, imports: TS_STATEMENTS.imports, derived: TS_STATEMENTS.derived })) {
@@ -786,6 +787,38 @@ describe('module load budget: where the resolved import graph loads TypeScript (
     try {
       const run = queryLoads('SELECT count(*) AS n FROM resource_realizations', tree, env);
       expect(run.urls.filter((url) => url.includes(VENDORED_TYPESCRIPT_NEEDLE)), 'TypeScript loaded').toEqual([]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+/** The context a map of scripts gets TypeScript in. It reads the vendored file as text, so that file is on no list of loaded modules. */
+const CLOSED_TYPESCRIPT_NEEDLE = 'resources/dist/modules/closed-typescript.js';
+
+describe('module load budget: where a map of scripts loads TypeScript (integration)', () => {
+  it('is in a parse worker, for a file it has no rows of; a run whose rows are stored, or that maps text and data alone, loads it nowhere', () => {
+    const moduleOf = (kind: string, value: string): string => `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({ input: { kinds: ['${kind}'] }, tables: { sizes: { size: { type: 'integer' } } }, map: (file) => ({ sizes: [{ size: ${value} }] }) });\n`;
+    const { scratch, tree, env } = committedTree('vat-modload-ts-map-', {
+      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    script_sizes: { module: ./tools/script.ts, include: ["src/**"] }\n    text_sizes: { module: ./tools/text.ts, include: ["src/**"] }\n    data_sizes: { module: ./tools/data.ts, include: ["src/**"] }\n',
+      'tools/script.ts': moduleOf('ts', 'file.tree.statements.length'),
+      'tools/text.ts': moduleOf('raw', 'file.text.length'),
+      'tools/data.ts': moduleOf('json', 'file.tree.documents.length'),
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.json': '{}\n',
+    });
+    try {
+      const loads = (sql: string): readonly [closed: number, worker: number, onMain: number] => {
+        const loaded = queryLoads(sql, tree, env);
+        return [loadsOffMainThread(loaded, CLOSED_TYPESCRIPT_NEEDLE), loadsOffMainThread(loaded, PARSE_WORKER_NEEDLE), loaded.mainThreadUrls.filter((url) => url.includes(CLOSED_TYPESCRIPT_NEEDLE)).length];
+      };
+      const [otherClosed, otherWorkers] = loads('SELECT size FROM text_sizes__sizes UNION ALL SELECT size FROM data_sizes__sizes');
+      expect([otherClosed, otherWorkers > 0]).toEqual([0, true]);
+      const scripts = 'SELECT size FROM script_sizes__sizes';
+      const [closed, , onMain] = loads(scripts);
+      expect([closed > 0, onMain]).toEqual([true, 0]);
+      expect(loads(scripts)).toEqual([0, 0, 0]);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

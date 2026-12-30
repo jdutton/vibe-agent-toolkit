@@ -33,15 +33,15 @@ export const ADDITIONS: readonly Addition[] = [
   {
     name: 'a new kind',
     changes: [
-      ['module-types', "export type MapKind = DataKind | 'raw';", "export type MapKind = DataKind | 'raw' | 'css';"],
-      ['module-types', ": K extends 'raw' ? {", ": K extends 'css' ? { readonly kind: K; readonly tree: { readonly rules: readonly string[] } } : K extends 'raw' ? {"],
+      ['module-types', "export type MapKind = DataKind | TsKind | 'raw';", "export type MapKind = DataKind | TsKind | 'raw' | 'css';"],
+      ['authoring', ": K extends 'raw' ? {", ": K extends 'css' ? { readonly kind: K; readonly tree: { readonly rules: readonly string[] } } : K extends 'raw' ? {"],
     ],
     use: `${IMPORT}export default defineMap({ input: { kinds: ['css', 'raw'] }, tables: { t: { n: { type: 'integer' } } },
       map: (file) => ({ t: [{ n: file.kind === 'css' ? file.tree.rules.length : file.text.length }] }) });`,
   },
   {
     name: 'the bytes of a raw file',
-    changes: [['module-types', 'readonly binary: boolean }', 'readonly binary: boolean; bytes(): Uint8Array }']],
+    changes: [['authoring', 'readonly binary: boolean }', 'readonly binary: boolean; bytes(): Uint8Array }']],
     use: `${IMPORT}export default defineMap({ input: { kinds: ['raw'] }, tables: { t: { n: { type: 'integer' } } },
       map: (file) => ({ t: [{ n: file.bytes().length }] }) });`,
   },
@@ -52,11 +52,11 @@ export const ADDITIONS: readonly Addition[] = [
       ['module-types', '  readonly kinds: readonly [MapKind, ...MapKind[]];\n', `  readonly kinds: readonly [MapKind, ...MapKind[]];
   readonly rows?: Readonly<Record<string, Readonly<Record<string, ReadColumn>>>>;
   readonly trees?: Readonly<Record<string, Parser<unknown>>>;\n`],
-      ['module-types', "  Parsed<I['kinds'][number]> & Source & Given<P>;", `  (Parsed<I['kinds'][number]> | Brought<I>) & Source & Given<P>
+      ['module-types', '/** What a map asks for.', 'export interface Parser<T> { parse(text: string): T }\n/** What a map asks for.'],
+      ['authoring', "  Parsed<I['kinds'][number]> & Source & Given<P>;", `  (Parsed<I['kinds'][number]> | Brought<I>) & Source & Given<P>
     & { readonly rows: Rows<I extends { readonly rows: infer R } ? R : unknown> };
-export interface Parser<T> { parse(text: string): T }
 type Brought<I> = I extends { readonly trees: infer R }
-  ? { [K in keyof R]: { readonly kind: K; readonly tree: R[K] extends Parser<infer T> ? T : never } }[keyof R] : never;`],
+  ? { [K in keyof R]: { readonly kind: K; readonly tree: R[K] extends ${TYPES}.Parser<infer T> ? T : never } }[keyof R] : never;`],
     ],
     use: `import { defineMap, type Parser } from 'vibe-agent-toolkit/authoring';
       declare const hcl: Parser<{ readonly resource: string }>;

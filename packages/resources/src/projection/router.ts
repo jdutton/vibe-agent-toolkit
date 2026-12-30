@@ -18,7 +18,7 @@
  */
 
 import { createRegistryIssue, type IssueCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
+import type { DataKind, TsKind } from '@vibe-agent-toolkit/schema/module-types';
 import picomatch from 'picomatch';
 
 import { type CollectionMatcher, compileCollectionMatcher } from '../collection-matcher.js';
@@ -347,23 +347,31 @@ function claimedRouteFor(relativePath: string, routing: DataRouting): DataRouteD
   return variant === undefined ? { unrouted: 'unrouted' } : { variant };
 }
 
-/** The kind each type of data reads as: that of the extensions it is given. */
-const DATA_KIND_BY_MIME: ReadonlyMap<string | null, DataKind> = new Map([...DATA_VARIANT_BY_EXTENSION].map(([extension, kind]) => [mimeTypeForPath(`a${extension}`), kind]));
+/** The kind each type of data or script reads as: that of the extensions it is given. */
+const MAP_KIND_BY_MIME: ReadonlyMap<string | null, DataKind | TsKind> = new Map<string | null, DataKind | TsKind>([
+  ...[...DATA_VARIANT_BY_EXTENSION].map(([extension, kind]) => [mimeTypeForPath(`a${extension}`), kind] as const),
+  ...(['ts', 'js'] as const).map((kind) => [mimeTypeForPath(`a.${kind}`), kind] as const),
+]);
 
 /**
- * The kind of data a file arrives in a map as, or undefined when it is none. A path has one kind: `jsonc` by a glob of
- * the `data` instance's own list, else by a default ({@link DEFAULT_DATA_ROUTES}), else by the type a collection
- * declares for it if VAT's tables name that type, else by its extension. What `data` includes, excludes or refuses plays no part. Pure.
+ * The kind a parsed file arrives in a map as, or undefined when no map is given it parsed. A path has one kind: `jsonc`
+ * by a glob of the `data` instance's own list, else by a default ({@link DEFAULT_DATA_ROUTES}), else by the type a
+ * collection declares for it if VAT's tables name that type and the path alone does not say it, else by its name, as
+ * `data` and `ts` read it. A script that is declared a script stays the kind its name says. What `data` and `ts` include, exclude or refuse plays no part. Pure.
  *
  * @param mime - Its realization's type: a collection's when that is not what the path alone says
  * @param jsonc - {@link DataRouting.jsonc}
  */
-export function dataKindFor(path: string, mime: string | null, jsonc: PathMatcher): DataKind | undefined {
+export function mapKindFor(path: string, mime: string | null, jsonc: PathMatcher): DataKind | TsKind | undefined {
   if (jsonc(path)) return 'jsonc';
   const byDefault = DEFAULT_DATA_ROUTES.find((route) => route.matches(path));
   if (byDefault !== undefined) return byDefault.variant;
   const type = tableTypeOf(mime);
-  return type === undefined ? dataExtensionOf(path) : DATA_KIND_BY_MIME.get(type);
+  const script = tsVariantOf(path);
+  if (type === undefined || type === mimeTypeForPath(path)) return dataExtensionOf(path) ?? script;
+  const declared = MAP_KIND_BY_MIME.get(type);
+  // One type covers several script kinds, and only the path tells them apart.
+  return declared === 'ts' || declared === 'js' ? script ?? declared : declared;
 }
 
 /** What the emptiness rule reads of any instance's routing. */

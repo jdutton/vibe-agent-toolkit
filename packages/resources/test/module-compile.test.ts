@@ -78,16 +78,16 @@ describe('a module the loader refuses', () => {
     ['broken syntax', 'const = 1;', 'It does not parse: Variable declaration expected.'],
     ['`async` spelled with an escape', String.raw`const f = \u0061sync () => {};`, 'It does not parse: Keywords cannot contain escape characters.'],
   ])('for %s', (_what, line, problem) => {
-    expect(compile(`\n\n${line}\n`)).toStrictEqual({ ok: false, line: 3, problem });
+    expect(compile(`\n\n${line}\n`)).toStrictEqual({ ok: false, line: 3, problem, threw: false });
   });
 
   it('for more nesting than the compiler has stack for', () => {
-    expect(compile(`const a = ${'['.repeat(100_000)}${']'.repeat(100_000)};`)).toStrictEqual({ ok: false, line: null, problem: 'It is nested too deep to compile' });
+    expect(compile(`const a = ${'['.repeat(100_000)}${']'.repeat(100_000)};`)).toStrictEqual({ ok: false, line: null, problem: 'It is nested too deep to compile', threw: true });
   });
 
   it('for whatever makes TypeScript itself fail', () => {
     const failing = { ...typescript, transpileModule: () => { throw new Error('Debug Failure'); } };
-    expect(compileModule(failing, 'tools/rule.ts', '')).toStrictEqual({ ok: false, line: null, problem: 'TypeScript cannot compile it' });
+    expect(compileModule(failing, 'tools/rule.ts', '')).toStrictEqual({ ok: false, line: null, problem: 'TypeScript cannot compile it', threw: true });
   });
 
   it('for types in a JavaScript file', () => {

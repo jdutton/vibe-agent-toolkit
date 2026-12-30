@@ -24,10 +24,11 @@
  * VAT's code holds the vendored copy (`resources/src/vendor/typescript.cjs`) as `VendoredTypeScript`,
  * which omits TypeScript's I/O members, so the compiler refuses `sys` off it in any shape of code.
  * `typeof ts` is how a cast gives them back, so naming it is `typescript#*`, and `typeof ts.sys` is
- * `typescript#sys`, everywhere but in the module that defines the narrowed type. TypeScript is the
- * `typescript` package, any file inside it, or the vendored copy and its declaration file. The type
- * is read off the file's own import declarations, so these are `typescript#*` themselves: a re-export of
- * the vendored module, of any name imported from it, or of the package's own type; and any
+ * `typescript#sys`, everywhere but in the module that defines the narrowed type. The one that publishes
+ * TypeScript's types to a project's maps may export them as `ts` and make `TsApi` of them, by a `Pick` of the names in `PICKED`
+ * and by the names that start with `is`, and in no other form; its `ts`, and all of it re-exported, is TypeScript to any other file. TypeScript is the `typescript` package, any file
+ * inside it, or the vendored copy and its declaration file. The type is read off the file's own import declarations, so these are `typescript#*` themselves:
+ * a re-export of the vendored module, of any name imported from it, or of the package's own type; and any
  * `import x = require()` of TypeScript, whatever it is for. An import declaration that takes it for its
  * node types (`ts.Node`) is no use.
  *
@@ -59,7 +60,7 @@ const path = require('node:path');
 
 const ts = require('typescript');
 
-const { isTypeScript, isVendoredTypeScript, loadedSpecifier } = require('../typescript-ast.cjs');
+const { isTypeScript, isVendoredTypeScript, loadedSpecifier, nodesOf } = require('../typescript-ast.cjs');
 
 const { classifyModule, IO_SET, memberDoesIo, TEST_SUPPORT_LOAD } = require('./io-set.cjs');
 const { isAmbient, scopeInside } = require('./lexical-scope.cjs');
@@ -72,7 +73,8 @@ const {
   isImportSpecifier, isImportTypeNode, isInterfaceDeclaration, isLiteralTypeNode, isMetaProperty, isNamedExports, isNamedImports, isNonNullExpression,
   isObjectBindingPattern, isParameter, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
   isPropertyAccessExpression, isQualifiedName, isSatisfiesExpression, isShorthandPropertyAssignment, isStringLiteralLike,
-  isTypeAssertionExpression,
+  isConditionalTypeNode, isIndexedAccessTypeNode, isMappedTypeNode, isParenthesizedTypeNode, isTemplateLiteralTypeNode, isTypeAssertionExpression,
+  isTypeOperatorNode, isTypeReferenceNode, isUnionTypeNode,
   isTypeAliasDeclaration, isTypeNode, isTypeOfExpression, isTypeParameterDeclaration, isTypeQueryNode, isVariableDeclaration,
 } = ts;
 
@@ -82,6 +84,56 @@ const TEST_SUPPORT_ENTRY = '@vibe-agent-toolkit/utils/testing';
 
 /** The module that defines `VendoredTypeScript`, so the one that names the type it narrows. */
 const NARROWS_TYPESCRIPT = 'packages/resources/src/vendored-typescript.ts';
+/** The module a project's map takes TypeScript's types from, by the names {@link PUBLISHED}. */
+const PUBLISHES_TYPESCRIPT = 'packages/vibe-agent-toolkit/src/authoring.ts';
+/** What that module exports TypeScript's types as, the type it makes of the part a map is given, and how the names of the tests in it start: no I/O member's does. */
+const PUBLISHED = { types: 'ts', narrowed: 'TsApi', tests: 'is' };
+/** The members a map is given beside the tests. A list of what may be picked: any other name, `default` among them, may lead to all of TypeScript. */
+const PICKED = new Set(['SyntaxKind', 'NodeFlags', 'canHaveModifiers', 'canHaveDecorators', 'getNameOfDeclaration', 'tokenToString', 'getLeadingCommentRanges', 'getTrailingCommentRanges']);
+/** That module, as written and as built. */
+const PUBLISHER = /^packages\/vibe-agent-toolkit\/(?:src|dist)\/authoring(?:\.[jt]s|\.d\.ts)?$/;
+
+/** Whether `specifier`, imported by `file`, is the module that publishes TypeScript's types. */
+function publishesTypeScript(specifier, file) {
+  if (!specifier.startsWith('.')) return specifier === 'vibe-agent-toolkit/authoring';
+  return PUBLISHER.test(path.posix.join(file, '..', specifier));
+}
+
+const isWhole = (node) => isTypeQueryNode(node) && isIdentifier(node.exprName);
+const refersTo = (node, name) => isTypeReferenceNode(node) && isIdentifier(node.typeName) && node.typeName.text === name;
+
+/** `Pick<typeof ts, 'a' | 'b'>`, of {@link PICKED} alone. @returns Its `typeof ts`, or none */
+function pickedFrom(node) {
+  const [whole, keys] = refersTo(node, 'Pick') && node.typeArguments !== undefined ? node.typeArguments : [];
+  if (whole === undefined || keys === undefined || !isWhole(whole)) return [];
+  const names = (isUnionTypeNode(keys) ? keys.types : [keys]).map((key) => (isLiteralTypeNode(key) && isStringLiteralLike(key.literal) ? key.literal.text : undefined));
+  return names.every((name) => PICKED.has(name)) ? [whole] : [];
+}
+
+/** ``[K in keyof typeof ts as K extends `is${string}` ? ... : never]``, and each `(typeof ts)[K]` in it. @returns Every `typeof ts` of those forms, or none */
+function mappedFrom(node) {
+  if (!isMappedTypeNode(node) || node.nameType === undefined || !isConditionalTypeNode(node.nameType)) return [];
+  const { typeParameter: { name: key, constraint: keys }, nameType: { checkType, extendsType, falseType } } = node;
+  const isTests = isTypeOperatorNode(keys) && isWhole(keys.type) && refersTo(checkType, key.text)
+    && isTemplateLiteralTypeNode(extendsType) && extendsType.head.text === PUBLISHED.tests && falseType.kind === ts.SyntaxKind.NeverKeyword;
+  const inside = nodesOf(node);
+  // Another parameter could take the key's name.
+  if (!isTests || inside.some((each) => isTypeParameterDeclaration(each) && each !== node.typeParameter)) return [];
+  const members = inside.filter((each) => isIndexedAccessTypeNode(each) && refersTo(each.indexType, key.text)).map(({ objectType }) => (isParenthesizedTypeNode(objectType) ? objectType.type : objectType));
+  return [keys.type, ...members.filter(isWhole)];
+}
+
+/** Each `typeof ts` by which `source`, the module that publishes it, makes {@link PUBLISHED}'s part of it. */
+function narrowingIn(source) {
+  const { statements } = source;
+  const isOf = (name) => (statement) => statement.name?.text === name;
+  const narrowed = statements.find((statement) => isTypeAliasDeclaration(statement) && isOf(PUBLISHED.narrowed)(statement) && statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword));
+  // A `Pick` that is named anywhere but where it is used is another type by that name.
+  const all = nodesOf(source);
+  const isOwnPick = all.filter((node) => isIdentifier(node) && node.text === 'Pick').length !== all.filter((node) => refersTo(node, 'Pick')).length;
+  if (narrowed === undefined || isOwnPick) return new Set();
+  return new Set(nodesOf(narrowed).flatMap((node) => [...pickedFrom(node), ...mappedFrom(node)]));
+}
 
 /** Whether `file` is part of `utils`' test support, as written or as built. */
 function isTestSupport(file) {
@@ -307,6 +359,8 @@ class FileScan {
   constructor(file, source) {
     this.file = file;
     this.source = source;
+    /** The only `typeof ts` that are no use. */
+    this.narrowing = file === PUBLISHES_TYPESCRIPT ? narrowingIn(source) : new Set();
   }
 
   scan() {
@@ -450,7 +504,7 @@ class FileScan {
   /** Report each type under `node` that is the whole TypeScript module's, or one of its I/O members'. */
   erased(node, scope) {
     if (this.file === NARROWS_TYPESCRIPT) return;
-    if (isTypeQueryNode(node)) this.typeQuery(node, scope);
+    if (isTypeQueryNode(node) && !this.narrowing.has(node)) this.typeQuery(node, scope);
     else if (isImportTypeNode(node) && node.isTypeOf) this.moduleType(literalOf(node), namesOf(node.qualifier), node);
     ts.forEachChild(node, (child) => this.erased(child, scope));
   }
@@ -468,8 +522,10 @@ class FileScan {
 
   /** The type of `members` of the module `specifier` names, when that module is TypeScript. */
   moduleType(specifier, members, node) {
-    if (specifier === undefined || !isTypeScript(specifier, this.file)) return;
-    const name = members.find((member) => member !== 'default');
+    if (specifier === undefined) return;
+    const published = publishesTypeScript(specifier, this.file) && (members.length === 0 || members[0] === PUBLISHED.types);
+    if (!published && !isTypeScript(specifier, this.file)) return;
+    const name = members.slice(published ? 1 : 0).find((member) => member !== 'default');
     const origin = moduleOrigin('typescript');
     if (origin !== undefined) this.report(name === undefined ? wholeOf(origin) : memberOf(origin, name).found, node);
   }
@@ -507,7 +563,10 @@ class FileScan {
     const { moduleSpecifier } = node;
     const names = elements?.map(({ propertyName, name }) => (propertyName ?? name).text);
     if (moduleSpecifier === undefined) {
-      for (const name of names ?? []) this.localExported(name, scope, node);
+      for (const { propertyName, name } of elements ?? []) {
+        const publishes = this.file === PUBLISHES_TYPESCRIPT && propertyName === undefined && name.text === PUBLISHED.types;
+        if (!publishes) this.localExported((propertyName ?? name).text, scope, node);
+      }
     } else if (isStringLiteralLike(moduleSpecifier)) {
       const { text: specifier } = moduleSpecifier;
       for (const members of names?.map((name) => [name]) ?? [[]]) this.typeRoute({ specifier, members }, node);

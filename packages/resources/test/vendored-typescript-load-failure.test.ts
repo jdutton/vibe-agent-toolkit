@@ -107,6 +107,16 @@ describe('loadVendoredTypeScript when the vendored file cannot be imported', () 
   });
 });
 
+describe('evaluateVendoredTypeScript, by which maps get a TypeScript of their own', () => {
+  it.each([['throws', () => { throw new Error('/x is cut short'); }], ['is no TypeScript', () => ({})]])('blames the installation when what the file holds %s', async (_what, evaluate) => {
+    const mod = await freshLoader();
+    let thrown: unknown;
+    try { mod.evaluateVendoredTypeScript(evaluate); } catch (error) { thrown = error; }
+    expect(thrown).toBeInstanceOf(mod.ParserUnavailableError);
+    expectNamesVendoredFileByAbsolutePath(thrown);
+  });
+});
+
 describe('loadVendoredTypeScript when the vendored file imports but is not TypeScript', () => {
   it.each([
     ['an empty module (a 0-byte or wrong-format file)', {}],

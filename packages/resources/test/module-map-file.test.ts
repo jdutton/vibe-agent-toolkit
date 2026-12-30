@@ -2,6 +2,7 @@
 
 import vm from 'node:vm';
 
+import type { DataKind } from '@vibe-agent-toolkit/schema/module-types';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ModuleJob, RunModuleJob } from '../src/modules/jobs.js';
@@ -33,9 +34,9 @@ describe('a file through its maps', () => {
 
   it('is parsed once, however many read it as data', async () => {
     const parsed: string[] = [];
-    const readTree: ReadTree = (text, kind) => {
-      parsed.push(`${kind} ${text}`);
-      return readDataTree(text, kind, DEFAULT_PARSE_LIMITS);
+    const readTree: ReadTree = (job) => {
+      parsed.push(`${job.kind} ${job.content}`);
+      return readDataTree(job.content, job.kind as DataKind, DEFAULT_PARSE_LIMITS);
     };
     const programs = [DATA_LENGTH, DATA_STOPPING].map(({ program }) => program);
     const answers = await runProgramJob({ task: 'data', kind: 'json', programs, content: '[1]', keepPrinted: false }, DEFAULT_PARSE_LIMITS, () => Promise.resolve([]), readTree);
@@ -172,6 +173,11 @@ it('is refused past the bytes of rows it may return', async () => {
   expect(await map([wide, LENGTH], undefined, runJob)).toStrictEqual([failed('defective', 'PARSE_LIMIT_EXCEEDED', 'The map returned 76 bytes of rows, and may return at most 60'), FACTS]);
 });
 
+it('a file named as a script that is no text, as a video is, has no rows', async () => {
+  const outcomes = await mapFile(jobsHere(), [await loadedAs('ts', dataAnswering("'read'", ['ts']))], { kind: 'ts', text: 'G\0\0\0', byteLength: 4 }, { keepPrinted: false });
+  expect(outcomes).toMatchObject([{ state: 'defective', code: 'BLOB_NOT_TEXT' }]);
+});
+
 describe('a job that is stopped', () => {
   const stops = new Set([STOPPING, DATA_STOPPING].map(({ program: { id } }) => id));
   /** Stops every job that holds one of {@link stops}, as a pool stops the job of a map that never returns. */
@@ -204,7 +210,25 @@ describe('a job that is stopped', () => {
     const file = { kind: 'json', text: '[1, 2]', byteLength: 6 } as const;
     const outcomes = await mapFile(stopping(new ParseLimitError(limit, 5)), [DATA_LENGTH, DATA_STOPPING], file, { keepPrinted: false });
     expect(outcomes[1]).toMatchObject({ code: 'PARSE_LIMIT_EXCEEDED', message });
-    expect(outcomes[0]).toStrictEqual(limit === 'inputBytes' ? outcomes[1] : FACTS);
+    // What every map of the file would meet again stops them all.
+    expect(outcomes[0]).toStrictEqual(limit === 'inputBytes' || limit === 'stackMb' ? outcomes[1] : FACTS);
+  });
+
+  it('by its stack is not run again, because it overflowed as the file was read', async () => {
+    const jobs: number[] = [];
+    await mapFile(stopping(new ParseLimitError('stackMb', 5), jobs), [DATA_LENGTH, DATA_STOPPING], { kind: 'json', text: '[1, 2]', byteLength: 6 }, { keepPrinted: false });
+    expect(jobs).toStrictEqual([2]);
+  });
+
+  it('for a script may have been stopped as TypeScript read it', async () => {
+    const maps = await Promise.all(["'stops'", 'String(file.text.length)'].map((body) => loadedAs('ts', dataAnswering(body, ['ts']))));
+    const jobs: string[] = [];
+    const runJob: RunModuleJob = (job) => {
+      jobs.push(job.task);
+      return Promise.reject(new ParseLimitError('timeMs', 5));
+    };
+    expect(await mapFile(runJob, maps, { kind: 'ts', text: 'a;', byteLength: 2 }, { keepPrinted: false })).toMatchObject(maps.map(() => ({ message: 'Reading the file or mapping it ran longer than 0.005 s' })));
+    expect(jobs).toStrictEqual(['ts', 'ts', 'ts']);
   });
 
   it('is not run again when it held one map', async () => {

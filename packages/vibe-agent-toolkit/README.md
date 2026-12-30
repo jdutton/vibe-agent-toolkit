@@ -89,6 +89,35 @@ export default defineMap({
 
 `value` is a node's plain meaning; `entries` and `items` are the nodes as written, so a repeated key and an alias still show.
 
+A map of `ts`, `tsx`, `dts` or `js` is given TypeScript's own tree, and `ts`, the functions that read one:
+
+```ts
+import { defineMap, type ts } from 'vibe-agent-toolkit/authoring';
+
+/** Every environment variable the code reads by name, and where. */
+export default defineMap({
+  input: { kinds: ['ts', 'tsx', 'js'] },
+  tables: { reads: { line: { type: 'integer' }, name: { type: 'text', max: 100 } } },
+  map({ tree, ts, bounded, positionAt }) {
+    const reads: { line: number; name: string }[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node) && node.expression.getText() === 'process.env') {
+        reads.push({ line: positionAt(node.getStart()).line, name: bounded(node.name.text, 100).text });
+      }
+      node.forEachChild(visit);
+    };
+    visit(tree);
+    return { reads };
+  },
+});
+```
+
+A `.d.ts` file is `dts` alone. The tree is frozen, so a write to it throws, and so does its method `update`. VAT parses with
+TypeScript 6.0.3 whatever your project installs, and a file with newer syntax fails with `TS_PARSE_ERROR`. The types are
+those of the `typescript` 6.0.3 this package depends on. Errors such as "Property 'isPropertyAccessExpression' does not exist on
+type 'TsApi'" or "has no exported member 'Node'" mean that `vibe-agent-toolkit` finds no `typescript`, or version 7: let it
+resolve 6.0.3, for one by lifting an override of it. An override to 5.9.3 compiles, against types the trees may not match.
+
 What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
 Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, and its tables are SQL relations
 ([how](../cli/docs/resources.md#maps-rows-of-your-own)).

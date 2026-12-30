@@ -32,6 +32,7 @@ const MAPS = {
   raw_throws: own('throws', { include: ['**/*.txt', '**/.*', 'nowhere/**'] }),
   raw_broken: own('broken'),
   setting_names: own('settings', { include: ['**/*.json', '**/*.yml'] }),
+  import_names: own('imports', { include: ['**/*.ts', '**/*.mjs', '**/.env'] }),
 };
 const CHECKS = Object.fromEntries(Object.entries({
   'option-name-home': { sql: `SELECT path, line AS finding_line, 'named outside its home' AS problem FROM repo_text__option_name
@@ -46,6 +47,7 @@ const CHECKS = Object.fromEntries(Object.entries({
     UNION ALL SELECT path, NULL, NULL FROM raw_lines__lines
     UNION ALL SELECT path, line, line FROM raw_throws__places` },
   settings: { sql: 'SELECT path, name FROM setting_names__settings ORDER BY path' },
+  imports: { sql: 'SELECT path, name FROM import_names__imports ORDER BY path' },
   misspelt: { sql: `${EVERY} repo_text__home_paths` },
   anything: { sql: 'SELECT path FROM git_content' },
   broken: { sql: 'SELECT path FROM raw_broken__lines' },
@@ -57,6 +59,7 @@ const PROJECT = {
   'tools/bad.yaml': 'resources: { maps: { repo_text: { module: vat:text-search, include: ["**"] } } }\n',
   'tools/lines.ts': moduleOf(LINES, "console.log('read', text.length, text); return { lines: [{ text }] };"),
   'tools/settings.ts': moduleOf("{ settings: { name: { type: 'text', max: 40 } } }", 'return { settings: tree.documents.flatMap(({ value }) => Object.keys(value as object).map((name) => ({ name }))) };').replace("['raw']", "['jsonc', 'yaml']").replace('{ text }', '{ tree }'),
+  'tools/imports.ts': moduleOf("{ imports: { name: { type: 'text', max: 40 } } }", 'return { imports: tree.statements.filter(ts.isImportDeclaration).map(({ moduleSpecifier }) => ({ name: ts.isStringLiteral(moduleSpecifier) ? moduleSpecifier.text : null })) };').replace("['raw']", "['ts', 'js']").replace('{ text }', '{ tree, ts }'),
   'tools/throws.ts': moduleOf("{ places: { line: { type: 'integer' } } }", 'console.log(text); throw new Error(text);'),
   'tools/gitconfig': '[core]\n\tautocrlf = true\n\tsafecrlf = true\n',
   'tools/broken.ts': "console.log('loading'); throw new Error('no');\n",
@@ -112,6 +115,12 @@ describe('a check over a few files', () => {
     expect(result.rows).toEqual([{ path: 'a.yml', name: 'one' }, { path: 'a.yml', name: 'two' }, { path: 'tsconfig.json', name: 'files' }]);
     expect(result.findings.map(({ code, path }) => [code, path])).toEqual([['MAP_FILE_NO_ROWS', '.yarnrc.yml'], ['MAP_FILE_NO_ROWS', 'b.yml']]);
     expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  it('gives a map of scripts its files, and one that does not parse is a file with no rows', async () => {
+    const result = await run('imports', { 'a.ts': "import type { A } from './a-type.js';", 'b.mjs': "import './b.js';", 'c.ts': "import './c.js'; const c = ;", 'd.d.ts': "import './d.js';", '.env': TOKEN });
+    expect(result.rows).toEqual([{ path: 'a.ts', name: './a-type.js' }, { path: 'b.mjs', name: './b.js' }]);
+    expect(result.findings.map(({ code, path }) => [code, path])).toEqual([['MAP_FILE_NO_ROWS', 'c.ts']]);
   });
 
   it('is broken by a mistake in config, and by a name config has no check by', async () => {

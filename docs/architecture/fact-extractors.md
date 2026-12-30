@@ -40,27 +40,27 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   consumers run over the one parse it makes (`data-stage.ts`, `row-set-consumers.ts`). `data` and
   `ts` route no file in common, so today each such job has one consumer. A `.npmrc` has no parsed
   form to share: its reader scans the text. Adopter maps share one parse among themselves, in a job of their own
-  (`map-stage.ts`): a data file that `data` and a map both read is parsed once for each, by the same parser
-  (`data-extractor.ts`). Planned: maps as consumers of `data`'s own job.
+  (`map-stage.ts`): a file that `data` or `ts` and a map both read is parsed once for each, by the same parser
+  (`data-extractor.ts`, `ts-extractor.ts`). Planned: maps as consumers of the built-in instances' own jobs.
 - **A map may consume several kinds.** A map declares the kinds it consumes. It runs once per file
   of each kind, on that kind's tree, and writes one set of declared tables whose rows carry the kind
   they came from, so a guard that scans identifiers, Markdown, HCL, KQL and YAML alike is one map
-  and one reduce, with no union of per-kind maps. Built for `raw`, `json`, `jsonc`, `jsonl` and `yaml`; the other
-  kinds are planned.
+  and one reduce, with no union of per-kind maps. Built for `raw`, `json`, `jsonc`, `jsonl`,
+  `yaml`, `ts`, `tsx`, `dts` and `js`; the other kinds are planned.
 - **Parser maps and consumer maps.** For a kind VAT does not parse, an adopter **parser map**
   declares the kind and turns the bytes into a tree. Any number of **consumer maps** of that kind
   run on that tree, as the built-in maps run on VAT's own parse: only the parse is shared. Each
   consumer is cached under its own [row-set identity](#row-set-identity), which holds its parser
   map's, and fails alone; a parser map that fails on a file fails its consumers for that file. The `raw` kind needs no
   parser: a consumer of `raw` receives the file's decoded text, so a pattern scan over every text file is
-  one map. Built: a run maps files as `raw`, or as the data file they are (`json`, `jsonc`,
-  `jsonl`, `yaml`: the kind `data` would read the path as, unless a collection gives it a type VAT's tables name), through one job per content and kind for all the maps
-  that read it (`map-stage.ts`, `modules/map-file.ts`). For a data file whose bytes are not text, a map that lists `raw` has
-  a stored `BLOB_NOT_TEXT` under the data kind, and its rows and route under `raw`. The rest is planned.
+  one map. Built: a run maps files as `raw`, or parsed, as the kind `data` or `ts` would read the path as
+  unless a collection gives it a type VAT's tables name (`mapKindFor`), through one job per content and kind for all the maps
+  that read it (`map-stage.ts`, `modules/map-file.ts`). For a file whose name gives it a kind and whose bytes are not text, a map that lists `raw` has
+  a stored `BLOB_NOT_TEXT` under that kind, and its rows and route under `raw`. The rest is planned.
 - **Input.** A map receives the file in memory, never its path: its kind's tree (the parser map's
   tree for an adopter kind, the text for `raw`), its parameters, VAT's line helper and
-  start-position helper as capabilities, and, for a TypeScript kind, a
-  [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute). Nothing else. Paths join the rows at copy time through the extent, as the
+  text-bounding helper as capabilities, and, for a TypeScript kind, the functions of
+  TypeScript that read a node. Nothing else. Paths join the rows at copy time through the extent, as the
   built-in row sets do, so identical bytes at two paths share one row set and a rename with
   unchanged bytes moves no row (I2; settled: TypeScript facts come from per-file syntax). A map never
   reads a file, the environment, the network or the clock.
@@ -73,22 +73,23 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   for every map at once, and the kinds the module lists. A file config chose and the module takes no
   kind of is counted, by extension. A map no file reaches refuses every statement that reaches it, unless
   its own `allowEmpty` is set. So is the join (`writeMaps`, `run-database.ts`).
-- **The tree.** One tree is shared by every map of its kind and is read-only: the tree handed to a
-  map has its methods stubbed to throw, and no map may mutate it observably. A cache TypeScript
-  fills from the tree alone (`lineMap`, the modifier-flags and JSDoc caches) is not an observable
-  mutation and is allowed; conformance proves it by running each map on a fresh copy of the tree
-  and on the shared one after other maps ran, and comparing outputs. A TypeScript tree is VAT's `createSourceFile` parse
-  (`ts-extractor.ts`): the vendored TypeScript's AST (the 6.0.x line, whatever version the project
-  compiles with), under the variant's synthetic file name (`SYNTHETIC_NAMES`), JSDoc parsed for type
-  errors (`JSDocParsingMode.ParseForTypeErrors`), and no parent links (`setParentNodes` off). A map
-  that needs a node's ancestors keeps them as it walks down.
-- **TypeScript and line positions.** A map of a TypeScript kind receives VAT's TypeScript only as
-  the [facade](#soundness-a-served-answer-equals-a-cold-recompute), never the module, which reads
-  the disk and the environment through its own `sys`, which the purity guards below keep out. A map
-  takes line and column from the line helper it receives, under VAT's line rule: 1-based,
-  the column in UTF-16 code units, CR, LF and CRLF one break each, and U+2028 and U+2029 not
-  breaks. It takes a node's start without leading trivia from the start-position helper, since
-  `node.getStart(sf)` is a method of the tree and so throws.
+- **The tree.** One tree is shared by every map of its kind for one file, and all that a map can reach from it is frozen: its
+  nodes, their lists, their prototypes and what any property or method answers with. So a write throws, and no map changes
+  what the next one is given. A TypeScript tree is the parse the `ts` rows use (`parseTs` in `ts-extractor.ts`): the vendored
+  TypeScript's AST (the 6.0.x line, whatever version the project compiles with), the same refusals, under the variant's synthetic
+  file name (`SYNTHETIC_NAMES`), JSDoc parsed for type errors (`JSDocParsingMode.ParseForTypeErrors`). Its nodes have their
+  parents and their methods. Built (`modules/closed-typescript.ts`): the vendored file is evaluated a second time, in a context
+  of its own, whose prototypes and built-ins are frozen, on a thread's first script to map. The `ts` rows keep the plain copy,
+  so they pay for no freezing. What TypeScript fills in when it is asked (a node's modifiers, a file's lines) is filled in
+  before the freeze, and the tokens and lists `getChildren` makes are frozen as they are made. `SourceFile`'s `update`, which would
+  change the tree, throws. `resources/test/helpers/unfrozen.ts` walks a tree by rule, through every property and every method
+  a map may call, and finds nothing open.
+- **TypeScript and line positions.** A map of a TypeScript kind receives, beside the tree, `ts`: the functions of VAT's TypeScript that
+  read a node and need nothing but it, and its `SyntaxKind` and `NodeFlags` (`modules/ts-api-names.ts`, held equal to the published type
+  `TsApi` both ways). It never receives the module, which reads the disk and the environment through its own `sys`. This is not the
+  [facade](#soundness-a-served-answer-equals-a-cold-recompute) of the stored reduces, whose members resolve modules. A map
+  takes line and column from the line helper it receives, under VAT's line rule: 1-based, the column in UTF-16 code units, CR, LF
+  and CRLF one break each, and U+2028 and U+2029 not breaks. The tree's own line methods answer by the same breaks, from 0 as TypeScript's do.
 - **Output.** A map declares its outputs, and the declaration is part of its identity. **Tables** are
   the default: strict columns, each text column with a declared length limit, written as rows into
   the store at map time, once per changed file
@@ -136,7 +137,7 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   names its tables. VAT's built-in TypeScript facts stop at syntax and module resolution:
   declaration rows with their literal initializer, and reference and call rows for imported symbols,
   are adopter maps until a second project needs the same fact. Built: the adopter map contract, for
-  the `raw` and data kinds, its rows stored.
+  the `raw`, data and TypeScript kinds, its rows stored.
 - **The tree of a data file.** A map of a data kind is given each document's nodes as written, with where each starts and
   ends, and each node's plain `value` (`projection/data-tree.ts`, `data-yaml-tree.ts`). The tree is built beside the parser and
   crosses into the map's context as numbers and texts, and the objects are made there, so a map holds nothing of
@@ -171,7 +172,7 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
 - **Purity guards protect the cache, not the machine.** A hidden input (a file read, an environment
   variable, the network, the clock) makes a stored row wrong for the next tree that shares the key.
   The guards exist only to keep caching correct; they are not a security sandbox, and adopter code
-  keeps the user's rights (register: plugin trust). Built for `raw` and data maps, on the parse pool's threads:
+  keeps the user's rights (register: plugin trust). Built for every kind of map, on the parse pool's threads:
   - **a context of its own** (`node:vm`, `modules/frozen-context.ts`), which holds no Node global and
     no importer. Its globals are a fixed list (`modules/listed-globals.ts`): the language's own, without
     those that read a clock, randomness, the host's locale or the garbage collector, that share memory,
@@ -195,15 +196,15 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
     source (I12). The heap limit counts the bytes of buffers, and one buffer holds at most 64 MiB. Every `catch` a
     module writes passes a stack overflow on, and so does every handler of a promise, one inside a `SuppressedError`
     included.
-    Three gaps are known. The language itself hides an overflow in three places, so there a row can depend on where
+    Four gaps are known. The language itself hides an overflow in three places, so there a row can depend on where
     the stack ended: in a `finally` that returns, throws, breaks or continues, in the function given to a promise once it has resolved it, and in
     an iterator's `return()` while another error is thrown. The time limit stops a thread only between the engine's own steps, so one long call, such as a sort,
-    ends late. And the engine can still end the whole process: at its own ceiling, when a thread takes memory
+    ends late. A promise settled with an object whose `then` is itself a method of a TypeScript tree is never settled, so the rows a map would
+    add after that `await` are missing without an error; a function of the map's own as `then` works. And the engine can still end the whole process: at its own ceiling, when a thread takes memory
     faster than the pool samples it, and on a regular expression nested many thousands deep;
   - **no path**: `error.stack` holds a name and message only, and VAT names the module's own line.
 
-  The [TypeScript facade](#soundness-a-served-answer-equals-a-cold-recompute) and a tree whose methods
-  throw are planned with the maps that receive a tree. Later and optional: a
+  Later and optional: a
   process fence (a child process under Node's permission model, reads allowed only of the map's
   code), needed only if VAT ever loads maps the adopter did not write. The parse pool is worker
   threads (`parse-pool.ts`), and the permission model is process-wide, so it cannot fence one thread.
@@ -357,9 +358,10 @@ two depths, and `module-limits.system.test.ts` under two time zones and locales,
   function's signature and closure fails a second parameter or a captured reference. The imports it
   exempts are held by their transitive closure instead: no I/O built-in and no module-level mutable
   state anywhere in it, asserted both ways in the pattern of `parser-import-boundary.test.ts`.
-- **A facade.** Maps and reduces alike receive VAT's TypeScript only as a facade, never the module,
-  as a named capability (on the handle, for a reduce) whose identity is the cache namespace (the VAT
-  version). A member is admitted only by rule: a conformance test proves that it reaches no `sys`,
+- **A facade.** A reduce receives VAT's TypeScript only as a facade, never the module,
+  as a named capability on the handle whose identity is the cache namespace (the VAT
+  version). A map never receives the module either: it is given a tree and the functions that read it
+  ([TypeScript and line positions](#map-per-file-facts-from-one-parse)). A member is admitted only by rule: a conformance test proves that it reaches no `sys`,
   no default host and no observable mutation of the tree (a cache filled from the tree alone is not
   one, per [the tree](#map-per-file-facts-from-one-parse)). Every member not admitted throws, and
   the facade and the namespaces it exposes are frozen. The resolution entry points a reduce uses
@@ -476,7 +478,7 @@ calls.
 
 | Grain | Key | Holds | Who builds it |
 |---|---|---|---|
-| Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built, for the built-in instances and adopter maps of the `raw` and data kinds |
+| Per-file map | its [row-set identity](#row-set-identity) | syntax facts and same-file data flow | VAT: built, for the built-in instances and adopter maps of the `raw`, data and TypeScript kinds |
 | Per-subject stored reduce | the recorded calls of one subject over git content, or for a data-schema verdict its row set and schema-set digest | derived relations: the resolved import graph, the tsconfig relations, package entry points; a claimed data file's verdict | VAT: built for the import graph, the tsconfig relations and data-schema verdicts; planned for package entry points |
 | Per-program checker memo | the recorded calls of one type-checked program's host, build output included | a type checker's judgement per program | the adopter, with VAT's recorder as a library |
 | Whole-computation memo | the recorded read set of a whole run (modules loaded plus every read) | guards that run code | the adopter, with VAT's recorder as a library |
@@ -535,7 +537,7 @@ replay: it keeps the 50 commits with headroom, and a run needs the live set only
   git content (settled: TypeScript facts come from per-file syntax). Per-program checker memos and
   whole-guard memos are the adopter's (the grain table above).
 - **Parse a file twice for one kind, for a map.** Every map of a kind runs on the one parse of that
-  kind. Two exceptions stand today. `data` and the maps each parse a data file both read, by the one
+  kind. Two exceptions stand today. A built-in instance (`data` or `ts`) and the maps each parse a file both read, by the one
   parser, as each files its own rows and either may be served from the store without the other. And the
   tsconfig step parses each config's text again (`parseJsonText` in `tsconfig-parse.ts`) beside the
   `data` instance's `jsonc` parse of the same file. A richer fact later comes from a parse level: the level joins
@@ -689,7 +691,7 @@ stopped by killing a thread, the fixture proves the thread is gone.
 
 **I9. Trust is explicit.** A plugin loads only because config names it (rejected: auto-discovery). *Fails:* unchosen code runs. *Enforcer:* an installed but
 unnamed extractor is never imported. The vendored TypeScript loads only when a statement demands a relation that needs
-it: in the parse worker to compile an adopter's module, and for the `tsconfig_*` family's config parse (which a resolved import graph relation also
+it: in the parse worker for the `ts` rows, to compile an adopter's module, to give a map a script (a second copy, `modules/closed-typescript.ts`), and for the `tsconfig_*` family's config parse (which a resolved import graph relation also
 demands), and on the main thread only for the resolved import graph (`ts_import_targets`, `ts_program_files`,
 `ts_import_conditions`), where it runs resolution and the parse of stand-ins built from a closed template set, never a
 document's bytes, and for the write scan of a cold store-on run (it loads the path functions to scan the computed answers
@@ -720,11 +722,9 @@ manifests. I11 holds per parser as each one migrates; a parser not yet migrated 
 path until its migration deletes it. The `data` instance's parsers are loaded only in the parse
 worker: `jsonc-parser` by a static import in `data-extractor.ts`, and `yaml` through
 `data-yaml.ts`, whose one importer is `data-extractor.ts`. VAT's vendored TypeScript
-(`resources`' `vendor/typescript.cjs`) is loaded only by the literal `import()` inside its loader,
-`vendored-typescript.ts`, whose four importers are the tsconfig parse job (`projection/tsconfig-parse.ts`),
-the `ts` extraction job (`projection/ts-extractor.ts`) and the compile of an adopter's module
-(`modules/compile.ts`), each imported only by `parser-loader.ts`, and the
-TypeScript resolve step (`projection/ts-resolve-step.ts`), the one main-thread importer, imported only by
+(`resources`' `vendor/typescript.cjs`) is loaded only by its loader, `vendored-typescript.ts`: by a literal `import()`, or, for the
+trees maps are given, by evaluating the file's text in a context of its own. On the main thread only the
+TypeScript resolve step (`projection/ts-resolve-step.ts`) loads it, imported only by
 `data-stage.ts`; the step's other modules take TypeScript as a parameter and import no file-system module.
 The `ts` job's two walks, `ts-import-rows.ts` and `ts-export-rows.ts`, are imported only by the
 extractor (and the export walk reads the import walk); the npm `typescript` is a parser library no VAT

@@ -62,9 +62,9 @@ describe('a map on a parse thread', () => {
     expect(await mapped(tight({ timeMs: 300 }), [LENGTH, answering('for (;;);'), LENGTH], [TEXT], shared())).toStrictEqual([facts('8'), refused('The map ran longer than 0.3 s'), facts('8')]);
   });
 
-  it('that never returns is stopped there for a data file too, which the maps beside it are given parsed again', async () => {
-    const maps = await Promise.all(['String(file.tree.documents[0].value.a)', '(() => { for (;;); })()'].map((body) => loadedFor('yaml', shared(), dataAnswering(body, ['yaml']))));
-    expect(await mapFile(tight({ timeMs: 300 }).runModuleJob, maps, { kind: 'yaml', text: 'a: two', byteLength: 6 }, { keepPrinted: false }))
+  it('that never returns is stopped there for a parsed file too, which the maps beside it are given parsed again', async () => {
+    const maps = await Promise.all(['file.tree.statements[0].expression.text', '(() => { for (;;); })()'].map((body) => loadedFor('ts', shared(), dataAnswering(body, ['ts']))));
+    expect(await mapFile(tight({ timeMs: 300 }).runModuleJob, maps, { kind: 'ts', text: 'two;', byteLength: 4 }, { keepPrinted: false }))
       .toStrictEqual([facts('two'), refused('Reading the file or mapping it ran longer than 0.3 s')]);
   });
 

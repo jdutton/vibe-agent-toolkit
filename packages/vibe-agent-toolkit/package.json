@@ -60,11 +60,11 @@
     "@vibe-agent-toolkit/cli": "workspace:*",
     "@vibe-agent-toolkit/resources": "workspace:*",
     "@vibe-agent-toolkit/schema": "workspace:*",
-    "@vibe-agent-toolkit/vat-development-agents": "workspace:*"
+    "@vibe-agent-toolkit/vat-development-agents": "workspace:*",
+    "typescript": "6.0.3"
   },
   "devDependencies": {
-    "@vibe-agent-toolkit/utils": "workspace:*",
-    "typescript": "6.0.3"
+    "@vibe-agent-toolkit/utils": "workspace:*"
   },
   "publishConfig": {
     "access": "public"

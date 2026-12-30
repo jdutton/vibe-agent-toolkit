@@ -69,9 +69,12 @@
  * ## What a breach does to the worker
  *
  * Time and heap breaches kill and replace the worker: the job cannot be
- * interrupted any other way. Stack and output breaches are reported by the
- * worker itself, which stays in the pool. Input size is refused before
- * dispatch, so no worker sees the document at all.
+ * interrupted any other way. The worker reports a stack or output breach itself.
+ * It stays in the pool after an output breach, and is ended and replaced after a
+ * stack breach or anything else its parser threw: a parser may keep state in its
+ * module, as TypeScript does, and one that threw leaves it as it stood, where it
+ * would misread the next document ({@link leavesParserDirty}). Input size is
+ * refused before dispatch, so no worker sees the document at all.
  *
  * ## ⚠️ `shutdown()` is not optional — it is what collects the timings
  *
@@ -87,9 +90,9 @@
  * shutdown, not when it exits — which matters, because `terminate()` (measured
  * on Node 24.13.1: exit code 1, `exit` listeners skipped) is the escape this
  * pool takes from a thread still alive after
- * {@link GRACEFUL_EXIT_TIMEOUT_MS}. Only a thread wedged badly enough never to
- * answer at all goes unreported, and it goes unreported visibly, as a thread
- * count below the pool's width.
+ * {@link GRACEFUL_EXIT_TIMEOUT_MS}. An idle thread the pool ends mid-run, as after
+ * a stack breach, is asked the same way. A thread stopped at its time or heap, or
+ * that died, never answers: its timings are lost, and no count in the dump says so.
  *
  * While timings are recorded, shutdown closes every thread; otherwise it parks
  * the healthy idle ones for the next pool (see `parkedWorkers`), and a parked
@@ -119,7 +122,7 @@ import { type ContentKey, DOCUMENT_PARSER_KINDS } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
-import type { ModuleJob, ModuleJobAnswer, RunModuleJob } from './modules/jobs.js';
+import type { MapAnswer, ModuleJob, ModuleJobAnswer, RunModuleJob } from './modules/jobs.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
 import {
   exceedsHeapLimit,
@@ -429,6 +432,7 @@ function moduleKindOf(request: ParseWorkerJobRequest): ParserModuleKind {
     case 'tsconfig':
       return 'typescript';
     case 'module':
+      if (request.job.task === 'ts') return 'maps-ts';
       return request.job.task === 'compile' ? 'typescript' : 'maps';
   }
 }
@@ -707,8 +711,8 @@ export interface ParsePool {
    * @throws If the parser module cannot be loaded or the pool is shut down. A
    *   document that merely fails to parse is NOT an error — it comes back in
    *   `parseErrors`. A {@link ParseLimitError} when the job breached one of its
-   *   limits: time and heap breaches kill and replace the worker, stack and
-   *   output breaches are reported by it, and input size is refused before
+   *   limits: time, heap and stack breaches end and replace the worker, an
+   *   output breach is reported by it, and input size is refused before
    *   dispatch. A `ParseWorkerDiedError` when the worker holding the job died.
    *   Either way nothing is cached, and the caller refuses the file (I6, I8).
    */
@@ -1600,8 +1604,9 @@ class WorkerParsePool implements ParsePool {
   }
 
   /**
-   * Close an idle thread to free its slot for a fresh one. It counts against {@link size} until
-   * its `exit`, which pumps; it held no job, so nothing is settled or counted.
+   * Close an idle thread: to free its slot for a fresh one, or because its last job left its parser
+   * dirty ({@link leavesParserDirty}). It counts against {@link size} until its `exit`, which pumps;
+   * it holds no job, so nothing is settled, and its end is no death.
    *
    * @param poolWorker - An idle thread
    */
@@ -1613,7 +1618,9 @@ class WorkerParsePool implements ParsePool {
     // Referenced again, as `closeWorker` and `#park` do: an idle thread is unref'd, and its `exit`
     // — which frees the slot and pumps — must keep the process alive until it is delivered.
     poolWorker.worker.ref();
-    poolWorker.worker.terminate().catch(() => undefined);
+    // Asked to go while a run is timed, so that it hands its timings back; it holds no job, so it answers at once.
+    const ended = parseTimingEnabled() ? closeWorker(poolWorker.worker) : poolWorker.worker.terminate();
+    ended.catch(() => undefined);
   }
 
   /**
@@ -1927,8 +1934,8 @@ class WorkerParsePool implements ParsePool {
       const parked = source === 'may-adopt' ? adoptParkedWorker(key) : undefined;
       if (parked !== undefined) return this.#track(parked.worker, entry, key, parked.parsersLoaded);
       // The stack is enforced by V8 itself, per thread: a breach throws a
-      // `RangeError` (bare, or wrapped by `yaml`) the worker itself reports,
-      // and the thread stays in the pool. The heap is NOT left to V8: reaching
+      // `RangeError` (bare, or wrapped by `yaml`) the worker itself reports
+      // before the pool ends it. The heap is NOT left to V8: reaching
       // V8's ceiling can kill the whole process, so the sampler enforces
       // `heapMb` and V8's ceiling is headroom past it (`workerHeapCeilingMb`).
       worker = startWorker(entry, {
@@ -2120,6 +2127,7 @@ class WorkerParsePool implements ParsePool {
     recordTierPass(TierPass.WireRoundtrip, job.dispatchedAt);
     // A data job ran under its own output caps, so its breach names those.
     settleJob(job, response, job.request.type === 'data' ? { ...this.#limits, ...this.#dataCaps } : this.#limits);
+    if (leavesParserDirty(response)) this.#close(poolWorker);
 
     this.#pump();
     this.#notifyDrained();
@@ -2247,6 +2255,22 @@ function warnNoCollector(): void {
     'parse threads have no full collection (V8\'s --expose-gc was refused or cleared while a thread set it up): a reused thread past its bound is replaced instead of collected',
     { code: 'VAT_PARSE_NO_COLLECTOR' },
   );
+}
+
+/**
+ * Whether what a job answered says a parser, or a map, threw where it stood: a stack overflow, wherever it struck, or
+ * any other throw of a parser's. Which library keeps state is not asked: its thread is ended.
+ *
+ * @param response - What the worker sent
+ * @returns True when the thread may read no other document
+ */
+function leavesParserDirty(response: ParseWorkerAnswerBody): boolean {
+  if ('breach' in response) return response.breach === 'stackMb';
+  if ('failure' in response) return response.failure.fromDocument === true;
+  if (!('module' in response)) return false;
+  const { module } = response;
+  if ('threw' in module) return module.threw;
+  return (Array.isArray(module) ? module as readonly MapAnswer[] : [module]).some((answer) => 'limit' in answer && answer.limit === 'stackMb');
 }
 
 /**

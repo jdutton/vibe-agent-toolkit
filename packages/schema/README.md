@@ -40,7 +40,8 @@ must start fast, because it does not load Zod.
 ## Modules an adopter writes
 
 - `@vibe-agent-toolkit/schema/module-types` - types only: the words a module declares its tables and parameters in, the
-  type each declaration stands for, and what a map receives. Modules import them from `vibe-agent-toolkit/authoring`.
+  type each declaration stands for, and a parsed data file. Modules import them from `vibe-agent-toolkit/authoring`,
+  which adds what a map receives.
 - `@vibe-agent-toolkit/schema/module-parameters` - `AdopterNameSchema` is the rule for every name an adopter writes,
   `ParameterSpecsSchema` checks what a module declares, and
   `readParameters` holds the parameters config gives to it: every unknown, missing and misfit one is in one problem,
