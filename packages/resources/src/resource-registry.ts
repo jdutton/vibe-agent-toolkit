@@ -437,8 +437,9 @@ export interface ResourceRegistryOptions {
  *   reads the file afresh, and each admission batch parses on a dispatcher it
  *   builds and shuts down. Re-adding a path is a refresh.
  * - A registry of a run (`ResourceRegistry.forRun`, and every `view` of it)
- *   admits through the run's population: one read, key, parse and stat per file
- *   for the whole run, on the run's dispatcher, which the run's owner shuts down.
+ *   admits through the run's population: each file is keyed, stat'ed and admitted
+ *   once for the whole run (content-keying-and-git.md, rule 4), on the run's
+ *   dispatcher, which the run's owner shuts down.
  */
 interface AdmissionRoute {
   /**
@@ -618,9 +619,9 @@ const NO_CLAIMED_FILE_VERDICTS: ClaimVerdicts = {
 /**
  * Extract one claimed data file's documents and nodes through the data stage's own extraction
  * ({@link extractOne}): read through `content`, the admission route's one reader, as `rowSetId`, the
- * row set of the content key its admission recorded. In a run that is the run's one read and key of
- * the file (a git member keyed by its object ID, as the data stage keys it), its size refusal the
- * one the admission met; bytes that no longer key to the recorded key are refused
+ * row set of the content key its admission recorded. In a run the key is the run's one key of the
+ * file (a git member's its object ID, as the data stage keys it), and its size refusal the one the
+ * admission met; bytes that no longer key to the recorded key are refused
  * `BLOB_CONTENT_CHANGED`. Only the failure's state, code, position and whether the bytes or the run
  * decided it ({@link isBytesDecided}) are kept: the stage's prose can quote the file. Exported for
  * its unit test, which pins that wiring.
@@ -997,8 +998,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   }
 
   /**
-   * The registry of a run: it admits through the run's population (one read, key,
-   * parse and stat per file for the whole run, on the run's dispatcher), and each
+   * The registry of a run: it admits through the run's population (each file keyed,
+   * stat'ed and admitted once for the whole run, on the run's dispatcher), and each
    * phase of the run reads a {@link view} of it. Counted once as a registry built.
    *
    * @param population - The run's population

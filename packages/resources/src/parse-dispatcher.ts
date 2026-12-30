@@ -28,6 +28,7 @@ import {
   type KeyedContent,
   NO_PARSER_KIND,
   type ParsableContent,
+  isHeldForRun,
   keyContent,
   type MeasuredContent,
   type ParserKind,
@@ -357,7 +358,7 @@ function resolveKnob(fromPolicy: number | undefined, fromEnv: string | undefined
  * byte-identical to the sequential loop each lane replaced: one target prepared,
  * one target emitted, in the lane's own output order.
  */
-/** A run's content reads: a file's content and key, read once per run and served after. */
+/** A run's content reads: a file's content and key, the same whenever it is asked. */
 export interface ParseContentSource {
   /**
    * @param absolutePath - The file
@@ -394,13 +395,14 @@ export class ParseDispatcher {
   readonly #createPool: (options?: ParsePoolOptions) => ParsePool;
   /**
    * A run's dispatcher only (one carrying the run's {@link ParsePoolPolicy.content},
-   * so it lives exactly as long as the run): every parse it has answered, by
-   * content key. A run parses (or looks up) each content once, whichever lane
-   * asks, so the population's blob stage and the registry's admission of the same
-   * file share one answer (content-keying-and-git.md, "Decision: content identity
-   * is per source", rule 4). A key names the bytes and the parser, and the limits
-   * are this dispatcher's own, so one key has one answer for the dispatcher's
-   * life. A refusal is an answer too and is held the same way.
+   * so it lives exactly as long as the run): each parse it is running, by
+   * content key, so the lanes that ask for one content together share one answer,
+   * and each it has answered that a run holds ({@link isHeldForRun}): a content
+   * git holds is parsed, or looked up, again for a lane that asks later
+   * (content-keying-and-git.md, "Decision: content identity is per source", rule
+   * 4). A key names the bytes and the parser, and the limits are this
+   * dispatcher's own, so one key has one answer for the dispatcher's life. A
+   * refusal is an answer too, and is held whatever the key.
    *
    * `undefined` for a dispatcher that serves no run: it holds nothing it has
    * answered, so a long-lived one never grows.
@@ -523,8 +525,9 @@ export class ParseDispatcher {
 
   /**
    * Tell `listener` of every file this dispatcher settles from now on, answered or refused, whichever
-   * job reads it: what a supervised run shows its supervisor while it works. A document is told once,
-   * however many lanes ask for its parse; each wave of a tsconfig parse is told once. A listener that
+   * job reads it: what a supervised run shows its supervisor while it works. A document is told once
+   * for each parse it runs, so again when a lane asks for one no longer held ({@link #parsed}): each
+   * telling is still a parse that ended, so a run in which nothing ends tells nothing. Each wave of a tsconfig parse is told once. A listener that
    * throws changes no job's answer: that file goes untold, and the next is told as any other.
    *
    * @param listener - Called as each settles: with true when an adopter's maps ran on the file
@@ -550,7 +553,7 @@ export class ParseDispatcher {
 
   /**
    * Parse one document, off-thread once a pool is active: on a run's dispatcher,
-   * once per content key for the run, and frozen (see {@link #parsed}).
+   * shared by the lanes that ask as {@link #parsed} says, and frozen.
    *
    * Content past {@link inputBytes} is refused BEFORE the cache is consulted: content handed over
    * in memory had no read to refuse it, and an entry a run under a larger cap filed would
@@ -566,6 +569,7 @@ export class ParseDispatcher {
     if (held !== undefined) return held;
     const parsed = this.#job((pool) => this.#parseOnce(keyed, pool).then(deepFreeze));
     this.#parsed.set(keyed.key, parsed);
+    if (!isHeldForRun(keyed.key)) parsed.then(() => this.#parsed?.delete(keyed.key)).catch(() => undefined);
     return parsed;
   }
 
@@ -994,9 +998,9 @@ async function parseKeyedInPool(
   }
   countWork('parse.dispatched', 1);
 
-  // Content, never a path: `RunContentCache` guarantees one read per file per
-  // run, and a worker re-reading by path would break that and could parse bytes
-  // nobody else in the run ever saw.
+  // Content, never a path: `RunContentCache` guarantees one read of a file on
+  // disk per run, and a worker re-reading by path would break that and could
+  // parse bytes nobody else in the run ever saw.
   const pool = poolForMiss();
   if (transport === 'cache') return parseThroughCache(keyed, cache, pool);
 

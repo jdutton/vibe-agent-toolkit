@@ -342,7 +342,7 @@ async function readBundledMarkdown(
 
 /**
  * A bundled file's text: the run's read of it when the dispatcher serves a run
- * (one read per file per run, content-keying-and-git.md rule 4), else a read of
+ * (content-keying-and-git.md rule 4), else a read of
  * its own. A file past the run's parse input cap is still read whole, as it
  * always was: this lane scans text, it does not parse it. That read is the run's
  * too (`RunContentCache.readPastCap`): a member's bytes from git in a run that

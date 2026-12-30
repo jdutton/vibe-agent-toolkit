@@ -4,7 +4,7 @@
  * reader and extraction runs the real extractor in-thread; the store is the in-memory fake.
  */
 
-import { readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { FS_CONCURRENCY, readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { keyContent, orderContentKeys, type ContentKey, type KeyedContent } from '../src/content-key.js';
@@ -399,6 +399,27 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
 
     expect(staged(await stage(files, { store })).defects).toStrictEqual([]);
     expect(writes.map((write) => write.sets.length)).toStrictEqual([16, 16, 32, 6]);
+  });
+
+  it('extracts a bounded number of files at once, so it never holds the text of every file it reads', async () => {
+    const real = extractorOf();
+    let [running, most] = [0, 0];
+    const files = Array.from({ length: 100 }, (_, index) => ({ path: `p${String(index)}/package.json`, text: `{"a":${String(index)}}` }));
+
+    const answer = staged(await stage(files, {
+      extractor: {
+        rowSets: async (job, input) => {
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise(setImmediate);
+          running -= 1;
+          return await real.rowSets(job, input);
+        },
+      },
+    }));
+
+    expect(answer.defects).toStrictEqual([]);
+    expect(most).toBe(FS_CONCURRENCY);
   });
 
   it('writes a batch in id order, whichever extraction settles first', async () => {

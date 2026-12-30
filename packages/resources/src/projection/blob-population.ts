@@ -778,15 +778,15 @@ function emitPreparedBlob(
  *
  * ## The read goes through the run's cache, so it is the base's read
  *
- * `content-cache.ts` holds what the base already read for this path, keyed on
+ * `content-cache.ts` answers for this path what it answered the base, asked by
  * `(path, parserKind)` — and the caller got `parserKind` from
  * `contentKeyParts`, which reads the routing back off the content key, the
  * same answer `collectRealization` recorded it from. So inside `populate()` this
- * is a memo hit, not a third traversal of the file.
+ * is the held read of a file on disk, or git's bytes for the object id the base keyed.
  *
  * That makes both failure branches below **unreachable for a path this run
- * already read**: the cached bytes are by construction the bytes the key names,
- * and a file deleted mid-run is still held. Deliberate — see
+ * already read**: the bytes are by construction the bytes the key names,
+ * and a file deleted mid-run is still answered. Deliberate — see
  * `RunContentCache.read`, which owns that decision and the argument for it. The
  * branches stay because `populateBlobs` is also reachable from a builder with no
  * cache, where the read is genuinely fresh and can genuinely disagree.

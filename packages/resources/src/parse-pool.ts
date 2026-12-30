@@ -22,11 +22,11 @@
  * ## The four properties this module is accountable for
  *
  * **1. Content travels, paths do not.** {@link ParsePool.parse} takes the
- * decoded string, never a path. The projection's `RunContentCache` guarantees
- * each file is read exactly once per run; a worker that re-read by path would
- * quietly break that invariant, double the I/O the crawl was designed to avoid,
- * and — because a file can change between the two reads — occasionally parse
- * bytes nobody else in the run ever saw.
+ * decoded string, never a path. The projection's `RunContentCache` gives
+ * every lane of a run the same bytes for a file; a worker that re-read by path
+ * would read from disk what the run may have read from git, double the I/O, and
+ * — because a file can change between the two reads — occasionally parse bytes
+ * nobody else in the run ever saw.
  *
  * **2. `content` does NOT come back.** A `ParseResult` carries the whole
  * document string. The caller already holds those bytes — it just handed them

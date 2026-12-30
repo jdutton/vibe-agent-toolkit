@@ -857,11 +857,11 @@ This ADR changes as follows; each old choice becomes a rejected alternative.
   input that can change facts for the same bytes. Rejected: a host-bound store, which forbids CI
   cache restore for no soundness gain.
 
-Built: the one-read rule, as one admission per VAT process run (`RunContext`, `RunPopulation`, and
+Built: rule 4 of the content-identity decision, as one admission per VAT process run (`RunContext`, `RunPopulation`, and
 registry views per phase; see [content keying](./content-keying-and-git.md)), for `vat validate`,
 `vat verify`, `vat resources validate`, `vat skills validate`, `vat resources scan`, and the build
 lanes `vat skills build`, `vat skills package`, `vat claude plugin build`, `vat skill test run` and
-`vat rag index` (each opens its run before skill discovery, so a file is read once);
+`vat rag index` (each opens its run before skill discovery, so a file on disk is read once);
 `vat audit` and `vat ard emit` are not covered yet. Store hydration is built for the
 resources view: on a warm store hit each member is admitted from its stored blob facts
 (`stored-admission.ts`) with no read, hash or parse; skill discovery and the skills phase are served

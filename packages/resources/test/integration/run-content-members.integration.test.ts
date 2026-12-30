@@ -139,18 +139,62 @@ describe('RunContentCache over members', () => {
     expect(keyed.key).toBe(key);
     expect(keyed.content).toBe(LF_TEXT);
     expect(keyed.byteLength).toBe(LF_TEXT.length);
-    expect(await cache.read(path, 'markdown')).toBe(keyed);
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 1, refused: 0 });
   });
 
-  it('reads one object once for every path that holds it, each read keyed and held at its own path', async () => {
+  it('holds no member\'s text once its read settles, and answers a later ask the same from git, never from disk', async () => {
+    committed({ [DOC]: LF_TEXT });
+    const cache = new RunContentCache(treeMembers());
+    const path = safePath.join(dir, DOC);
+
+    const first = await cache.read(path, 'markdown');
+    expect(cache.stats).toMatchObject({ entries: 0, bytesHeld: 0 });
+    writeFileSync(path, 'rewritten during the run\n');
+
+    await expect(cache.read(path, 'markdown')).resolves.toStrictEqual(first);
+    expect(cache.stats).toMatchObject({ entries: 0, bytesHeld: 0 });
+    expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 2, refused: 0 });
+  });
+
+  it('holds the text of a file git does not hold, whose bytes nothing else could give again', async () => {
+    committed({ [DOC]: LF_TEXT, '.gitignore': 'ignored.md\n', 'ignored.md': '# ignored\n' });
+    const cache = new RunContentCache(treeMembers());
+    const ignored = safePath.join(dir, 'ignored.md');
+
+    await cache.read(safePath.join(dir, DOC), 'markdown');
+    const first = await cache.read(ignored, 'markdown');
+    writeFileSync(ignored, 'rewritten during the run\n');
+
+    expect(await cache.read(ignored, 'markdown')).toBe(first);
+    expect(cache.stats).toMatchObject({ entries: 1, bytesHeld: '# ignored\n'.length });
+    expect(readCounts()).toStrictEqual({ read: 1, hashed: 1, gitRead: 1, refused: 0 });
+  });
+
+  it('gives a member\'s undecoded bytes with its read, each time, though it holds neither', async () => {
+    const bytes = Buffer.from('\uFEFF# marked\n', 'utf-8');
+    git(dir, 'init', '-q');
+    writeFileSync(safePath.join(dir, DOC), bytes);
+    git(dir, 'add', '-A');
+    const cache = new RunContentCache(treeMembers());
+
+    for (const ask of ['first', 'second']) {
+      const read = await cache.readWithBytes(safePath.join(dir, DOC), 'markdown');
+      expect(Buffer.from(read.bytes ?? []).equals(bytes), ask).toBe(true);
+      expect(read.keyed.content, ask).toBe('# marked\n');
+    }
+    expect(cache.stats).toMatchObject({ entries: 0, bytesHeld: 0 });
+  });
+
+  it('reads one object once for the lanes that ask for it together, at every path that holds it', async () => {
     committed({ 'a/package.json': LF_TEXT, 'b/tsconfig.json': LF_TEXT });
     const cache = new RunContentCache(treeMembers());
 
-    const first = await cache.read(safePath.join(dir, 'a/package.json'), 'none');
-    const second = await cache.read(safePath.join(dir, 'b/tsconfig.json'), 'none');
+    const [first, second] = await Promise.all([
+      cache.read(safePath.join(dir, 'a/package.json'), 'none'),
+      cache.read(safePath.join(dir, 'b/tsconfig.json'), 'none'),
+    ]);
 
-    expect(second.key).toBe(first.key);
+    expect(second).toBe(first);
     expect(second.content).toBe(LF_TEXT);
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 1, refused: 0 });
   });
@@ -283,15 +327,15 @@ describe('RunContentCache over members', () => {
 });
 
 describe('RunContentCache stats over members', () => {
-  it('counts a member read from git as a miss, as a disk read is, and its second ask as a hit', async () => {
+  it('counts each read of a member from git as a miss: it is held for none to be a hit', async () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(treeMembers());
 
     await cache.read(safePath.join(dir, DOC), 'markdown');
     await cache.read(safePath.join(dir, DOC), 'markdown');
 
-    expect(readCounts()).toMatchObject({ read: 0, gitRead: 1 });
-    expect(cache.stats).toMatchObject({ misses: 1, hits: 1, entries: 1 });
+    expect(readCounts()).toMatchObject({ read: 0, gitRead: 2 });
+    expect(cache.stats).toMatchObject({ misses: 2, hits: 0, entries: 0 });
   });
 });
 

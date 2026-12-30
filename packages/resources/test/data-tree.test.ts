@@ -147,7 +147,9 @@ it('is frozen, so no map changes what it is given', async () => {
 });
 
 describe('what `data` refuses, no map gets', () => {
-  const DEEP = 1000;
+  // Far below the default: composing a file that deep needs the stack VAT gives its worker, and this is the test's own thread.
+  const DEEP = 50;
+  const LIMITS: ParseLimits = { ...DEFAULT_PARSE_LIMITS, outputDepth: DEEP };
   const SELF = 'a: &x\n  - *x\n';
   it.each<readonly [string, string, DataKind]>([
     ['a syntax error', '{"a": }', 'json'],
@@ -168,18 +170,18 @@ describe('what `data` refuses, no map gets', () => {
     ['too deep once an alias is followed', `a: &x ${'['.repeat(DEEP - 2)}${']'.repeat(DEEP - 2)}\nb: [[*x]]\n`, 'yaml'],
     ['an alias that holds itself', SELF, 'yaml'],
   ])('%s', (_what, text, kind) => {
-    const byData = extractUnder(text, { outputRows: 200_000 }, kind);
+    const byData = extractUnder(text, { outputRows: 200_000, outputDepth: DEEP }, kind);
     expect(byData.outcome).not.toBe('rows');
-    expect(readDataTree(text, kind, DEFAULT_PARSE_LIMITS)).toStrictEqual(byData);
+    expect(readDataTree(text, kind, LIMITS)).toStrictEqual(byData);
   });
 
   it('is as deep as `data` allows, with an alias followed', () => {
     const text = `a: &x ${'['.repeat(DEEP - 3)}${']'.repeat(DEEP - 3)}\nb: [[*x]]\n`;
-    expect([extractUnder(text, {}, 'yaml').outcome, readDataTree(text, 'yaml', DEFAULT_PARSE_LIMITS).outcome]).toStrictEqual(['rows', 'tree']);
+    expect([extractUnder(text, { outputDepth: DEEP }, 'yaml').outcome, readDataTree(text, 'yaml', LIMITS).outcome]).toStrictEqual(['rows', 'tree']);
   });
 
   it('is refused for a key that holds itself, whose value has no end', () => {
-    expect(readDataTree('? &x [*x]\n: 1\n', 'yaml', DEFAULT_PARSE_LIMITS)).toStrictEqual({ outcome: 'breach', limit: 'outputDepth', found: DEEP + 1 });
+    expect(readDataTree('? &x [*x]\n: 1\n', 'yaml', LIMITS)).toStrictEqual({ outcome: 'breach', limit: 'outputDepth', found: DEEP + 1 });
   });
 
   it('lets by what no text of a value reaches: half a surrogate pair in a key that is a list', async () => {

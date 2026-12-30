@@ -45,8 +45,8 @@ const MAPS = {
 };
 /** Files the other tests are about, which the marks' maps do not read: the check has them on its list of such files. */
 const APART = {
-  'bytes/nul.yaml': 'a: "\0"\n',
   'bytes/text.yaml': 'a: 1\n',
+  'bytes/zero.yaml': 'a: "\0"\n',
   'locked/a.json': '{}',
   'locked/prod.tfvars.json': `{"password": "${TOKEN}"}`,
   ...Object.fromEntries(TYPED.map(([path]) => [path, '{}'])),
@@ -161,8 +161,8 @@ describe('the kind of a file', () => {
       mapped.push(readWorkCounters()['map.filesMapped'] - before);
       expect(findings).toEqual([]);
       expect(rows).toEqual([
-        [{ path: 'bytes/nul.yaml', variant: 'raw', kind: 'raw' }, { path: 'bytes/text.yaml', variant: 'yaml', kind: 'yaml' }],
-        [{ path: 'bytes/nul.yaml', variant: 'raw', state: 'facts' }, { path: 'bytes/text.yaml', variant: 'yaml', state: 'facts' }],
+        [{ path: 'bytes/text.yaml', variant: 'yaml', kind: 'yaml' }, { path: 'bytes/zero.yaml', variant: 'raw', kind: 'raw' }],
+        [{ path: 'bytes/text.yaml', variant: 'yaml', state: 'facts' }, { path: 'bytes/zero.yaml', variant: 'raw', state: 'facts' }],
       ]);
     }
     expect(mapped).toEqual([2, 0]);

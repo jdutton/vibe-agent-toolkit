@@ -687,12 +687,13 @@ arm: cold 6,140 / 4,961 ms → 5,228 / 4,281 ms, warm 3,509–3,812 ms → 3,354
 `git-tracker:initialize` falling from 132–159 ms to 57–64 ms as the second surface reads the first's
 snapshot instead of taking its own.
 
-**One admission per run.** Each file is read, keyed, parsed and admitted once per VAT process run,
-whichever phase asks. The verb opens the run (`withRunContext()` in
+**One admission per run.** Each file is keyed and admitted once per VAT process run, whichever
+phase asks; what is held and what is read again from git is
+[rule 4](./content-keying-and-git.md#decision-content-identity-is-per-source). The verb opens the run (`withRunContext()` in
 `packages/cli/src/utils/resource-loader.ts`, a `RunContext { population, registry, dispatcher }`),
 and every phase runner requires it; there is no ambient context. `RunPopulation`
 (`packages/resources/src/projection/run-population.ts`) holds one content cache, one
-`ParseDispatcher` memoized by content key (each key parsed once per run), the per-file admission
+`ParseDispatcher` shared by content key ([rule 4](./content-keying-and-git.md#decision-content-identity-is-per-source)), the per-file admission
 facts (blob facts or a not-admitted entry, by content key) shared across views, and each root's enumeration, done
 once. On a warm store hit a member is admitted from what the store holds (hydration):
 `packages/resources/src/projection/stored-admission.ts` decides per file between the stored blob
@@ -1071,8 +1072,8 @@ side (tree-shape caching vs. the blob-keyed tables).
 The cache stays lane-agnostic in shape, but its key is per source: in a run git keyed (the
 projection store on), each snapshot member is keyed by its git blob object id and read from git's
 object store, any other file by VAT's content key over its disk bytes, and the two need not agree for
-identical bytes. Each file is read and keyed at most once per run, shared by every lane. Caches are
-per machine kind.
+identical bytes. Each file is keyed at most once per run and read from disk at most once, shared by
+every lane; a snapshot member may be read again from git. Caches are per machine kind.
 
 ## 6. Follow-up work this document surfaces
 

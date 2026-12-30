@@ -94,8 +94,9 @@ const NONE: Cost = { miss: 0, reads: 0, hashed: 0, gitRead: 0, lookups: 0 };
  *
  * - `lane`: what the skills lane spends when it reaches the file (a SKILL.md at
  *   discovery, a bundled document when its skill is packaged). A store miss is
- *   counted once per file per run, and the lane reads it through the run's one
- *   content read, which a file another phase already read costs nothing.
+ *   counted once per file per run, and the lane reads it through the run's content
+ *   cache: a file on disk that another phase read costs nothing, and a git member
+ *   is read from git each time it is asked for, since the run does not hold it.
  * - `laneOpens`: the opens that reach costs at the fs boundary. Each counted read is
  *   one. A member's readability open is not a lane's: the admission makes it, once per member
  *   ({@link expectedOpens}).
@@ -116,16 +117,17 @@ const CATEGORY: { readonly [Name in Category]: { readonly lane: Cost; readonly l
   // sized by git's object header. Then read whole by the lane through the run's past-cap read,
   // from git (it is a member), never held or keyed: it scans text, it does not parse.
   overCap: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 1, lookups: 1 }, laneOpens: 0, admission: NONE },
-  // Read for its markdown (the store holds its HTML facts), the markdown parse a cache hit.
-  otherParser: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 1, lookups: 1 }, laneOpens: 0, admission: NONE },
+  // Read for the scan of its markdown (the store holds its HTML facts), and again when the skills'
+  // own view admits it as markdown, that parse a cache hit: a member's text is not held.
+  otherParser: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 2, lookups: 1 }, laneOpens: 0, admission: NONE },
   // Read and scanned from its text; no parse is asked for: the store holds its other blob
   // facts (links among them), only not its skill-text record.
   notHeld: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 1, lookups: 0 }, laneOpens: 0, admission: NONE },
   // Read; a not-text file is never handed to the parser.
   notText: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 1, lookups: 0 }, laneOpens: 0, admission: NONE },
   // The first admission reads it and the worker refuses it again (dispatched, then the
-  // run's key-determined answer to the second ask); the lane scans that one read's text.
-  parseRefused: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 0, lookups: 0 }, laneOpens: 0, admission: { miss: 0, reads: 0, hashed: 0, gitRead: 1, lookups: 2 } },
+  // run's key-determined answer to the second ask); the lane reads it again to scan its text.
+  parseRefused: { lane: { miss: 1, reads: 0, hashed: 0, gitRead: 1, lookups: 0 }, laneOpens: 0, admission: { miss: 0, reads: 0, hashed: 0, gitRead: 1, lookups: 2 } },
 };
 
 /** What a seeded file is to the skills lane: a skill's SKILL.md (or its non-`SKILL.md` stand-in), or a document a skill bundles. */
@@ -641,7 +643,8 @@ describe('warm vat verify reads only the declared fallback and the built tree', 
       spend.miss += lane.miss;
       spend.reads += lane.reads;
       spend.hashed += lane.hashed;
-      spend.gitRead += lane.gitRead;
+      // Verify's skills phase scans a routed document and no view of its own admits it, so it is read once.
+      spend.gitRead += category === 'otherParser' ? 1 : lane.gitRead;
       spend.bytes += lane.hashed * sizeOf(path);
       spend.lookups += lane.lookups;
     }

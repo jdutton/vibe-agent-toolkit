@@ -15,8 +15,9 @@
 ### Changed
 
 - **`vat validate`, `vat verify`, `vat resources validate`, `vat skills validate` and
-  `vat resources scan` read, key, parse and admit each file once per run**, whichever phase asks:
-  the verb opens one run, and every phase crawls a view of one run registry. `vat rag index` admits
+  `vat resources scan` key and admit each file once per run**, whichever phase asks:
+  the verb opens one run, and every phase crawls a view of one run registry. A file read from disk is read once; one
+  read from git may be read again by its object id. `vat rag index` admits
   its corpus through one run too, but its index step re-reads and re-hashes each file it indexes.
   `vat audit`, `vat skills build`, `vat claude plugin build` (so `vat build`) and `vat ard emit` are
   not covered yet and still read a file once per lane that asks. A warm projection-store hit still

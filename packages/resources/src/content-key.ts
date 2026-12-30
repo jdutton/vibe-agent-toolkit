@@ -298,6 +298,23 @@ export function contentKeyParts(key: ContentKey): ContentKeyParts {
 }
 
 /**
+ * Whether a run holds what it read or parsed under a key until it ends, or only while someone waits
+ * for it: the one answer, for the text a run reads and for its parses alike.
+ *
+ * A key made from a file's bytes on disk is held: the file may be rewritten during the run, so what
+ * was read first is the only copy of what the key names. Text made in memory is keyed the same way,
+ * and held. A key git gave is not: git gives the same bytes for its object id whenever it is asked, so
+ * holding them would only fill memory with the tree. The price: an object pruned while a run works
+ * refuses the run at any later read of it, not only at the first (`GitObjectMissingError`).
+ *
+ * @param key - The key something was read or parsed under
+ * @returns Whether to hold it for the whole run
+ */
+export function isHeldForRun(key: ContentKey): boolean {
+  return contentKeyParts(key).keyKind === 'sha256';
+}
+
+/**
  * The one order over keys: code-unit order of the text, which is the tuple order (parserKind,
  * keyKind, hex) because no kind word is a proper prefix of another. It is also SQLite's `BINARY`
  * collation over the stored text, so an `ORDER BY` and this order agree.

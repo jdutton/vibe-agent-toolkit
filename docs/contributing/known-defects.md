@@ -1380,23 +1380,29 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** `gitTreeKey` in [`git-tree-key.ts`](../../packages/utils/src/git-tree-key.ts)
 - **Fix:** closed when each submodule is read as its own repository, its own snapshot and tree key folded into the superproject's key. The hazard-register row stays accepted until then.
 
-### A cold membership or build run holds every non-ignored file's bytes in memory
+### A run that reads files from disk holds every one's text until it ends
 
 - **Blocks:** the stable tag
 - **Severity:** Important · **Effort:** M · **User-visible:** yes (memory, not answers)
-- **Mechanism:** `RunContentCache` holds every entry for the whole run and evicts nothing; what
-  bounded it was not keying bytes nobody reads. Membership now asks the query lane's question, so a
-  cold `vat resources scan`/`validate`, `vat skills validate`/`build`, `vat claude plugin build` or
-  `vat rag index` keys, and therefore holds, the decoded bytes of every non-ignored file in the
-  tree. Peak memory grows with the corpus, not with what the verb reads.
-- **Reproduce:** on a large committed tree, run `vat resources validate` with an empty store and
-  watch peak RSS; it scales with the tree's total text size.
-- **Where:** the "Memory" paragraph of
-  [`content-cache.ts`](../../packages/resources/src/projection/content-cache.ts);
-  `resourceContributors` in
-  [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts)
-- **Fix:** release an entry's bytes once its blob facts are derived (the key stays), or derive
-  blob facts streaming per file. Measure with the lab before and after.
+- **Mechanism:** a file read from disk may be rewritten during the run, so `RunContentCache` and
+  `ParseDispatcher` hold its text and its parse for the whole run (`isHeldForRun`). A run over a
+  repository with the store on reads tracked files from git and holds neither. A run that reads from
+  disk still holds all it reads, and it keys every file that is not ignored: `vat skills build`,
+  `vat skills package`, `vat claude plugin build`, `vat skill test run`, `vat rag index` and `vat audit`
+  (the verbs `RUN_MEMBER_BYTES` in [`run-lanes.ts`](../../packages/cli/src/utils/run-lanes.ts) reads from
+  disk), and any verb with the store off or outside a repository. Its peak memory grows with the tree's text. So does what any run holds of a
+  tree's untracked files whose keys do not come from git.
+- **Also:** a cold run holds the rows of every file until it writes them, on every lane, so its peak
+  still grows with the number of references and sections in the tree, far more slowly than its text.
+- **Reproduce:** on a large committed tree, run `vat resources validate` with
+  `VAT_PROJECTION_STORE=off` and an empty cache and watch peak RSS; it scales with the tree's total
+  text size.
+- **Where:** `isHeldForRun` in [`content-key.ts`](../../packages/resources/src/content-key.ts); the
+  "Memory" paragraph of
+  [`content-cache.ts`](../../packages/resources/src/projection/content-cache.ts); `runBlobStage` in
+  [`merge.ts`](../../packages/resources/src/projection/merge.ts)
+- **Fix:** for the text, a second read from disk that is hashed and refused when the file changed. For
+  the rows, file them in batches as they are derived. Neither is designed.
 
 ### `vat inventory` and the resources verbs evict each other's stored population
 

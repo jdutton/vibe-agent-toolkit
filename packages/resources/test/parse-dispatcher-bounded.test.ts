@@ -11,7 +11,7 @@ import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import type { ParsableContent } from '../src/content-key.js';
+import { formatContentKey, type ParsableContent } from '../src/content-key.js';
 import type { ParseResult } from '../src/link-parser.js';
 import type { ParseCache } from '../src/parse-cache.js';
 import { type DataContent, ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
@@ -19,7 +19,7 @@ import type { ParseLimits } from '../src/parse-limits.js';
 import { ParseLimitError } from '../src/parse-limits.js';
 import { defaultParsePoolSize, type ParsePool, type ParsePoolOptions, type RowSetJob } from '../src/parse-pool.js';
 import { __readParseTimingSnapshot } from '../src/parse-timing.js';
-import { POPULATION_PARSE_LIMITS } from '../src/projection/content-cache.js';
+import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache } from '../src/projection/content-cache.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { NO_WORKSPACE_LINKS } from '../src/projection/workspace-links.js';
 import { skillTextFactsOf } from '../src/skill-text/core.js';
@@ -100,6 +100,24 @@ async function parseOnce(
   return pool;
 }
 
+/** What `asks` of one document's parse, under `key`, cost a run: how many reached the pool. */
+async function parsesOf(key: ParsableContent['key'], asks: (ask: () => Promise<ParseResult>) => Promise<unknown>): Promise<number> {
+  const pool = recordingPool(() => Promise.resolve({ ...PARSED }));
+  const dispatcher = new ParseDispatcher(missingCache().cache, { content: new RunContentCache(NO_GIT_MEMBERS), createPool: pool.createPool });
+  await asks(() => dispatcher.parse({ ...DOCUMENT, key }));
+  await dispatcher.shutdown();
+  return pool.parses();
+}
+
+/** Two asks, the second once the first is answered. */
+const inTurn = async (ask: () => Promise<ParseResult>): Promise<void> => {
+  await ask();
+  await ask();
+};
+
+const GIT_KEY = formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: 'a'.repeat(40) });
+const GIT_SHA256_KEY = formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha256', hex: 'a'.repeat(64) });
+
 afterEach(() => {
   delete process.env['VAT_PARSE_POOL'];
 });
@@ -173,6 +191,28 @@ describe('the dispatcher has one route, and it is bounded', () => {
     const pool = await parseOnce(cache);
 
     expect(pool.built).toHaveLength(0);
+  });
+});
+
+describe('the parses a run\'s dispatcher holds', () => {
+  it('are those of files read from disk, for the whole run', async () => {
+    expect(await parsesOf(DOCUMENT.key, inTurn)).toBe(1);
+  });
+
+  it.each([GIT_KEY, GIT_SHA256_KEY])('are not those of files git holds (%s), which are shared only while they run', async (key) => {
+    expect(await parsesOf(key, (ask) => Promise.all([ask(), ask()])), 'asked together').toBe(1);
+    expect(await parsesOf(key, inTurn), 'asked in turn').toBe(2);
+  });
+
+  it('are refusals too, whatever holds the file: it is refused once', async () => {
+    const dispatcher = new ParseDispatcher(missingCache().cache, { content: new RunContentCache(NO_GIT_MEMBERS), createPool: recordingPool(() => Promise.resolve(PARSED)).createPool });
+    const past = { ...DOCUMENT, key: GIT_KEY, byteLength: POPULATION_PARSE_LIMITS.inputBytes + 1 };
+    const before = readWorkCounters()['parse.refused.inputCap.dispatch'];
+
+    await expect(dispatcher.parse(past)).rejects.toBeInstanceOf(ParseLimitError);
+    await expect(dispatcher.parse(past)).rejects.toBeInstanceOf(ParseLimitError);
+
+    expect(readWorkCounters()['parse.refused.inputCap.dispatch'] - before).toBe(1);
   });
 });
 

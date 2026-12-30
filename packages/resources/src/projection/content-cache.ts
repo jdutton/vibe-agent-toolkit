@@ -1,5 +1,6 @@
 /**
- * The **per-run** content cache: one read, one SHA-256, per file per population.
+ * The **per-run** content cache: one read, one SHA-256, per file read from disk per population; a
+ * file git holds is read by its object id, never hashed.
  *
  * ## The defect this exists for
  *
@@ -47,13 +48,14 @@
  *
  * ## Memory
  *
- * Entries are held for the whole run and nothing evicts them, so a run holds its
- * corpus's decoded bytes. That is the honest trade for reading each file once,
- * and an LRU would undo it while making the semantics above depend on eviction
- * order. What bounded the footprint was **not keying bytes nobody reads**, and
- * every resources lane now keys every non-ignored file, so a cold membership or
- * build run holds the whole tree's text — an open defect in
- * `docs/contributing/known-defects.md`, not a property to rely on.
+ * A file read from disk is held for the whole run and nothing evicts it: its first
+ * read is the only copy of the bytes the run describes, and an LRU would make the
+ * semantics above depend on eviction order. A file git holds is held only while its
+ * read is in flight ({@link isHeldForRun}): asked again, git gives the same bytes for
+ * the same object id, whatever has been written to the file since. So a run over a
+ * repository holds the text of the files it is working on, and a run that reads the
+ * tree from disk (a build, a run with no store) still holds all of it: an open
+ * defect in `docs/contributing/known-defects.md`, not a property to rely on.
  */
 
 import { countWork, decodeTextContent, isVatError, relativeEscapesRoot, safePath, TextTooLargeError, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -64,6 +66,7 @@ import { openAhead, type OpensAhead } from '@vibe-agent-toolkit/utils/process';
 import {
   type ContentKey,
   formatContentKey,
+  isHeldForRun,
   type KeyedContent,
   keyedFromBytes,
   NO_PARSER_KIND,
@@ -164,16 +167,20 @@ interface FoundMember {
 export interface ContentCacheStats {
   /** Reads served from an entry already held for the same path. */
   readonly hits: number;
-  /** Reads that were not held: each one read its bytes, a member's from git, any other file's from disk. */
+  /** Reads that were not held: a member's, from git or shared with the read of its object in flight, any other file's from disk. */
   readonly misses: number;
   /** Distinct `(path, parserKind)` pairs held. */
   readonly entries: number;
-  /** Raw bytes held, summed over the entries. */
+  /** Raw bytes held, summed over the entries: none of a git member's ({@link isHeldForRun}). */
   readonly bytesHeld: number;
 }
 
-/** The bytes a held plain UTF-8 read keeps: none, since its content is their own reading. */
-const NO_BYTES = new Uint8Array(0);
+/** One read of a file. */
+interface ContentRead {
+  readonly keyed: KeyedContent;
+  /** The bytes it was decoded from, or `null` when its decode is plain UTF-8: its content is then their own reading. */
+  readonly bytes: Uint8Array | null;
+}
 
 /**
  * One population's read-and-key memo.
@@ -184,7 +191,8 @@ const NO_BYTES = new Uint8Array(0);
  * docstring for why it is not a singleton.
  */
 export class RunContentCache {
-  readonly #entries = new Map<string, KeyedContent>();
+  /** Each read held for the run ({@link isHeldForRun}), by settled path and parser kind. */
+  readonly #entries = new Map<string, ContentRead>();
   /**
    * Each size refusal this run gave, by the same key: a file past the cap is
    * refused once per run, by its size and before a byte is read, and every later
@@ -200,16 +208,10 @@ export class RunContentCache {
   /** The members, or why resolving them threw: asked once per run, a failure held and rethrown, never retried. */
   #members: { readonly members: GitMembers | null } | { readonly failed: unknown } | undefined;
   /**
-   * The bytes of each held entry whose decode is not plain UTF-8 (a BOM, UTF-16, UTF-32), by the
-   * entry's key: kept from the read that filled the entry, so {@link readWithBytes} never reads a
-   * file a second time. A plain UTF-8 entry's content is its bytes' own reading, so it holds none.
+   * Each member read in flight, by its member key, so the lanes that ask for one object together, at
+   * whatever paths, read it from git once; each path still passes its own admission.
    */
-  readonly #undecodedBytes = new Map<string, Uint8Array>();
-  /**
-   * Each member read by its member key, so one object at several paths (identical bytes, one object
-   * id) is read from git once per run and parser kind; each path still passes its own admission.
-   */
-  readonly #memberReads = new Map<string, Promise<{ readonly keyed: KeyedContent; readonly bytes: Uint8Array }>>();
+  readonly #memberReads = new Map<string, Promise<ContentRead>>();
   /** The size of each member the store already holds facts of, by member key ({@link learnSizes}): git is asked for no other. */
   readonly #storedSizes = new Map<ContentKey, number>();
   /** {@link openRefusal}'s answer by resolved path: one probe (one `fs.stat`) per file per run, whichever lane asks. */
@@ -383,7 +385,8 @@ export class RunContentCache {
   }
 
   /**
-   * Read and key a path, or return what this run already read there.
+   * Read and key a path, or return what this run already read there. A git member is read from git
+   * again, by the same object id, so the answer is the same.
    *
    * ## First read wins, and that is the semantics being chosen
    *
@@ -426,6 +429,21 @@ export class RunContentCache {
    *   `ParseLimitError` (`inputBytes`) for a parsed kind past the run's input cap
    */
   async read(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent> {
+    return (await this.readWithBytes(absolutePath, parserKind)).keyed;
+  }
+
+  /**
+   * {@link read}, with the bytes the content was decoded from when its decode is not plain UTF-8
+   * (`null` when it is: the content is then exactly the bytes' UTF-8 reading), for a lane that
+   * scans a file's undecoded text rather than its decoded content. The same read: a member's bytes
+   * from git, any other file's from disk, held to the same cap and refused the same way.
+   *
+   * @param absolutePath - Absolute path to read
+   * @param parserKind - The parser its content routes to, which files the read
+   * @returns The read, and its bytes when its decode is not plain UTF-8
+   * @throws What {@link read} throws
+   */
+  async readWithBytes(absolutePath: string, parserKind: ParserKind): Promise<ContentRead> {
     const key = this.#cacheKey(absolutePath, parserKind);
     const held = this.#entries.get(key);
     if (held !== undefined) {
@@ -437,39 +455,20 @@ export class RunContentCache {
 
     const found = this.#memberAt(absolutePath);
     this.#misses += 1;
-    if (found !== undefined) {
-      const member = await this.#readMember(found, absolutePath, key, parserKind);
-      return this.#hold(key, member.keyed, member.bytes);
-    }
+    if (found !== undefined) return this.#hold(key, await this.#readMember(found, absolutePath, key, parserKind));
 
     // The population's own cap, never a caller's: the dispatcher, the store key and the refusal
     // sentence read the same {@link POPULATION_PARSE_LIMITS}, so no run reads past the cap on one
     // lane and refuses at it on the next.
-    let read: { readonly keyed: KeyedContent; readonly bytes: Uint8Array };
+    let read: ContentRead;
     try {
-      read = await readKeyedBytes(absolutePath, parserKind, POPULATION_PARSE_LIMITS.inputBytes);
+      const { keyed, bytes } = await readKeyedBytes(absolutePath, parserKind, POPULATION_PARSE_LIMITS.inputBytes);
+      read = contentReadOf(keyed, bytes);
     } catch (error) {
       if (isSizeRefusal(error)) this.#refused.set(key, error);
       throw error;
     }
-    return this.#hold(key, read.keyed, read.bytes);
-  }
-
-  /**
-   * {@link read}, with the bytes the content was decoded from when its decode is not plain UTF-8
-   * (`null` when it is: the content is then exactly the bytes' UTF-8 reading), for a lane that
-   * scans a file's undecoded text rather than its decoded content. The same one read per file per
-   * run: a member's bytes from git, any other file's from disk, held to the same cap and refused the
-   * same way.
-   *
-   * @param absolutePath - Absolute path to read
-   * @param parserKind - The parser its content routes to, which files the read
-   * @returns The read, and its bytes when its decode is not plain UTF-8
-   * @throws What {@link read} throws
-   */
-  async readWithBytes(absolutePath: string, parserKind: ParserKind): Promise<{ readonly keyed: KeyedContent; readonly bytes: Uint8Array | null }> {
-    const keyed = await this.read(absolutePath, parserKind);
-    return { keyed, bytes: this.#undecodedBytes.get(this.#cacheKey(absolutePath, parserKind)) ?? null };
+    return this.#hold(key, read);
   }
 
   /**
@@ -539,31 +538,27 @@ export class RunContentCache {
     absolutePath: string,
     key: string,
     parserKind: ParserKind,
-  ): Promise<{ readonly keyed: KeyedContent; readonly bytes: Uint8Array }> {
+  ): Promise<ContentRead> {
     await this.#admitMember(found, absolutePath, key, parserKind);
     const contentKey = memberKey(found.member, parserKind);
     let read = this.#memberReads.get(contentKey);
     if (read === undefined) {
-      // The bytes are kept only where {@link #hold} keeps them (a decode that is not plain UTF-8).
-      read = found.members.bytesOf(found.member).then((bytes) => {
-        const keyed = keyedFromBytes(bytes, parserKind, contentKey);
-        return { keyed, bytes: isPlainUtf8Decoding(keyed.decoding) ? NO_BYTES : bytes };
-      });
-      // A failed read is not held: the next path that asks reads again, as a disk read would.
-      read.catch(() => this.#memberReads.delete(contentKey));
+      read = found.members.bytesOf(found.member).then((bytes) => contentReadOf(keyedFromBytes(bytes, parserKind, contentKey), bytes));
       this.#memberReads.set(contentKey, read);
+      // Answered or failed, the next path that asks reads again.
+      const settle = (): void => { this.#memberReads.delete(contentKey); };
+      read.then(settle, settle).catch(() => undefined);
     }
     return read;
   }
 
-  /** Hold one read for the rest of the run, with its bytes when its decode is not plain UTF-8. */
-  #hold(key: string, keyed: KeyedContent, bytes: Uint8Array): KeyedContent {
-    this.#entries.set(key, keyed);
-    this.#bytesHeld += keyed.byteLength;
-    if (!isPlainUtf8Decoding(keyed.decoding)) {
-      this.#undecodedBytes.set(key, bytes);
+  /** Hold one read for the rest of the run, when its key says to ({@link isHeldForRun}). */
+  #hold(key: string, read: ContentRead): ContentRead {
+    if (isHeldForRun(read.keyed.key)) {
+      this.#entries.set(key, read);
+      this.#bytesHeld += read.keyed.byteLength;
     }
-    return keyed;
+    return read;
   }
 
   /** What this cache has done so far. */
@@ -575,6 +570,11 @@ export class RunContentCache {
       bytesHeld: this.#bytesHeld,
     };
   }
+}
+
+/** One read, keeping its bytes only when its content is not their own reading. */
+function contentReadOf(keyed: KeyedContent, bytes: Uint8Array): ContentRead {
+  return { keyed, bytes: isPlainUtf8Decoding(keyed.decoding) ? null : bytes };
 }
 
 /**

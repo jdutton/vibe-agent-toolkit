@@ -309,7 +309,7 @@ export function selectValidateSurfaces(
 /**
  * Run every surface inside ONE run (`withRunContext`): one projection-store
  * scope, so the in-process lanes share one database and one `git write-tree`,
- * and one run population, so each file is read, keyed, parsed and admitted once
+ * and one run population, so each file is keyed and admitted once
  * for both in-process phases. The measurement, and why the hoist is admissible
  * here and nowhere else, are in `docs/architecture/resource-scanning-and-caching.md` §3.7.
  *

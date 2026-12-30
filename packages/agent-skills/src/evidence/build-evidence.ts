@@ -12,7 +12,7 @@
  * both shapes unrepresentable.
  */
 
-import { issueLocation, safePath } from '@vibe-agent-toolkit/utils';
+import { issueLocation, ownCopy, safePath } from '@vibe-agent-toolkit/utils';
 
 import { assertPatternRegistered, getPatternDefinition } from './pattern-registry.js';
 import type { EvidenceRecord } from './types.js';
@@ -66,7 +66,8 @@ export function buildEvidence(
     source: 'code',
     patternId,
     location: line === undefined ? { file } : { file, line },
-    matchText: snippet(matchText),
+    // Often cut from the file it was found in, which the record outlives.
+    matchText: ownCopy(snippet(matchText)),
     confidence: def?.confidence ?? 'medium',
   };
 }

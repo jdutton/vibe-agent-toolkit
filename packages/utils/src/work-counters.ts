@@ -200,8 +200,7 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * sees is the skills lane's `readFileSync` of a file it scans
  * (`skill-text-lane.ts`), whose own `fstat` happens inside Node, uncounted.
  * Together they let a test pin rule 4 of "Decision: content identity is per
- * source" (docs/architecture/content-keying-and-git.md): one read, one key and
- * one admission per file per run.
+ * source" (docs/architecture/content-keying-and-git.md).
  *
  * `skillText.*` counts the skills lane's scans, once per (run, file) however many skills reach
  * the file. `storeMiss`: scanned from its text in a run with a store

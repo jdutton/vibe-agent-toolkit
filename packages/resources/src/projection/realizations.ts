@@ -91,8 +91,8 @@ export interface RealizationContext {
   /** Absent (or unusable) when the root is not a git repository. */
   gitTracker?: GitTracker | undefined;
   /**
-   * The run's content cache, so one path keyed in two extents is read once, and
-   * every read is held to the run's parse input cap; inside `populate` it is
+   * The run's content cache, so one path keyed in two extents is the same bytes to
+   * both, and every read is held to the run's parse input cap; inside `populate` it is
    * always the builder's, threaded through {@link ProjectionBase.contentCache}.
    * `null` only for a caller outside a population that wants the bytes
    * themselves and parses none of them — the CLI's enumeration oracle, which keys

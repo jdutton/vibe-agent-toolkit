@@ -56,7 +56,7 @@
  */
 
 import { anchoredAt, fsFaultRefusal, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { appendAll, countWork, fsFaultOf, isVatError, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { appendAll, countWork, fsFaultOf, isVatError, mapWithConcurrency, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { gitFindRoot, GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
 import { foldsCase as diskFoldsCase, realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -1085,13 +1085,14 @@ interface RowHolder {
 async function extractAll(rowSets: readonly RoutedRowSet[], input: DataStageInput, holder: RowHolder): Promise<ReadonlyMap<RowSetIdText, PairFailure>> {
   const failures = new Map<RowSetIdText, PairFailure>();
   const byParse = Map.groupBy(rowSets, ({ id, descriptor }) => [id.contentKey, descriptor.parser, id.variant].join('\0'));
-  await Promise.all([...byParse.values()].map(async (sharing) => {
+  // Bounded, so the run holds the text of a few files at once and never of every one.
+  await mapWithConcurrency([...byParse.values()], async (sharing) => {
     const outcomes = await extractSharing(sharing, input.content, input.extractor);
     await Promise.all(outcomes.map(async ({ rowSet, outcome }) => {
       const failure = 'failure' in outcome ? outcome.failure : await holder.take(rowSet, outcome.rows);
       if (failure !== undefined) failures.set(rowSetIdText(rowSet.id), failure);
     }));
-  }));
+  });
   if (rowSets.length > failures.size) countWork('rowSet.extracted', rowSets.length - failures.size);
   return failures;
 }

@@ -9,7 +9,8 @@
  *
  * - 1-file arm, exact: one parse lookup, every other distinct key served from the stored blob
  *   tier (`blob.storeServed`), and the edited blob's one harness pair derived (it is reached
- *   through an `@`-import). The run reads each member at most once and nothing else (purity).
+ *   through an `@`-import). The run reads the edited member alone: once for the
+ *   blob stage and once for its harness pair, each time from git by its object id.
  * - N-file arm, exact: N lookups, `distinct keys - N` served, and one pair derived per edited file
  *   the harness reaches. The edit covers reached and unreached files, so a miss that re-derives
  *   every reached pair, or derives a pair for an unreached edit, misses the count.
@@ -148,7 +149,7 @@ function resourcesPhase(phases: Readonly<Record<string, Readonly<Record<WorkCoun
 }
 
 describe('vat validate after an edit pays for the edited files only', () => {
-  it('1-file arm: one lookup, every other key served, the edited blob\'s one pair derived; each member read at most once', async () => {
+  it('1-file arm: one lookup, every other key served, the edited blob\'s one pair derived; no other member read', async () => {
     const { cwd, arm } = await primed();
     const edited = [documentPath(1)];
     edit(cwd, edited);
@@ -160,9 +161,10 @@ describe('vat validate after an edit pays for the edited files only', () => {
     expectPureMiss(miss.parentReads, cwd, { members: MEMBERS.filter((path) => !isConfig(path)), schemas: [] });
     const resources = resourcesPhase(miss.phases);
     // The edited member is the one file read, and it is read from git's object store: keyed by its OID, never hashed.
+    // Its text is not held (`isHeldForRun`), so the harness reader reads it again.
     expect(resources['content.read'], 'content.read: no member read from disk').toBe(0);
     expect(resources['content.hashed'], 'content.hashed: no member hashed').toBe(0);
-    expect(resources['content.gitRead'], 'content.gitRead: the edited member only').toBe(edited.length);
+    expect(resources['content.gitRead'], 'content.gitRead: the edited member, by the blob stage and the harness reader').toBe(2);
     expect(resources['blob.storeServed'], 'blob.storeServed: every distinct key but the edited one').toBe(DISTINCT_KEYS - 1);
     expect(parseLookupsIn(resources), 'parse lookups: the edited file only').toBe(1);
     expect(resources['harness.pairsDerived'], 'harness pairs derived: the edited, reached blob\'s').toBe(1);
@@ -187,7 +189,7 @@ describe('vat validate after an edit pays for the edited files only', () => {
     expectNoRowDecodedTwice(miss);
     const resources = resourcesPhase(miss.phases);
     expect(resources['content.read'], 'content.read: no member read from disk').toBe(0);
-    expect(resources['content.gitRead'], 'content.gitRead: the N edited members').toBe(edited.length);
+    expect(resources['content.gitRead'], 'content.gitRead: the N edited members, and the reached ones again for their pairs').toBe(edited.length + reachedEdits);
     // Every edited file has bytes of its own, so each unedited key is served exactly once.
     expect(resources['blob.storeServed'], 'blob.storeServed: distinct keys minus N').toBe(DISTINCT_KEYS - edited.length);
     expect(parseLookupsIn(resources), 'parse lookups: the N edited files').toBe(edited.length);

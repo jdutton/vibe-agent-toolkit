@@ -38,6 +38,7 @@ import {
   freshDataArm,
   NO_DATA_SQL,
   NODES_SQL,
+  ROUTED_OBJECTS,
   ROUTED_PAIRS,
   storedDataRowSets,
   VALUES_SQL,
@@ -66,7 +67,7 @@ describe('the data instance, counted', () => {
   // Red, seeded once and reverted: `data-stage.ts` `extractOne` reading each routed file a second time
   // through `readContentWithKey` (bypassing the run's content reader) before extracting: content.read 19
   // and content.hashed 19 against 11 and 11, 1 failure.
-  it('cold: every pair extracted, each head decoded once, every node copied, and no byte read twice', async () => {
+  it('cold: every pair extracted, each head decoded once, every node copied, and each file read again from git alone', async () => {
     const cwd = plant();
     const cold = await countedQuery(context, cwd, freshDataArm(context, false), NODES_SQL);
     expect(answeredRows(cold)).toHaveLength(CLEAN_NODES);
@@ -81,12 +82,14 @@ describe('the data instance, counted', () => {
     });
     const noData = await countedQuery(context, cwd, freshDataArm(context, false), NO_DATA_SQL);
     answeredRows(noData);
-    // Positive control: the population read and hashed every file, so equal counts compare real reads.
+    // Positive control: the population read and hashed every file, so the counts compare real reads.
     // A committed file is a git member, read from git's object store (`content.gitRead`), not from disk.
     const reads = ['content.read', 'content.hashed', 'content.gitRead'] as const;
     expect(noData.counters['content.read'] + noData.counters['content.gitRead'], 'files the population read').toBeGreaterThanOrEqual(ROUTED_PAIRS);
+    // No tracked text is held (`isHeldForRun`), so each routed object is read once more, by its id: one
+    // read for the two variants asked together of one object's bytes.
     expect(countersOf(cold.counters, reads), 'bytes read beside a run naming no data relation')
-      .toEqual(countersOf(noData.counters, reads));
+      .toEqual({ ...countersOf(noData.counters, reads), 'content.gitRead': noData.counters['content.gitRead'] + ROUTED_OBJECTS });
   });
 
   it('warm unchanged: nothing extracted or written, each head decoded once, every node copied', async () => {

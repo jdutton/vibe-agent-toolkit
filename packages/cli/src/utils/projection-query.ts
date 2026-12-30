@@ -628,7 +628,7 @@ export async function withQueriedProjection<T>(
   // The file-backed store, when one is selected, and ONLY as a population cache.
   // Its rows are never queried — see the header.
   // ONE population run for the query: the resources population and a lens that
-  // populates (claude-context) read and parse each file once between them.
+  // populates (claude-context) read each file through one reader and one dispatcher.
   return withPopulationCache({ root }, (cache) => withPopulationRun(storeMembersOf(root, options.verb), async (populationRun) => {
     const lost = storeLossOfScope();
     let tooFull = false;

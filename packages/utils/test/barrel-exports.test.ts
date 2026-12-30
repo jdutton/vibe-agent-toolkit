@@ -113,6 +113,7 @@ const BARREL_EXPORTS = [
   'mapWithConcurrency',
   'memoized',
   'nodeModulesAbove',
+  'ownCopy',
   'parseEnvBoolean',
   'parseShippedJson',
   'parseWholeNumberAtLeast',

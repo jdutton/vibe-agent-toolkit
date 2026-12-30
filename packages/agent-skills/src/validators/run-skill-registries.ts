@@ -119,7 +119,7 @@ export class RunSkillRegistries {
    * The run's one content reader: the one {@link dispatcher} parses through ({@link runContentOf}),
    * derived, so it cannot be a second reader. Every lane of the run that reads a file's bytes
    * beside its parse (the packager's link rewrite, the skill validator's raw scans) reads through
-   * it, so the bytes are the ones the run parsed, read once per run.
+   * it, so the bytes are the ones the run parsed.
    */
   get content(): RunContentCache {
     return runContentOf(this.dispatcher);

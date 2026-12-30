@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
+import { formatContentKey, keyContent } from '../src/content-key.js';
 import { ParseCache } from '../src/parse-cache.js';
 import { ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
 import type { ParsePool } from '../src/parse-pool.js';
@@ -13,9 +13,9 @@ import type { ParsePool } from '../src/parse-pool.js';
 const REFUSED = new Error('refused');
 
 /** A dispatcher whose pool answers every job but a harness read, which it refuses: a run's own when given `content`. */
-function dispatcher(content?: ParsePoolPolicy['content']): ParseDispatcher {
+function dispatcher(content?: ParsePoolPolicy['content'], parse = (): Promise<never> => Promise.resolve({} as never)): ParseDispatcher {
   const pool: Pick<ParsePool, 'parse' | 'rowSets' | 'harnessFacts' | 'tsconfig' | 'runModuleJob'> = {
-    parse: () => Promise.resolve({} as never),
+    parse,
     rowSets: () => Promise.resolve([]),
     harnessFacts: () => Promise.reject(REFUSED),
     tsconfig: () => Promise.resolve({} as never),
@@ -63,6 +63,25 @@ describe('ParseDispatcher.reportFilesTo', () => {
     await expect(parses.moduleJob({ task: 'raw' } as never, 2)).rejects.toBe(REFUSED);
     await expect(parses.moduleJob({ task: 'describe' } as never, 2)).rejects.toBe(REFUSED);
     expect(reported).toEqual([false, true, false]);
+  });
+
+  it('reports a file git holds once for each parse it runs, and never while a parse is stuck', async () => {
+    const document = { ...keyContent('# One\n', 'markdown'), key: formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: 'a'.repeat(40) }), byteLength: 6 };
+    const parses = dispatcher({} as never);
+    let reported = 0;
+    parses.reportFilesTo(() => { reported += 1; });
+
+    await Promise.all([parses.parse(document), parses.parse(document)]);
+    expect(reported, 'asked together').toBe(1);
+    await parses.parse(document);
+    expect(reported, 'asked again').toBe(2);
+
+    const stuck = dispatcher({} as never, () => new Promise(() => {}));
+    let toldWhileStuck = 0;
+    stuck.reportFilesTo(() => { toldWhileStuck += 1; });
+    for (let ask = 0; ask < 3; ask += 1) stuck.parse(document).catch(() => undefined);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(toldWhileStuck).toBe(0);
   });
 
   it('reports a document a run asks for twice once', async () => {

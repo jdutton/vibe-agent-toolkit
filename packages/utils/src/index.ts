@@ -131,6 +131,8 @@ export { compareCodeUnits } from './compare-code-units.js';
 
 // A value shared by reference between readers: a write anywhere inside it throws.
 export { deepFreeze } from './deep-freeze.js';
+// A string cut from a file's text, copied where a record that outlives the file is made of it.
+export { ownCopy } from './own-copy.js';
 
 export { memoized } from './memoized.js';
 

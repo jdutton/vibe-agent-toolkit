@@ -887,8 +887,8 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // The RUN's content cache, never a module-level one: a module-level cache would
   // leak bytes across two runs in one process — including two runs over a tree
   // that changed in between, which would describe the wrong corpus with complete
-  // confidence. Shared with the run's other lanes, so a file this population keys
-  // is admitted from memory.
+  // confidence. Shared with the run's other lanes, so every
+  // lane answers for the bytes this population keyed.
   const builder = new ProjectionBuilder({
     root: root.real,
     gitTracker: options.gitTracker,

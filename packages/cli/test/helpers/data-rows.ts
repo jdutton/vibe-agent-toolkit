@@ -79,6 +79,9 @@ const CLEAN_ROUTED_PATHS: readonly string[] = sortedPaths(Object.keys(CLEAN_DATA
 /** The routed pairs: one row set per routed path (the two same-bytes files differ by variant). */
 export const ROUTED_PAIRS = CLEAN_ROUTED_PATHS.length;
 
+/** The git objects those pairs are made from: the two same-bytes files are one. */
+export const ROUTED_OBJECTS = ROUTED_PAIRS - 1;
+
 /** Every node row of the corpus: 8 + 3 + 7 + 7 + 2 + 2 + 3 + 1. */
 export const CLEAN_NODES = 33;
 

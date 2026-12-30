@@ -1,24 +1,22 @@
 /**
- * The **run population**: each file read, keyed, parsed and admitted once per
- * VAT process run, whichever lane asks.
+ * The **run population**: what the lanes of one VAT process run share, so each
+ * file is keyed and admitted once, whichever lane asks.
  *
  * A run such as `vat validate` reaches the same files from several lanes: the
  * projection population that answers the store, the resources phase's registry,
  * and one skills view per project root. Each used to read, key, parse and admit
  * its files itself, so one file was read three times and admitted twice. The rule
- * this enforces is rule 4 of "Decision: content identity is per source"
- * (docs/architecture/content-keying-and-git.md): within one VAT process each file
- * is read, keyed and admitted once, and every lane shares that read, key and
- * admission. The supervised checks child is a separate process.
+ * this enforces, and which reads it lets a run make again, is rule 4 of
+ * "Decision: content identity is per source"
+ * (docs/architecture/content-keying-and-git.md).
  *
  * ## What it holds, and what it does not
  *
  * - ONE {@link RunContentCache}: every population of the run reads through it,
- *   and so does every registry admission ({@link RunPopulation.admit}), so a file
- *   the population keyed is admitted from memory.
- * - ONE {@link ParseDispatcher}, which parses each content key once
- *   (`ParseDispatcher.parse`), so the blob stage's parse of a file is the
- *   registry's.
+ *   and so does every registry admission ({@link RunPopulation.admit}), so both
+ *   answer for the same bytes.
+ * - ONE {@link ParseDispatcher}, so lanes that ask for one content together share
+ *   its parse (`ParseDispatcher.parse`).
  * - The **per-file admission facts** ({@link AdmittedFacts}): the content-addressed
  *   half of each resource (its content key included), by path. Nothing that depends
  *   on a view: the id, duplicate detection, link resolution, population conditions
@@ -179,7 +177,7 @@ export interface RunContentSource {
 
 /**
  * The run's source, through its content cache: the same bytes the base keyed, a git member's from
- * git and any other file's from disk, one read per file per run.
+ * git and any other file's from disk, read there once per run.
  *
  * @param cache - The run's content cache
  * @returns The source
@@ -237,8 +235,8 @@ export async function withPopulationRun<T>(
   // SIGINT; see `handleTerminatingSignals`). The readers need none to end: each
   // `cat-file` child exits on stdin EOF when vat dies, and `finally` closes them.
   const objects = openGitObjectReaders({});
-  // The dispatcher parses through the run's content cache, so a file any lane
-  // parses by path is read once per run whichever lane read it first.
+  // The dispatcher parses through the run's content cache, so every lane that
+  // parses a file by path parses the same bytes.
   const content = new RunContentCache(
     membersOf === null ? NO_GIT_MEMBERS : { root: membersOf.root, resolve: () => membersOf.resolve(objects) },
   );

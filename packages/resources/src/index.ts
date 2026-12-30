@@ -1148,8 +1148,7 @@ export { dataClaimsFor, type DataClaims } from './projection/data-claims.js';
 // A crawl's members: what it admits, and what it claims (`NO_POPULATION_CLAIMS` for a crawl that claims nothing).
 export { type IgnoredRefusals, NO_POPULATION_CLAIMS, type PopulationClaims, type PopulationMembers } from './projection/population-members.js';
 
-// One read, key, parse and admission per file per VAT process run, whichever
-// lane asks (content-keying-and-git.md, rule 4).
+// What the lanes of one VAT process run share (content-keying-and-git.md, rule 4).
 export {
   IGNORE_HOME_SETTLEMENT,
   runContentSource,
@@ -1425,7 +1424,7 @@ export {
   type SkillTextFamilyPatternId,
   type VariantId,
 } from './skill-text/declaration.js';
-export { skillTextFactsOf } from './skill-text/core.js';
+export { skillTextFactsOf } from './skill-text-facts.js';
 // The one frontmatter fence rule: agent-skills' `parseFrontmatter` and the core's body families both apply it.
 export { frontmatterFencesOf, type FrontmatterFences } from './skill-text/frontmatter-fences.js';
 export { type FrontmatterFence, type SkillTextFacts, SkillTextFactsSchema, type SkillTextMatch } from './schemas/skill-text-facts.js';

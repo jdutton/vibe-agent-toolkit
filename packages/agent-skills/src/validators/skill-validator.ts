@@ -16,7 +16,7 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, ownCopy, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
@@ -724,8 +724,7 @@ function findBoundedMatch(line: string, candidate: string): number {
 
 /**
  * Scan a single file's lines for implicit references to unreferenced files: its raw UTF-8 text,
- * read through the run's one content reader (the read the BFS's parse was made from, so no second
- * read of the file).
+ * read through the run's one content reader.
  */
 async function scanFileForReferences(
   visitedPath: string,
@@ -756,7 +755,7 @@ async function scanFileForReferences(
       // Extract a reasonable snippet around the match
       const snippetStart = Math.max(0, matchIndex - 20);
       const snippetEnd = Math.min(line.length, matchIndex + candidate.length + 20);
-      const matchedText = line.slice(snippetStart, snippetEnd).trim();
+      const matchedText = ownCopy(line.slice(snippetStart, snippetEnd).trim());
 
       results.push({
         referencedFile,

@@ -60,9 +60,9 @@ const I10_STORE_WRITES = 'I10 "store writes included"';
 /** What the content-hashing counters baseline: two rows whose mechanisms are unbuilt. */
 const UNBUILT_REHASH_BASELINE = 'the baseline for the unbuilt stat memo and racy re-hash rows';
 
-/** What the read and registry counters answer to: an enforced decision, not a cost row. */
-const ONE_READ_PER_RUN =
-  'rule 4 of the content-identity decision (one read, one key, one admission per file per run), enforced by work-counters-validate.system.test.ts';
+/** What the disk-read, key and registry counters answer to: an enforced decision, not a cost row. */
+const ONCE_PER_FILE =
+  'rule 4 of the content-identity decision (content-keying-and-git.md), enforced by work-counters-validate.system.test.ts';
 
 /** What the row-set counters no counted row names answer to. */
 const ROW_SET_TIER =
@@ -101,14 +101,15 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "the parse cache's write side as reported (a worker killed after writing but before replying goes uncounted), which validate's checks overlap reads as its post-spawn parent writes (resource-scanning-and-caching.md 3.7b); no cost row",
   'content.hashed': UNBUILT_REHASH_BASELINE,
   'content.hashedBytes': UNBUILT_REHASH_BASELINE,
-  'content.read': ONE_READ_PER_RUN,
-  'content.gitRead': ONE_READ_PER_RUN,
-  'content.gitSized': ONE_READ_PER_RUN,
-  'fs.stat': ONE_READ_PER_RUN,
+  'content.read': ONCE_PER_FILE,
+  'content.gitRead':
+    'rule 4 of the content-identity decision: a git member is read by its object id for each lane that asks once no read of it is in flight, never held; the reads of a run are stated exactly by work-counter-seeds.ts and the data-rows, ts-rows and skill-text counter tests; no cost row',
+  'content.gitSized': ONCE_PER_FILE,
+  'fs.stat': ONCE_PER_FILE,
   'fs.lstat':
     'the link-chain walk and the realization lstat, counted by syscall: per path, the components walked below the root plus one per link hop, enforced by relation per phase in validate-in-process-cost.system.test.ts and work-counters-skill-review.system.test.ts',
-  'registry.built': ONE_READ_PER_RUN,
-  'registry.admitted': ONE_READ_PER_RUN,
+  'registry.built': ONCE_PER_FILE,
+  'registry.admitted': ONCE_PER_FILE,
   'git.calls': 'I10 git calls; git is no longer pinned, so no cost row restates them',
   'git.snapshots':
     "the git tree snapshots taken, a memo miss in gitTreeSnapshot; the parent's snapshot count on a written miss (spec 1.3), enforced by git-snapshot-count.integration.test.ts; no cost row",

@@ -82,8 +82,8 @@ export function withSkillTextRun<T>(work: (run: SkillTextRun) => Promise<T>, run
 /**
  * The run's one content reader: the one its dispatcher parses through. A lane that reads a file's
  * bytes beside its parse (a linked file's raw scan, the implicit-reference scan, the packager's
- * link rewrite) reads through it, so a member is read once per run, from git in a run that reads
- * members from git, from disk in any other, and its bytes are the ones its facts were keyed under.
+ * link rewrite) reads through it, so a file is read from git in a run that reads members
+ * from git, and once per run from disk in any other, and its bytes are the ones its facts were keyed under.
  * Derived from the dispatcher rather than held beside it, so no caller can hand a lane a second
  * reader.
  *
@@ -200,7 +200,7 @@ export function scannedSkillText(file: string, text: string, run: SkillTextRun):
  * undecoded), not its decoded content. For a plain UTF-8 file the two are the
  * same text, so the document's record serves. For any other file the lane
  * scans the raw text, as it always did: the run's read of the file
- * ({@link rawUtf8Text}, one read per file per run, a member's from git in
+ * ({@link rawUtf8Text}, a member's from git in
  * a run that reads members from git) and a scan ({@link countScan}), counted.
  *
  * @param file - The linked file, absolute

@@ -1401,7 +1401,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'harness.pairsDerived': 2,
       'parse.dispatched': 2,
       'parse.cache.written': 2,
-      'content.gitRead': 2,
+      // Each document's facts, then its harness pair: a git member is read again, never held.
+      'content.gitRead': 4,
       'content.gitSized': 2,
       'fs.stat': 2,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1501,7 +1502,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'rowSet.rows.decoded': 1,
       'hydration.writes': 1,
       'hydration.rows.copied': 1,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 1,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1540,7 +1542,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       'extent.derived': 1,
       'rowSet.refused': 1,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 1,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1811,7 +1814,8 @@ function changedResolveSeed(): Seed {
       'store.writes.persistent': 4,
       'store.rows.written.persistent': 12,
       'blob.storeServed': 3,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 4,
       'rowSet.extracted': 1,
@@ -1895,7 +1899,8 @@ function absentReduceSeed(): Seed {
       'store.writes.persistent': 4,
       'store.rows.written.persistent': 10,
       'blob.storeServed': 4,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 5,
       'rowSet.extracted': 1,
