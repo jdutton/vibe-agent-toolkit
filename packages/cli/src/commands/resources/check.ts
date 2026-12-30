@@ -76,7 +76,7 @@ import { reportFindings } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
 import { EVERY_NOTICE, type NoticeAudience, withNoticeAudience } from '../../utils/operator-notices.js';
 import { assertDirectoryArgument, projectRootOrLoudCwd, projectRootOrNull } from '../../utils/project-root-policy.js';
-import { filesReadFor, mapsField, type MapTallies, unusedMapFindings } from '../../utils/projection-maps.js';
+import { filesReadFor, mapsField, type MapTallies, type PrintedSink, unusedMapFindings } from '../../utils/projection-maps.js';
 import {
   dataRoutingFindings,
   RelationRefusedError,
@@ -580,7 +580,7 @@ function examinedRefusal(name: string, examined: Timed<ExaminedCount> | undefine
 }
 
 /** The code for a check that declared what it examined and counted zero. */
-const EXAMINED_NOTHING_CODE = 'RESOURCE_CHECK_EXAMINED_NOTHING' satisfies RefusalCode;
+export const EXAMINED_NOTHING_CODE = 'RESOURCE_CHECK_EXAMINED_NOTHING' satisfies RefusalCode;
 
 /**
  * A check whose declared `examined` statement counted zero rows. Per check,
@@ -607,7 +607,7 @@ function examinedNothing(cost: CheckCost): boolean {
 }
 
 /** The one stderr line for a check that selects a near miss of a reserved column. */
-function nearMissWarning(name: string, misses: readonly NearMiss[]): string {
+export function nearMissWarning(name: string, misses: readonly NearMiss[]): string {
   const pairs = misses.map(({ column, reserved }) => `"${column}" (reserved: "${reserved}")`).join(', ');
   return `The check "${name}" selects ${pairs}. Reserved columns are matched exactly, so these are`
     + ' evidence only; rename them if you meant the finding\'s own path, finding_severity, finding_line or'
@@ -1853,6 +1853,7 @@ async function runChecksHere(
     validation: config?.resources?.validation,
     onProgress,
     watched: child === undefined ? undefined : rowsWatchOf(child),
+    observed: undefined,
   });
   const { issues, costs, ...populated } = outcome;
   // The checks ran synchronously: a supervisor lost meanwhile ends this child HERE, unpublished.
@@ -1886,6 +1887,12 @@ function plannedFor(checks: Readonly<Record<string, ResourceCheck>>, only: strin
   };
 }
 
+/** What a caller that tests a check is shown of its run. */
+interface CheckObserver {
+  readonly selected: (sql: string, rows: ReturnType<AskProjection>) => void;
+  readonly printed: PrintedSink;
+}
+
 /**
  * Populate once, run the checks, resolve their severities.
  *
@@ -1899,9 +1906,10 @@ function plannedFor(checks: Readonly<Record<string, ResourceCheck>>, only: strin
  * @param options.onProgress - Where each unit is announced for a supervisor
  *   outside this process, or undefined when nothing is watching
  * @param options.watched - What a supervised child tells of rows it computes again, or undefined
+ * @param options.observed - Shown what the statements select and the maps print, or undefined for a verb, which reports neither
  * @returns The findings and the provenance of the population behind them
  */
-function runOutcome(options: {
+export function runOutcome(options: {
   root: string;
   checks: Readonly<Record<string, ResourceCheck>>;
   only: string | undefined;
@@ -1910,8 +1918,9 @@ function runOutcome(options: {
   validation: ValidationConfig | undefined;
   onProgress: ProgressSink | undefined;
   watched: RowsWatch | undefined;
+  observed: CheckObserver | undefined;
 }): Promise<CheckOutcome> {
-  const { root, checks, only, base, logger, validation, onProgress, watched } = options;
+  const { root, checks, only, base, logger, validation, onProgress, watched, observed } = options;
   // 🪤 **No `preflight` here, deliberately.** `withQueriedProjection` can compile
   // statements against the empty schema before populating — `vat resources query`
   // passes its one statement and gets a typo back in milliseconds instead of
@@ -1925,7 +1934,7 @@ function runOutcome(options: {
   // 🔑 `statements` IS passed, and it is a different question from `preflight`: it decides which
   // relations the run hydrates, which row sets it extracts and which lenses it evaluates.
   const planned = plannedFor(checks, only);
-  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base, watched }, (ask, provenance, extent, projection, columnsOf, rowSetFindings, inertMapGlobs) => {
+  return withQueriedProjection({ root, verb: 'resources check', ...planned, logger, base, watched, modulesPrinted: observed?.printed }, (ask, provenance, extent, projection, columnsOf, rowSetFindings, inertMapGlobs) => {
     // 🔑 Emitted HERE, inside the callback, because this is the one place where
     // the provenance and the extent are both exactly in hand — and emitted the
     // INSTANT population completes, because its arrival is what tells a
@@ -1962,7 +1971,11 @@ function runOutcome(options: {
       builtins: bindBuiltinChecks(projection),
       checks,
       only,
-      ask,
+      ask: observed === undefined ? ask : (sql, ...parameters) => {
+        const rows = ask(sql, ...parameters);
+        observed.selected(sql, rows);
+        return rows;
+      },
       columnsOf,
       maps: provenance.maps,
       validation,
@@ -2010,4 +2023,4 @@ function notAdmittedPopulationFindings(
 }
 
 /** The test-facing seam: what tests reach that is not part of this module's API. */
-export const __internal = { noticeAudienceOf, runOutcome };
+export const __internal = { noticeAudienceOf };

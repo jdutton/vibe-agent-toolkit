@@ -3,7 +3,10 @@
 - **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
   makes of each file's text. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
   files from every map. See `packages/cli/docs/resources.md`.
-- **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test.
+- **Library: `vibe-agent-toolkit/testing`** has `runMapOnText`, which runs one configured map on a text in a test,
+  and `runCheckOnFiles`, which runs one check over files the test gives.
+- **Text search:** a map with `module: vat:text-search` finds the patterns its `parameters` name, a table for each, with the
+  line and column of every match and never its text.
 
 ### Fixed
 

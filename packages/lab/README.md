@@ -488,6 +488,21 @@ The commands the arm shares with `perf run`: `--command resources-query-ts-graph
 (one-row counts over the graph and over `resource_realizations`; their warm difference is the served
 graph's cost).
 
+### Ten text searches
+
+The sequence `search-count` counts what ten `vat:text-search` maps find, one row back. The subject's own
+config declares them, `search_0` to `search_9`, each with one pattern named `hits`; a subject without them
+fails the step. Its difference from `floor-count` in the same state is what the searches cost:
+
+```bash
+vat-lab perf arms ../subject --build cand=dist:/path/to/packages/cli/dist \
+  --arm cand:floor-count:warm --arm cand:floor-count:warm-edit1 --arm cand:search-count:cold \
+  --arm cand:search-count:warm --arm cand:search-count:warm-edit1 --out ./searches
+```
+
+For the store's size, declare a check that reads all ten and run `perf store-size`, whose `validate`
+then fills them.
+
 ### Touched LFS files
 
 `lfs-touch` builds a scratch repository whose `filter.lfs.clean` and `filter.lfs.smudge` run a

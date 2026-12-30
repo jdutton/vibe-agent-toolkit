@@ -60,6 +60,7 @@ import {
   asTyped,
   contentKeyParts,
   isProjectionTable,
+  keepsNothing,
   NO_DATA_STAGE_SEAMS,
   NO_GIT_MEMBERS,
   runRootOf,
@@ -173,6 +174,7 @@ const PROJECTION_STORE_BACKEND: OptionalBackend = {
  * @returns `true` when a store is selected
  */
 export function projectionStoreSelected(): boolean {
+  if (keepsNothing()) return false;
   if (parseEnvBoolean(readEnv(CACHE_ENV)) === false) return false;
   const selector = readEnv(PROJECTION_STORE_ENV);
   // Unset is the default and the default is on.

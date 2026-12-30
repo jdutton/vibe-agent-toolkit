@@ -647,7 +647,7 @@ export type { MapStore } from './projection/map-declarations.js';
 export { mapsRoutingFor, mapUnusedFindings } from './projection/map-routing.js';
 export type { MapRelations } from './projection/map-relations.js';
 export { MAP_ROW_SET_TABLES, type MapFailureRow, type MapRowRow, storedRowSetSpecs, type StoredRowSetSpec } from './projection/map-row-sets.js';
-export { runMapOnText, type RunResult, type SqlRow, type SqlRows } from './projection/run-map-on-text.js';
+export { type Printed, runMapOnText, type RunResult, type SqlRow, type SqlRows } from './projection/run-map-on-text.js';
 export { MapStage, routeMaps, type RoutedMaps, type StagedMap } from './projection/map-stage.js';
 // The workspace resolve step's answer (`DataStageResult.workspace`).
 export type { WorkspaceAnswer } from './projection/workspace-packages.js';
@@ -714,9 +714,11 @@ export {
   defaultParseCache,
   isParserUnavailable,
   isVatCacheRootEntryName,
+  keepsNothing,
   parseCacheDirectory,
   vatCacheNamespace,
   vatCacheNamespaceRoot,
+  withoutDiskCaches,
   type ParseCacheOptions,
   type ParseCacheStats,
 } from './parse-cache.js';

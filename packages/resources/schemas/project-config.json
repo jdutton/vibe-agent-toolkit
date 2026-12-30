@@ -2002,9 +2002,13 @@
                       {
                         "type": "string",
                         "pattern": "^[^\\\\]*$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!vat:(?!text-search$))"
                       }
                     ],
-                    "description": "The TypeScript or JavaScript file whose default export is a `defineMap({...})`, relative to this config file's directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file."
+                    "description": "`vat:text-search`, VAT's own search for the patterns in `parameters`, or the TypeScript or JavaScript file whose default export is a `defineMap({...})`, relative to this config file's directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file."
                   },
                   "include": {
                     "minItems": 1,
@@ -2026,7 +2030,7 @@
                     }
                   },
                   "parameters": {
-                    "description": "A value for each parameter the module declares.",
+                    "description": "A value for each parameter the module declares: a scalar or a list of them. `vat:text-search` takes `patterns`, an object of one or more patterns by name, each the table `<map>__<pattern>` with a row, `line` and `column`, for every match: `match`, a JavaScript regular expression; `flags`, any of `i`, `m`, `s` and `u`; and `binary: true` to search binary files too.",
                     "type": "object",
                     "propertyNames": {
                       "type": "string",
@@ -2069,6 +2073,13 @@
                               "null"
                             ]
                           }
+                        },
+                        {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
                         }
                       ]
                     }

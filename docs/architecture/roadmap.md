@@ -79,7 +79,7 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
    that any number of consumer maps share, each cached and failing alone; this replaces the
    custom-parser item. Proven on a string-literal map shared by two literal guards, and on a
-   text-pattern map over several kinds. With it, a project deletes its per-file syntax and
+   text-pattern map over several kinds. A text-pattern map is built in, `vat:text-search`. With it, a project deletes its per-file syntax and
    text-scan guards, and, with the resolved graph and SQL reachability, its import-boundary guards.
    - **Open: a map that builds on another map's rows for the same file.** Today's design shares only
      the parse, so a test-file map cannot read the imports the built-in map already found. It would
@@ -262,7 +262,7 @@ the kind of rule it unblocks.
   rows depend only on that file, and a checker's answer depends on build output that is not git
   content. Reopens if a needed fact cannot be derived without the checker.
 - **Storing raw file text.** No adopter map stores a file's text or lines, so a rule cannot regex a
-  file VAT has not turned into facts; it needs a map, which emits match rows. Reopens only with a
+  file VAT has not turned into facts; it needs a map, which emits match rows (`vat:text-search` is one). Reopens only with a
   kind-specific index (a lockfile, a Dockerfile) that stores derived facts, never the text.
 - **A "committed artifact equals generator output" primitive.** Render-and-compare rules (a
   committed file that a project script derives from other files) stay in the project. Porting the

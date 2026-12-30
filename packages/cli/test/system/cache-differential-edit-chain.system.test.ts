@@ -107,7 +107,7 @@ async function dump(root: string, store: 'sqlite' | 'off', statement = DUMP): Pr
   asOwnProcess(store);
   let answer: { rows: { relation: string; row: string }[]; population: string } | undefined;
   await withQueriedProjection(
-    { root, verb: 'resources query', perFileRows: 'as-named', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: undefined, watched: undefined },
+    { root, verb: 'resources query', perFileRows: 'as-named', logger: SILENT, preflight: [{ sql: statement, parameters: [] }], statements: [statement], base: undefined, watched: undefined , modulesPrinted: undefined},
     (query, provenance) => {
       answer = { rows: query(statement) as { relation: string; row: string }[], population: provenance.population };
     },

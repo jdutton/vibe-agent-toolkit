@@ -10,6 +10,7 @@ import {
   isArdNameSegment,
   isArdPublisherDomain,
 } from '../ard/entry-schema.js';
+import { searchParameterIssues, TEXT_SEARCH } from '../modules/text-search.js';
 import { NOT_ADMITTED_CODE_LIST } from '../not-admitted.js';
 import { BUILTIN_CHECK_NAMES } from '../projection/builtin-check-names.js';
 import { composeWithCtes } from '../projection/check-ctes.js';
@@ -345,6 +346,7 @@ const TypeScriptConfigSchema = z.strictObject({
 
 /** Why a map's module must be a path: it is git content of this repository, which an installed package never is. */
 const MODULE_RELATIVE_ONLY = 'a map\'s `module` is a path relative to this config file (`./...`, `../...` or a file name) written with `/`, never absolute, a package name or written with a backslash';
+const ONE_BUILTIN_MODULE = `the one module VAT ships is \`${TEXT_SEARCH}\`; any other is a path relative to this config file`;
 
 /**
  * A glob of a map. The matcher takes a leading `!` for every path but those, and a list's globs are joined by "or", so one
@@ -352,20 +354,31 @@ const MODULE_RELATIVE_ONLY = 'a map\'s `module` is a path relative to this confi
  */
 const MapGlobSchema = z.string().min(1).regex(/^(?!(?:\.\/)?!(?!\()|(?:\.\/)?!\(\?[!:<=])/, 'a glob that starts with `!` matches every file but the ones it names; name the files to leave out in `exclude`, without the `!`');
 
+/** What a parameter may be, for one that is none of it. */
+const PARAMETER_WANTED = `give text, a number, true or false, null, or a list of those. \`patterns\` of \`${TEXT_SEARCH}\` is an object: \`patterns: { <name>: { match: '<regular expression>' } }\``;
+
 const scalarParameter = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
-/** One map an adopter wrote. `config-issues.ts` refuses the run over a key none of these is. */
+/** One map of the project. `config-issues.ts` refuses the run over a key none of these is. */
 const MapConfigSchema = z.strictObject({
-  module: z.string().min(1).regex(NON_ABSOLUTE_ANY_PLATFORM_RE, MODULE_RELATIVE_ONLY).regex(NON_BARE_SPECIFIER_RE, MODULE_RELATIVE_ONLY).regex(NO_BACKSLASH_RE, MODULE_RELATIVE_ONLY)
-    .describe('The TypeScript or JavaScript file whose default export is a `defineMap({...})`, relative to this config file\'s directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file.'),
+  module: z.string().min(1).regex(NON_ABSOLUTE_ANY_PLATFORM_RE, MODULE_RELATIVE_ONLY).regex(NON_BARE_SPECIFIER_RE, MODULE_RELATIVE_ONLY).regex(NO_BACKSLASH_RE, MODULE_RELATIVE_ONLY).regex(/^(?!vat:(?!text-search$))/, ONE_BUILTIN_MODULE)
+    .describe('`vat:text-search`, VAT\'s own search for the patterns in `parameters`, or the TypeScript or JavaScript file whose default export is a `defineMap({...})`, relative to this config file\'s directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file.'),
   include: z.array(MapGlobSchema).min(1)
     .describe('Globs, anchored at the project root, of the files this map gets; none may start with `!`. Only git content outside `**/node_modules/**` is ever one. A map that no file reaches breaks every check and query that reaches it; one glob that matches nothing while others match is the MAP_GLOB_INERT warning.'),
   exclude: z.array(MapGlobSchema).optional()
     .describe('Globs, anchored at the project root, of files this map never gets, which other maps still may. For a file no map may get, use `resources.unmapped`.'),
-  parameters: keyedRecord(AdopterNameSchema, z.union([scalarParameter, z.array(scalarParameter)])).optional()
-    .describe('A value for each parameter the module declares.'),
+  parameters: keyedRecord(AdopterNameSchema, z.union([scalarParameter, z.array(scalarParameter), keyedRecord(z.string(), z.unknown())], PARAMETER_WANTED)).optional()
+    .describe('A value for each parameter the module declares: a scalar or a list of them. `vat:text-search` takes `patterns`, an object of one or more patterns by name, each the table `<map>__<pattern>` with a row, `line` and `column`, for every match: `match`, a JavaScript regular expression; `flags`, any of `i`, `m`, `s` and `u`; and `binary: true` to search binary files too.'),
   allowEmpty: z.literal(true).optional()
     .describe('This map may get no file. Only `true` is accepted: omit the key instead of writing `false`.'),
+}).superRefine((map, context) => {
+  if (map.module === TEXT_SEARCH) {
+    for (const issue of searchParameterIssues(map.parameters ?? {})) context.addIssue({ ...issue, path: ['parameters', ...issue.path] });
+    return;
+  }
+  for (const [name, value] of Object.entries(map.parameters ?? {})) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) context.addIssue({ code: 'custom', path: ['parameters', name], message: `only \`${TEXT_SEARCH}\` takes an object; a module of your own takes text, a number, true or false, null, or a list of those` });
+  }
 }).describe('One map: a module that turns one file into rows');
 
 export type MapConfig = z.infer<typeof MapConfigSchema>;

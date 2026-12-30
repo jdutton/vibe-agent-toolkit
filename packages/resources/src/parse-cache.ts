@@ -120,6 +120,7 @@
  * fussy.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Stats } from 'node:fs';
 import { threadId } from 'node:worker_threads';
 
@@ -407,7 +408,7 @@ export class ParseCache {
     // the operator meant to disable, not a run that silently changes behaviour.
     // The linkAuth kill switch reads the same `undefined` as "deny" because it
     // gates a capability; the parser deliberately picks neither for you.
-    this.enabled = options.enabled ?? parseEnvBoolean(setting) ?? true;
+    this.enabled = !keepsNothing() && (options.enabled ?? parseEnvBoolean(setting) ?? true);
     this.directory = options.cacheDir ?? parseCacheDirectory();
     // Compared rather than "was cacheDir omitted": a parse worker is handed the
     // parent's default directory explicitly, and its writes must tag the root
@@ -862,12 +863,28 @@ function describeLoaderError(error: unknown): string {
  */
 let sharedCache: ParseCache | undefined;
 
+const keepingNothing = new AsyncLocalStorage<true>();
+
+/**
+ * Runs `work` with every cache VAT keeps on disk turned off, whatever the environment selects: for files no later run
+ * will see. The parse cache and the projection store both ask {@link keepsNothing}.
+ */
+export function withoutDiskCaches<T>(work: () => Promise<T>): Promise<T> {
+  return keepingNothing.run(true, work);
+}
+
+/** Whether this is inside {@link withoutDiskCaches}. */
+export function keepsNothing(): boolean {
+  return keepingNothing.getStore() === true;
+}
+
 /**
  * The cache `parseFileCached` (`parse-dispatcher.ts`) uses when the caller supplies none.
  *
- * @returns The process-wide instance, created on first use
+ * @returns The process-wide instance, created on first use, or one that keeps nothing inside {@link withoutDiskCaches}
  */
 export function defaultParseCache(): ParseCache {
+  if (keepsNothing()) return new ParseCache();
   sharedCache ??= new ParseCache();
   return sharedCache;
 }

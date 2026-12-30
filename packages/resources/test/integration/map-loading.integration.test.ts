@@ -2,7 +2,7 @@
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -11,6 +11,7 @@ import { runRootOf } from '../../src/projection/identity.js';
 import { absentMapModule, loadMaps } from '../../src/projection/map-loading.js';
 import type { RowSetDigests } from '../../src/projection/row-set-id.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
+import type { MapConfig } from '../../src/schemas/project-config.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { answering, jobsHere } from '../helpers/map-modules.js';
 import { createGitRepo } from '../test-helpers.js';
@@ -63,6 +64,8 @@ afterAll(() => {
   for (const made of [repo, outer, nested]) rmSync(made, { recursive: true, force: true });
 });
 
+const searchOf = (match: string): MapConfig => ({ module: 'vat:text-search', include: ['**'], parameters: { patterns: { any_word: { match } } } });
+
 /** What came of a map whose config, in `project/`, names this module: loaded, or why not. */
 async function loading(module: string, root = repo, configDir = safePath.join(root, 'project')): Promise<string> {
   const maps = { raw_sizes: { module, include: ['**'] } };
@@ -107,9 +110,17 @@ describe('a map\'s module', () => {
     expect(await loading(`./tools/${loads}`, at, at)).toBe('raw_sizes');
   });
 
+  it('is not looked for when it is the search VAT ships, so no file of the project is listed', async () => {
+    const snapshots = (): number | undefined => readWorkCounters()['git.snapshots'];
+    const before = snapshots();
+    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, root: runRootOf(repo), runJob: jobsHere(), store: undefined });
+    expect([loaded.map(({ name }) => name), snapshots()]).toEqual([['repo_text'], before]);
+  });
+
   it('that is no file is known from config', () => {
     const maps = { raw_here: { module: '../tools/plain.ts', include: ['**'] }, raw_gone: { module: './gone.ts', include: ['**'] } };
     expect(absentMapModule(maps, safePath.join(repo, 'project'))).toBe('resources.maps.raw_gone.module names no file: ./gone.ts');
+    expect(absentMapModule({ repo_text: searchOf('a') }, repo)).toBeUndefined();
   });
 });
 
@@ -204,5 +215,17 @@ describe('what identifies a map\'s rows, over a store that holds what its module
     const { rule, other, refusal } = await reached({ parameters: { limit: 1, limmit: 2 } });
     expect([rule, other === undefined]).toEqual([undefined, false]);
     expect(refusal).toMatch(/The map `raw_rule` cannot be used\. .*limmit/su);
+  });
+
+  it('is, for a search, what its patterns make it, and one of the same patterns shares them', async () => {
+    let ran = 0;
+    const search = async (maps: Record<string, MapConfig>): Promise<(RowSetDigests | undefined)[]> => {
+      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, root: runRootOf(edited), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
+      return loaded.map(({ digests }) => digests);
+    };
+    const [first, same, other] = await search({ text_one: searchOf('a'), text_same: searchOf('a'), text_other: searchOf('b') });
+    expect([moved(first, same), moved(first, other)]).toEqual([[], ['codeDigest']]);
+    const before = ran;
+    expect([await search({ text_one: searchOf('a') }), ran]).toEqual([[first], before]);
   });
 });

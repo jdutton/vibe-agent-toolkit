@@ -1355,6 +1355,40 @@ module does not take, by extension. A map's rows are kept in the projection stor
 `data__*` are, so a later run maps only the files that changed, and compiles no map when none did. An edit to a map's module, to what it
 imports, to its tables or to its `parameters` maps that map's files again; so does another version of Node.
 
+**Searching text: `vat:text-search`.** A map VAT ships, for a rule that asks where a pattern stands. You write no module:
+
+```yaml
+resources:
+  maps:
+    repo_text:
+      module: vat:text-search
+      include: ['**']
+      exclude: [vibe-agent-toolkit.config.yaml, '**/*.zip']   # this file holds the patterns themselves
+      parameters:
+        patterns:
+          option_name: { match: 'ownNotesOnly|own-notes', flags: i }
+          home_path: { match: '/(Users|home)/[a-z]' }
+  checks:
+    no-home-paths:
+      description: No file names a person's home folder.
+      sql: SELECT path, line AS finding_line FROM repo_text__home_path
+```
+
+- Each pattern is the table `<map>__<pattern>`, with a row for every match: its `line` and `column`, from 1. The text that
+  matched is stored nowhere, so a search is given credential files too.
+- `match` is a JavaScript regular expression; `flags` are any of `i`, `m`, `s` and `u`. A binary file is examined and has
+  no rows, unless the pattern sets `binary: true`.
+- Put patterns over the same files in one map. Maps with different patterns each run on each file and keep rows of their own; a pattern more in one costs little.
+- A file larger than 8 MiB, or with more than 16,384 matches in one map, is a `MAP_FILE_NO_ROWS` error: exclude it, or narrow
+  the pattern. So is one on which a pattern backtracks past the 30 seconds a file may take, and then no pattern of that map
+  has rows for it; nothing of that is stored, so the next run tries again. The error names the map and not the pattern: split the map to
+  find it. The search stops one match past the limit, so the count the error gives is not how many there are.
+- A rule that expects a pattern to be found somewhere says so in its SQL (`WHERE NOT EXISTS (...)`): else it still passes
+  once the name it looks for is gone.
+
+**Testing a check.** `runCheckOnFiles` of `vibe-agent-toolkit/testing` runs one over files your test gives
+([how](../../vibe-agent-toolkit/README.md#testing-a-check)).
+
 With the store off, or in a tree git cannot key, a run holds 64 MiB of rows, as JSON: those of `data__*` and `ts__*` first, then the maps',
 file by file and in each file map by map, each text once however many files have it. From the first file and map that pass the 64 MiB on,
 that file and map and those after them have no rows. `<map>__routes` says `refused` with `PARSE_LIMIT_EXCEEDED` for each that

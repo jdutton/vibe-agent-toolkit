@@ -16,7 +16,7 @@ import { createSymlink, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent
 import { __resetWorkCountersForTest, overOutputRowsMarkdown } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { __internal } from '../../src/commands/resources/check.js';
+import { runOutcome } from '../../src/commands/resources/check.js';
 import { onStore, queryLaneDirs } from '../helpers/query-lane-asks.js';
 import { writeCorpus } from '../test-helpers.js';
 
@@ -98,8 +98,8 @@ async function run(root: string, only?: string, checks = DECLARED): Promise<{
   population: string;
   lenses: readonly string[];
 }> {
-  const { issues, costs, population, lensesEvaluated } = await __internal.runOutcome({
-    root, checks, only, base: 'HEAD', logger: { info: noop, warn: noop, error: noop, debug: noop }, validation: undefined, onProgress: undefined, watched: undefined,
+  const { issues, costs, population, lensesEvaluated } = await runOutcome({
+    root, checks, only, base: 'HEAD', logger: { info: noop, warn: noop, error: noop, debug: noop }, validation: undefined, onProgress: undefined, watched: undefined, observed: undefined,
   });
   return { issues, checks: costs.map((cost) => ({ ...cost, durationMs: 0 })), population, lenses: lensesEvaluated };
 }

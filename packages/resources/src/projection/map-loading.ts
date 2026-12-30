@@ -11,6 +11,7 @@ import { pathPresent, resolveAssetReference } from '@vibe-agent-toolkit/utils/io
 import { type ModuleFiles, repositoryFiles } from '../modules/files.js';
 import type { RunModuleJob } from '../modules/jobs.js';
 import { loadMap, type LoadedMap, type ModuleRefusal } from '../modules/load-map.js';
+import { SearchParametersSchema, TEXT_SEARCH, textSearchModule } from '../modules/text-search.js';
 import type { MapConfig } from '../schemas/project-config.js';
 
 import { snapshotGitContentMembers } from './crawl-source.js';
@@ -18,6 +19,7 @@ import { credentialFileOf } from './data-credential-files.js';
 import { resolveRootPath, type RunRoot, runRootOf } from './identity.js';
 import { digestOf } from './map-declaration-subject.js';
 import { type MapStore, readingOnce, storedDeclarations } from './map-declarations.js';
+import { once } from './row-set-consumers.js';
 import type { RowSetDigests } from './row-set-id.js';
 
 /** A map that cannot be used, in VAT's words and then the module's own. */
@@ -36,13 +38,31 @@ type MapConfigs = Readonly<Record<string, MapConfig>>;
  * @param configDir - The directory of the config file that declares the maps
  */
 export function absentMapModule(maps: MapConfigs, configDir: string): string | undefined {
-  const absent = Object.entries(maps).find(([, { module }]) => !pathPresent(resolveAssetReference(module, configDir), 'entry', everywhere('source'), 'probe'));
+  const absent = Object.entries(maps).find(([, { module }]) => module !== TEXT_SEARCH && !pathPresent(resolveAssetReference(module, configDir), 'entry', everywhere('source'), 'probe'));
   return absent === undefined ? undefined : `resources.maps.${absent[0]}.module names no file: ${absent[1].module}`;
 }
 
 /** The repository `root` is in, as typed where the typed path passes its top: `gitFindRoot` goes by where a folder really is. */
 function repositoryOf(root: RunRoot): RunRoot {
   return runRootOf(gitFindRoot(root.typed) ?? root.typed);
+}
+
+/** A map to load: its module's path among the files it is read from, and the parameters config gives that module. */
+interface Wanted {
+  readonly name: string;
+  readonly module: string;
+  readonly given: Readonly<Record<string, unknown>>;
+}
+
+/** The text of each search in `maps`, by a path: two slashes together, which no import comes to and no file of the repository has. */
+function searchesIn(names: readonly string[], maps: MapConfigs): { readonly pathOf: ReadonlyMap<string, string>; readonly textAt: ReadonlyMap<string, string> } {
+  const texts = names.flatMap((name) => {
+    const config = maps[name];
+    if (config?.module !== TEXT_SEARCH) return [];
+    const text = textSearchModule(SearchParametersSchema.parse(config.parameters).patterns);
+    return [{ name, path: `${TEXT_SEARCH}//${digestOf(text)}.ts`, text }];
+  });
+  return { pathOf: new Map(texts.map(({ name, path }) => [name, path])), textAt: new Map(texts.map(({ path, text }) => [path, text])) };
 }
 
 /** The files of the repository `root` is in, as a module may read them, and that repository's own root. */
@@ -101,18 +121,27 @@ interface MapsToLoad {
  * Finds what each named map declares: from the store when it holds that for the module's code as it is, else by loading it.
  * One that cannot be used is refused, and the others are still reached.
  *
- * @throws The coded error of git when it gives no answer: outside a repository no map can be loaded
+ * @throws The coded error of git when it gives no answer about the files a module of the project's own is among
  */
 export async function loadMaps({ names, maps, configDir, root, runJob, store }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
-  const { top, files: uncached } = filesAround(root);
-  const files = readingOnce(uncached);
+  const searches = searchesIn(names, maps);
+  // Asked for by the first module of the project's own: a search is no file, so a run of searches alone lists none here.
+  const around = once(() => filesAround(root));
+  const files = readingOnce({
+    read: (path) => {
+      const text = searches.textAt.get(path);
+      return text === undefined ? around().files.read(path) : { ok: true, text, byteLength: Buffer.byteLength(text) };
+    },
+  });
   const from = resolveRootPath(configDir);
-  const wanted = names.flatMap((name) => {
+  const wanted = names.flatMap((name): Wanted[] => {
     const config = maps[name];
-    return config === undefined ? [] : [{ name, module: safePath.relative(top, resolveAssetReference(config.module, from)), given: config.parameters ?? {} }];
+    const search = searches.pathOf.get(name);
+    if (search !== undefined) return [{ name, module: search, given: {} }];
+    return config === undefined ? [] : [{ name, module: safePath.relative(around().top, resolveAssetReference(config.module, from)), given: config.parameters ?? {} }];
   });
   const declarations = await storedDeclarations([...new Set(wanted.map(({ module }) => module))], files, store);
-  const load = async ({ name, module, given }: (typeof wanted)[number], through = files): ReturnType<ReachedMap['load']> => {
+  const load = async ({ name, module, given }: Wanted, through = files): ReturnType<ReachedMap['load']> => {
     countWork('map.modulesLoaded', 1);
     const answer = await loadMap({ files: through, runJob }, { module, parameters: given });
     return answer.ok ? answer : { ok: false, refusal: refusalOf(name, answer.refusal) };

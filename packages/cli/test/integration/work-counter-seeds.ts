@@ -659,7 +659,7 @@ function queryOf(root: string, statement: string): () => Promise<ActResult> {
   return async () => {
     const lines: string[] = [];
     await withQueriedProjection(
-      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined, watched: undefined },
+      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined, watched: undefined , modulesPrinted: undefined},
       (ask) => {
         lines.push(JSON.stringify(ask(statement)));
       },

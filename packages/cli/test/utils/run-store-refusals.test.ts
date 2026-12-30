@@ -5,14 +5,14 @@ import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { expect, it, vi } from 'vitest';
 
-import type * as ProjectionStore from '../../src/utils/projection-store.js';
+import type * as StoreModule from '../../src/utils/projection-store.js';
 import { isRunRefusal, NO_HOME_SETTLED_LISTENER, withRunContext } from '../../src/utils/resource-loader.js';
 
 vi.mock('../../src/utils/projection-store.js', async (original) => {
   const reject = (): Promise<never> => Promise.reject(new TypeError('a defect'));
   const store = { readBlobFacts: reject, readRowSets: reject, readMapRowSets: reject } as unknown as FactStore;
   return {
-    ...(await original<typeof ProjectionStore>()),
+    ...(await original<typeof StoreModule>()),
     withLazyPopulationCache: (_options: unknown, work: (cacheOf: () => Promise<unknown>) => unknown) => work(() => Promise.resolve({ store })),
   };
 });

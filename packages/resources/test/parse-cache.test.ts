@@ -19,6 +19,7 @@ import {
   rehydrate,
   vatCacheNamespace,
   vatCacheNamespaceRoot,
+  withoutDiskCaches,
 } from '../src/parse-cache.js';
 import { parseContentCached } from '../src/parse-dispatcher.js';
 
@@ -946,6 +947,12 @@ describe('ParseCache enable toggle', () => {
       expect(suite.makeCache({ env: { VAT_CACHE: raw } }).enabled).toBe(true);
     },
   );
+
+  it('is disabled for the whole of `withoutDiskCaches`, however it is made, and not after', async () => {
+    const inside = await withoutDiskCaches(() => Promise.resolve([new ParseCache(), suite.makeCache({ enabled: true }), defaultParseCache()].map(({ enabled }) => enabled)));
+    expect(inside).toEqual([false, false, false]);
+    expect(suite.makeCache().enabled).toBe(true);
+  });
 
   it('is disabled by VAT_CACHE=0, and an explicit option still wins', () => {
     expect(suite.makeCache({ env: { VAT_CACHE: '0' } }).enabled).toBe(false);

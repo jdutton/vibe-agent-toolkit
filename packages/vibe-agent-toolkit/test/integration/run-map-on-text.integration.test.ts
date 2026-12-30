@@ -39,6 +39,12 @@ const FILES = {
     raw_broken: { module: ./tools/broken.ts, include: ['**'] }
     raw_stops: { module: ./tools/stops.ts, include: ['**'] }
 `,
+  'search.yaml': `resources:
+  maps:
+    repo_text: { module: vat:text-search, include: ['**'], parameters: { patterns: { home_path: { match: '/home/[a-z]' } } } }
+  checks:
+    no-home-paths: { description: d, sql: 'SELECT path, line AS finding_line FROM repo_text__home_path' }
+`,
   'gone.yaml': 'resources: { maps: { raw_words: { module: ./tools/gone.ts, include: ["**"] } } }\n',
   'misspelled.yaml': 'resources: { maps: { raw_words: { modul: ./tools/words.ts, include: ["**"] } } }\n',
   'tools/words.ts': MAP,
@@ -88,6 +94,10 @@ describe.skipIf(linking === null)('runMapOnText', () => {
     expect(await run('a', 'raw_stops')).toStrictEqual({ outcome: 'failed', code: 'CONFIG_INVALID', message: 'The map `raw_stops` cannot be used. tools/stops.ts:1: It threw an error: Error: no', printed: ['loading'] });
   });
 
+  it('runs VAT\'s own search too', async () => {
+    expect(await run('a\n/home/b', 'repo_text', 'search.yaml')).toStrictEqual({ outcome: 'rows', tables: { home_path: [{ line: 2, column: 1 }] }, printed: [] });
+  });
+
   it('removes a byte-order mark, as a run does', async () => {
     expect(await run('\uFEFFlong')).toMatchObject({ tables: { words: [{ word: 'long' }] }, printed: ['mapping 4'] });
   });
@@ -103,5 +113,13 @@ describe.skipIf(linking === null)('runMapOnText', () => {
     ['raw_words', 'gone.yaml', 'resources.maps.raw_words.module names no file: ./tools/gone.ts'],
   ])('fails when a run could not use the map: %s in %s', async (map, config, words) => {
     expect(await run('a', map, config)).toMatchObject({ outcome: 'failed', code: 'CONFIG_INVALID', message: expect.stringContaining(words) as unknown, printed: [] });
+  });
+});
+
+describe.skipIf(linking === null)('runCheckOnFiles', () => {
+  it('gives the check over the files, by the name a package that links this one imports', async () => {
+    const files = { 'docs/a.md': '/home/someone\n' };
+    expect(await testing.runCheckOnFiles({ config: pathToFileURL(safePath.join(adopter, 'search.yaml')), check: 'no-home-paths', files }))
+      .toStrictEqual({ outcome: 'failed', rows: [{ path: 'docs/a.md', finding_line: 1 }], findings: [], examined: 1, printed: [] });
   });
 });

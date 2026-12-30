@@ -277,7 +277,7 @@ function runProjectionQuery(options: {
     // preflight COMPILES this statement early, while `statements` decides which
     // projection tables are hydrated, which lenses are evaluated and, with
     // `perFileRows: 'as-named'`, whether a hit reads the per-file rows at all.
-    { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base, watched },
+    { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base, watched, modulesPrinted: undefined },
     (ask, provenance, extent, projection, columnsOf, rowSetFindings, inertMapGlobs) => {
       // 🔑 Stderr, never the document: the document's findings are only the routed files the answer
       // omits (`rowSetFindings`, a `*_FILE_NO_ROWS` error each). Written with its code, as `check` reports

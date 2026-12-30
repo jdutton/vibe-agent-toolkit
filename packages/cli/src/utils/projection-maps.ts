@@ -21,13 +21,14 @@ import {
   type ProjectConfig,
   type RoutedMaps,
   routeMaps,
+  runRootOf,
   type StagedMap,
 } from '@vibe-agent-toolkit/resources';
 import { resolveFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { z } from 'zod';
 
 import { CommandRefusalError } from './command-refusal.js';
-import { configPathFor, getConfigDir, loadConfigCached } from './config-loader.js';
+import { givenConfigFor, loadConfigCached, mapModulesDirFor } from './config-loader.js';
 import type { LensRefusal } from './projection-lenses.js';
 
 /** What one map read in a run. */
@@ -61,6 +62,9 @@ export interface RunMaps {
 
 const NO_MAPS: RunMaps = { relations: [], tallies: {}, refusals: new Map(), noRows: [], inertGlobs: [] };
 
+/** Takes what the modules of a run print, a line each. */
+export type PrintedSink = (lines: readonly string[]) => void;
+
 const configuredMaps = (config: ProjectConfig | undefined): NonNullable<NonNullable<ProjectConfig['resources']>['maps']> => config?.resources?.maps ?? {};
 
 /** Every map the project at `root` configures. */
@@ -78,7 +82,7 @@ export function mapsReachedIn(root: string, statements: readonly string[]): read
  * @throws CommandRefusalError `CONFIG_INVALID`
  */
 export function requireMapModules(root: string): void {
-  const absent = absentMapModule(configuredMaps(loadConfigCached(root, 'source')), getConfigDir(configPathFor(root)));
+  const absent = absentMapModule(configuredMaps(loadConfigCached(root, 'source')), mapModulesDirFor(root));
   if (absent !== undefined) throw new CommandRefusalError('CONFIG_INVALID', absent);
 }
 
@@ -98,6 +102,7 @@ interface MapsRun {
   readonly store: () => Promise<MapStore | undefined>;
   /** The refusal of every map when git gives no answer; throws an error that is not git's. */
   readonly gitNoAnswer: (error: unknown) => LensRefusal;
+  readonly modulesPrinted: PrintedSink | undefined;
 }
 
 /** The maps a run's statements reach, before any row is served or made. */
@@ -121,11 +126,13 @@ export async function reachMaps(run: MapsRun): Promise<ReachedMaps> {
   }
 }
 
-async function mapsOver({ root, projection, populationRun, store }: MapsRun, names: readonly string[]): Promise<ReachedMaps> {
+async function mapsOver({ root, projection, populationRun, store, modulesPrinted }: MapsRun, names: readonly string[]): Promise<ReachedMaps> {
   const config = loadConfigCached(root, 'source');
   const runJob = populationRun.dispatcher.moduleJob;
   const settled = populationRun.content.rootOf(root);
-  const { loaded, refused } = await loadMaps({ names, maps: configuredMaps(config), configDir: getConfigDir(configPathFor(root)), root: settled, runJob, store: await store() });
+  const configDir = mapModulesDirFor(root);
+  const { loaded, refused } = await loadMaps({ names, maps: configuredMaps(config), configDir, root: givenConfigFor(root) === undefined ? settled : runRootOf(configDir), runJob, store: await store() });
+  modulesPrinted?.([...refused.values()].flatMap(({ printed }) => printed));
   const routed = await routeMaps({
     projection: { ...projection, roots: [settled] },
     maps: loaded,
@@ -133,6 +140,7 @@ async function mapsOver({ root, projection, populationRun, store }: MapsRun, nam
     gitContentPaths: gitContentPathsOf,
     content: dataStageContentOf(populationRun.content),
     runJob,
+    keepsPrinted: modulesPrinted !== undefined,
   });
   return { routed, refusals: lensRefusalsOf(refused) };
 }
@@ -141,9 +149,10 @@ const lensRefusalsOf = (refused: ReadonlyMap<string, { readonly code: 'CONFIG_IN
   new Map([...refused].map(([name, { code, message }]) => [name, { refusal: code, refused: message }]));
 
 /** What the run's maps gave, once the row-set stage is done with `stage`, over the store that holds their rows. */
-export function mapsGiven(root: string, { refusals }: ReachedMaps, stage: MapStage | undefined, store: Parameters<MapStage['result']>[0]): RunMaps {
+export function mapsGiven(root: string, { refusals }: ReachedMaps, stage: MapStage | undefined, store: Parameters<MapStage['result']>[0], modulesPrinted: PrintedSink | undefined): RunMaps {
   if (stage === undefined) return { ...NO_MAPS, refusals };
-  const { staged, refused, noRows, inertGlobs } = stage.result(store);
+  const { staged, refused, noRows, inertGlobs, printed } = stage.result(store);
+  modulesPrinted?.(printed);
   return {
     relations: [...staged.values()].map(({ relations }) => relations),
     tallies: Object.fromEntries([...staged].map(([name, { examined, dropped }]: [string, StagedMap]) => [name, { files: examined, dropped }])),

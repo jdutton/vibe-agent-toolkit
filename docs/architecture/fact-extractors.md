@@ -132,6 +132,13 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   declaration rows with their literal initializer, and reference and call rows for imported symbols,
   are adopter maps until a second project needs the same fact. Built: the adopter map contract, for
   the `raw` kind, its rows stored.
+- **The map VAT ships.** `vat:text-search` finds patterns in a file's text (`modules/text-search.ts`). Its tables come from
+  its parameters, which no module's can, so VAT writes the module's text from them, and that text is loaded, isolated,
+  limited, stored and routed as any map's: there is no second path. Its identity is that text, so a changed pattern is
+  a changed module, and two entries with the same patterns share rows. Its tables hold a line and a column, never text.
+- **A test runs the run's own code.** `runCheckOnFiles` (`cli/src/testing.ts`) makes a git repository of the test's files and
+  runs `vat resources check`'s own function over it with nothing kept on disk (`withoutDiskCaches`), so no rule of a run is written twice. The adopter's config is given
+  to that repository from outside (`withGivenConfig`); only a map's `module` is still read where it stands.
 - **Loading an adopter map.** Only a named map is loaded (I9). A map is a TypeScript or JavaScript
   module of the repository. VAT compiles it with its vendored TypeScript on a parse thread, one file
   at a time and with no type check, so it needs no build step, no installed package and no Node flag.

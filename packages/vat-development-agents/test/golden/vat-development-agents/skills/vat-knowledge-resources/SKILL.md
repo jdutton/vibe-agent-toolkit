@@ -614,6 +614,10 @@ check an adopter overrides its `CUSTOM:<name>` code through `resources.validatio
 (which does accept `ignore`). `RESOURCE_CHECK_BROKEN` is **not overridable** at all: a run that did
 not complete cannot be downgraded to a warning, because the green would mean nothing.
 
+**A rule about where text stands needs no script:** declare a map with `module: vat:text-search` under `resources.maps`, and
+each of its `parameters.patterns` is a table with the line and column of every match. To prove that a check fails when it should, call
+`runCheckOnFiles` of `vibe-agent-toolkit/testing` in a test, over files that break the rule.
+
 ### Declare what a check examined — an empty scan never passes
 
 Zero rows is a check's pass, so zero violations over a thousand files and zero over nothing look

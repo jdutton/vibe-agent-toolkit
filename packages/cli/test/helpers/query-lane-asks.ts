@@ -11,7 +11,7 @@ import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { vi } from 'vitest';
 
-import { __internal } from '../../src/commands/resources/check.js';
+import { runOutcome } from '../../src/commands/resources/check.js';
 import { loadConfigCached } from '../../src/utils/config-loader.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { commitTestFixture, writeCorpus } from '../test-helpers.js';
@@ -78,7 +78,7 @@ export async function askAll(root: string, statements: readonly string[], option
       logger: { info: noop, warn: (message) => options.warnings?.push(message), error: noop, debug: noop },
       statements,
       base: undefined,
-      watched: options.watched,
+      watched: options.watched, modulesPrinted: undefined,
     },
     (query, provenance, _extent, projection, _columnsOf, findings) => {
       options.asking?.(projection);
@@ -116,14 +116,14 @@ export function onStore(cache: string, body: (database: DatabaseSync) => void): 
   }
 }
 
-type CheckRun = Awaited<ReturnType<typeof __internal.runOutcome>>;
+type CheckRun = Awaited<ReturnType<typeof runOutcome>>;
 
 /** What `vat resources check` finds at `root`, the logger's lines pushed on `shown`. */
 export function checkRun(root: string, checks: Readonly<Record<string, ResourceCheck>>, shown: string[], only?: string): Promise<CheckRun> {
   const noop = (): void => undefined;
   const show = (message: string): void => { shown.push(message); };
-  return __internal.runOutcome({
+  return runOutcome({
     root, checks, only, base: undefined, logger: { info: show, warn: show, error: noop, debug: noop },
-    validation: loadConfigCached(root, 'source')?.resources?.validation, onProgress: undefined, watched: undefined,
+    validation: loadConfigCached(root, 'source')?.resources?.validation, onProgress: undefined, watched: undefined, observed: undefined,
   });
 }

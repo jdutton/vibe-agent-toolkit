@@ -37,6 +37,8 @@ export interface MapStageInput {
   readonly gitContentPaths: (rootPath: string) => ReadonlySet<string> | undefined;
   readonly content: DataStageContent;
   readonly runJob: RunModuleJob;
+  /** Whether what the maps print is kept, which a run for a test shows and every other drops. */
+  readonly keepsPrinted: boolean;
 }
 
 /** What one map came to. */
@@ -56,6 +58,8 @@ export interface MapStageResult {
   readonly noRows: readonly ValidationIssue[];
   /** A `MAP_GLOB_INERT` for each glob that matches no file. */
   readonly inertGlobs: readonly ValidationIssue[];
+  /** What the maps printed, by file, if it was to be kept; and what a module that would not load did. */
+  readonly printed: readonly string[];
 }
 
 interface MappedFile {
@@ -284,6 +288,8 @@ function askedOf(maps: readonly RoutedMap[], identities: ReadonlyMap<MappedFile,
   return { asked: asked.toSorted((a, b) => a.route.place - b.route.place), groups: [...groups.values()] };
 }
 
+const WITHHELD = '(withheld: the file is on the list of credential files)';
+
 interface Defect { readonly map: string; readonly file: MappedFile; readonly failure: Failure }
 
 /**
@@ -293,7 +299,7 @@ interface Defect { readonly map: string; readonly file: MappedFile; readonly fai
 function wordsOf({ file, failure }: Defect): string {
   if (failure.thrown === null && !failure.withheld) return failure.detail;
   const isWithheld = failure.withheld || credentialFileOf(file.placed) !== undefined;
-  const own = isWithheld ? '(withheld: the file is on the list of credential files)' : String(failure.thrown);
+  const own = isWithheld ? WITHHELD : String(failure.thrown);
   return `${failure.detail}: ${own}`;
 }
 
@@ -365,6 +371,7 @@ export class MapStage implements MapRowSets {
   /** Without a store: the rows of each row set in state `facts`. */
   readonly #inHand = new Map<RowSet, readonly MapRowRow[]>();
   readonly #unusable = new Map<string, MapRefusal>();
+  readonly #printed = new Map<RowSet, readonly string[]>();
   /** Whether rows were refused for want of room in hand. */
   isPastCap = false;
 
@@ -451,7 +458,7 @@ export class MapStage implements MapRowSets {
 
   /** Maps one content, once for each of the row sets it is to make. */
   async #mapped(sharing: readonly RowSet[], loaded: ReadonlyMap<ReachedMap, LoadedMap>): Promise<readonly Made[]> {
-    const { content, runJob } = this.#routed.input;
+    const { content, runJob, keepsPrinted } = this.#routed.input;
     const jobs = sharing.flatMap((rowSet) => {
       const map = rowSet.askedBy.map(({ map: reached }) => loaded.get(reached)).find((each) => each !== undefined);
       return map !== undefined && reads(map, 'raw') ? [{ rowSet, map }] : [];
@@ -462,8 +469,12 @@ export class MapStage implements MapRowSets {
     try {
       const read = await contentUnder(first.rowSet.key, first.rowSet.absolutePath, content);
       if ('failure' in read) return failAll(read.failure);
-      const outcomes = await mapRaw(runJob, jobs.map(({ map }) => map), { text: read.keyed.content, byteLength: read.keyed.byteLength }, { keepPrinted: false });
-      return jobs.map(({ rowSet, map }, index) => madeOf(rowSet, map, outcomes[index] as MapOutcome));
+      const outcomes = await mapRaw(runJob, jobs.map(({ map }) => map), { text: read.keyed.content, byteLength: read.keyed.byteLength }, { keepPrinted: keepsPrinted });
+      return jobs.map(({ rowSet, map }, index) => {
+        const outcome = outcomes[index] as MapOutcome;
+        if (outcome.printed.length > 0) this.#printed.set(rowSet, isShown(rowSet) ? outcome.printed : [WITHHELD]);
+        return madeOf(rowSet, map, outcome);
+      });
     } catch (error) {
       return failAll(failureOf(error));
     }
@@ -486,6 +497,10 @@ export class MapStage implements MapRowSets {
       refused: new Map([...refused, ...[...this.#unusable].map(([name, { code, message }]) => [name, { code, message }] as const)]),
       noRows: noRowsFindings(defects),
       inertGlobs,
+      printed: [
+        ...[...this.#unusable.values()].flatMap(({ printed }) => printed),
+        ...[...this.#printed].toSorted(([a], [b]) => a.place - b.place).flatMap(([, lines]) => lines),
+      ],
     };
   }
 

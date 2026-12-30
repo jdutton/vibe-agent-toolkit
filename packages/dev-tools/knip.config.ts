@@ -167,7 +167,6 @@ const config: KnipConfig = {
       entry: sourceEntriesFromExports('vibe-agent-toolkit'),
       project: [SRC_TS],
       ignoreDependencies: [
-        '@vibe-agent-toolkit/cli',
         // Installed so its postinstall hook deploys the vibe-agent-toolkit skill to ~/.claude/skills/
         '@vibe-agent-toolkit/vat-development-agents',
       ],

@@ -76,6 +76,8 @@ export class ConfigLoadError extends VatError {
  * ```
  */
 export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectConfig | undefined {
+  const given = givenConfigs.get(projectRoot);
+  if (given !== undefined) return given.config;
   const override = readEnv('VAT_TEST_CONFIG');
   const configPath = configPathFor(projectRoot);
   // The override is the operator's own path (its own `within`); the config sits beneath the project root.
@@ -168,6 +170,38 @@ export function configPathFor(projectRoot: string): string {
  */
 export function getConfigDir(configPath: string): string {
   return dirname(configPath);
+}
+
+/** A config already read, for a root that holds no config file, and the file it was read from. */
+interface GivenConfig {
+  readonly config: ProjectConfig;
+  readonly configPath: string;
+}
+
+const givenConfigs = new Map<string, GivenConfig>();
+
+/** The config {@link withGivenConfig} gives a root now, or undefined for one whose config is its own file. */
+export function givenConfigFor(projectRoot: string): GivenConfig | undefined {
+  return givenConfigs.get(projectRoot);
+}
+
+/**
+ * Runs `work` with `given` as the config of `projectRoot`. Every path in it is read as if the file stood at
+ * `projectRoot`, but for the `module` of a map ({@link mapModulesDirFor}), which is code and stays where it is.
+ */
+export async function withGivenConfig<T>(projectRoot: string, given: GivenConfig, work: () => Promise<T>): Promise<T> {
+  givenConfigs.set(projectRoot, given);
+  try {
+    return await work();
+  } finally {
+    givenConfigs.delete(projectRoot);
+    loadedConfigCache.delete(projectRoot);
+  }
+}
+
+/** The directory that the `module` of each map in a project's config is relative to. */
+export function mapModulesDirFor(projectRoot: string): string {
+  return getConfigDir(givenConfigs.get(projectRoot)?.configPath ?? configPathFor(projectRoot));
 }
 
 /**

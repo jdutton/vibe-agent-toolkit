@@ -978,7 +978,7 @@ resources:
                  ('dev-tools', 'agent-skills'), ('dev-tools', 'claude-marketplace'), ('dev-tools', 'resources'),
                  ('dev-tools', 'schema'), ('dev-tools', 'utils'),
                  ('vat-development-agents', NULL),
-                 ('vibe-agent-toolkit', 'resources'), ('vibe-agent-toolkit', 'schema')
+                 ('vibe-agent-toolkit', 'cli'), ('vibe-agent-toolkit', 'resources'), ('vibe-agent-toolkit', 'schema')
         ),
         edges AS (
           SELECT 'packages/' || package AS dir, 'packages/' || may AS mayDir FROM allowed

@@ -122,7 +122,7 @@ import {
   type LensRefusal,
   type LensRows,
 } from './projection-lenses.js';
-import { mapNamesIn, mapsGiven, mapsReachedIn, type MapTallies, reachMaps, refusalByMaps, requireMapModules, type RunMaps } from './projection-maps.js';
+import { mapNamesIn, mapsGiven, mapsReachedIn, type MapTallies, type PrintedSink, reachMaps, refusalByMaps, requireMapModules, type RunMaps } from './projection-maps.js';
 import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, runtimeDigest, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
 
@@ -574,6 +574,7 @@ export interface RowsWatch {
  *   given none. REQUIRED, so no caller can drop the person's `--base` and still compile
  * @param options.watched - What a supervised run tells its supervisor, or undefined when nothing
  *   bounds the run. REQUIRED: a supervised caller that left it out would be killed as silent
+ * @param options.modulesPrinted - Takes what the maps of an adopter's print, or undefined to drop it, as every verb does
  * @param work - Given the asker, where its rows came from, how much of the tree
  *   they cover, and the ROWS THEMSELVES. The run database is open for exactly this call
  *   and closed however it ends
@@ -590,10 +591,11 @@ export async function withQueriedProjection<T>(
     statements: readonly string[];
     base: string | undefined;
     watched: RowsWatch | undefined;
+    modulesPrinted: PrintedSink | undefined;
   },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
-  const { root, logger, watched } = options;
+  const { root, logger, watched, modulesPrinted } = options;
 
   // 🔑 BEFORE the clock and before the population, because being before the
   // population is the entire point — see {@link assertQueriesCompile}. It is an
@@ -635,7 +637,7 @@ export async function withQueriedProjection<T>(
     // before: while the store has room without pushing rows out, the budget holds the run as a whole.
     // A file an adopter's maps run on is always told: how long a first run over all of them takes is theirs to decide.
     if (watched !== undefined) populationRun.dispatcher.reportFilesTo((isMapped) => { if (isMapped || tooFull || lost()) watched.madeRows(); });
-    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull };
+    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull, modulesPrinted };
     // A hit copies `blob_references` inside SQLite. A lens that populates after it reads, through
     // the run's one reader, only the reference forms the query population left out.
     const unrepeated = sayingOnce(logger);
@@ -679,6 +681,8 @@ interface QueryRun {
   readonly privateDirectory: string | undefined;
   /** Called when a row-set write of the run pushes other rows out of the store. */
   readonly foundTooFull: () => void;
+  /** Takes what the run's maps print, or undefined to drop it. */
+  readonly modulesPrinted: PrintedSink | undefined;
   readonly populationRun: PopulationRun;
   readonly populationStart: number;
 }
@@ -758,6 +762,7 @@ type QueriedProjectionWork<T> = (
  * @param run.cache - The run's projection store, so a lens's own population can hit it
  * @param run.keepsRowSetsPrivately - Whether a run with no `cache` keeps its row sets in a private file
  * @param run.privateDirectory - Where that file's directory is made
+ * @param run.modulesPrinted - Takes what the run's maps print, or undefined
  * @param run.populationRun - The population run the projection was read through, so a
  *   lens's own population reads and parses through the same one
  * @param run.populationStart - When the population clock started (`performance.now()`)
@@ -792,6 +797,7 @@ export async function askPopulatedProjection<T>(
     populationRun: run.populationRun,
     store: async () => (cache === undefined ? undefined : { reads: run.populationRun.stored.of(cache.store), runtimeDigest: await runtimeDigest() }),
     gitNoAnswer: (error) => gitNoAnswerRefusal(root, error),
+    modulesPrinted: run.modulesPrinted,
   });
   const { data, runDatabase, maps } = await withRowSetStore(run, demand !== undefined || reached.routed !== undefined, async (holding) => {
     const mapStage = reached.routed === undefined ? undefined : new MapStage(reached.routed);
@@ -801,7 +807,7 @@ export async function askPopulatedProjection<T>(
     // ONE tree, in a database nothing else can reach, built fresh for this call
     // from this run's own rows and only the relations the plan names.
     const hydrated = await hydrateRunDatabase({ projection, blobReferences: run.blobReferences, rowSets: staged.sources, ...(staged.dataValues === undefined ? {} : { dataValues: staged.dataValues }) }, plan);
-    const given = mapsGiven(root, reached, mapStage, holding.store);
+    const given = mapsGiven(root, reached, mapStage, holding.store, run.modulesPrinted);
     try {
       if (given.relations.length > 0) await hydrated.writeMaps(given.relations);
     } catch (error) {

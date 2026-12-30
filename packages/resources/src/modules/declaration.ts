@@ -23,8 +23,11 @@ const ColumnSchema = z.discriminatedUnion('type', [
   }).refine(({ max, oneOf }) => (max === undefined) !== (oneOf === undefined), 'Give text either `max` or `oneOf`'),
 ]);
 
+/** The name of a map's table. */
+export const TableNameSchema = AdopterNameSchema.refine((name) => name !== 'routes', 'VAT keeps the name `routes` for its own table of each map');
+
 const TablesSchema = keyedRecord(
-  AdopterNameSchema.refine((name) => name !== 'routes', 'VAT keeps the name `routes` for its own table of each map'),
+  TableNameSchema,
   keyedRecord(AdopterNameSchema.refine((name) => !ADDED_COLUMNS.has(name), 'VAT adds a column of this name to the row'), ColumnSchema)
     .refine((columns) => Object.keys(columns).length > 0, 'Declare a column'),
 ).refine((tables) => Object.keys(tables).length > 0, 'Declare a table');

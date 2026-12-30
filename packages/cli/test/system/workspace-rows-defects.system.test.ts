@@ -64,7 +64,7 @@ async function answer(root: string): Promise<ArmAnswer> {
       logger: { info: noop, warn: noop, error: noop, debug: noop },
       statements: [...Object.values(checks).map((check) => check.sql), ...Object.values(DATA_ANSWERS)],
       base: undefined,
-      watched: undefined,
+      watched: undefined, modulesPrinted: undefined,
     },
     (ask, provenance, extent, _projection, columnsOf, rowSetFindings) => {
       const { issues } = runProjectChecks({ builtins: [], checks, only: undefined, ask, columnsOf, maps: {}, validation: undefined, ...extent, warn: noop });

@@ -78,7 +78,7 @@ export function askOverProjection<T>(
       base: undefined,
       cache: undefined,
       keepsRowSetsPrivately: options.privateDirectory !== undefined,
-      foundTooFull: () => undefined,
+      foundTooFull: () => undefined, modulesPrinted: undefined,
       populationRun,
       populationStart: performance.now(),
     },

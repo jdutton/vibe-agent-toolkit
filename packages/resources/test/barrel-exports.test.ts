@@ -326,6 +326,7 @@ const BARREL_EXPORTS = [
   'isStoredRowsEvicted',
   'isVatCacheRootEntryName',
   'issuesFromCheckRows',
+  'keepsNothing',
   'keyContent',
   'keyedContentKeys',
   'listingRefusalRemedy',
@@ -435,6 +436,7 @@ const BARREL_EXPORTS = [
   'withParseDispatcher',
   'withPopulationRun',
   'withRunPopulation',
+  'withoutDiskCaches',
   'wrapLinkAuthDepsWithMemo',
   'writeArdManifest',
 ];

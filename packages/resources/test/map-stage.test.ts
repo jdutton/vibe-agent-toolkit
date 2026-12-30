@@ -33,7 +33,9 @@ const MARKED = moduleOf('{ marks: { at: { type: \'integer\' } }, notes: { note: 
 const MAYBE = moduleOf('{ notes: { note: { type: \'text\', max: 1024, nullable: true } } }', 'return { notes: [{ note: text }] };');
 const KINDS = moduleOf('{ hits: { kind: { type: \'text\', oneOf: [\'a\', \'b\'] } } }', 'return { hits: [{ kind: text }] };');
 
-const MODULES = { raw_lines: LINES, raw_fails: FAILS, raw_nuls: NULS, raw_kinds: KINDS, raw_marked: MARKED, raw_maybe: MAYBE };
+const PRINTS = moduleOf('{ hits: { at: { type: \'integer\' } } }', 'console.log("read", text); return { hits: [] };');
+
+const MODULES = { raw_prints: PRINTS, raw_lines: LINES, raw_fails: FAILS, raw_nuls: NULS, raw_kinds: KINDS, raw_marked: MARKED, raw_maybe: MAYBE };
 type Name = keyof typeof MODULES;
 const loaded = new Map<Name, LoadedMap>();
 beforeAll(async () => {
@@ -81,6 +83,7 @@ async function staged({ maps, files, unmapped = [], root = '/repo', over = {}, s
     gitContentPaths: () => undefined,
     content: { read: ({ absolutePath }) => Promise.resolve(keyed.get(absolutePath.slice(root.length + 1)) ?? null), readUnkeyed: () => Promise.reject(new Error('every file is keyed')) },
     runJob: jobsHere(),
+    keepsPrinted: false,
     ...over,
   }));
   await runDataStage(stageInput(data, { demand: data.length > 0 ? EVERYTHING : NO_INSTANCE_DEMANDED, rowBytesHeld: held, maps: stage, ...(store === undefined ? {} : { store }) }));
@@ -264,6 +267,25 @@ describe('a file that gives no rows', () => {
       return [...routesOf(result, 'raw_lines'), ...routesOf(result, 'raw_nuls')];
     }));
     expect(codes).toEqual(['BLOB_UNREADABLE', 'BLOB_CONTENT_CHANGED'].map((code) => [['a.txt', 'refused', code], ['a.txt', 'refused', code]]));
+  });
+});
+
+describe('what the maps of a run print', () => {
+  const files = { '.env': TOKEN, 'b.txt': 'two', 'a.txt': 'one', 'same.txt': 'two' };
+
+  it('is kept for a caller that asks, once for each text, in the order of the files', async () => {
+    expect((await staged({ maps: { raw_prints: { exclude: ['.env'] } }, files, over: { keepsPrinted: true } })).printed).toEqual(['read two', 'read one']);
+    expect((await staged({ maps: { raw_prints: {} }, files })).printed).toEqual([]);
+  });
+
+  it('is withheld for a credential file, though not that it printed', async () => {
+    const { printed } = await staged({ maps: { raw_prints: {} }, files, over: { keepsPrinted: true } });
+    expect(printed).toEqual(['(withheld: the file is on the list of credential files)', 'read two', 'read one']);
+  });
+
+  it('holds what a module printed as it failed to load', async () => {
+    const load = (): ReturnType<ReachedMap['load']> => Promise.resolve({ ok: false, refusal: { code: 'CONFIG_INVALID', message: 'no', printed: ['loading'] } });
+    expect((await staged({ maps: { raw_prints: {} }, files, over: { keepsPrinted: true, maps: [reached('raw_prints', 'raw_prints', load)] } })).printed).toEqual(['loading']);
   });
 });
 

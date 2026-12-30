@@ -13,6 +13,7 @@ import { repositoryFiles } from '../../src/modules/files.js';
 import type { RunModuleJob } from '../../src/modules/jobs.js';
 import { loadMap, type LoadedMap, type MapLoad, reads } from '../../src/modules/load-map.js';
 import { type MapOutcome, mapRaw } from '../../src/modules/map-raw.js';
+import { textSearchModule } from '../../src/modules/text-search.js';
 import type { ParsePool } from '../../src/parse-pool.js';
 import { answering, ENTRY, factsOf as facts, filesOf } from '../helpers/map-modules.js';
 import { limitedPools, sharedPool } from '../parse-limit-fixtures.js';
@@ -50,6 +51,11 @@ describe('a map on a parse thread', () => {
 
   it('that never returns is stopped at the time limit, and the maps beside it have their rows', async () => {
     expect(await mapped(tight({ timeMs: 300 }), [LENGTH, answering('for (;;);'), LENGTH], [TEXT], shared())).toStrictEqual([facts('8'), refused('The map ran longer than 0.3 s'), facts('8')]);
+  });
+
+  it('is stopped there too when a search\'s pattern backtracks without end', async () => {
+    const search = textSearchModule({ any_a: { match: 'a' }, never_ends: { match: '^(a+)+$' } });
+    expect(await mapped(tight({ timeMs: 300 }), [search, LENGTH], [`${'a'.repeat(60)}!`], shared())).toStrictEqual([refused('The map ran longer than 0.3 s'), facts('61')]);
   });
 
   it('is held to the limits of its pool: its rows, its file and its module', async () => {

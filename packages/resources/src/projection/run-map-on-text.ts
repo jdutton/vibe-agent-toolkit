@@ -21,7 +21,7 @@ import { asSqlRow } from './map-relations.js';
 export type SqlRow = Readonly<Record<string, string | number | null>>;
 export type SqlRows = Readonly<Record<string, readonly SqlRow[]>>;
 /** What the modules gave `console`, a line each. */
-interface Printed { readonly printed: readonly string[] }
+export interface Printed { readonly printed: readonly string[] }
 export type RunResult = Printed & (
   | { readonly outcome: 'rows'; readonly tables: SqlRows }
   | { readonly outcome: 'failed'; readonly code: string; readonly message: string });

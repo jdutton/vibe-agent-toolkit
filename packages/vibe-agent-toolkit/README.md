@@ -77,6 +77,29 @@ const result = await runMapOnText({ config, map: 'long_lines_raw', kind: 'raw', 
 
 It has no path, so it withholds nothing: test with made-up tokens.
 
+### Testing a check
+
+`runCheckOnFiles` runs a whole check of your config, with its maps, over the files you give it:
+
+```ts
+import { runCheckOnFiles } from 'vibe-agent-toolkit/testing';
+
+const config = new URL('../vibe-agent-toolkit.config.yaml', import.meta.url);
+const result = await runCheckOnFiles({ config, check: 'no-home-paths', files: { 'docs/a.md': '/home/someone\n' } });
+// { outcome: 'failed', rows: [{ path: 'docs/a.md', finding_line: 1 }], findings: [], examined: 1, printed: [] }
+```
+
+It gives what `vat resources check --check no-home-paths` would, over a repository that holds only those files, and
+stores nothing. `rows` are what the SQL selected, also where a run could not use them and reports none.
+`findings` are all others, such as a file no map could read. The outcome is `broken` when the check gave no answer or
+examined nothing it may not: its map could not be used, say, or no file reached it. It is `failed` when an error is
+left, and `passed` otherwise, warnings or not. `printed` is what the modules print, and a warning when the SQL names a
+column nearly as VAT does (`line` for `finding_line`). What a map prints for a credential file is withheld. An
+`unmapped` glob that meets none of the files is not reported, and every file counts, one your `.gitignore` names too.
+Over no files the outcome is `broken`. A path must be relative, with forward slashes. It needs git, and
+each call makes a small repository, and lists your own when the check reaches a module of yours, so give one call many
+files rather than making many calls.
+
 ## Documentation
 
 - [CLI Reference](../cli/docs/index.md) - Complete command documentation (or run `vat --help --verbose`)
