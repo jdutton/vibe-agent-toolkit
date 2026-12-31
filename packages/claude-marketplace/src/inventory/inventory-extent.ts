@@ -51,7 +51,7 @@
  * ⚠️ **And the arms are not equal in the no-tracker state, which is a fact about
  * the WALKER and is stated here so it is not read as absent.** `walkLinkGraph`'s
  * gitignore branch does not need a tracker: with none it spawns
- * `git check-ignore` per target (`readGitignored`), so it still refuses ignored
+ * `git check-ignore` per target (`readShipping`), so it still refuses ignored
  * targets. The closure cannot, because its only gitignore input is a column that
  * a tracker-less population never fills. The two therefore agree in the
  * no-tracker state only on a corpus with no gitignored link targets — which is
@@ -60,7 +60,7 @@
  *
  * ## `exists` is part of the gitignore rule, not decoration
  *
- * `classifyGitignored` returns early on `!facts.exists`, because neither ignore
+ * `classifyShipping` returns early on `!facts.exists`, because neither ignore
  * oracle can be trusted about a path that is not there — `GitTracker`'s active
  * set contains only paths that exist, so a typo'd link would otherwise read as
  * "absent, therefore ignored". The declaration reproduces the guard by making the
@@ -141,7 +141,7 @@ export const INVENTORY_REFUSED_NAVIGATION_FILE = 'INVENTORY_REFUSED_NAVIGATION_F
 /** `classifyExclusion`'s `agent-instruction-file`. */
 export const INVENTORY_REFUSED_AGENT_INSTRUCTION_FILE = 'INVENTORY_REFUSED_AGENT_INSTRUCTION_FILE';
 
-/** `classifyGitignored`'s `gitignored`, existence-gated exactly as that branch is. */
+/** `classifyShipping`'s `gitignored`, existence-gated exactly as that branch is. */
 export const INVENTORY_REFUSED_GITIGNORED = 'INVENTORY_REFUSED_GITIGNORED';
 
 /** The `resources.kind` a directory entity carries — see `skill-extent.ts`'s note. */

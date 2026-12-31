@@ -169,7 +169,7 @@ export interface WalkLinkGraphOptions {
    * - The target does not yet exist on disk ({@link checkDeferred}, the FIRST
    *   discriminator in {@link classifyExclusion}) — covered via dest OR source.
    * - The target exists, is gitignored, AND is covered as a DEST (the
-   *   gitignore branch, {@link classifyGitignored}) — the expected state of a
+   *   gitignore branch, {@link classifyShipping}) — the expected state of a
    *   build artifact once a build has run, not a leak. Source-only coverage
    *   does NOT exempt an existing, gitignored target: a `files:` source is a
    *   real file the author pointed at, and the leak signal is wanted.
@@ -507,6 +507,7 @@ export const REFUSED_AS: Readonly<Record<ShippingRefusal['why'], NonNullable<Lin
   git: OUTSIDE,
   repository: OUTSIDE,
   untracked: OUTSIDE,
+  submodule: UNREADABLE,
   'no-answer': UNREADABLE,
   unreadable: UNREADABLE,
 };

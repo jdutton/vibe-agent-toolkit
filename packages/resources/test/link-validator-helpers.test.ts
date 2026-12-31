@@ -62,8 +62,8 @@ function makeOptions(overrides: Partial<GitIgnoreCheckOptions> = {}): GitIgnoreC
 }
 
 /** One file may not ship. */
-function refuseOnly(refused: string, why: ShippingRefusal['why'], byLink = false): void {
-  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, namedBy: 'document', ...(byLink && { link: refused }) } : { from: path }));
+function refuseOnly(refused: string, why: ShippingRefusal['why'], byLink = false, askGitIn?: string): void {
+  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, namedBy: 'document', ...(byLink && { link: refused }), ...(askGitIn !== undefined && { askGitIn }) } : { from: path }));
 }
 
 /** A DeferredArtifacts model whose only entry's `dest` is `relPath` (project-root-relative). */
@@ -432,16 +432,23 @@ describe('gitIgnoreSafetyIssue', () => {
     ['no-answer', true, 'LINK_TARGET_UNREADABLE', 'git gave no answer about'],
     // Nothing is shipped here, and with no link to follow there is nothing git was needed for.
     ['no-answer', false, undefined, ''],
+    ['submodule', true, 'LINK_TARGET_UNREADABLE', 'a submodule whose own repository is not there'],
+    ['submodule', false, undefined, ''],
     ['unreadable', false, 'LINK_TARGET_UNREADABLE', 'the system would not show'],
     ['repository', true, undefined, ''],
     ['git', true, undefined, ''],
     ['outside', true, undefined, ''],
   ] as const)('says why a target may not ship: %s, by a link: %s', (why, byLink, code, said) => {
-    refuseOnly(TARGET_FOO, why, byLink);
+    refuseOnly(TARGET_FOO, why, byLink, PROJECT_ROOT);
     const issue = gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions());
     expect(issue?.code).toBe(code);
     expect(issue?.message ?? '').toContain(said);
     expect(issue?.message ?? '').not.toContain('ship');
+  });
+
+  it('leaves a file outside the project that git gave no answer about to the check of what is outside it', () => {
+    refuseOnly(TARGET_FOO, 'no-answer', true);
+    expect(gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions())).toBeNull();
   });
 
   it('returns null when skipGitIgnoreCheck is true', () => {

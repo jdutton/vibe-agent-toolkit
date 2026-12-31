@@ -1214,8 +1214,9 @@ function uncheckedTargetIssue(
   projectRoot: string,
 ): ValidationIssue | null {
   if (fault === null) {
-    // Nothing is shipped here: git's silence matters only for what a link leads to.
-    if (refusal?.why !== 'unreadable' && !(refusal?.why === 'no-answer' && refusal.link !== undefined)) return null;
+    // Nothing is shipped here: git's silence matters only for what a link leads to in the project.
+    const isUnanswered = refusal?.why === 'no-answer' || refusal?.why === 'submodule';
+    if (refusal === undefined || !(refusal.why === 'unreadable' || (isUnanswered && refusal.link !== undefined && refusal.askGitIn !== undefined))) return null;
     const { is, remedy } = shippingRefusalWords(refusal, projectRoot);
     return createRegistryIssue(
       'LINK_TARGET_UNREADABLE',

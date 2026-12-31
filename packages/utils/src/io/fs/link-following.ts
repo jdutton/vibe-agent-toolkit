@@ -193,7 +193,7 @@ function walkWhole(start: string, flavor: PathFlavor): LinkChain {
 }
 
 /** The links on the way to a path, where each really stands, and the file or folder it ends at. */
-export interface LinksOnTheWay {
+interface LinksOnTheWay {
   readonly links: readonly string[];
   readonly end: string;
   readonly isFolder: boolean;

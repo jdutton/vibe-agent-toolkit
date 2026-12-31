@@ -898,8 +898,8 @@ export const CODE_REGISTRY = {
   FRONTMATTER_LINK_TO_GITIGNORED: entry(
     'finding',
     'error',
-    'A frontmatter URI reference targets a gitignored file.',
-    'Reference a tracked target.',
+    'A frontmatter URI reference leads to a gitignored file.',
+    'Reference a file git tracks.',
     'frontmatter_link_to_gitignored',
   ),
   FRONTMATTER_UNKNOWN_LINK: entry(

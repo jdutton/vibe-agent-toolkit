@@ -1226,6 +1226,7 @@ describe('walkLinkGraph', () => {
       ['outside', 'outside-project', 'LINK_OUTSIDE_PROJECT'],
       ['ignored', 'gitignored', 'LINK_TO_GITIGNORED_FILE'],
       ['ignored-link', 'gitignored', 'LINK_TO_GITIGNORED_FILE'],
+      ['submodule', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
       ['no-answer', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
       ['unreadable', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
       ...(['git', 'repository', 'untracked'] as const).map((why) => [why, 'outside-project', 'LINK_OUTSIDE_PROJECT'] as const),
@@ -1731,7 +1732,7 @@ describe('walkLinkGraph', () => {
     // ⭐ The gitignore adjacency is the one that MATTERS most, because it is the
     // only cascade boundary the pass-1′ restructure actually relocated: the
     // first seven discriminators stayed inside one function as statement order,
-    // while gitignore moved out to `classifyGitignored` and is now sequenced by
+    // while gitignore moved out to `classifyShipping` and is now sequenced by
     // a `??` expression. Swapping those two operands leaves every OTHER test in
     // this file green — verified by executing that mutant — because each of them
     // builds a target that matches exactly one branch. This is the fixture that

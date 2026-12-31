@@ -68,8 +68,8 @@ const CASES: Readonly<Record<string, Case>> = {
   'git-entry-spelled': { to: '../../.git/config', entry: true, answer: OUTSIDE, called: GITS },
   // A repository inside the project answers for its own files; a link into it leads out of this one.
   'clone-ignored': { to: '../../tools/clone/own.txt', answer: IGNORED },
-  'clone-untracked': { to: '../../tools/clone/prod.key', answer: OUTSIDE, called: UNTRACKED },
-  'clone-link': { to: 'k.txt', links: { 'k.txt': '../../tools/clone/prod.key' }, answer: OUTSIDE, called: REPOSITORY, leadsTo: 'tools/clone/prod.key' },
+  'clone-untracked': { to: '../../tools/clone/prod.txt', answer: OUTSIDE, called: UNTRACKED },
+  'clone-link': { to: 'k.txt', links: { 'k.txt': '../../tools/clone/prod.txt' }, answer: OUTSIDE, called: REPOSITORY, leadsTo: 'tools/clone/prod.txt' },
   'clone-tracked': { to: '../../tools/clone/r.txt', answer: 'ships' },
   'submodule-untracked': { to: '../../vend/prod.key', answer: OUTSIDE, called: UNTRACKED },
   // Nor does the project hold a repository in a folder it ignores, whatever that repository says of its own files.
@@ -78,6 +78,10 @@ const CASES: Readonly<Record<string, Case>> = {
   'private-clone-entry-link': { to: '../../private/clone/l.txt', entry: true, answer: IGNORED, leadsTo: 'private/clone/r.txt' },
   'private-clone-entry': { to: '../../private/clone/own.txt', entry: true, answer: 'ships' },
   'private-worktree-text': { to: '../../private/tree/shared/s.txt', answer: IGNORED },
+  // The same where the pattern is of what the folder holds, and not of the folder.
+  'private-contents-text': { to: '../../own/r.txt', answer: IGNORED },
+  'private-contents-entry-link': { to: '../../own/l.txt', entry: true, answer: IGNORED, leadsTo: 'own/r.txt' },
+  'private-contents-worktree': { to: '../../wt/f/shared/s.txt', answer: IGNORED },
   // The package manager's ignored link leads to a workspace, and a link the workspace holds leads on.
   'workspace-entry': { to: '../../node_modules/@x/lib/prompts/h.md', entry: true, answer: IGNORED, leadsTo: 'hidden/h.md' },
   'workspace-pattern': { to: '../../node_modules/@x/lib/prompts/*.md', entry: true, answer: IGNORED, leadsTo: 'hidden/h.md' },
@@ -167,7 +171,7 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     writeFileTree(safePath.join(project, 'vend'), { '.gitignore': 'private.*\n', 'pub.md': `# P\n\n${OPEN}\n`, 'private.md': `# P\n\n${SECRET}\n`, 'private.txt': `${SECRET}\n` });
     commitTestFixture(safePath.join(project, 'vend'));
     writeFileTree(project, {
-      '.gitignore': 'hidden/\ngen/\ndist/\nnode_modules/\n*.key\n.env\nlocal.txt\n/local\n/config/key.txt\n/private/\n/swapped\n/out/\nhid/\n',
+      '.gitignore': 'hidden/\ngen/\ndist/\nnode_modules/\n*.key\n.env\nlocal.txt\n/local\n/config/key.txt\n/private/\n/own/*\n!/own/.gitkeep\n/wt/*/*\n/swapped\n/out/\nhid/\n',
       'package.json': '{"name":"x","version":"1.0.0"}',
       'hidden/t.txt': `${SECRET}\n`,
       'hidden/h.md': `# H\n\n${SECRET}\n`,
@@ -213,12 +217,16 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     // What the project never committed: a clone, a key in the submodule, and what git keeps to itself.
     writeFileTree(project, { 'tools/clone/r.txt': `${OPEN}\n`, 'tools/clone/.gitignore': 'own.txt\n', 'tools/clone/own.txt': `${SECRET}\n`, 'vend/prod.key': `${SECRET}\n`, '.git/modules/vend/config': `# ${SECRET}\n` });
     commitTestFixture(safePath.join(project, 'tools/clone'));
-    writeFileTree(project, { 'tools/clone/prod.key': `${SECRET}\n` });
-    writeFileTree(project, { 'private/clone/r.txt': `${SECRET}\n`, 'private/clone/own.txt': `${OPEN}\n` });
-    makeLinks(LINKS, project, { 'private/clone/l.txt': 'r.txt' });
-    commitTestFixture(safePath.join(project, 'private/clone'));
-    runGitOrThrow(['worktree', 'add', '--quiet', 'private/tree'], { cwd: project });
-    writeFileTree(project, { 'private/tree/shared/s.txt': `${SECRET}\n` });
+    writeFileTree(project, { 'tools/clone/prod.txt': `${SECRET}\n` });
+    writeFileTree(project, { 'private/clone/r.txt': `${SECRET}\n`, 'private/clone/own.txt': `${OPEN}\n`, 'own/r.txt': `${SECRET}\n` });
+    for (const clone of ['private/clone', 'own']) {
+      makeLinks(LINKS, project, { [`${clone}/l.txt`]: 'r.txt' });
+      commitTestFixture(safePath.join(project, clone));
+    }
+    for (const tree of ['private/tree', 'wt/f']) {
+      runGitOrThrow(['worktree', 'add', '--quiet', '--detach', tree], { cwd: project });
+      writeFileTree(project, { [`${tree}/shared/s.txt`]: `${SECRET}\n` });
+    }
     for (const path of ['.git/config', 'tools/clone/.git/config']) appendFileSync(safePath.join(project, path), `# ${SECRET}\n`);
   });
   afterAll(() => { cleanupTestTempDir(temp); });

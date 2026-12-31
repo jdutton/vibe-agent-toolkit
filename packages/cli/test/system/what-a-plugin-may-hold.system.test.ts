@@ -55,7 +55,7 @@ describe.skipIf(LINKS === null)('what a plugin may hold', () => {
     const at = safePath.join(temp, name, 'project');
     writeFileTree(at, {
       '../outside/c.txt': `${SECRET}\n`,
-      '.gitignore': 'hidden/\ndist/\nnode_modules/\n/CHANGELOG.md\nout/\n.env\n',
+      '.gitignore': 'hidden/\ndist/\nnode_modules/\n/CHANGELOG.md\nout/\n.env\nown/*\n',
       'package.json': '{"name":"x","version":"1.0.0"}',
       'hidden/t.txt': SECRET,
       'hidden/h.md': `# H\n\n${SECRET}\n`,
@@ -95,24 +95,26 @@ describe.skipIf(LINKS === null)('what a plugin may hold', () => {
 
   it('names a license, readme and changelog that became such links after the build: publish', async () => {
     const { at, vat } = plant('published', {
-      'legal.txt': OPEN, 'notes.md': `## [Unreleased]\n\n- ${OPEN}\n`, 'readme.md': OPEN,
-      'vibe-agent-toolkit.config.yaml': configOf({ license: './legal.txt', changelog: 'notes.md', readme: 'readme.md' }, [{ name: 'plug', source: 'plug', skills: [] }]),
+      'legal.txt': OPEN, 'notes.md': `## [Unreleased]\n\n- ${OPEN}\n`, 'own/readme.md': OPEN, 'own/r.md': `# R\n\n${SECRET}\n`,
+      'vibe-agent-toolkit.config.yaml': configOf({ license: './legal.txt', changelog: 'notes.md', readme: 'own/readme.md' }, [{ name: 'plug', source: 'plug', skills: [] }]),
       'hidden/notes.md': `## [Unreleased]\n\n- ${SECRET}\n`,
     }, {});
+    // A clone, whose files the project ignores by a pattern of what the folder holds.
+    commitTestFixture(safePath.join(at, 'own'));
     const remote = safePath.join(temp, 'published/remote');
     for (const args of [['init', '--bare', remote], ['remote', 'add', 'origin', remote]]) expect(runGit(args, { cwd: at }).ok).toBe(true);
     const built = await vat(['build']);
     expect(built.status, built.said).toBe(0);
     const before = await vat(PUBLISH);
     expect(before.status, before.said).toBe(0);
-    const turned = { 'legal.txt': 'hidden/t.txt', 'notes.md': 'hidden/notes.md', 'readme.md': 'hidden/h.md' };
+    const turned = { 'legal.txt': 'hidden/t.txt', 'notes.md': 'hidden/notes.md', 'own/readme.md': 'r.md' };
     for (const path of Object.keys(turned)) rmSync(safePath.join(at, path));
     if (LINKS !== null) makeLinks(LINKS, at, turned);
     const { status, said } = await vat(PUBLISH);
     expect(status, said).toBe(2);
     expect(said).not.toContain(SECRET);
     const flat = said.replaceAll(/\s+/g, ' ');
-    expect(Object.entries(turned).filter(([path, target]) => !flat.includes(`${path} is reached by a symbolic link that leads to ${target}`))).toEqual([]);
+    expect(Object.entries(turned).filter(([path, target]) => !flat.includes(`${path} is reached by a symbolic link that leads to ${path.includes('own/') ? 'own/' : ''}${target}`))).toEqual([]);
   });
 
   it('refuses a link from a plugin to a file nobody committed, with a repository and without', async () => {

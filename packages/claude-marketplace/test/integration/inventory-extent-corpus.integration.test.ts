@@ -25,7 +25,7 @@
  * - **Tracker supplied.** The walker answers gitignore from the active set; the
  *   projection fills `resource_realizations.gitignored`, and the declaration's
  *   `flags` rule can refuse on it. Both arms can see the same fact.
- * - **No tracker.** The walker still answers — `readGitignored` spawns
+ * - **No tracker.** The walker still answers — `readShipping` spawns
  *   `git check-ignore` per target — while the projection's `gitignored` column is
  *   `false` on every row, because `FilesystemExtentContributor` fills it only from
  *   a tracker it was given. The closure therefore CANNOT refuse a gitignored

@@ -200,7 +200,7 @@ type DeclaredExcludeRule =
  * than a count is the definition: every `SKILL_REFUSED_*` constant below is a
  * member, so adding a branch adds a member without falsifying this line. (The
  * branches come from three classifiers, not one: `classifyExclusion`,
- * `classifyPathKind` and `classifyGitignored` — each label's own doc line names
+ * `classifyPathKind` and `classifyShipping` — each label's own doc line names
  * which.)
  *
  * SCREAMING_SNAKE because they land in `realization_conditions.code`, whose two
@@ -238,7 +238,7 @@ export const SKILL_REFUSED_PATTERN_MATCHED = 'SKILL_REFUSED_PATTERN_MATCHED';
  */
 export const SKILL_REFUSED_SKILL_DEFINITION = 'SKILL_REFUSED_SKILL_DEFINITION';
 
-/** `classifyGitignored`'s `gitignored`, existence-gated exactly as that branch is. */
+/** `classifyShipping`'s `gitignored`, existence-gated exactly as that branch is. */
 export const SKILL_REFUSED_GITIGNORED = 'SKILL_REFUSED_GITIGNORED';
 
 /**
@@ -261,7 +261,7 @@ const SKILL_DEFINITION_BASENAME = 'SKILL.md';
 /**
  * The realization columns {@link SKILL_REFUSED_GITIGNORED} refuses on.
  *
- * A CONJUNCTION, and both halves are load-bearing: `classifyGitignored` returns
+ * A CONJUNCTION, and both halves are load-bearing: `classifyShipping` returns
  * early on `!facts.exists` because neither ignore oracle can be trusted about a
  * path that is not there (a `GitTracker`'s active set holds only existing paths,
  * so every typo'd link would read as "absent, therefore ignored"). Read
@@ -305,7 +305,7 @@ const GITIGNORED_FLAGS: Readonly<Record<string, boolean>> = { gitignored: true, 
  *    that silence for every closure by skipping a reference to `closureFrom`.
  * 5. **one rule per `excludeReferencesFromBundle` rule**, in declared order —
  *    see below.
- * 6. **`gitignored ∧ exists`** — LAST, matching `classifyGitignored`'s position
+ * 6. **`gitignored ∧ exists`** — LAST, matching `classifyShipping`'s position
  *    at the end of the cascade, and present only when the population can answer
  *    the question at all. `resource_realizations.gitignored` is filled by
  *    `FilesystemExtentContributor` only when the population was given a
@@ -316,7 +316,7 @@ const GITIGNORED_FLAGS: Readonly<Record<string, boolean>> = { gitignored: true, 
  * ⚠️ **The gitignore rule is where the two arms stop being symmetric in the
  * no-tracker state, and that is a fact about the WALKER.**
  * `walkLinkGraph`'s branch needs no tracker: with none it spawns `git
- * check-ignore` per target (`readGitignored`), so it refuses ignored targets
+ * check-ignore` per target (`readShipping`), so it refuses ignored targets
  * anyway. The closure's only gitignore input is a column a tracker-less
  * population never fills, so the two agree in that state only on a corpus with
  * no gitignored link target.

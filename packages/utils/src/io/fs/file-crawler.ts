@@ -372,7 +372,7 @@ function gitListingOf(
   listing: Parameters<typeof gitLsFiles>[0],
 ): { path: string; isKnownFile: boolean }[] | null {
   if (isRecordEnough === undefined || listing.includeUntracked !== true) return gitLsFiles(listing)?.map((path) => ({ path, isKnownFile: false })) ?? null;
-  return gitLsRecorded(listing)?.map(({ path, isRecordedFile }) => ({ path, isKnownFile: isRecordedFile && isRecordEnough(path) })) ?? null;
+  return gitLsRecorded(listing)?.map(({ path, recorded }) => ({ path, isKnownFile: recorded === 'file' && isRecordEnough(path) })) ?? null;
 }
 
 export function crawlDirectorySync(options: CrawlOptions): string[] {

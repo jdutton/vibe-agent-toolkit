@@ -109,21 +109,23 @@ It is asked about files. The first that applies decides:
 | No link on the way, and the config or the plugin's folder names it | ships, ignored or not |
 | Git or the system gives no answer | refused |
 | The links and the file are not all in one repository | refused |
-| A repository around the file's own ignores that one's folder: a clone or a git worktree in an ignored folder | refused, as ignored |
 | No repository: every link and the file are in the project's folder | ships, else refused |
 | The file is ignored | refused |
-| It is untracked, and outside the config's folder | refused |
+| It is in a submodule whose own repository is not there | refused |
+| It is untracked, and outside the config's folder or in another repository | refused |
 | A document names it through a link that is itself ignored | refused: nobody else has that link |
 | Otherwise | ships |
 
 So an ignored file ships only where the config or a plugin's own folder holds it by a path with no link on it. What made the
 link does not matter: a package manager's, a workspace's and a build's own link are judged as any other. Links above the
-project's folder are not judged: the user opened the project through them. A Windows junction is a link. Letter case, the
+project's folder are not judged, however a path or a link's text goes through them: the user opened the project that way. A Windows junction is a link. Letter case, the
 Unicode form and Windows short names give the answer of the name on disk.
 
-Of the repositories around the file's own, each is asked up to the project's, and none above it: a project is often itself a
-worktree in an ignored folder. A submodule is in the index of the one around it, so it is not ignored, whatever pattern its
-folder matches.
+**Which repository says so.** The project's own is asked first, then each one nested in it on the way to the file, outermost
+first, and none above the project's: a project is often itself a worktree in an ignored folder. Each is asked about the file
+itself. The first that tracks or ignores it decides; after the innermost, the file is untracked. So what the project ignores
+is refused though a clone or a worktree there tracks it, and what the project tracks ships though its folder has a `.git` of its
+own. Where the project holds a submodule, the submodule is asked. A document's link is asked about in the same way.
 
 - **A plugin's `source:` that is a link** must lead to a folder of the same repository that git tracks a file in. Each file in
   it is then judged by itself. A link that leaves the plugin's folder is refused whatever it leads to.
