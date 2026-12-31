@@ -117,7 +117,7 @@ async function expectPrimedStoreSettled(arm: ValidateArm, committed: ReadonlyMap
   expect(new Set(keys).size, 'the primed store keys every member').toBe(DISTINCT_KEYS);
   const [file] = storeFilesUnder(arm.storeDir);
   if (file === undefined) throw new Error(`no projection store under ${arm.storeDir}`);
-  const store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(file, '..'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: safePath.join(file, '..'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   try {
     const rows = (await store.readBlobFacts(keys, ALL_BLOB_REQUEST)).rows;
     expect(uncoveredContentKeys(rows, keys), 'uncovered keys in the primed store').toEqual([]);

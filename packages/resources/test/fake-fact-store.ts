@@ -60,6 +60,7 @@ import type {
 import { assertWholeRowSet, reduceSubjectText, storedReduceSpecs } from '../src/projection/store.js';
 import type { ReferenceSyntacticForm } from '../src/schemas/projection-blobs.js';
 import type { RootlessRows } from '../src/schemas/stored-reduce.js';
+import { EVICTION_LEAVES } from '../src/testing/writer-contract-shared.js';
 
 import { inOwnRun } from './helpers/population-run.js';
 
@@ -295,9 +296,10 @@ export type SuppliedInstance = Pick<RowSetInstanceDescriptor, 'instance' | 'tabl
 const BUILT_IN_INSTANCES: readonly SuppliedInstance[] = [...Map.groupBy(ROW_SET_SPECS, (spec) => spec.instance)].map(([instance, tables]) => ({ instance, tables }));
 
 /**
- * The members of one tier past its budget, as the real store's past-budget statement: the held
+ * The members a tier past its budget evicts, as the real store's past-budget statement: the held
  * members are never selected (by identity, not by their place in the order) and their bytes count
- * first; the rest follow newest first, and one goes once the running sum passes the budget.
+ * first; the rest follow newest first, and one goes once the running sum passes {@link EVICTION_LEAVES} of
+ * the budget. None goes while the tier is within it.
  *
  * @param ledger - The tier's ledger, oldest stamp first
  * @param held - The members the write held
@@ -306,12 +308,13 @@ const BUILT_IN_INSTANCES: readonly SuppliedInstance[] = [...Map.groupBy(ROW_SET_
  */
 function pastBudget<Member>(ledger: ReadonlyMap<Member, number>, held: ReadonlySet<Member>, budget: number): readonly Member[] {
   const newestFirst = [...ledger].reverse();
+  if (newestFirst.reduce((sum, [, bytes]) => sum + bytes, 0) <= budget) return [];
   let running = 0;
   for (const [member, bytes] of newestFirst) if (held.has(member)) running += bytes;
   return newestFirst.filter(([member, bytes]) => {
     if (held.has(member)) return false;
     running += bytes;
-    return running > budget;
+    return running > budget * EVICTION_LEAVES;
   }).map(([member]) => member);
 }
 

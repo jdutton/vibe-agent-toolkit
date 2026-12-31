@@ -76,7 +76,7 @@ beforeEach(async () => {
   __resetWorkCountersForTest();
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-stored-copy-'));
   const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
-  store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   await store.writeBlobFacts(uncoveredBlobWrite(bundleOf([SECOND_BLOB, FIRST_BLOB, THIRD_BLOB])));
 });
 
@@ -240,7 +240,7 @@ describe('SqliteFactStore.attachedTo', () => {
     const { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } = await import('../../src/store.js');
     // Not safePath.join: it would turn the backslash into a separator.
     const backslashed = `${directory}/${BACKSLASHED_NAME}`;
-    const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: backslashed, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: backslashed, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     if (!(opened instanceof SqliteFactStore)) throw new TypeError('openSqliteFactStore opens a SqliteFactStore');
     const database = new DatabaseSync(':memory:');
     try {

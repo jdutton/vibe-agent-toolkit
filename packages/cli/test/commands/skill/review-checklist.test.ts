@@ -180,6 +180,7 @@ const FALLS_TO_CATCH_ALL: ReadonlySet<string> = new Set([
   'MALFORMED_HTML',
   // About a project's own `resources.maps`, reported by `vat resources check`.
   'MAP_GLOB_INERT',
+  'MAP_GLOB_KIND_MISMATCH',
   'MAP_UNUSED',
   'MARKETPLACE_PLUGIN_SOURCE_MISSING',
   'PACKAGED_TEST_INPUT',

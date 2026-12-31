@@ -18,10 +18,10 @@ export interface CheckResult extends Printed {
 
 type Outcome = Pick<Awaited<ReturnType<typeof runOutcome>>, 'issues' | 'costs'>;
 
-const GLOBS_INERT: ReadonlySet<string> = new Set(['MAP_GLOB_INERT', 'DATA_INCLUDE_GLOB_INERT']);
+const OF_GLOBS: ReadonlySet<string> = new Set(['MAP_GLOB_INERT', 'MAP_GLOB_KIND_MISMATCH', 'DATA_INCLUDE_GLOB_INERT']);
 
-/** What a run says beside a glob that matches nothing: the globs were written for the whole project, not for a few of its files. */
-const ofTheseFiles = ({ issues, costs }: Outcome): Outcome => ({ costs, issues: issues.filter(({ code }) => !GLOBS_INERT.has(code)) });
+/** What a run says beside what it says of the files a glob matches: the globs were written for the whole project, not for a few of its files. */
+const ofTheseFiles = ({ issues, costs }: Outcome): Outcome => ({ costs, issues: issues.filter(({ code }) => !OF_GLOBS.has(code)) });
 
 /** The findings a caller is told: not the check's own rows. */
 function told({ issues }: Outcome, check: string): CheckResult['findings'] {

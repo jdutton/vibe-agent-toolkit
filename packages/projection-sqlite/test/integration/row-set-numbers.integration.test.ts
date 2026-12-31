@@ -41,7 +41,7 @@ import {
   isRowSetTable,
   storedRelationSpecs,
 } from '@vibe-agent-toolkit/resources';
-import { contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredBlobWrite, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
+import { budgetLeaving, contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredBlobWrite, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,6 +95,7 @@ function openAt(name: string, budgets: { readonly blobTierBudgetBytes?: number; 
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+    onTierPastBudget: () => undefined,
     ...budgets,
   });
   opened.push(store);
@@ -320,7 +321,7 @@ function numberedTierCases<Member>(tier: NumberedTier<Member>): void {
     const at = openAt(name);
     await file(at.store);
     const { bytes } = onFile(at, (database) => database.prepare(`SELECT MAX("bytes") AS "bytes" FROM "${tier.ledger}"`).get()) as { bytes: number };
-    const small = openAt(name, { [tier.budget]: KEPT * bytes });
+    const small = openAt(name, { [tier.budget]: budgetLeaving(KEPT * bytes) });
     await tier.write(small.store, [tier.member('last')]);
     expect(membersWithRows(small), 'an eviction left rows, or a member without them').toEqual(trackedTexts(small));
     return trackedTexts(small);

@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type * as Testing from '../../src/testing.js';
 import { memberNames } from '../compile-modules.js';
 import { CAN_LINK, linkedAdopter } from '../linked-adopter.js';
-import { CODES, EXAMPLE_PARTS, EXAMPLE_SERVICES, EXAMPLE_TESTS, README, README_EXAMPLE, README_MAPS, SKILL_EXAMPLE, TS_IMPORTS, TYPE_CHECK, WITHOUT_ASSETS } from '../readme-maps.js';
+import { CHECKS_EXAMPLE, CODES, EXAMPLE_PARTS, EXAMPLE_SERVICES, EXAMPLE_TESTS, README, README_EXAMPLE, README_MAPS, SKILL_EXAMPLE, TS_IMPORTS, TYPE_CHECK, WITHOUT_ASSETS } from '../readme-maps.js';
 
 const MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({
@@ -134,13 +134,15 @@ const TYPED = {
   'typed/tsconfig.json': TYPE_CHECK,
   ...Object.fromEntries(README_MAPS.map((code, at) => [`typed/readme-${String(at)}.ts`, code])),
   ...Object.fromEntries(Object.entries(README_EXAMPLE).filter(([path]) => /\.(?:map|reduce)\.ts$/.test(path)).map(([path, code]) => [`typed/${path}`, code])),
+  'typed/env-reads.map.ts': CHECKS_EXAMPLE['tools/env-reads.map.ts'] ?? '',
   'typed/shared.ts': 'export const LIMIT = 80;\n',
   'typed/importer.ts': "import { LIMIT } from './shared.ts';\nexport const twice = LIMIT * 2;\n",
   'typed/property.ts': 'export class Seen {\n  constructor(readonly name: string) {}\n}\n',
 };
 
 const EXAMPLE = Object.fromEntries(Object.entries(README_EXAMPLE).map(([path, text]) => [`example/${path}`, text]));
-const adopter = linkedAdopter({ ...FILES, ...REDUCES, ...EXAMPLE, ...TYPED });
+const CHECKS = Object.fromEntries(Object.entries(CHECKS_EXAMPLE).map(([path, text]) => [`checks/${path}`, text]));
+const adopter = linkedAdopter({ ...FILES, ...REDUCES, ...EXAMPLE, ...CHECKS, ...TYPED });
 
 const run = (text: string, map = 'raw_words', config = 'vat.yaml', kind = 'raw'): ReturnType<typeof Testing.runMapOnText> =>
   adopter().testing.runMapOnText({ config: adopter().urlOf(config), map, kind: kind as 'raw', text });
@@ -284,6 +286,13 @@ describe.skipIf(!CAN_LINK)('runReduceOnRows', () => {
   });
 });
 
+describe.skipIf(!CAN_LINK)('the worked example of the skill for checks', () => {
+  it('passes the test the skill writes for it', async () => {
+    expect(Object.keys(CHECKS_EXAMPLE)).toEqual(['tools/env-reads.map.ts', 'vibe-agent-toolkit.config.yaml', 'test/env-reads.test.mjs']);
+    await expect(import(adopter().urlOf('checks/test/env-reads.test.mjs').href)).resolves.toBeDefined();
+  });
+});
+
 describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
   it('passes the test the README writes for it', async () => {
     const [test = ''] = EXAMPLE_TESTS;
@@ -302,7 +311,7 @@ describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
     const config = fileURLToPath(adopter().urlOf('typed/tsconfig.json'));
     const { options, fileNames, errors } = ts.parseJsonConfigFileContent(ts.readConfigFile(config, (path) => ts.sys.readFile(path)).config, ts.sys, dirname(config));
     const refused = ts.getPreEmitDiagnostics(ts.createProgram(fileNames, options)).map(({ file, messageText }) => [basename(file?.fileName ?? ''), ts.flattenDiagnosticMessageText(messageText, ' ')]);
-    expect([errors, fileNames.length]).toEqual([[], README_MAPS.length + 6]);
+    expect([errors, fileNames.length]).toEqual([[], README_MAPS.length + 7]);
     expect(refused).toEqual([['property.ts', expect.stringContaining('erasableSyntaxOnly')]]);
   });
 

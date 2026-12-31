@@ -338,7 +338,7 @@ const TIMING_REPEATS = 9;
  * agreement: every assertion here is over the skills the run enumerated, and a
  * run that enumerated none would satisfy all of them.
  */
-const TOTAL_DECLARED_SKILLS = 12;
+const TOTAL_DECLARED_SKILLS = 13;
 
 /** The transitive divergence cause — see {@link DivergenceCause}. */
 const PRUNED = 'pruned-behind-exclusion';
@@ -595,6 +595,9 @@ interface CorpusSkill {
   /** `skills.defaults` merged with `skills.config.<name>`. */
   readonly config: SkillPackagingConfig;
 }
+
+/** Whether a skill declares a rule of its own, so that its declaration has every refusal. Not every skill does, and discovery lists an uncommitted one first. */
+const hasExcludeRule = ({ config }: CorpusSkill): boolean => (config.excludeReferencesFromBundle?.rules ?? []).length > 0;
 
 /** One corpus root, with both arms' inputs prepared. */
 interface Corpus {
@@ -1668,6 +1671,7 @@ describe('skill extent as a shadow of walkLinkGraph, over the real corpus', () =
       'vat-enterprise-org: 1',
       'vat-knowledge-resources: 1',
       'vat-rag: 1',
+      'vat-repo-checks: 1',
       'vat-skill-authoring: 1',
       'vat-skill-distribution: 1',
       'vat-skill-review: 1',
@@ -1697,8 +1701,8 @@ describe('skill extent as a shadow of walkLinkGraph, over the real corpus', () =
     // `REASONS_THIS_CORPUS_CANNOT_REACH` pins both populations at zero — and a
     // zero produced by a MISSING rule is indistinguishable from a zero produced
     // by a corpus with nothing to catch.
-    const sample = corpora[0]?.skills[0];
-    if (sample === undefined) throw new Error('no skills to sample a declaration from');
+    const sample = corpora[0]?.skills.find(hasExcludeRule);
+    if (sample === undefined) throw new Error('no skill with an exclude rule to sample a declaration from');
     expect(refusalLabelsOf(declarationFor(sample, sample.config))).toEqual([
       SKILL_REFUSED_DIRECTORY_TARGET,
       SKILL_REFUSED_NAVIGATION_FILE,
@@ -1876,8 +1880,8 @@ describe('skill extent as a shadow of walkLinkGraph, over the real corpus', () =
     // The opt-out list must name fields and labels that exist, or the control
     // silently becomes a no-op that agrees with everything — the failure mode of
     // every unchecked exclusion list.
-    const sample = corpus.skills[0];
-    if (sample === undefined) throw new Error('no skills to sample a declaration from');
+    const sample = corpus.skills.find(hasExcludeRule);
+    if (sample === undefined) throw new Error('no skill with an exclude rule to sample a declaration from');
     const declaration = declarationFor(sample, sample.config);
     for (const field of NARROWING_FIELDS) {
       expect(Object.keys(declaration as Record<string, unknown>)).toContain(field);

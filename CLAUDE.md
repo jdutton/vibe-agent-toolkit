@@ -230,8 +230,9 @@ directory's `CLAUDE.md`) and read the diff — it must be exactly your edit.
 | `vat-adoption-and-configuration` | New project setup, `vibe-agent-toolkit.config.yaml` orientation, repo structure, vibe-validate integration, npm postinstall |
 | `vat-audit` | `vat audit` on plugins, marketplaces, skills, or settings — including `--compat`, `--exclude`, `--user`, CI use |
 | `vat-enterprise-org` | Anthropic Admin API: org users, cost/usage, workspace skills, `ANTHROPIC_ADMIN_API_KEY` |
-| `vat-knowledge-resources` | Markdown collections, `resources:` config, frontmatter schema validation, `vat resources validate` · Asking the resource projection SQL questions (`vat resources query`) or declaring standing SQL assertions that gate CI (`vat resources check`, `--budget`), with maps and reduces of your own |
+| `vat-knowledge-resources` | Markdown collections, `resources:` config, frontmatter schema validation, `vat resources validate` · Asking the resource projection SQL questions (`vat resources query`), and the tables, config keys and error codes of `vat resources check`, its maps and its reduces |
 | `vat-rag` | `vat rag index` / `vat rag query`, **installing the opt-in RAG backends**, embedding providers, vector stores, chunking |
+| `vat-repo-checks` | Writing or porting a lint, guard script or CI check over many files: whether it is SQL, a map, a reduce or a script, and the traps |
 | `vat-skill-authoring` | Writing or revising a SKILL.md — frontmatter, body, references, packagingOptions, validation overrides |
 | `vat-skill-distribution` | `vat build`, `vat verify`, plugin/marketplace layout, npm publishing, postinstall |
 | `vat-skill-review` | Pre-publication quality review, `vat skill review`, validation-code triage |

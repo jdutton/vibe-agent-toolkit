@@ -60,13 +60,13 @@ interface RunMaps {
   readonly refusals: ReadonlyMap<string, LensRefusal>;
   /** One `MAP_FILE_NO_ROWS` error for each file and code. */
   readonly noRows: readonly ValidationIssue[];
-  /** One `MAP_GLOB_INERT` for each glob that matches nothing, at the severity the project resolves. */
-  readonly inertGlobs: readonly ValidationIssue[];
+  /** One `MAP_GLOB_INERT` for each glob that matches nothing, and one `MAP_GLOB_KIND_MISMATCH` for each whose files its map all skips, at the severity the project resolves. */
+  readonly globFindings: readonly ValidationIssue[];
   /** Whether a map read a credential file, so that a row of it may hold part of one. */
   readonly readsCredentials: (map: string) => boolean;
 }
 
-const NO_MAPS: RunMaps = { relations: [], tallies: {}, refusals: new Map(), noRows: [], inertGlobs: [], readsCredentials: () => false };
+const NO_MAPS: RunMaps = { relations: [], tallies: {}, refusals: new Map(), noRows: [], globFindings: [], readsCredentials: () => false };
 
 /** Takes what the modules of a run print, a line each. */
 export type PrintedSink = (lines: readonly string[]) => void;
@@ -222,14 +222,14 @@ const lensRefusalsOf = (refused: ReadonlyMap<string, { readonly code: 'CONFIG_IN
 /** What the run's maps gave, once the row-set stage is done with `stage`, over the store that holds their rows. */
 export function mapsGiven(root: string, { refusals }: ReachedMaps, stage: MapStage | undefined, store: Parameters<MapStage['result']>[0], modulesPrinted: PrintedSink | undefined): RunMaps {
   if (stage === undefined) return { ...NO_MAPS, refusals };
-  const { staged, refused, noRows, inertGlobs, printed } = stage.result(store);
+  const { staged, refused, noRows, globFindings, printed } = stage.result(store);
   modulesPrinted?.(printed);
   return {
     relations: [...staged.values()].map(({ relations }) => relations),
     tallies: Object.fromEntries([...staged].map(([name, { examined, dropped }]: [string, StagedMap]) => [name, { files: examined, dropped }])),
     refusals: new Map([...refusals, ...lensRefusalsOf(refused)]),
     noRows,
-    inertGlobs: resolveFindings(inertGlobs, resourcesIn(root).validation ?? {}),
+    globFindings: resolveFindings(globFindings, resourcesIn(root).validation ?? {}),
     readsCredentials: (map) => staged.get(map)?.readsCredentials() === true,
   };
 }

@@ -1,6 +1,6 @@
 ---
 name: vat-knowledge-resources
-description: Use when working with VAT resource collections, per-directory frontmatter schema validation, link validation, or the vat resources commands. Covers collection configuration, schema mapping, validation modes, querying the resource projection with SQL via `vat resources query`, declaring standing SQL assertions that gate CI via `vat resources check`, and writing maps and reduces for them (`resources.maps`, `resources.reduces`).
+description: Use when working with VAT resource collections, per-directory frontmatter schema validation, link validation, or the vat resources commands. Covers collection configuration, schema mapping, validation modes, querying the resource projection with SQL via `vat resources query`, and the tables, config keys and error codes of `vat resources check`, `resources.maps` and `resources.reduces`.
 ---
 
 # VAT Resources: Collections & Frontmatter Validation
@@ -140,10 +140,9 @@ as text. They are **not** decoded, because decoding needs a table spec and arbit
 
 **The projection store is ON by default.** VAT writes a SQLite cache of each scanned tree under
 `<tmpdir>/.vat-cache/` (measure yours with `du` after a warm run), bounded at three trees per
-repository, eight repositories and three separate budgets: 190 MB of stored row bytes
-for the most recent content keys whose facts fit (about 130 MB on disk), 190 MB of stored row bytes for the most recent
-`data__*` and `ts__*` row sets that fit (about 135 MB on disk, on top), and 256 MB of logical row
-bytes for the most recent stored tsconfig and import-resolution answers (size on disk not measured). `vat cache clear`
+repository, eight repositories and three separate budgets: one for facts of documents, one for `data__*`, `ts__*` and map row
+sets, and one for answers about imports, tsconfig files, schemas and maps' declarations. `vat cache --help` has each budget and
+what it takes on disk. A run that passes any of them by itself says so on stderr. `vat cache clear`
 reclaims it.
 `VAT_PROJECTION_STORE=off` opts out of the store alone; `VAT_CACHE=0` vetoes every VAT cache. The store makes the POPULATION
 cheap and is never itself queried.
@@ -547,6 +546,9 @@ Three consequences worth knowing:
 
 ### Your own checks
 
+Writing or porting a rule over many files? Load `vibe-agent-toolkit:vat-repo-checks` first: it says whether the rule is SQL, a map, a reduce or a
+script, and which traps let a check pass on nothing.
+
 Declare them under `resources.checks` in `vibe-agent-toolkit.config.yaml` — each is a description
 plus one SQL statement selecting the rows that **VIOLATE** it:
 
@@ -643,6 +645,8 @@ Each pattern is a table with the line and column of every match, never the text 
 - `ts`, `tsx`, `dts`, `js`: TypeScript's own tree, with `declarationsOf(name)`, what the file declares for a name, and `globalStatus(name)`, whether a use may be the global of that name
   (null, which a rule skips, for what is no use of a name).
 - `markdown`: the `mdast` tree and `fences`, the fenced blocks: each has `info`, `text`, `parse('yaml')` (null when VAT cannot read it as that kind) and a `positionAt` that answers with the place in the file.
+
+An `include` glob whose files are all of kinds the map does not list is a `MAP_GLOB_KIND_MISMATCH` warning: `*.tsx` with `ts` alone. One that gives the map any file is not reported: `*.{ts,tsx}` with `ts` alone skips each `.tsx` with no finding while it finds a `.ts`. The run's `data.maps.<map>.dropped` counts every file skipped so, by extension; write two globs for the warning.
 
 Globs are case-sensitive, and nothing reports a file they miss (`*.json` and `a.JSON`): [a check that does](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#vat-resources-check-path).
 The path decides the kind, so a map of scripts has each one parsed, also one it has no use for. The [package's README](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/vibe-agent-toolkit/README.md#writing-a-map) has a map to copy for each: two of TypeScript, one each of

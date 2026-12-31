@@ -25,16 +25,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { insertMapTableSql } from '../../src/map-tables.js';
 import { hydrateRunDatabase, type RunDatabase } from '../../src/run-database.js';
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, evictRowSetForTest, openSqliteFactStore } from '../../src/store.js';
-import { bytesByMember, contentKey, rowSetLedgerBytes, storedRowSetRows } from '../fixtures.js';
+import { evictRowSetForTest } from '../../src/store.js';
+import { bytesByMember, contentKey, rowSetLedgerBytes, openWideStore, storedRowSetRows } from '../fixtures.js';
 
 let directory: string;
 let store: FactStore;
 beforeEach(() => {
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-map-tables-'));
-  store = openSqliteFactStore({
-    directory, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
-  });
+  store = openWideStore(directory);
 });
 afterEach(async () => {
   await store.close();

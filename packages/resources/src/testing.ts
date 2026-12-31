@@ -48,6 +48,7 @@ export {
   type ReduceWriterContractFactory,
   type ReduceWriterContractSubject,
 } from './testing/reduce-writer-contract.js';
+export { EVICTION_LEAVES, budgetLeaving } from './testing/writer-contract-shared.js';
 
 // The output caps a data-extractor job runs under where its caller names none, and a file past
 // the byte cap, for suites seeding a data file past them. The caps stay off the package index.

@@ -281,12 +281,12 @@ function runProjectionQuery(options: {
     // projection tables are hydrated, which lenses are evaluated and, with
     // `perFileRows: 'as-named'`, whether a hit reads the per-file rows at all.
     { root, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [{ sql, parameters }], statements: [sql], base, watched, modulesPrinted: undefined,
-      onPopulated: ({ provenance, extent, projection, rowSetFindings: noRows, inertMapGlobs }) => {
+      onPopulated: ({ provenance, extent, projection, rowSetFindings: noRows, mapGlobFindings }) => {
         rowSetFindings = noRows;
         // 🔑 Stderr, never the document: the document's findings are only the routed files the answer
         // omits (`rowSetFindings`, a `*_FILE_NO_ROWS` error each). Written with its code, as `check` reports
         // it, at the severity the project resolves.
-        reportFindings([...rowSetRoutingFindings(root, projection, reachIn(root, [sql]).statements), ...inertMapGlobs], { verbose: true, write: (line) => logger.warn(line) });
+        reportFindings([...rowSetRoutingFindings(root, projection, reachIn(root, [sql]).statements), ...mapGlobFindings], { verbose: true, write: (line) => logger.warn(line) });
         // A supervised child's units: the population, each reduce, then the statement (the log reads it as
         // `idle`), then the answer being written. Unsupervised, the optional calls are no-ops.
         onProgress?.(populationEntry(provenance, extent));

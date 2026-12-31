@@ -25,7 +25,7 @@
  *
  * | | `projection-sqlite` | a file-per-table backend |
  * |---|---|---|
- * | {@link FactStore.writeBlobFacts} | one `BEGIN IMMEDIATE` transaction: look up each key covered at read in the ledger, replace the keys uncovered at read or evicted since, re-stamp every held key, evict the oldest keys past `blobTierBudgetBytes`, never the write's own (excluded by key) | a staged file per table, renamed into a content-addressed directory |
+ * | {@link FactStore.writeBlobFacts} | one `BEGIN IMMEDIATE` transaction: look up each key covered at read in the ledger, replace the keys uncovered at read or evicted since, re-stamp every held key; then, in short transactions of their own, evict the oldest keys past `blobTierBudgetBytes`, never the write's own (excluded by key) | a staged file per table, renamed into a content-addressed directory |
  * | {@link FactStore.writeExtent} | delete-then-insert under the key, one transaction | a file per table under `root=…/tree=…/`, published through a manifest |
  * | {@link FactStore.readExtent} | `SELECT … WHERE rootId = ? AND treeHash = ?` | read the manifest, then scan exactly the files it lists |
  *
@@ -587,11 +587,12 @@ export interface FactStore {
    * whether it is present; (2) replaces the keys uncovered at read or evicted
    * since, and the pairs not settled at read, but skips an evicted key read
    * narrowly ({@link BlobFactsWrite.narrowAtRead}); (3) re-stamps every held key,
-   * after the inserts and before eviction; (4) keeps the newest keys whose
-   * recorded bytes fit the backend's byte budget and evicts the rest, never a
+   * after the inserts; and then, once that has committed, (4) when the tier is
+   * past the backend's byte budget, keeps the newest keys whose recorded bytes fit
+   * nine tenths of it, so a full tier does not evict on every write, and evicts the rest, never a
    * key the write holds: those are excluded by key, not by timestamp, so neither
    * a tree larger than the budget nor a store stamped by a faster clock can
-   * evict the write's own keys.
+   * evict the write's own keys. A lock another run holds when (4) wants it leaves the rest to the next write.
    * Blob and harness rows are immutable per key (per pair for harness rows):
    * identical bytes yield identical rows, so a key still in the ledger is
    * unchanged since the read, and two writers that both replace a key leave
@@ -642,12 +643,16 @@ export interface FactStore {
    * Record row sets: the row-set tier's twin of {@link FactStore.writeBlobFacts}, against its own
    * ledger (`row_set_keys`) and its own byte budget.
    *
-   * In one transaction it (1) replaces every row set of `sets` whole (delete, then insert, across
+   * It (1) replaces every row set of `sets` whole (delete, then insert, across
    * every table of its instance), recorded with the `storedRowBytes` of its rows and the
    * `rowSetKeyRowBytes` of its own ledger row; (2) with `restampsCovered`, re-stamps each
    * `coveredAtRead` id still in the ledger, its rows and its recorded bytes kept; one evicted since
-   * the read is left absent, since the write carries no row of it; (3) evicts past the row-set
-   * budget, newest kept, never an id the write names. An id in both lists is replaced. A row set is
+   * the read is left absent, since the write carries no row of it; (3) past the row-set
+   * budget evicts down to nine tenths of it, newest kept, never an id the write names. No step grows a
+   * transaction with the write: each ends at a bounded number of row sets and a bounded size of their rows, for another
+   * run waits for the lock, though a row set goes whole however large. Each leaves the store sound: every row
+   * set whole, with its ledger row, or absent. A lock another run holds when step 3 wants it leaves the rest of that step
+   * to the next write, and this one answers what it did. An id in both lists is replaced. A row set is
    * matched by its whole identity at every step: two that differ in any one field are two. Only
    * successes are stored.
    *
@@ -692,8 +697,8 @@ export interface FactStore {
    * Record reduce answers, in one transaction: each write's rows, document and ledger row, or none
    * of them. A key already in the ledger is the same answer, so it inserts nothing and is
    * re-stamped, unless the write `replace`s it: then the held answer is forgotten and the write's
-   * filed in its place. Every key in `held` is re-stamped too and never evicted by this write; the tier is
-   * then evicted past its budget, oldest first. Only an answer its key decides is stored.
+   * filed in its place. Every key in `held` is re-stamped too and never evicted by this write; once that has
+   * committed the tier is, past its budget, evicted down to nine tenths of it, oldest first. Only an answer its key decides is stored.
    *
    * With no `writes` it files nothing and only re-stamps `held`: a courtesy to the ledger, so the
    * backend makes it best-effort and resolves `false` when the re-stamp did not land (a busy,

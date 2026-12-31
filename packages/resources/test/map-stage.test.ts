@@ -464,6 +464,68 @@ describe('a credential file', () => {
   });
 });
 
+/** Each finding of a map of `kinds` over empty files at `paths`: its field, and what its message quotes. */
+async function mismatches(include: string[], kinds: LoadedMap['kinds'], paths: readonly string[], over: Partial<MapConfig> = {}, unmapped: string[] = [], module: Parameters<typeof reached>[1] = 'raw_nuls'): Promise<unknown[]> {
+  const own = reached('raw_nuls', module);
+  const result = await staged({
+    maps: { raw_nuls: { include, ...over } }, unmapped, files: Object.fromEntries(paths.map((path) => [path, ''])), over: { maps: [{ ...own, map: { ...own.map, kinds } }] },
+  });
+  return result.globFindings.filter(({ code }) => code === 'MAP_GLOB_KIND_MISMATCH').map(({ severity, field, message }) => [severity, field, message]);
+}
+
+describe('an `include` glob whose files are of kinds the map\'s module does not take', () => {
+  const TS = { ts: true } as const;
+  const FIELD = 'resources.maps.raw_nuls.include';
+
+  it('is a warning that names the map, the glob, how many files it leaves out and the kinds that take them', async () => {
+    expect(await mismatches(['src/*.ts', 'src/*.tsx'], TS, ['src/a.ts', 'src/b.tsx', 'src/c.tsx'])).toEqual([
+      ['warning', FIELD, expect.stringMatching(/^resources\.maps\.raw_nuls\.include glob "src\/\*\.tsx" finds 2 files that `exclude` and resources\.unmapped leave, and the map `raw_nuls` takes none of them.*tsx \(2\)/su)],
+    ]);
+    // A file of no kind of its own is taken as `raw` alone.
+    expect(await mismatches(['*.ts', 'bin/**', 'x/**'], TS, ['a.ts', 'bin/b.sh', 'bin/c.json', 'x/a.ts'])).toEqual([['warning', FIELD, expect.stringMatching(/"bin\/\*\*" finds 2 files.*json \(1\), raw \(1\)/su)]]);
+  });
+
+  it('judges a glob in braces whole: it is said when the map takes no file of it, and not when it takes one', async () => {
+    expect(await mismatches(['*.ts', 'src/*.{tsx,js}'], TS, ['a.ts', 'src/b.tsx', 'src/c.js'])).toEqual([['warning', FIELD, expect.stringMatching(/glob "src\/\*\.\{tsx,js\}" finds 2 files .*js \(1\), tsx \(1\)/su)]]);
+    expect(await mismatches(['src/*.{ts,tsx}'], TS, ['src/a.ts', 'src/b.tsx'])).toEqual([]);
+  });
+
+  // Red: split at its commas, the glob had an empty alternative, which does not compile, and the run stopped.
+  it('does not stop the run for a glob with an empty alternative', async () => {
+    expect(await mismatches(['src/*.ts', '{README.md,LICENSE,}'], TS, ['src/a.ts', 'README.md'])).toEqual([['warning', FIELD, expect.stringMatching(/glob "\{README\.md,LICENSE,\}" finds 1 file .*markdown \(1\)/su)]]);
+  });
+
+  // Red: split inside its negation, the first glob was said to find the two files it leaves out.
+  it('counts no file a negated list leaves out', async () => {
+    expect(await mismatches(['src/!(*.{test,spec}).tsx', 'src/**'], TS, ['src/a.ts', 'src/b.tsx', 'src/c.test.tsx', 'src/d.spec.tsx'])).toEqual([['warning', FIELD, expect.stringContaining('finds 1 file that')]]);
+  });
+
+  it('is not said of a glob the map takes a file of, or one it is given none of', async () => {
+    const paths = ['src/a.ts', 'src/b.tsx', 'src/c.css', 'README.md', 'gen/d.tsx'];
+    expect(await mismatches(['**/*', 'src/**'], TS, paths)).toEqual([]);
+    expect(await mismatches(['**/*.ts', 'gen/**'], TS, paths, { exclude: ['gen/**'] })).toEqual([]);
+    expect(await mismatches(['**/*.ts', 'gen/**'], TS, paths, {}, ['gen/**'])).toEqual([]);
+    expect(await mismatches(['**/*.{ts,tsx}'], { ...TS, raw: true }, paths)).toEqual([]);
+  });
+
+  it('counts what `exclude` leaves of a glob, though the glob also matches a file the map would take', async () => {
+    expect(await mismatches(['*.ts', 'src/{a.ts,b.tsx}'], TS, ['z.ts', 'src/a.ts', 'src/b.tsx'], { exclude: ['src/a.ts'] })).toEqual([['warning', FIELD, expect.stringContaining('finds 1 file that `exclude` and resources.unmapped leave')]]);
+  });
+
+  // Red: the kind of its name was given, and a map with that kind has no rows of the file and fails the run.
+  it('names `raw` for a credential file, the one kind that gives it to a map, and only `exclude` for a map that keeps text', async () => {
+    const [listed, paths] = [['*.ts', 'cfg/*'], ['a.ts', 'cfg/credentials.json', 'cfg/b.json']];
+    expect(await mismatches(listed, TS, paths)).toEqual([['warning', FIELD, expect.stringMatching(/would: json \(1\), raw \(1\)\. Add the kind/su)]]);
+    expect(await mismatches(listed, TS, paths, {}, [], 'raw_lines')).toEqual([['warning', FIELD, expect.stringMatching(/would: json \(1\)\. Add the kind.*1 of them is on the list of credential files, which a map that keeps text is not given: use `exclude`\.$/su)]]);
+    expect(await mismatches(listed, TS, paths.slice(0, 2), {}, [], 'raw_lines')).toEqual([['warning', FIELD, expect.not.stringContaining('Add the kind')]]);
+  });
+
+  it('is not said beside the refusal of a map that takes no file at all, nor of one that may be empty', async () => {
+    expect(await mismatches(['src/*.tsx'], TS, ['src/b.tsx'])).toEqual([]);
+    expect(await mismatches(['src/*.ts', 'src/*.tsx'], TS, ['src/a.ts', 'src/b.tsx'], { allowEmpty: true })).toEqual([]);
+  });
+});
+
 describe('a map no file reaches', () => {
   it('is refused by its own name, and only its own `allowEmpty` excuses it', async () => {
     const files = { 'a.txt': 'a' };

@@ -21,6 +21,8 @@ import { isStoredRowsEvicted } from '../projection/query-projection.js';
 import { reduceSubjectText, type FactStore, type ReduceSubjectId, type ReduceWrite } from '../projection/store.js';
 import type { RootlessRows } from '../schemas/stored-reduce.js';
 
+import { budgetLeaving } from './writer-contract-shared.js';
+
 /** One store under the contract, and what the port does not offer. */
 export interface ReduceWriterContractSubject {
   readonly store: FactStore;
@@ -207,7 +209,7 @@ export const REDUCE_WRITER_CONTRACT: readonly ReduceWriterContractCase[] = [
     mutant: 'replace the rows of a key already in the ledger, or leave its stamp where it was',
     run: async (open: ReduceWriterContractFactory): Promise<void> => {
       const size = await measuredSize(open);
-      await withStore(open, 2 * size, async ({ store, ledgerBytes }) => {
+      await withStore(open, budgetLeaving(2 * size), async ({ store, ledgerBytes }) => {
         const [one, two, three] = [sizedAnswer(1), sizedAnswer(2), sizedAnswer(3)];
         await store.writeReduces([one.write], []);
         await store.writeReduces([two.write], []);
@@ -272,11 +274,11 @@ export const REDUCE_WRITER_CONTRACT: readonly ReduceWriterContractCase[] = [
     mutant: 'evict by rows without the ledger, or leave the held keys to the budget',
     run: async (open: ReduceWriterContractFactory): Promise<void> => {
       const size = await measuredSize(open);
-      await withStore(open, 2 * size, async ({ store, ledgerBytes }) => {
+      await withStore(open, budgetLeaving(2 * size), async ({ store, ledgerBytes }) => {
         const [oldest, middle, newest] = [sizedAnswer(1), sizedAnswer(2), sizedAnswer(3)];
         await forEachInOrder([oldest, middle, newest], async (answer) => {
-        await store.writeReduces([answer.write], []);
-      });
+          await store.writeReduces([answer.write], []);
+        });
 
         deepStrictEqual(tracked(await ledgerBytes()), [middle.key, newest.key], 'the oldest subject was not the one evicted');
         deepStrictEqual(await candidateKeys(store, oldest.subject), [], 'an evicted subject was still a candidate');
@@ -292,11 +294,27 @@ export const REDUCE_WRITER_CONTRACT: readonly ReduceWriterContractCase[] = [
     },
   },
   {
+    name: 'an eviction goes down to nine tenths of the budget, so the next write evicts nothing',
+    mutant: 'evict down to the budget itself, so a full tier evicts on every write',
+    run: async (open: ReduceWriterContractFactory): Promise<void> => {
+      const size = await measuredSize(open);
+      await withStore(open, 3 * size, async ({ store, ledgerBytes }) => {
+        const keysAfter: number[] = [];
+        await forEachInOrder([1, 2, 3, 4, 5, 6].map((seed) => sizedAnswer(seed)), async (answer) => {
+          await store.writeReduces([answer.write], []);
+          keysAfter.push(tracked(await ledgerBytes()).length);
+        });
+        // Three fit exactly and stay; the fourth leaves two, not three, and the fifth fits beside them.
+        deepStrictEqual(keysAfter, [1, 2, 3, 2, 3, 2], 'the tier did not evict to nine tenths of its budget');
+      });
+    },
+  },
+  {
     name: 'a key a write holds without carrying is re-stamped, so it outlives an older one',
     mutant: 'stamp only the keys a write carries',
     run: async (open: ReduceWriterContractFactory): Promise<void> => {
       const size = await measuredSize(open);
-      await withStore(open, 2 * size, async ({ store, ledgerBytes }) => {
+      await withStore(open, budgetLeaving(2 * size), async ({ store, ledgerBytes }) => {
         const [older, newer, later] = [sizedAnswer(1), sizedAnswer(2), sizedAnswer(3)];
         await store.writeReduces([older.write], []);
         await store.writeReduces([newer.write], []);

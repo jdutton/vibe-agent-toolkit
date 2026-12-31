@@ -10,6 +10,9 @@ export const README = textOf('../README.md');
 /** The skill that shows the same example to an agent. */
 const SKILL = textOf('../../vat-development-agents/resources/skills/vat-knowledge-resources.md');
 
+/** The skill for a check over many files, with an example of its own. */
+const CHECKS_SKILL = textOf('../../vat-development-agents/resources/skills/vat-repo-checks.md');
+
 /** The path a block's first line gives it, in a comment. */
 const pathOf = (code: string): string | undefined => /^(?:\/\/|#) (\S+\.\w+)\n/.exec(code)?.[1];
 /** One fenced block: its text, the line that text starts on, and the line above the fence. */
@@ -39,6 +42,8 @@ export const EXAMPLE_PARTS = Object.fromEntries(Object.entries(README_EXAMPLE).f
 
 /** The files of the skill's example, which shows no service, and the table of codes of each. */
 export const SKILL_EXAMPLE: Readonly<Record<string, string>> = filesOf(SKILL);
+/** The files of the example of the skill for checks: its map, its config and its test. */
+export const CHECKS_EXAMPLE: Readonly<Record<string, string>> = filesOf(CHECKS_SKILL);
 /** What each shows of a file's imports and of packages: the config of a rule that follows them, whose module says its path, the query of what is re-exported, and that of packages no map reads. */
 const importsOf = (text: string): readonly string[] => ['FROM ts_import_targets', 'JOIN ts__routes', 'FROM workspace_packages'].map((sql) => blocksOf(text).find((code) => code.includes(sql)) ?? '');
 export const TS_IMPORTS = { readme: importsOf(README), skill: importsOf(SKILL) };

@@ -160,7 +160,7 @@ async function awaitPeers(barrier, peers, deadline = Date.now() + BARRIER_DEADLI
 async function coveringWrite() {
   const [, , , budget, barrier, peers, keysRaw] = process.argv.slice(2);
   const held = keysRaw.split(',');
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: Number(budget), rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: Number(budget), rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   try {
     const read = (await store.readBlobFacts(held, { tables: ['blobs'], referenceForms: 'all' })).rows;
     const covered = read.blobs.map((row) => row.contentKey);
@@ -197,7 +197,7 @@ async function coveringRowSetWrite() {
   const [, , , budget, barrier, peers, coverableRaw, extractedRaw] = process.argv.slice(2);
   const coverable = coverableRaw.split(',').map((seed) => contractRowSetId(seed));
   const extracted = extractedRaw.split(',').map((seed) => contractRowSetId(seed));
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: Number(budget), reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: Number(budget), reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   try {
     const held = await store.readRowSets(coverable, { tables: ['dataFiles'] });
     const covered = coverable.filter((id) => held.has(rowSetIdText(id)));
@@ -269,7 +269,7 @@ function wideBlob(contentKey, count) {
  */
 async function membersKilled(write) {
   const killer = killerOf(process.argv[6]);
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   const seeds = (name) => [0, 1, 2, 3].map((slot) => `${writerId}-${name}-${slot}`);
   await write(store, seeds('whole'));
   killer.killAtHalf();
@@ -296,7 +296,7 @@ const SHARED_ROOT = 'root-shared';
  */
 async function extentsKilled() {
   const killer = killerOf(process.argv[6]);
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   const file = async (write) => {
     const from = Math.floor((iterations * write) / 2);
     const all = extentBundle('r', from + iterations);
@@ -316,7 +316,7 @@ const REDUCE_SUBJECTS = [0, 1, 2].map((slot) => contractReduceSubject(`packages/
 
 /** Write `answers` reduce answers, one transaction each: some keys every writer writes, some only this one. */
 async function reduceWrites() {
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   try {
     const indexes = Array.from({ length: iterations }, (_, index) => index);
     await forEachInOrder(indexes, async (index) => {
@@ -331,7 +331,7 @@ async function reduceWrites() {
 
 /** One answer whole, then one the process dies in the middle of writing. */
 async function reducesKilled() {
-  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   await store.writeReduces([contractReduceWrite('whole', REDUCE_SUBJECTS[0])], []);
   writeReducesForTest(store, [contractReduceWrite('torn', REDUCE_SUBJECTS[1])], { afterRows: () => process.kill(process.pid, 'SIGKILL') });
 }
@@ -340,8 +340,8 @@ async function reducesKilled() {
 async function repeatedWrites() {
   const store = openSqliteFactStore(
     retentionRaw === undefined
-      ? { directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES }
-      : { directory, retainedExtentsPerRoot: Number(retentionRaw), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES },
+      ? { directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined }
+      : { directory, retainedExtentsPerRoot: Number(retentionRaw), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined },
   );
   try {
     // In order: each write is one transaction, and the contention under test is between processes, not

@@ -369,7 +369,7 @@ const MapConfigSchema = z.strictObject({
   module: ModuleSchema.regex(/^(?!vat:(?!text-search$))/, ONE_BUILTIN_MODULE)
     .describe(`\`vat:text-search\`, VAT's own search for the patterns in \`parameters\`, or the TypeScript or JavaScript file whose default export is a \`defineMap({...})\`, ${OF_THE_REPOSITORY}`),
   include: z.array(MapGlobSchema).min(1)
-    .describe('Globs, anchored at the project root, of the files this map gets; none may start with `!`. Only git content outside `**/node_modules/**` is ever one. A map that no file reaches breaks every check and query that reaches it; one glob that matches nothing while others match is the MAP_GLOB_INERT warning.'),
+    .describe('Globs, anchored at the project root, of the files this map gets; none may start with `!`. Only git content outside `**/node_modules/**` is ever one. A map that no file reaches breaks every check and query that reaches it; one glob that matches nothing while others match is the MAP_GLOB_INERT warning, and one whose files are all of kinds the module does not take is the MAP_GLOB_KIND_MISMATCH warning.'),
   exclude: z.array(MapGlobSchema).optional()
     .describe('Globs, anchored at the project root, of files this map never gets, which other maps still may. For a file no map may get, use `resources.unmapped`.'),
   parameters: keyedRecord(AdopterNameSchema, z.union([scalarParameter, z.array(scalarParameter), keyedRecord(z.string(), z.unknown())], PARAMETER_WANTED)).optional()

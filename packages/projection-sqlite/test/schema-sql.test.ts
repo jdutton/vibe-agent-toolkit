@@ -9,6 +9,7 @@
  */
 
 import { EXTENT_KEY_COLUMNS, isRowSetTable, PROJECTION_TABLES, ROW_SET_ID_FIELDS, ROW_SET_TABLES, type RowSetTableEntry, STORE_BOOKKEEPING_TABLES, storedRelationSpecs } from '@vibe-agent-toolkit/resources';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -359,13 +360,13 @@ describe('the row-set tables', () => {
 describe('a tier\'s past-budget statement', () => {
   it('binds the held members as one JSON array, and the budget', () => {
     const sql = tierPastBudgetSql(STORE_BOOKKEEPING_TABLES.rowSetKeys, 'rowSetId');
-    expect(sql).toContain('"rowSetId" IN (SELECT "value" FROM json_each(?))');
-    expect(occurrences(sql, '?')).toBe(2);
+    expect(sql).toContain('"rowSetId" IN (SELECT "value" FROM json_each($held))');
+    expect([...new Set(sql.match(/\?|\$\w+/gu))].sort(compareCodeUnits)).toEqual(['$bytes', '$held']);
   });
 
   it('breaks a tie by the latest row only where a re-stamp moves the row, else by the whole identity and never a number', () => {
     const { blobKeys, reduceKeys, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
-    const tiesOf = (sql: string): string => sql.slice(sql.indexOf('"writtenAt" DESC, ') + '"writtenAt" DESC, '.length, sql.indexOf(' ROWS'));
+    const tiesOf = (sql: string): string => /"writtenAt" DESC, (.*?) ROWS/u.exec(sql)?.[1] ?? '';
     expect(tiesOf(tierPastBudgetSql(reduceKeys, 'reduceKey'))).toBe('k."rowid" DESC');
     expect(tiesOf(tierPastBudgetSql(blobKeys, 'contentKey'))).toBe('k."contentKey"');
     expect(tiesOf(tierPastBudgetSql(rowSetKeys, 'rowSetId')).split(', ').map((column) => column.slice(3, -1))).toEqual(ROW_SET_ID_FIELDS);

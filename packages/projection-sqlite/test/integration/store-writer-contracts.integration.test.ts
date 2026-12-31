@@ -50,7 +50,7 @@ afterAll(() => {
 const openForContract: BlobWriterContractFactory = ({ blobTierBudgetBytes }) => {
   // A fresh directory per open: a case opens a probe store before its own.
   const at = emptyStoreDirectory(safePath.join(root, 'contract-'));
-  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: at, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   return Promise.resolve({
     store: opened,
     evict: (key) => {
@@ -81,7 +81,7 @@ describe('the blob writer contract', () => {
  */
 const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBytes }) => {
   const at = emptyStoreDirectory(safePath.join(root, 'row-set-contract-'));
-  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
   return Promise.resolve({
     store: opened,
     evict: (id) => {
@@ -100,7 +100,7 @@ const openForRowSetContract: RowSetWriterContractFactory = ({ rowSetTierBudgetBy
 /** The SQLite store under the shared extent contract: a row is lost from the file, by another connection. */
 const openForExtentContract: ExtentWriterContractFactory = () => {
   const at = emptyStoreDirectory(safePath.join(root, 'extent-contract-'));
-  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const opened = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   return Promise.resolve({
     store: opened,
     loseRealization: ({ rootId, treeHash }) => {

@@ -1413,6 +1413,8 @@ resources:
       sql: SELECT path, line AS finding_line, length FROM long_lines_raw__long_lines
 ```
 
+The module is given the file's text or tree and its `parameters`, never its path. VAT adds `path` to each row, so a rule about where a file lies is SQL.
+
 - **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the module was
   given) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. A column is `integer`, `real`, `boolean`,
   or `text` with a `max` of up to 1,024 UTF-16 units (`bounded(text, max)` cuts one) or a `oneOf` list; `nullable: true` lets it be null. `<map>__routes` has
@@ -1437,7 +1439,9 @@ resources:
   `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A script typed as any script (`text/x-typescript` or `text/javascript`) keeps the kind its name gives. A script has the kind `ts` reads it as, its extension in lower case (`a.TS` is no script, only `raw`): `.mts` and `.cts` are `ts`, a
   declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. `markdown` is every file VAT reads as Markdown,
   so `.txt`, `README` and `LICENSE` too: `kinds: ['raw']` alone still gives their text. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
-  gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out. The path
+  gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out. An `include` glob
+  whose files are all left out is the [`MAP_GLOB_KIND_MISMATCH`](../../../docs/validation-codes.md#map_glob_kind_mismatch) warning: `src/**/*.tsx` over `kinds: ['ts']`.
+  One that gives the map any file is not reported, so `src/**/*.{ts,tsx}` gives no warning while it finds a `.ts` file: write two globs for one. `data.maps.<map>.dropped` counts every file left out, by extension, warned of or not. The path
   alone decides the kind, so a map cannot skip a script by its text before it is parsed: one that first looks for a word still has every script parsed,
   and fails for one that does not parse. For the text alone, list `raw` alone. A kind this version does not have breaks the whole map (`CONFIG_INVALID`), also for the files it could read.
 - **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
@@ -1450,7 +1454,7 @@ resources:
   file with an error or with newer syntax fails its maps with `TS_PARSE_ERROR`. All of it is frozen: a write throws, and so does `tree.update`.
   `positionAt(node.getStart())` is a node's line and column. Take the types from `vibe-agent-toolkit/authoring`
   (`import { type ts }`), so that they are those of the trees. Test a list of the tree's with `Array.isArray`, and an error a `ts` function throws by its `name`: neither is `instanceof` the `Array` or `Error` of your module. TypeScript is loaded only when a script has no stored rows. There is no type checker: a map sees one file.
-  `ts` has the tests of TypeScript 7.1, so not `isStringLiteralLike`, `isTypeAssertionExpression`, `isParameter`, `isPropertySignature` or `isMethodSignature`, among others:
+  `ts` has the tests of TypeScript 7.1, so not `isTypeAssertionExpression` (for `<T>value`, compare `node.kind` with `ts.SyntaxKind.TypeAssertionExpression`), `isStringLiteralLike`, `isParameter`, `isPropertySignature` or `isMethodSignature`, among others:
   compare the kind, `node.kind === ts.SyntaxKind.Parameter`. Walk with `node.forEachChild`; there is no `ts.forEachChild`.
 - **What a name in a script refers to.** `declarationsOf(name)` gives what the file declares for it, imports included (an `ImportSpecifier`, a `NamespaceImport`, an `ImportClause` for a default import, or an `ImportEqualsDeclaration`): an empty list when
   it declares nothing the use needs (a type does not answer a value, nor `import type` a use that runs), and null where no scope decides.

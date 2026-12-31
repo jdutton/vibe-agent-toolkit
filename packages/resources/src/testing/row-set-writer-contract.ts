@@ -27,7 +27,7 @@ import type { DataVariant } from '../schemas/projection-data.js';
 import type { TsVariant } from '../schemas/projection-ts.js';
 
 import { testContentKey } from './test-content-key.js';
-import { assertEmptied, assertRowsMatchLedger, EMPTIED_CASE, evictOneOfTwo, MIXED_SEEDS, mintThree, PRESENCE_CASE, type StampAging } from './writer-contract-shared.js';
+import { assertEmptied, assertRowsMatchLedger, budgetLeaving, EMPTIED_CASE, evictOneOfTwo, MIXED_SEEDS, mintThree, PRESENCE_CASE, type StampAging } from './writer-contract-shared.js';
 
 /** One store under the contract, and what the port does not offer. */
 export interface RowSetWriterContractSubject extends StampAging {
@@ -356,7 +356,7 @@ function twinCase(field: keyof RowSetId): RowSetWriterContractCase {
 
       // Room for the two. One of them is re-stamped, so a third no larger than either takes the other's place.
       const third = contractRowSet(contractRowSetId('third'));
-      await eachHeld(open, bytesOfBoth, async ({ store, ageStamps }, held) => {
+      await eachHeld(open, budgetLeaving(bytesOfBoth), async ({ store, ageStamps }, held) => {
         await ageStamps();
         await store.writeRowSets({ sets: [], coveredAtRead: [held.id], restampsCovered: true });
         await ageStamps();
@@ -470,7 +470,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       // Room for two row sets. `older` is re-stamped by a write that covers it, so the next write
       // evicts `newer`, the one now least recently held. Each write is made older than the next: recency
       // is the stamp's, and which of two members sharing a stamp goes is the store's own choice.
-      const budget = 2 * (await measuredSize(open, 0));
+      const budget = budgetLeaving(2 * (await measuredSize(open, 0)));
       const [older, newer, later] = mintThree((seed) => contractRowSetId(`recency-${seed}`), ['older', 'newer', 'later']);
       await withStore(open, budget, async (subject) => {
         const { store, ledgerBytes, ageStamps } = subject;
@@ -493,7 +493,7 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
       const [older, newer, later] = mintThree((seed) => contractRowSetId(`unstamped-${seed}`), ['older', 'newer', 'later']);
       const last = contractRowSetId('unstamped-last');
       // Room for three row sets, so the last write evicts the one least recently stamped.
-      await withStore(open, 3 * (await measuredSize(open, 0)), async ({ store, ledgerBytes, ageStamps }) => {
+      await withStore(open, budgetLeaving(3 * (await measuredSize(open, 0))), async ({ store, ledgerBytes, ageStamps }) => {
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(older)));
         await ageStamps();
         await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(newer)));
