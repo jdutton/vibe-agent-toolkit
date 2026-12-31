@@ -119,7 +119,7 @@
   "dependencies": {
     "@vibe-validate/git": "0.20.2",
     "adm-zip": "^0.6.1",
-    "glob": "14.0.9",
+    "glob": "15.0.20",
     "ignore": "^7.0.5",
     "picomatch": "^4.0.3",
     "proxy-agent": "^8.0.3",
