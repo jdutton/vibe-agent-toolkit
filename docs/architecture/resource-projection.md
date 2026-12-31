@@ -762,12 +762,12 @@ and the config of both are in
   nothing from the other. It has to exceed what one run holds: a run never evicts its own row sets, but a
   later one that reaches few files evicts the rest of a full run's. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
   budget and the column naming a member): past the budget it goes down to nine tenths of it, so a full tier does not
-  sort its ledger and evict on every write. A run that passes a tier's budget by itself says so once on
+  evict on every write. It reads the ledger outside the write lock and deletes in short transactions once the write has committed. A run that passes a tier's budget by itself says so once on
   stderr for that tier (`onTierPastBudget`), with no finding and no change of exit code; a row set leaves every table of its instance together with
   its ledger row, in one transaction.
 - **Writer.** `FactStore.writeRowSets({ sets, coveredAtRead, restampsCovered })`, all required. `sets` carries the
   complete row sets the run extracted, each beside its id; `coveredAtRead` the ids of the others it
-  holds, with no rows. Together they are the held row sets. In one `BEGIN IMMEDIATE`: (1) every row set
+  holds, with no rows. Together they are the held row sets. In short transactions, so that no other run waits long for the lock: (1) every row set
   of `sets` is recorded in the ledger, which answers its number, then its old rows are deleted and the
   write's inserted under it; (2) with `restampsCovered`, which a run sets on its first write alone, every covered one still in the
   ledger is re-stamped in place, its rows and recorded bytes kept; (3) when the tier is past the budget, evict down to nine tenths of it, never a held row set, and answer how many went. A row set that lacks a

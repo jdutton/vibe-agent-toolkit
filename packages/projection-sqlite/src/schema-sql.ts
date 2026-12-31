@@ -588,10 +588,10 @@ export function selectRowSetNumbersSql(schema: string): string {
   return `SELECT json_each."key" AS "at", k.${quoteIdentifier(ROW_SET_ID_COLUMN)}${fromMembers(schema)}`;
 }
 
-/** Stamps every one of those row sets the ledger holds, `writtenAt` bound by name beside them, and answers the number of each. */
+/** Stamps every one of those row sets the ledger holds, `writtenAt` bound by name beside them. */
 export function restampRowSetsSql(): string {
   const [table, number, stamp] = [ROW_SET_KEYS_TABLE, ROW_SET_ID_COLUMN, WRITTEN_AT_COLUMN].map((name) => quoteIdentifier(name));
-  return `UPDATE ${String(table)} SET ${String(stamp)} = ${named(WRITTEN_AT_COLUMN)} WHERE ${String(number)} IN (SELECT k.${String(number)}${fromMembers('main')}) RETURNING ${String(number)}`;
+  return `UPDATE ${String(table)} SET ${String(stamp)} = ${named(WRITTEN_AT_COLUMN)} WHERE ${String(number)} IN (SELECT k.${String(number)}${fromMembers('main')})`;
 }
 
 function fromMembers(schema: string): string {
@@ -952,7 +952,10 @@ export function tierBytesSql(ledger: BookkeepingTable): string {
  *
  * Two passes over the ledger: the first sums it by stamp, to find the stamp the cut falls in, and the second sorts
  * that stamp's members and the older ones, which all go. Nearly all of a ledger is newer, and sorting it with the
- * tie-break's columns in every row was most of what an eviction cost (3.7 s against 0.6 s, of 1,400,100 row sets).
+ * tie-break's columns in every row was most of what choosing them cost (3.7 s against 0.6 s, of 1,400,100 row sets).
+ *
+ * Each comes with its stamp and its bytes, and in the order of the ledger's index and not of its age: they are deleted
+ * over several transactions, and a page of the index that many of them share is then written in one of them, not in each.
  *
  * A whole write shares one stamp, so when part of a write goes, the tie-break alone picks which. A
  * ledger that numbers its rows breaks it by identity, so the pick does not follow the order they were
@@ -977,16 +980,17 @@ export function tierPastBudgetSql(ledger: BookkeepingTable, member: string): str
   const ties = ledger.autoIncrement ? identity : ['k."rowid" DESC'];
   const number = quoteIdentifier(INSTANCE_ID_COLUMN);
   const instances = ofRowSets ? ` LEFT JOIN ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)} AS i ON i.${number} = k.${number}` : '';
+  const place = [...ledger.unique, member].map((column) => quoteIdentifier(column));
   const isFree = `CASE WHEN ${name} IN (SELECT "value" FROM json_each($held)) THEN 0 ELSE 1 END`;
   return `WITH "stamps" AS (SELECT ${isFree} AS "free", ${writtenAt}, SUM(${bytes}) AS "own" FROM ${quoteIdentifier(ledger.name)} GROUP BY 1, 2),`
     + ` "cut" AS MATERIALIZED (SELECT ${writtenAt}, "through" - "own" AS "before"`
     + ` FROM (SELECT *, SUM("own") OVER (ORDER BY "free", ${writtenAt} DESC) AS "through" FROM "stamps")`
     + ` WHERE "free" AND "through" > $bytes ORDER BY ${writtenAt} DESC LIMIT 1)`
-    + ` SELECT ${name} FROM (SELECT k.${name}, "cut"."before" + SUM(k.${bytes}) OVER (ORDER BY k.${writtenAt} DESC, ${ties.join(', ')}`
+    + ` SELECT ${name}, ${writtenAt}, ${bytes} FROM (SELECT k.*, "cut"."before" + SUM(k.${bytes}) OVER (ORDER BY k.${writtenAt} DESC, ${ties.join(', ')}`
     + ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "running"'
     + ` FROM "cut" CROSS JOIN ${quoteIdentifier(ledger.name)} AS k${instances}`
     + ` WHERE k.${writtenAt} <= "cut".${writtenAt} AND ${isFree}`
-    + ') WHERE "running" > $bytes';
+    + `) WHERE "running" > $bytes ORDER BY ${place.join(', ')}`;
 }
 
 /** Every projection table, in registry order, as this module sees them. */

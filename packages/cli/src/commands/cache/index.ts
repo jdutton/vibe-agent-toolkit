@@ -74,9 +74,10 @@ Description:
   keys whose facts fit 190 MB of stored row bytes (about 130 MB on disk),
   and, on a separate budget on top of that,
   the most recently written rows of data files, scripts and maps that fit
-  500 MB of stored row bytes (350 to 410 MB on disk as measured, which is not a
-  bound), and, on a third budget of its
-  own, the most recently written stored tsconfig and import-resolution answers
+  500 MB of stored row bytes (350 to 410 MB on disk as measured, and up to about
+  900 MB when most rows are of maps that found nothing in a file; not a bound),
+  and, on a third budget of its own, the most recently written stored answers
+  about imports, tsconfig files, schemas and maps' declarations
   that fit 256 MB of logical row bytes (their size on disk is not
   measured). A run that passes any of these budgets by itself says so on
   stderr. vat cache prune removes every namespace but this build's

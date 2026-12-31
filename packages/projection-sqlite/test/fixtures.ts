@@ -123,6 +123,26 @@ export function openStoreFile(at: string): DatabaseSync {
   return new DatabaseSync(safePath.join(at, 'projection.db'), { readOnly: true });
 }
 
+/** Run `use` on a second connection, one that may write, to the store file in a directory. */
+export function onStoreFile<T>(at: string, use: (database: DatabaseSync) => T): T {
+  const database = new DatabaseSync(safePath.join(at, 'projection.db'));
+  try {
+    return use(database);
+  } finally {
+    database.close();
+  }
+}
+
+/** Run `use` on a store in a directory whose row-set tier has a budget of its own, and close it. */
+export async function onRowSetStore(directory: string, rowSetTierBudgetBytes: number, use: (store: ReturnType<typeof openSqliteFactStore>) => unknown): Promise<void> {
+  const store = openSqliteFactStore({ directory, rowSetTierBudgetBytes, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
+  try {
+    await use(store);
+  } finally {
+    await store.close();
+  }
+}
+
 /** `storedRowBytes` summed over each member's stored rows, read from the file. */
 export function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => readonly StoredMemberRow<string>[]): Record<string, number> {
   const database = openStoreFile(at);

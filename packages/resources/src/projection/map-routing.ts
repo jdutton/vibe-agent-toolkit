@@ -55,7 +55,7 @@ interface MapReads {
 /** What becomes of one file for one map. */
 type MapRoute =
   | { readonly became: 'not chosen' }
-  /** Its config chose the file, and its module takes no file of this kind: `takenAs` is the kind that would take it. */
+  /** Its config chose the file, and its module takes no file of this kind: `takenAs` is its kind, `raw` for one with none. */
   | { readonly became: 'dropped'; readonly takenAs: MapKind }
   /** A credential file, and the map keeps free text or takes it only parsed: the file gives no rows. */
   | { readonly became: 'withheld'; readonly kind: MapKind; readonly why: 'keeps text' | 'not raw' }
@@ -108,7 +108,7 @@ export function mapGlobInertFindings(paths: readonly string[], reached: readonly
 /** The files the config of one map chose, by what its module makes of them. */
 export interface ChosenFiles {
   readonly taken: readonly string[];
-  readonly skipped: readonly { readonly path: string; readonly takenAs: MapKind }[];
+  readonly skipped: readonly (Pick<MapCandidate, 'path' | 'isListed'> & { readonly takenAs: MapKind })[];
 }
 
 /**
@@ -116,18 +116,28 @@ export interface ChosenFiles {
  * judged as config writes it, as {@link mapGlobInertFindings} judges it. One the map takes a single file of says nothing: a broad
  * glob is meant to find more than the map reads. Nor does a map that takes no file at all, which breaks what reaches it, or
  * that may be empty.
+ *
+ * The kinds it names are those that would give the map the files, so a credential file's is `raw`, and none for a map that
+ * keeps text ({@link routeForMap}).
  */
-export function mapGlobKindFindings(map: string, { taken, skipped }: ChosenFiles, routing: MapsRouting): ValidationIssue[] {
+export function mapGlobKindFindings(map: string, { taken, skipped }: ChosenFiles, keepsText: boolean, routing: MapsRouting): ValidationIssue[] {
   const globs = routing.maps.get(map);
   if (globs === undefined || globs.allowEmpty || taken.length === 0 || skipped.length === 0) return [];
   return globs.includeGlobs.flatMap(({ glob, matches }) => {
+    if (taken.some((path) => matches(path))) return [];
     const files = skipped.filter(({ path }) => matches(path));
-    if (files.length === 0 || taken.some((path) => matches(path))) return [];
-    const kinds = [...Map.groupBy(files, ({ takenAs }) => takenAs)].map(([kind, of]) => `${kind} (${String(of.length)})`).toSorted((a, b) => (a < b ? -1 : 1)).join(', ');
+    if (files.length === 0) return [];
+    const listed = new Set(files.filter(({ isListed }) => isListed()));
+    const never = keepsText ? listed.size : 0;
+    const wanted = never === 0 ? files : files.filter((file) => !listed.has(file));
+    const kinds = [...Map.groupBy(wanted, (file) => (listed.has(file) ? 'raw' : file.takenAs))].map(([kind, of]) => `${kind} (${String(of.length)})`).toSorted((a, b) => (a < b ? -1 : 1)).join(', ');
     const field = `resources.maps.${map}.include`;
+    const [count, are] = [files.length === 1 ? '1 file' : `${String(files.length)} files`, never === 1 ? 'is' : 'are'];
     return [createRegistryIssue(
       'MAP_GLOB_KIND_MISMATCH',
-      `${field} glob "${glob}" matches ${String(files.length)} ${files.length === 1 ? 'file' : 'files'}, and the map \`${map}\` takes none of them, for its module's \`input.kinds\` has no kind that would: ${kinds}. Add the kind to the module, or keep the files from the map: fix the glob, or use \`exclude\`.`,
+      `${field} glob "${glob}" finds ${count} that \`exclude\` and resources.unmapped leave, and the map \`${map}\` takes none of them`
+      + (wanted.length === 0 ? '.' : `, for its module's \`input.kinds\` has no kind that would: ${kinds}. Add the kind to the module, or keep the files from the map: fix the glob, or use \`exclude\`.`)
+      + (never === 0 ? '' : ` ${String(never)} of them ${are} on the list of credential files, which a map that keeps text is not given: use \`exclude\`.`),
       { field },
     )];
   });

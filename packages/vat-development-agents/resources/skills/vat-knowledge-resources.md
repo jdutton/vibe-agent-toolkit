@@ -140,10 +140,9 @@ as text. They are **not** decoded, because decoding needs a table spec and arbit
 
 **The projection store is ON by default.** VAT writes a SQLite cache of each scanned tree under
 `<tmpdir>/.vat-cache/` (measure yours with `du` after a warm run), bounded at three trees per
-repository, eight repositories and three separate budgets: 190 MB of stored row bytes
-for the most recent content keys whose facts fit (about 130 MB on disk), 500 MB of stored row bytes for the most recent
-`data__*`, `ts__*` and map row sets that fit (350 to 410 MB on disk as measured, which is not a bound, on top), and 256 MB of logical row
-bytes for the most recent stored tsconfig and import-resolution answers (size on disk not measured). A run that passes any of these budgets by itself says so on stderr. `vat cache clear`
+repository, eight repositories and three separate budgets: one for facts of documents, one for `data__*`, `ts__*` and map row
+sets, and one for answers about imports, tsconfig files, schemas and maps' declarations. `vat cache --help` has each budget and
+what it takes on disk. A run that passes any of them by itself says so on stderr. `vat cache clear`
 reclaims it.
 `VAT_PROJECTION_STORE=off` opts out of the store alone; `VAT_CACHE=0` vetoes every VAT cache. The store makes the POPULATION
 cheap and is never itself queried.
@@ -647,7 +646,7 @@ Each pattern is a table with the line and column of every match, never the text 
   (null, which a rule skips, for what is no use of a name).
 - `markdown`: the `mdast` tree and `fences`, the fenced blocks: each has `info`, `text`, `parse('yaml')` (null when VAT cannot read it as that kind) and a `positionAt` that answers with the place in the file.
 
-An `include` glob whose files are all of kinds the map does not list is a `MAP_GLOB_KIND_MISMATCH` warning: `*.tsx` with `ts` alone. One that gives the map any file is not reported: `*.{ts,tsx}` with `ts` alone skips each `.tsx` in silence while it finds a `.ts`. Write two globs to be told.
+An `include` glob whose files are all of kinds the map does not list is a `MAP_GLOB_KIND_MISMATCH` warning: `*.tsx` with `ts` alone. One that gives the map any file is not reported: `*.{ts,tsx}` with `ts` alone skips each `.tsx` with no finding while it finds a `.ts`. The run's `data.maps.<map>.dropped` counts every file skipped so, by extension; write two globs for the warning.
 
 Globs are case-sensitive, and nothing reports a file they miss (`*.json` and `a.JSON`): [a check that does](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#vat-resources-check-path).
 The path decides the kind, so a map of scripts has each one parsed, also one it has no use for. The [package's README](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/vibe-agent-toolkit/README.md#writing-a-map) has a map to copy for each: two of TypeScript, one each of

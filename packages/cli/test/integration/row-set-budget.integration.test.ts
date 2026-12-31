@@ -50,7 +50,6 @@ let root: string;
 beforeEach(() => {
   Object.assign(injected, { budget: undefined, blob: undefined, reduce: undefined });
   cache = freshCache();
-  root = plantTree(TREE);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -73,6 +72,7 @@ const storedBytes = (): number => Object.values(rowSetLedgerByInstance(cache)).r
 
 // Red at a shipped budget of 190,000,000, below one large run: the narrow run pushed TypeScript row sets out.
 it('a run over few files that writes leaves the rows a large run over every file stored', async () => {
+  root = plantTree(TREE);
   const cold = await run(EVERY_SQL);
   expect(cold.computed, 'premise: the first run computes every file').toBe(TS_FILES + 1);
   // This tree's run is to the budget what the large one is to the shipped budget.
@@ -84,6 +84,7 @@ it('a run over few files that writes leaves the rows a large run over every file
 });
 
 it('a run whose own rows pass the budget says so once on stderr, and answers the same', async () => {
+  root = plantTree(TREE);
   const within = await run(EVERY_SQL);
   expect(within.stderr).not.toContain('projection store');
 

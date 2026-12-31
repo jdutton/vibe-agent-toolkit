@@ -143,7 +143,7 @@ function routed(reached: ReachedMap, at: number, { maps, routing }: MapStageInpu
   const skipped: ChosenFiles['skipped'][number][] = [];
   for (const [index, file] of files.entries()) {
     const answer = routeForMap(file, name, takes, routing);
-    if (answer.became === 'dropped') skipped.push({ path: file.path, takenAs: answer.takenAs });
+    if (answer.became === 'dropped') skipped.push({ path: file.path, isListed: file.isListed, takenAs: answer.takenAs });
     else if (answer.became !== 'not chosen') routes.push({ file, place: index * maps.length + at, kind: answer.kind, withheld: answer.became === 'withheld' ? answer.why : null });
   }
   return { reached, routes, skipped };
@@ -377,7 +377,7 @@ export async function routeMaps(input: MapStageInput): Promise<RoutedMaps> {
     refused: new Map(all.filter(isEmpty).map((map) => [map.reached.name, { code: 'CONFIG_INVALID', message: emptyMessage(map) }])),
     globFindings: [
       ...mapGlobInertFindings(files.map(({ path }) => path), input.maps.map(({ name }) => name), input.routing),
-      ...maps.flatMap(({ reached: { name }, routes, skipped }) => mapGlobKindFindings(name, { taken: routes.map(({ file }) => file.path), skipped }, input.routing)),
+      ...maps.flatMap(({ reached: { name, map }, routes, skipped }) => mapGlobKindFindings(name, { taken: routes.map(({ file }) => file.path), skipped }, keepsText(map.tables), input.routing)),
     ],
   };
 }

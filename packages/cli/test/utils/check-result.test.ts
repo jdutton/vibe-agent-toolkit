@@ -42,7 +42,7 @@ describe('the outcome of a check over a few files', () => {
 });
 
 describe('what is told of a check over a few files', () => {
-  it('is each finding but its own rows and what a glob matches or is taken of, by the code a map was refused with', () => {
+  it('is each finding but its own rows and what is said of a glob, by the code a map was refused with', () => {
     const { findings } = resultOf([
       issue(OWN), issue('MAP_GLOB_INERT', 'warning', { field: 'resources.unmapped' }), issue('MAP_GLOB_INERT', 'info'),
       issue('MAP_GLOB_KIND_MISMATCH', 'warning', { field: 'resources.maps.repo_text.include' }),

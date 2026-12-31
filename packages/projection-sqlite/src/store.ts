@@ -93,9 +93,10 @@
  * 193,605 rows. So {@link BLOB_KEYS_TABLE} records when a write last held each key
  * and the logical bytes of its stored rows (`storedRowBytes`), and
  * {@link writeBlobRows} evicts the oldest keys once they pass
- * {@link SqliteStoreOptions.blobTierBudgetBytes}, on exactly `writeExtent`'s
- * terms: amortized into the write that grew it, unable to select the keys that
- * write just recorded, inside the same transaction. Bytes rather than a key
+ * {@link SqliteStoreOptions.blobTierBudgetBytes}: amortized into the write that
+ * grew it and unable to select the keys that write just recorded, on `writeExtent`'s
+ * terms, but in short transactions of its own once the write has committed
+ * ({@link evictPastBudget}). Bytes rather than a key
  * count, because keys differ in size by orders of magnitude: a count bounds
  * nothing an operator can check with `du`.
  *
@@ -234,8 +235,8 @@ const BUSY_TIMEOUT_MS = 5_000;
 export const KEY_BATCH_SIZE = 500;
 
 /**
- * Return the pages an eviction freed to the file: what each tier's writer runs after a write that
- * evicted, outside its transaction (SQLite refuses it inside one).
+ * Return the pages an eviction freed to the file: run after each transaction that evicted, outside it
+ * (SQLite refuses it inside one).
  */
 const INCREMENTAL_VACUUM_SQL = 'PRAGMA incremental_vacuum';
 
@@ -312,27 +313,27 @@ export const DEFAULT_BLOB_TIER_BUDGET_BYTES = 190_000_000;
  * measured to store 279,661 row sets of 212,353,091 bytes. This is over twice that: room for other branches,
  * older versions and other repositories beside it.
  *
- * **What stops it being larger is the write lock.** The write that evicts holds the lock while it sorts the
- * ledger and deletes a tenth of the tier, and another run's write waits for it at most `BUSY_TIMEOUT_MS`.
- * Measured on a synthetic full store of 715 bytes a row set, a write of 16 row sets, twice each on a shared
- * laptop (the lock is the longest a second connection waited for it):
+ * **What stops it being larger is disk, and the time of the run that evicts.** A row set of a small data file is about
+ * 740 ledger bytes, and one of a file its map found nothing in is 127, its ledger row alone, so a full tier holds
+ * from 0.7 to 3.9 million of them, and a tenth of them go at once. No other run waits for all of that: each
+ * transaction does a bounded part ({@link inShortTransactions}). Measured at this budget on a shared laptop, a write of
+ * 16 row sets (the lock is the longest a second connection waited for it):
  *
- * | full tier | the run holds | the evicting write | its lock | each write after it, none evicting |
- * |---|---|---|---|---|
- * | 517 MB | few | 1.5 to 1.7 s | 1.2 to 1.3 s | 0.03 s |
- * | 517 MB | 279,661 row sets | 2.7 to 2.8 s | 2.3 to 2.5 s | 1.0 to 1.3 s |
- * | 1,038 MB | few | 4.3 s | 3.0 s | 0.07 s |
- * | 1,038 MB | 279,661 row sets | 5.0 s | 4.2 s | 1.3 s |
+ * | full tier | the run holds | evicted | the evicting write | its lock | each write after it, none evicting |
+ * |---|---|---|---|---|---|
+ * | 279,661 ordinary and 2.31 million empty | few | 68,227 | 4.9 s | 0.3 s | 0.1 s |
+ * | the same | 279,661 | 393,795 | 11.2 s | 0.5 s | 1.5 s |
+ * | the same | 779,661 | 393,795 | 17.4 s | 0.5 s | 6.3 to 7.0 s |
+ * | 3.94 million empty | few | 393,794 | 12.0 s | 0.6 s | 0.1 s |
+ * | the same | 500,000 | 393,794 | 16.5 s | 0.5 s | 4.9 s |
  *
- * The larger tier leaves under a second of the timeout on a fast disk, so a slower machine would pass it.
+ * The writes after it take their time re-stamping what the run holds, which a run asks of its first write alone.
  *
- * On disk a full tier is about 410 MB at 0.82 file bytes per ledger byte, which those stores gave, and about
- * 355 MB at the 0.71 one cold `vat resources check` of this repository gave (3,947 row sets, 7,866,776 ledger
- * bytes; `dbstat` put the tables, `row_set_keys` and `row_set_instances`, their indexes included, at
- * 5,599,232 bytes). Below one, because a small integer takes a byte or two on disk and is counted as 8. A
- * measured ratio and not a bound: a ledger row's index entry is not counted, so ledger rows alone take
- * about 1.6 file bytes a byte. The rows of `row_set_instances`, one an instance, are in no budget and come
- * on top.
+ * On disk a full tier is about 410 MB when its row sets have rows (0.82 file bytes per ledger byte), 691 MB in the first
+ * store of the table and 889 MB in the last, where every row set is empty: a ledger row's index entry is on disk and not
+ * counted, while a small integer in a row is counted as 8 bytes and takes one or two. One cold `vat resources check` of
+ * this repository gave 0.71 (3,947 row sets, 7,866,776 ledger bytes). Measured ratios and not a bound. The rows of
+ * `row_set_instances`, one an instance, are in no budget and come on top.
  *
  * ⚠️ A SECOND budget on top of the blob tier's, not a share of it.
  *
@@ -353,9 +354,27 @@ export const DEFAULT_ROW_SET_TIER_BUDGET_BYTES = 500_000_000;
  */
 export const DEFAULT_REDUCE_TIER_BUDGET_BYTES = 256_000_000;
 
+/*
+ * How much one transaction of a write does at most, each under a second of the write lock on a laptop (filing 10,000 empty
+ * row sets took the longest, 0.65 to 0.8 s):
+ * another run waits for the lock BUSY_TIMEOUT_MS and then does without the store.
+ */
+
+/** Row sets one transaction files. */
+const ROW_SETS_PER_TRANSACTION = 10_000;
+
+/** Row sets one transaction re-stamps. */
+const RESTAMPS_PER_TRANSACTION = 50_000;
+
+/** Ledger bytes that end one transaction of an eviction: some 40,000 row sets with no rows, or 7,000 of a small file's. */
+const EVICTED_BYTES_PER_TRANSACTION = 5_000_000;
+
+/** The pause between two of them: the longest SQLite sleeps between two tries at a lock, so a waiting run gets it. */
+const LOCK_GAP_MS = 100;
+
 /**
  * The share of its budget an eviction leaves a tier at. Below one, so that a full tier does not evict on every
- * write: finding the oldest members sorts the whole ledger, whatever the number that then go.
+ * write: finding the oldest members reads the whole ledger twice, whatever the number that then go.
  */
 const LOW_WATER = 0.9;
 
@@ -389,7 +408,9 @@ export interface SqliteStoreOptions {
   readonly onSound?: (reason: string) => void;
   /**
    * Told the tier after each write whose run holds more of it than its budget by itself: the store then keeps
-   * nothing else there, and a later run that writes and holds less evicts some of it. Required, as the budgets
+   * nothing else there, and a later run that writes and holds less evicts some of it. Not told of a run that holds
+   * between {@link LOW_WATER} of the budget and all of it, though it too leaves room for nothing else: its own rows
+   * fit, so the store is not too small for it. Required, as the budgets
    * are: a caller that did not ask would have a run's work computed again with nothing said.
    */
   readonly onTierPastBudget: (tier: BudgetedTier) => void;
@@ -1007,6 +1028,8 @@ interface StoreTier {
   readonly name: BudgetedTier;
   readonly bytes: StatementSync;
   readonly pastBudget: StatementSync;
+  /** Answers a row for a member whose stamp is still the one given with it. */
+  readonly stillStamped: StatementSync;
   readonly member: string;
   readonly budgetBytes: number;
 }
@@ -1255,7 +1278,8 @@ const ROW_SET_NUMBER_PREDICATE = `${quoteIdentifier(ROW_SET_ID_COLUMN)} = ?`;
 
 /** Prepare one {@link StoreTier} over its ledger. */
 function prepareTier(name: BudgetedTier, database: DatabaseSync, ledger: BookkeepingTable, member: string, budgetBytes: number): StoreTier {
-  return { name, bytes: database.prepare(tierBytesSql(ledger)), pastBudget: database.prepare(tierPastBudgetSql(ledger, member)), member, budgetBytes };
+  const stillStamped = `SELECT 1 FROM ${quoteIdentifier(ledger.name)} WHERE ${quoteIdentifier(member)} = ? AND ${quoteIdentifier(WRITTEN_AT_COLUMN)} = ?`;
+  return { name, bytes: database.prepare(tierBytesSql(ledger)), pastBudget: database.prepare(tierPastBudgetSql(ledger, member)), stillStamped: database.prepare(stillStamped), member, budgetBytes };
 }
 
 /** The statements that get from a row set's identity to its number, over one connection's ledger. */
@@ -1371,7 +1395,7 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  * ## Replace what the read did not cover; re-stamp everything held
  *
  * The held keys are the content keys `write.rows` names. Inside one
- * `BEGIN IMMEDIATE` transaction:
+ * `BEGIN IMMEDIATE` transaction, but for the last step:
  *
  * 1. each held key the caller's read covered is looked up in the ledger by
  *    primary key. That answers "was it evicted since the read", not "is it
@@ -1388,7 +1412,7 @@ type RowBundle = Record<string, readonly Record<string, unknown>[]>;
  * 3. every held key's bytes are settled, after the inserts, when they are known:
  *    a replaced key, recorded with none, gains what this write inserted for it,
  *    any other what this write inserted for it less what it deleted of it;
- * 4. past the budget, the newest keys whose bytes fit {@link LOW_WATER} of it are kept, the held ones always
+ * 4. once the transaction has committed, past the budget, the newest keys whose bytes fit {@link LOW_WATER} of it are kept, the held ones always
  *    (by key: their bytes count first, and none of them is ever selected).
  *
  * ## The ledger is exact
@@ -1413,9 +1437,9 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
   const named = uniqueContentKeys(bundle);
   if (named.length === 0) return [];
 
-  let eviction = NOTHING_EVICTED;
   let written = 0;
   let changed: readonly string[] = [];
+  let held: readonly string[] = [];
   inTransaction(tables.database, () => {
     const writtenAt = new Date().toISOString();
     const keys = holdBlobKeys(tables, named, write, writtenAt);
@@ -1424,17 +1448,17 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
     const deleted = clearSpaceForBlobs(tables, replacing, keys);
     const inserted = insertBlobBundle(tables, replacing, keys);
     written = inserted.rows;
-    // EVERY held key, AFTER the rows and BEFORE the eviction, for the reason
-    // `writeExtentRows` records its manifest row before evicting: a key not
-    // re-stamped keeps its old place in the ordering, so a budget smaller than
-    // the store would evict a covered key this write holds.
+    // EVERY held key, AFTER the rows: a key left at its old place in the order
+    // would be the next run's victim though this one used it.
     for (const [key, number] of keys.held) {
       tables.restampBlobKey.run(writtenAt, (inserted.bytes.get(key) ?? 0) - (deleted.get(key) ?? 0), number);
     }
-    eviction = evictBlobKeysPastBudget(tables, [...keys.held.keys()]);
+    held = [...keys.held.keys()];
   });
   countWrite(written);
-  afterEviction(tables, tables.blobTier, eviction);
+  evictPastBudget(tables, tables.blobTier, () => held, (victims) => {
+    forgetBlobKeys(tables, victims.map(String));
+  });
   return changed;
 }
 
@@ -1504,8 +1528,8 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
 }
 
 /**
- * Write row sets: the row writer behind `FactStore.writeRowSets`, whose steps the port states, in one
- * `BEGIN IMMEDIATE` transaction. A replaced row set's rows go in under the number its ledger row
+ * Write row sets: the row writer behind `FactStore.writeRowSets`, whose steps the port states, each in short
+ * transactions ({@link inShortTransactions}). A replaced row set's rows go in under the number its ledger row
  * carries; a re-stamped one keeps its number. A write naming no row set writes and counts nothing.
  *
  * @param tables - The connection's statements
@@ -1517,30 +1541,24 @@ function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead, restampsCov
   for (const set of sets) assertWholeRowSet(set, rowSetPlansOf(tables, set.id.instance).map(({ spec }) => spec));
   if (sets.length + coveredAtRead.length === 0) return { replaced: [], evicted: 0 };
   let written = 0;
-  let eviction = NOTHING_EVICTED;
-  inTransaction(tables.database, () => {
-    const writtenAt = new Date().toISOString();
+  const writtenAt = new Date().toISOString();
+  inShortTransactions(tables.database, batched(sets, ROW_SETS_PER_TRANSACTION), (batch) => {
+    // Asked again in each transaction: a number is good in no other.
     const instances = new Map<string, number>();
     const record = (fields: Readonly<Record<string, string>>): number => recordedNumberOf(tables.recordInstance.get(fields), INSTANCE_ID_COLUMN);
-    const held: number[] = [];
-    for (const set of sets) {
-      const replaced = replaceRowSet(tables, set, instanceNumberOf(instances, set.id, record), writtenAt);
-      held.push(replaced.number);
-      written += replaced.rows;
-    }
-    // Before the eviction, as `writeBlobRows` re-stamps every held key: one left at its old place
-    // would be the next run's victim though this one used it. The eviction below spares every covered one, stamped or not.
-    // The stamp answers their numbers, so that they are not looked up twice under the lock.
-    const stamped = membersOf(tables.rowSetLookup, restampsCovered ? coveredAtRead : [])
-      .flatMap(({ bound }) => tables.restampRowSets.all({ ...bound, [WRITTEN_AT_COLUMN]: writtenAt }).map((row) => recordedNumberOf(row, ROW_SET_ID_COLUMN)));
-    const covered = (): readonly number[] => (restampsCovered ? stamped : heldNumbers(rowSetNumbersOf(tables.rowSetLookup, coveredAtRead)));
-    eviction = evictPastBudget(tables.rowSetTier, () => [...held, ...covered()], (victims) => {
-      forgetRowSets(tables, victims.map(Number));
-    });
+    for (const set of batch) written += replaceRowSet(tables, set, instanceNumberOf(instances, set.id, record), writtenAt);
+  });
+  // One left at its old place would be the next run's victim though this one used it. The eviction below spares every
+  // covered one, stamped or not.
+  inShortTransactions(tables.database, batched(restampsCovered ? coveredAtRead : [], RESTAMPS_PER_TRANSACTION), (batch) => {
+    for (const { bound } of membersOf(tables.rowSetLookup, batch)) tables.restampRowSets.run({ ...bound, [WRITTEN_AT_COLUMN]: writtenAt });
   });
   countWrite(written);
-  afterEviction(tables, tables.rowSetTier, eviction);
-  return { replaced: sets.map(({ id }) => rowSetIdText(id)), evicted: eviction.evicted };
+  const held = (): readonly number[] => heldNumbers(rowSetNumbersOf(tables.rowSetLookup, [...sets.map(({ id }) => id), ...coveredAtRead]));
+  const evicted = evictPastBudget(tables, tables.rowSetTier, held, (victims) => {
+    forgetRowSets(tables, victims.map(Number));
+  });
+  return { replaced: sets.map(({ id }) => rowSetIdText(id)), evicted };
 }
 
 /**
@@ -1552,10 +1570,10 @@ function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead, restampsCov
  * @param set - The row set, whole
  * @param instanceId - Its instance's number
  * @param writtenAt - The write's stamp
- * @returns Its number, and how many rows it inserted
+ * @returns How many rows it inserted
  * @throws Error When recording it answered no number
  */
-function replaceRowSet(tables: StoreTables, set: WholeRowSet, instanceId: number, writtenAt: string): { readonly number: number; readonly rows: number } {
+function replaceRowSet(tables: StoreTables, set: WholeRowSet, instanceId: number, writtenAt: string): number {
   const source = set.rows as RowBundle;
   const plans = rowSetPlansOf(tables, set.id.instance).map((plan) => ({
     plan,
@@ -1571,7 +1589,7 @@ function replaceRowSet(tables: StoreTables, set: WholeRowSet, instanceId: number
     plan.remove.run(number);
     for (const values of encoded) plan.insert.run(number, ...values);
   }
-  return { number, rows: rows.length };
+  return rows.length;
 }
 
 /**
@@ -1771,8 +1789,8 @@ function forgetReduces(tables: StoreTables, keys: readonly string[]): void {
 }
 
 /**
- * Write reduce answers: the writer behind `FactStore.writeReduces`. Inside one `BEGIN IMMEDIATE`
- * transaction, in write order:
+ * Write reduce answers: the writer behind `FactStore.writeReduces`. In write order, the first three steps inside
+ * one `BEGIN IMMEDIATE` transaction:
  *
  * 1. an answer whose key the ledger holds is the same answer: it inserts nothing and is re-stamped,
  *    unless it `replace`s that answer, which is then forgotten and the write filed as in 2;
@@ -1780,7 +1798,7 @@ function forgetReduces(tables: StoreTables, keys: readonly string[]): void {
  *    then, in the same transaction, its document and its ledger row, with the `storedRowBytes` of
  *    its rows, calls and document;
  * 3. every key in `held` still in the ledger is re-stamped, after the inserts;
- * 4. the tier is evicted past its budget, never a key the write carries or holds.
+ * 4. once that has committed, the tier is evicted past its budget ({@link evictPastBudget}), never a key the write carries or holds.
  *
  * Rows, document and ledger row commit together or not at all, so a killed writer leaves no
  * partial answer for a reader to find.
@@ -1794,7 +1812,6 @@ function forgetReduces(tables: StoreTables, keys: readonly string[]): void {
 function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], held: readonly string[], hooks: ReduceWriteHooks = {}): number {
   if (writes.length === 0 && held.length === 0) return 0;
   let written = 0;
-  let eviction = NOTHING_EVICTED;
   inTransaction(tables.database, () => {
     const writtenAt = new Date().toISOString();
     for (const write of writes) {
@@ -1815,13 +1832,11 @@ function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], hel
     for (const key of held) {
       if (tables.reduceKeyPresent.get(key) !== undefined) tables.restampReduceKey.run(writtenAt, key);
     }
-    const holding = [...new Set([...writes.map((write) => write.key), ...held])];
-    eviction = evictPastBudget(tables.reduceTier, () => holding, (victims) => {
-      forgetReduces(tables, victims.map(String));
-    });
   });
   if (written > 0) countWrite(written);
-  afterEviction(tables, tables.reduceTier, eviction);
+  evictPastBudget(tables, tables.reduceTier, () => [...writes.map((write) => write.key), ...held], (victims) => {
+    forgetReduces(tables, victims.map(String));
+  });
   return written;
 }
 
@@ -1987,6 +2002,26 @@ export function inTransaction(database: DatabaseSync, work: () => void): void {
 }
 
 /**
+ * Run work that grows with the store in short transactions, one a batch, so that another run's write waits for one
+ * batch and not for all of them. Each batch must leave the store sound, for a run can be killed after any.
+ *
+ * @param database - The connection
+ * @param batches - The batches
+ * @param work - What to do with one, inside its transaction
+ * @param afterEach - What to do once each has committed
+ * @throws Whatever `work` throws, after rolling its batch back
+ */
+function inShortTransactions<T>(database: DatabaseSync, batches: Iterable<readonly T[]>, work: (batch: readonly T[]) => void, afterEach?: () => void): void {
+  let isFirst = true;
+  for (const batch of batches) {
+    if (!isFirst) sleepBriefly(LOCK_GAP_MS);
+    isFirst = false;
+    inTransaction(database, () => { work(batch); });
+    afterEach?.();
+  }
+}
+
+/**
  * Run a unit of reads against one snapshot.
  *
  * @param database - The connection
@@ -2127,78 +2162,79 @@ function forgetBlobKeys(tables: StoreTables, contentKeys: readonly string[]): vo
   for (const key of contentKeys) tables.forgetBlobKey.run(key);
 }
 
-/**
- * Drop every content key past the blob tier's byte budget, rows and manifest
- * alike — see {@link tierPastBudgetSql} for which.
- *
- * Called from inside {@link writeBlobRows}'s transaction, so a key's rows and
- * its manifest row can never be observed apart — a manifest row with no rows
- * would make the budget count bytes the store no longer holds, and rows with no
- * manifest row would be unevictable for good.
- *
- * ⛔ The keys this write holds are never selected, every one of which it
- * re-stamped, replaced or not, and they are excluded by key, not by their place
- * in the order. A cut by bytes alone would take the write's OWN oldest keys
- * whenever one write held more bytes than the budget — and because the coverage
- * check is all-or-nothing, a tree that size would then miss on every run while
- * paying for every write. The surplus is reclaimed by the next, smaller write.
- *
- * @param tables - The connection's statements
- * @param held - The keys the calling write holds and re-stamped
- * @returns What it did
- */
-function evictBlobKeysPastBudget(tables: StoreTables, held: readonly string[]): Eviction {
-  return evictPastBudget(tables.blobTier, () => held, (victims) => {
-    forgetBlobKeys(tables, victims.map(String));
-  });
-}
-
-/** What one write's eviction did. */
-interface Eviction {
-  readonly evicted: number;
-  /** Whether the members the write holds pass the budget by themselves, which no eviction mends. */
-  readonly holdsPastBudget: boolean;
-}
-
-const NOTHING_EVICTED: Eviction = { evicted: 0, holdsPastBudget: false };
-
-/**
- * What every write owes once its transaction has committed: the evicted pages go back to the file system, which
- * SQLite refuses inside a transaction, and the caller is told of a run that holds more than the tier's budget.
- *
- * @param tables - The connection's statements
- * @param tier - The tier the write was to
- * @param eviction - What its eviction did
- */
-function afterEviction(tables: StoreTables, tier: StoreTier, { evicted, holdsPastBudget }: Eviction): void {
-  if (evicted > 0) tables.database.exec(INCREMENTAL_VACUUM_SQL);
-  if (holdsPastBudget) tables.retention.onTierPastBudget(tier.name);
+/** One member a tier's past-budget statement chose to evict. */
+interface Victim {
+  readonly member: string | number;
+  /** Its stamp when it was chosen: another by the time it is to go says a run has used it since. */
+  readonly writtenAt: string;
+  readonly bytes: number;
 }
 
 /**
  * Bring one tier past its budget down to {@link LOW_WATER} of it: the one eviction routine of every
- * byte-budgeted tier. The members the write holds are never selected
- * (see {@link tierPastBudgetSql}), and `forget` deletes each victim's rows and ledger row, inside
- * the write's transaction. The ledger is summed first and sorted only when it is over the budget:
- * most writes are far under it, and the sort is of the whole ledger.
+ * byte-budgeted tier, run once the write that grew the tier has committed.
  *
+ * What it reads of the whole ledger (the sum and, past the budget, {@link tierPastBudgetSql}) it reads in a read
+ * transaction, which no writer waits for. The victims then go in short transactions of about
+ * {@link EVICTED_BYTES_PER_TRANSACTION}, each member's rows with its ledger row, so stopping after any of them leaves
+ * a store that is sound and only over its budget, for the next write to go on with. A victim that another run wrote or
+ * re-stamped since it was chosen stays. After each transaction its pages go back to the file, which SQLite refuses
+ * inside one.
+ *
+ * ⛔ The members the write holds are never chosen, by name and not by their place in the order. A cut by bytes alone
+ * would take the write's OWN members whenever one write held more than the budget, and a tree that size would then
+ * miss on every run while paying for every write. The caller is told of such a run; a later, smaller write reclaims
+ * the surplus.
+ *
+ * @param tables - The connection's statements
  * @param tier - The tier
  * @param held - The members the calling write holds, each by the tier's `member` column: asked only past the budget
  * @param forget - Deletes some members' rows and ledger rows
- * @returns How many members were evicted, and whether the held ones alone pass the budget
+ * @returns How many members were evicted
  */
 function evictPastBudget(
+  tables: StoreTables,
   tier: StoreTier,
   held: () => readonly (string | number)[],
-  forget: (victims: readonly SqliteResultValue[]) => void,
-): Eviction {
-  const isPastBudget = (): boolean => Number(tier.bytes.get()?.['bytes'] ?? 0) > tier.budgetBytes;
-  if (!isPastBudget()) return NOTHING_EVICTED;
-  const rows = tier.pastBudget.all({ $held: JSON.stringify(held()), $bytes: tier.budgetBytes * LOW_WATER }) as Record<string, SqliteResultValue>[];
-  const victims = rows.map((row) => row[tier.member] ?? null);
-  if (victims.length > 0) forget(victims);
-  // Every other member past the low-water mark is gone, so what is still past the budget is held.
-  return { evicted: victims.length, holdsPastBudget: isPastBudget() };
+  forget: (members: readonly (string | number)[]) => void,
+): number {
+  const { victims, holdsPastBudget } = inReadTransaction(tables.database, () => {
+    const bytes = Number(tier.bytes.get()?.['bytes'] ?? 0);
+    if (bytes <= tier.budgetBytes) return { victims: [], holdsPastBudget: false };
+    const rows = tier.pastBudget.all({ $held: JSON.stringify(held()), $bytes: tier.budgetBytes * LOW_WATER });
+    const chosen = rows.map((row): Victim => ({ member: row[tier.member] as string | number, writtenAt: String(row[WRITTEN_AT_COLUMN]), bytes: Number(row[TIER_BYTES_COLUMN]) }));
+    // Every other member past the low-water mark is chosen, so what is still past the budget is held.
+    return { victims: chosen, holdsPastBudget: bytes - sumOf(chosen.map((victim) => victim.bytes)) > tier.budgetBytes };
+  });
+  let evicted = 0;
+  inShortTransactions(tables.database, batchedByBytes(victims, EVICTED_BYTES_PER_TRANSACTION), (batch) => {
+    const unused = batch.filter(({ member, writtenAt }) => tier.stillStamped.get(member, writtenAt) !== undefined);
+    forget(unused.map(({ member }) => member));
+    evicted += unused.length;
+  }, () => { tables.database.exec(INCREMENTAL_VACUUM_SQL); });
+  if (holdsPastBudget) tables.retention.onTierPastBudget(tier.name);
+  return evicted;
+}
+
+/**
+ * Some victims in batches, each ended by the one that brings it to `limit` bytes.
+ *
+ * @param victims - The victims
+ * @param limit - The bytes that end a batch
+ * @returns The batches, in order
+ */
+function batchedByBytes(victims: readonly Victim[], limit: number): readonly (readonly Victim[])[] {
+  const batches: Victim[][] = [];
+  let bytes = limit;
+  for (const victim of victims) {
+    if (bytes >= limit) {
+      batches.push([]);
+      bytes = 0;
+    }
+    batches.at(-1)?.push(victim);
+    bytes += victim.bytes;
+  }
+  return batches;
 }
 
 /**
@@ -2966,8 +3002,8 @@ function pairId(blob: string, partition: string): string {
  * @param keys - The keys
  * @yields Batches of at most {@link KEY_BATCH_SIZE}; nothing at all when empty
  */
-function* batched<Key extends string | number>(keys: readonly Key[]): Generator<readonly Key[]> {
-  for (let start = 0; start < keys.length; start += KEY_BATCH_SIZE) {
-    yield keys.slice(start, start + KEY_BATCH_SIZE);
+function* batched<T>(items: readonly T[], size = KEY_BATCH_SIZE): Generator<readonly T[]> {
+  for (let start = 0; start < items.length; start += size) {
+    yield items.slice(start, start + size);
   }
 }

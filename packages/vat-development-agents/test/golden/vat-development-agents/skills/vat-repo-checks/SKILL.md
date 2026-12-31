@@ -10,7 +10,7 @@ description: Use when writing or porting a lint, guard script or CI check that
 
 A script that walks the tree to enforce a rule can mostly be a check in `vibe-agent-toolkit.config.yaml`: one SQL statement
 that selects the violations. `vat resources check` runs it, and so does `vat validate`. VAT walks, parses and caches, and it
-fails the run for a file it was asked to read and could not.
+fails the run for a file it was given and could not read or parse. Some files it is never given: see "The files" below.
 
 This skill picks the tool and lists the traps. The API is in [the guide](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#maps-rows-of-your-own).
 The tables, the config keys and what each error code asks of you are in `vibe-agent-toolkit:vat-knowledge-resources`.
@@ -39,7 +39,7 @@ export default defineMap({
   input: { kinds: ['ts', 'tsx', 'js'] },
   tables: { reads: { line: { type: 'integer' }, name: { type: 'text', max: 200, nullable: true } } },
   map({ tree, ts, globalStatus, positionAt }) {
-    /** Undefined for the uses known to read none. All that is not known is null, and so reported. */
+    /** Undefined for `typeof process` and for a member other than `env`, which this rule takes to read none. All else it cannot name is null, and so reported. */
     const readBy = (use: ts.Identifier): string | null | undefined => {
       const env = use.parent;
       if (ts.isTypeOfExpression(env)) return undefined;
@@ -72,7 +72,9 @@ resources:
     env_reads: { module: ./tools/env-reads.map.ts, include: ['src/**'] }
   checks:
     env-is-documented:
-      description: Every environment variable the code reads is in docs/env.yaml
+      description: >-
+        Every environment variable the code reads is in docs/env.yaml. Not seen: a process that is neither the global nor
+        imported by that name, and one reached through a member of process other than env.
       with: documented AS (SELECT value AS name FROM data__values WHERE path = 'docs/env.yaml' AND type = 'string')
       sql: |
         SELECT path, line AS finding_line, coalesce(name, 'a read whose name this rule cannot tell') AS problem
@@ -81,7 +83,8 @@ resources:
         SELECT 'docs/env.yaml', NULL, 'lists no variable' WHERE NOT EXISTS (SELECT 1 FROM documented)
 ```
 
-Plant files that break the rule and files that keep it, and run both:
+Plant files that break the rule and files that keep it, and run both. The test imports the `vibe-agent-toolkit` package, so it must
+be in the project's `devDependencies`:
 
 ```js
 // test/env-reads.test.mjs
@@ -89,27 +92,35 @@ import assert from 'node:assert/strict';
 import { runCheckOnFiles } from 'vibe-agent-toolkit/testing';
 
 const config = new URL('../vibe-agent-toolkit.config.yaml', import.meta.url);
-const check = (source, list = '- HOME\n') =>
-  runCheckOnFiles({ config, check: 'env-is-documented', files: { 'src/a.ts': source, 'docs/env.yaml': list } });
+const check = (sources, list = '- HOME\n') =>
+  runCheckOnFiles({ config, check: 'env-is-documented', files: { ...sources, 'docs/env.yaml': list } });
 
-for (const kept of ['process.env.HOME;', "process.env['HOME'];", 'process.exit(1);', 'const process = { env: {} }; process.env.PORT;']) {
-  assert.equal((await check(kept)).outcome, 'passed', kept);
-}
-for (const [broken, problem] of [
-  ['process.env.PORT;', 'PORT'],
-  ["process.env['PORT'];", 'PORT'],
-  ['const { PORT } = process.env;', 'a read whose name this rule cannot tell'],
-  ['const { env } = process; env.PORT;', 'a read whose name this rule cannot tell'],
-]) {
-  const { outcome, rows } = await check(broken);
-  assert.equal(outcome, 'failed', broken);
-  assert.deepEqual(rows, [{ path: 'src/a.ts', finding_line: 1, problem }]);
-}
-assert.deepEqual((await check('process.env.HOME;', '[]\n')).rows.at(-1), { path: 'docs/env.yaml', finding_line: null, problem: 'lists no variable' });
+// All the files of one kind in one call: a call is a run of its own, and the rows say which file each is of.
+const kept = await check({
+  'src/dot.ts': 'process.env.HOME;',
+  'src/quoted.ts': "process.env['HOME'];",
+  'src/other.ts': 'process.exit(1);',
+  'src/own.ts': 'const process = { env: {} }; process.env.PORT;',
+});
+assert.deepEqual([kept.outcome, kept.rows, kept.examined], ['passed', [], 4]);
+
+const unnamed = 'a read whose name this rule cannot tell';
+const broken = {
+  'src/dot.ts': ['process.env.PORT;', 'PORT'],
+  'src/env-taken.ts': ['const { env } = process; env.PORT;', unnamed],
+  'src/name-taken.ts': ['const { PORT } = process.env;', unnamed],
+  'src/quoted.ts': ["process.env['PORT'];", 'PORT'],
+};
+const { outcome, rows } = await check(Object.fromEntries(Object.entries(broken).map(([path, [source]]) => [path, source])));
+assert.equal(outcome, 'failed');
+assert.deepEqual(new Set(rows), new Set(Object.entries(broken).map(([path, [, problem]]) => ({ path, finding_line: 1, problem }))));
+
+const emptied = await check({ 'src/dot.ts': 'process.env.HOME;' }, '[]\n');
+assert.deepEqual(emptied.rows.at(-1), { path: 'docs/env.yaml', finding_line: null, problem: 'lists no variable' });
 ```
 
 The rule starts from a `process` that is the global or an import, so it does not see `globalThis.process`, `import { env } from 'node:process'`,
-`import proc from 'node:process'` or `const process = require('node:process')`. The imports are rows of `ts_imports`: a rule that must hold against
+`import proc from 'node:process'` or `const process = require('node:process')`, nor `process.mainModule.require('process').env`. The imports are rows of `ts_imports`: a rule that must hold against
 them adds that arm. Say in the check's `description` what a rule leaves out.
 
 ## Traps
@@ -129,11 +140,14 @@ them adds that arm. Say in the check's `description` what a rule leaves out.
 
 **The files**
 
+- **Only git content is read.** A file git ignores, a symbolic link, a file in a submodule and a file git tracks that is not on
+  disk reach no map, and nothing says so. A script that walked the folders or followed links may have read them: keep it for those.
 - **Globs are case-sensitive.** `**/*.md` misses `README.MD`, and nothing reports it. A script that lower-cased the path did not
   miss it. [This statement](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#vat-resources-check-path) lists the files a rule should read and does not.
 - **`include` chooses files, and the module's `input.kinds` turns some away.** A glob whose files are all turned away is the
-  `MAP_GLOB_KIND_MISMATCH` warning in a run, but not in `runCheckOnFiles`. A glob that gives the map any file says nothing of the rest:
-  `src/**` or `*.{ts,tsx}` with `kinds: ['ts']` skips each `.tsx` in silence. Write `*.ts` and `*.tsx` as two globs to be told.
+  `MAP_GLOB_KIND_MISMATCH` warning in a run, but not in `runCheckOnFiles`. A glob that gives the map any file
+  is not reported: `src/**` or `*.{ts,tsx}` with `kinds: ['ts']` skips each `.tsx` with no finding. The run's `data.maps.<map>.dropped`
+  counts every file skipped so, by extension. For the warning, write `*.ts` and `*.tsx` as two globs.
 - **A map is given no path.** It has the text or tree, its `kind` and its `parameters`, and a script's `tree.fileName` is not the file's name. VAT adds `path` to each row, so a rule about where
   a file lies is SQL.
 

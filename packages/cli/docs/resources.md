@@ -1441,7 +1441,7 @@ The module is given the file's text or tree and its `parameters`, never its path
   so `.txt`, `README` and `LICENSE` too: `kinds: ['raw']` alone still gives their text. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
   gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out. An `include` glob
   whose files are all left out is the [`MAP_GLOB_KIND_MISMATCH`](../../../docs/validation-codes.md#map_glob_kind_mismatch) warning: `src/**/*.tsx` over `kinds: ['ts']`.
-  One that gives the map any file is not reported, so `src/**/*.{ts,tsx}` says nothing while it finds a `.ts` file: write two globs to be told. The path
+  One that gives the map any file is not reported, so `src/**/*.{ts,tsx}` gives no warning while it finds a `.ts` file: write two globs for one. `data.maps.<map>.dropped` counts every file left out, by extension, warned of or not. The path
   alone decides the kind, so a map cannot skip a script by its text before it is parsed: one that first looks for a word still has every script parsed,
   and fails for one that does not parse. For the text alone, list `raw` alone. A kind this version does not have breaks the whole map (`CONFIG_INVALID`), also for the files it could read.
 - **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
