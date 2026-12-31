@@ -25,7 +25,7 @@
  *
  * | | `projection-sqlite` | a file-per-table backend |
  * |---|---|---|
- * | {@link FactStore.writeBlobFacts} | one `BEGIN IMMEDIATE` transaction: look up each key covered at read in the ledger, replace the keys uncovered at read or evicted since, re-stamp every held key, evict the oldest keys past `blobTierBudgetBytes`, never the write's own (excluded by key) | a staged file per table, renamed into a content-addressed directory |
+ * | {@link FactStore.writeBlobFacts} | one `BEGIN IMMEDIATE` transaction: look up each key covered at read in the ledger, replace the keys uncovered at read or evicted since, re-stamp every held key; then, in short transactions of their own, evict the oldest keys past `blobTierBudgetBytes`, never the write's own (excluded by key) | a staged file per table, renamed into a content-addressed directory |
  * | {@link FactStore.writeExtent} | delete-then-insert under the key, one transaction | a file per table under `root=…/tree=…/`, published through a manifest |
  * | {@link FactStore.readExtent} | `SELECT … WHERE rootId = ? AND treeHash = ?` | read the manifest, then scan exactly the files it lists |
  *
@@ -592,7 +592,7 @@ export interface FactStore {
    * nine tenths of it, so a full tier does not evict on every write, and evicts the rest, never a
    * key the write holds: those are excluded by key, not by timestamp, so neither
    * a tree larger than the budget nor a store stamped by a faster clock can
-   * evict the write's own keys.
+   * evict the write's own keys. A lock another run holds when (4) wants it leaves the rest to the next write.
    * Blob and harness rows are immutable per key (per pair for harness rows):
    * identical bytes yield identical rows, so a key still in the ledger is
    * unchanged since the read, and two writers that both replace a key leave
@@ -648,9 +648,11 @@ export interface FactStore {
    * `rowSetKeyRowBytes` of its own ledger row; (2) with `restampsCovered`, re-stamps each
    * `coveredAtRead` id still in the ledger, its rows and its recorded bytes kept; one evicted since
    * the read is left absent, since the write carries no row of it; (3) past the row-set
-   * budget evicts down to nine tenths of it, newest kept, never an id the write names. Each step takes as many
-   * transactions as keep each one short, for another run waits for the lock, and each leaves the store sound: every row
-   * set whole, with its ledger row, or absent. An id in both lists is replaced. A row set is
+   * budget evicts down to nine tenths of it, newest kept, never an id the write names. No step grows a
+   * transaction with the write: each ends at a bounded number of row sets and a bounded size of their rows, for another
+   * run waits for the lock, though a row set goes whole however large. Each leaves the store sound: every row
+   * set whole, with its ledger row, or absent. A lock another run holds when step 3 wants it leaves the rest of that step
+   * to the next write, and this one answers what it did. An id in both lists is replaced. A row set is
    * matched by its whole identity at every step: two that differ in any one field are two. Only
    * successes are stored.
    *

@@ -316,7 +316,7 @@ export const DEFAULT_BLOB_TIER_BUDGET_BYTES = 190_000_000;
  * **What stops it being larger is disk, and the time of the run that evicts.** A row set of a small data file is about
  * 740 ledger bytes, and one of a file its map found nothing in is 127, its ledger row alone, so a full tier holds
  * from 0.7 to 3.9 million of them, and a tenth of them go at once. No other run waits for all of that: each
- * transaction does a bounded part ({@link inShortTransactions}). Measured at this budget on a shared laptop, a write of
+ * transaction does a bounded part ({@link writesInTurn}). Measured at this budget on a shared laptop, a write of
  * 16 row sets (the lock is the longest a second connection waited for it):
  *
  * | full tier | the run holds | evicted | the evicting write | its lock | each write after it, none evicting |
@@ -355,13 +355,18 @@ export const DEFAULT_ROW_SET_TIER_BUDGET_BYTES = 500_000_000;
 export const DEFAULT_REDUCE_TIER_BUDGET_BYTES = 256_000_000;
 
 /*
- * How much one transaction of a write does at most, each under a second of the write lock on a laptop (filing 10,000 empty
- * row sets took the longest, 0.65 to 0.8 s):
- * another run waits for the lock BUSY_TIMEOUT_MS and then does without the store.
+ * What ends one transaction of the work that grows with what a store or a run holds of row sets, and of an eviction:
+ * another run waits for the lock BUSY_TIMEOUT_MS and then does without the store. Each is under a second on a laptop. Of
+ * filing, the rows cost the most: 10,000 row sets of 400 nodes each held the lock 8.2 s in one transaction and 0.29 s at
+ * most in these. A full transaction of the smallest rows, a map's, took up to 0.66 s, and one of row sets with no rows,
+ * in a full store, 0.65 to 0.8 s.
  */
 
-/** Row sets one transaction files. */
+/** Row sets one transaction files: what bounds those with no rows. */
 const ROW_SETS_PER_TRANSACTION = 10_000;
+
+/** Ledger bytes that end one transaction of filing: what bounds those with rows, which cost the most. */
+const FILED_BYTES_PER_TRANSACTION = 20_000_000;
 
 /** Row sets one transaction re-stamps. */
 const RESTAMPS_PER_TRANSACTION = 50_000;
@@ -369,7 +374,7 @@ const RESTAMPS_PER_TRANSACTION = 50_000;
 /** Ledger bytes that end one transaction of an eviction: some 40,000 row sets with no rows, or 7,000 of a small file's. */
 const EVICTED_BYTES_PER_TRANSACTION = 5_000_000;
 
-/** The pause between two of them: the longest SQLite sleeps between two tries at a lock, so a waiting run gets it. */
+/** The pause between them: the longest SQLite sleeps between two tries at a lock, so a waiting run gets it. */
 const LOCK_GAP_MS = 100;
 
 /**
@@ -825,7 +830,7 @@ function checkpointBestEffort(database: DatabaseSync): void {
  * Run `work`, treating a contended database (`SQLITE_BUSY`/`SQLITE_LOCKED`) as
  * work not done. Every other failure surfaces.
  *
- * @param work - A best-effort write whose loss under contention is harmless
+ * @param work - Best-effort work whose loss under contention, all of it or what is left, is harmless
  */
 function unlessContended(work: () => void): void {
   try {
@@ -1440,7 +1445,8 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
   let written = 0;
   let changed: readonly string[] = [];
   let held: readonly string[] = [];
-  inTransaction(tables.database, () => {
+  const inTurn = writesInTurn(tables.database);
+  inTurn(1, () => {
     const writtenAt = new Date().toISOString();
     const keys = holdBlobKeys(tables, named, write, writtenAt);
     const replacing = rowsToReplace(bundle, keys, write.settledAtRead);
@@ -1456,7 +1462,7 @@ function writeBlobRows(tables: StoreTables, write: BlobFactsWrite): readonly str
     held = [...keys.held.keys()];
   });
   countWrite(written);
-  evictPastBudget(tables, tables.blobTier, () => held, (victims) => {
+  evictPastBudget(tables, tables.blobTier, inTurn, () => held, (victims) => {
     forgetBlobKeys(tables, victims.map(String));
   });
   return changed;
@@ -1529,7 +1535,7 @@ function rowsToReplace(bundle: RowBundle, keys: HeldBlobWrite, settledAtRead: Bl
 
 /**
  * Write row sets: the row writer behind `FactStore.writeRowSets`, whose steps the port states, each in short
- * transactions ({@link inShortTransactions}). A replaced row set's rows go in under the number its ledger row
+ * transactions ({@link writesInTurn}), and encoded outside them. A replaced row set's rows go in under the number its ledger row
  * carries; a re-stamped one keeps its number. A write naming no row set writes and counts nothing.
  *
  * @param tables - The connection's statements
@@ -1542,54 +1548,77 @@ function writeRowSetRows(tables: StoreTables, { sets, coveredAtRead, restampsCov
   if (sets.length + coveredAtRead.length === 0) return { replaced: [], evicted: 0 };
   let written = 0;
   const writtenAt = new Date().toISOString();
-  inShortTransactions(tables.database, batched(sets, ROW_SETS_PER_TRANSACTION), (batch) => {
-    // Asked again in each transaction: a number is good in no other.
-    const instances = new Map<string, number>();
-    const record = (fields: Readonly<Record<string, string>>): number => recordedNumberOf(tables.recordInstance.get(fields), INSTANCE_ID_COLUMN);
-    for (const set of batch) written += replaceRowSet(tables, set, instanceNumberOf(instances, set.id, record), writtenAt);
-  });
+  const inTurn = writesInTurn(tables.database);
+  for (const { items, share } of batchedByCost(encodedRowSets(tables, sets, writtenAt), [[() => 1, ROW_SETS_PER_TRANSACTION], [({ bytes }) => bytes, FILED_BYTES_PER_TRANSACTION]])) {
+    inTurn(share, () => {
+      // Asked again in each transaction: a number is good in no other.
+      const instances = new Map<string, number>();
+      const record = (fields: Readonly<Record<string, string>>): number => recordedNumberOf(tables.recordInstance.get(fields), INSTANCE_ID_COLUMN);
+      for (const set of items) written += replaceRowSet(tables, set, instanceNumberOf(instances, set.id, record), writtenAt);
+    });
+  }
   // One left at its old place would be the next run's victim though this one used it. The eviction below spares every
   // covered one, stamped or not.
-  inShortTransactions(tables.database, batched(restampsCovered ? coveredAtRead : [], RESTAMPS_PER_TRANSACTION), (batch) => {
-    for (const { bound } of membersOf(tables.rowSetLookup, batch)) tables.restampRowSets.run({ ...bound, [WRITTEN_AT_COLUMN]: writtenAt });
-  });
+  for (const { items, share } of batchedByCost(restampsCovered ? coveredAtRead : [], [[() => 1, RESTAMPS_PER_TRANSACTION]])) {
+    inTurn(share, () => {
+      for (const { bound } of membersOf(tables.rowSetLookup, items)) tables.restampRowSets.run({ ...bound, [WRITTEN_AT_COLUMN]: writtenAt });
+    });
+  }
   countWrite(written);
   const held = (): readonly number[] => heldNumbers(rowSetNumbersOf(tables.rowSetLookup, [...sets.map(({ id }) => id), ...coveredAtRead]));
-  const evicted = evictPastBudget(tables, tables.rowSetTier, held, (victims) => {
+  const evicted = evictPastBudget(tables, tables.rowSetTier, inTurn, held, (victims) => {
     forgetRowSets(tables, victims.map(Number));
   });
   return { replaced: sets.map(({ id }) => rowSetIdText(id)), evicted };
 }
 
+/** A row set ready to file: its rows as each table of its instance binds them, and the bytes the ledger records for it. */
+interface EncodedRowSet {
+  readonly id: RowSetId;
+  readonly tables: readonly { readonly plan: RowSetPlan; readonly rows: readonly (readonly SqliteValue[])[] }[];
+  readonly bytes: number;
+}
+
 /**
- * Replace one row set: record it with the bytes of its ledger row and of the write's rows, delete the rows it had from
- * every table of its instance, and insert the write's under its number. The rows are encoded and
- * measured first, because the ledger row must exist, bytes and all, before a row can carry its number.
+ * Encode row sets and measure each, one at a time as they are asked for: the ledger row must exist, bytes and all,
+ * before a row can carry its number.
  *
  * @param tables - The connection's statements
- * @param set - The row set, whole
+ * @param sets - The row sets, whole
+ * @param writtenAt - The write's stamp
+ * @yields Each, with the bytes of its ledger row and of its rows
+ */
+function* encodedRowSets(tables: StoreTables, sets: readonly WholeRowSet[], writtenAt: string): Generator<EncodedRowSet> {
+  for (const { id, rows: source } of sets) {
+    const encoded = rowSetPlansOf(tables, id.instance).map((plan) => ({
+      plan,
+      rows: ((source as RowBundle)[plan.spec.key] ?? []).map((row) => encodeRow(plan.storedColumns, row)),
+    }));
+    let bytes = rowSetKeyRowBytes(id, writtenAt);
+    // The 0 stands for the row set's number, which is not known yet: every number measures alike.
+    for (const { rows } of encoded) for (const values of rows) bytes += storedRowBytes([0, ...values]);
+    yield { id, tables: encoded, bytes };
+  }
+}
+
+/**
+ * Replace one row set: record it, delete the rows it had from every table of its instance, and insert the write's under
+ * its number.
+ *
+ * @param tables - The connection's statements
+ * @param set - The row set, encoded
  * @param instanceId - Its instance's number
  * @param writtenAt - The write's stamp
  * @returns How many rows it inserted
  * @throws Error When recording it answered no number
  */
-function replaceRowSet(tables: StoreTables, set: WholeRowSet, instanceId: number, writtenAt: string): number {
-  const source = set.rows as RowBundle;
-  const plans = rowSetPlansOf(tables, set.id.instance).map((plan) => ({
-    plan,
-    encoded: (source[plan.spec.key] ?? []).map((row) => encodeRow(plan.storedColumns, row)),
-  }));
-  const rows = plans.flatMap(({ encoded }) => encoded);
-  let bytes = rowSetKeyRowBytes(set.id, writtenAt);
-  // The 0 stands for the row set's number, which is not known yet: every number measures alike.
-  for (const values of rows) bytes += storedRowBytes([0, ...values]);
-  const { contentKey, variant } = set.id;
+function replaceRowSet(tables: StoreTables, { id: { contentKey, variant }, tables: encoded, bytes }: EncodedRowSet, instanceId: number, writtenAt: string): number {
   const number = recordedNumberOf(tables.recordRowSet.get({ [INSTANCE_ID_COLUMN]: instanceId, contentKey, variant, [WRITTEN_AT_COLUMN]: writtenAt, [TIER_BYTES_COLUMN]: bytes }), ROW_SET_ID_COLUMN);
-  for (const { plan, encoded } of plans) {
+  for (const { plan, rows } of encoded) {
     plan.remove.run(number);
-    for (const values of encoded) plan.insert.run(number, ...values);
+    for (const values of rows) plan.insert.run(number, ...values);
   }
-  return rows.length;
+  return sumOf(encoded.map(({ rows }) => rows.length));
 }
 
 /**
@@ -1812,7 +1841,8 @@ function forgetReduces(tables: StoreTables, keys: readonly string[]): void {
 function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], held: readonly string[], hooks: ReduceWriteHooks = {}): number {
   if (writes.length === 0 && held.length === 0) return 0;
   let written = 0;
-  inTransaction(tables.database, () => {
+  const inTurn = writesInTurn(tables.database);
+  inTurn(1, () => {
     const writtenAt = new Date().toISOString();
     for (const write of writes) {
       if (tables.reduceKeyPresent.get(write.key) !== undefined) {
@@ -1834,7 +1864,7 @@ function writeReducesIn(tables: StoreTables, writes: readonly ReduceWrite[], hel
     }
   });
   if (written > 0) countWrite(written);
-  evictPastBudget(tables, tables.reduceTier, () => [...writes.map((write) => write.key), ...held], (victims) => {
+  evictPastBudget(tables, tables.reduceTier, inTurn, () => [...writes.map((write) => write.key), ...held], (victims) => {
     forgetReduces(tables, victims.map(String));
   });
   return written;
@@ -2001,24 +2031,59 @@ export function inTransaction(database: DatabaseSync, work: () => void): void {
   }
 }
 
+/** Some items for one transaction, and how much of what one may do they are: 1 or more is a full one. */
+interface Batch<T> {
+  readonly items: readonly T[];
+  readonly share: number;
+}
+
+/** What one item costs a transaction, and the cost that ends one. */
+type BatchEnd<T> = readonly [costOf: (item: T) => number, limit: number];
+
 /**
- * Run work that grows with the store in short transactions, one a batch, so that another run's write waits for one
- * batch and not for all of them. Each batch must leave the store sound, for a run can be killed after any.
+ * Items in batches, each ended by the item that brings any one of its costs to its limit, so an item larger than a limit
+ * still goes whole. Lazy: an item is asked for only once the batch before it is done with.
+ *
+ * @param items - The items
+ * @param ends - What ends a batch
+ * @yields The batches, in order; nothing at all when empty
+ */
+function* batchedByCost<T>(items: Iterable<T>, ends: readonly BatchEnd<T>[]): Generator<Batch<T>> {
+  let batch: T[] = [];
+  let costs = ends.map(() => 0);
+  const share = (): number => Math.max(...costs.map((cost, at) => cost / (ends[at]?.[1] ?? 1)));
+  for (const item of items) {
+    batch.push(item);
+    costs = costs.map((cost, at) => cost + (ends[at]?.[0](item) ?? 0));
+    if (share() < 1) continue;
+    yield { items: batch, share: share() };
+    batch = [];
+    costs = ends.map(() => 0);
+  }
+  if (batch.length > 0) yield { items: batch, share: share() };
+}
+
+/** Runs one of a write's transactions, `share` being how much of what one may do it is ({@link Batch}). */
+type WriteInTurn = (share: number, work: () => void) => void;
+
+/**
+ * The transactions of one write, one after another: before one that would bring those since the last pause past what one
+ * may do, it pauses, so that another run's write waits for about one of them and not for all. Small ones run on, or
+ * every write of a small run would wait for nobody. Each must leave the store sound, for a run can be killed after any.
  *
  * @param database - The connection
- * @param batches - The batches
- * @param work - What to do with one, inside its transaction
- * @param afterEach - What to do once each has committed
- * @throws Whatever `work` throws, after rolling its batch back
+ * @returns Runs one; what its work throws is thrown after rolling it back
  */
-function inShortTransactions<T>(database: DatabaseSync, batches: Iterable<readonly T[]>, work: (batch: readonly T[]) => void, afterEach?: () => void): void {
-  let isFirst = true;
-  for (const batch of batches) {
-    if (!isFirst) sleepBriefly(LOCK_GAP_MS);
-    isFirst = false;
-    inTransaction(database, () => { work(batch); });
-    afterEach?.();
-  }
+function writesInTurn(database: DatabaseSync): WriteInTurn {
+  let sincePause = 0;
+  return (share, work) => {
+    if (sincePause > 0 && sincePause + share > 1) {
+      sleepBriefly(LOCK_GAP_MS);
+      sincePause = 0;
+    }
+    inTransaction(database, work);
+    sincePause += share;
+  };
 }
 
 /**
@@ -2181,6 +2246,10 @@ interface Victim {
  * re-stamped since it was chosen stays. After each transaction its pages go back to the file, which SQLite refuses
  * inside one.
  *
+ * A lock another connection holds past the busy timeout ends the eviction and not the write, which has committed: the
+ * caller would otherwise take the store for lost over rows it holds. What is left is the next write's to evict. Any
+ * other failure is the store's or the machine's, and surfaces.
+ *
  * ⛔ The members the write holds are never chosen, by name and not by their place in the order. A cut by bytes alone
  * would take the write's OWN members whenever one write held more than the budget, and a tree that size would then
  * miss on every run while paying for every write. The caller is told of such a run; a later, smaller write reclaims
@@ -2188,6 +2257,7 @@ interface Victim {
  *
  * @param tables - The connection's statements
  * @param tier - The tier
+ * @param inTurn - Runs the calling write's transactions
  * @param held - The members the calling write holds, each by the tier's `member` column: asked only past the budget
  * @param forget - Deletes some members' rows and ledger rows
  * @returns How many members were evicted
@@ -2195,10 +2265,40 @@ interface Victim {
 function evictPastBudget(
   tables: StoreTables,
   tier: StoreTier,
+  inTurn: WriteInTurn,
   held: () => readonly (string | number)[],
   forget: (members: readonly (string | number)[]) => void,
 ): number {
-  const { victims, holdsPastBudget } = inReadTransaction(tables.database, () => {
+  let evicted = 0;
+  let holdsPastBudget = false;
+  unlessContended(() => {
+    const chosen = membersPastBudget(tables, tier, held);
+    holdsPastBudget = chosen.holdsPastBudget;
+    for (const { items, share } of batchedByCost(chosen.victims, [[({ bytes }) => bytes, EVICTED_BYTES_PER_TRANSACTION]])) {
+      let gone = 0;
+      inTurn(share, () => {
+        const unused = items.filter(({ member, writtenAt }) => tier.stillStamped.get(member, writtenAt) !== undefined);
+        forget(unused.map(({ member }) => member));
+        gone = unused.length;
+      });
+      evicted += gone;
+      tables.database.exec(INCREMENTAL_VACUUM_SQL);
+    }
+  });
+  if (holdsPastBudget) tables.retention.onTierPastBudget(tier.name);
+  return evicted;
+}
+
+/**
+ * What {@link evictPastBudget} reads of the whole ledger, in one read transaction.
+ *
+ * @param tables - The connection's statements
+ * @param tier - The tier
+ * @param held - The members the calling write holds
+ * @returns The members to evict, and whether the held ones pass the budget by themselves
+ */
+function membersPastBudget(tables: StoreTables, tier: StoreTier, held: () => readonly (string | number)[]): { readonly victims: readonly Victim[]; readonly holdsPastBudget: boolean } {
+  return inReadTransaction(tables.database, () => {
     const bytes = Number(tier.bytes.get()?.['bytes'] ?? 0);
     if (bytes <= tier.budgetBytes) return { victims: [], holdsPastBudget: false };
     const rows = tier.pastBudget.all({ $held: JSON.stringify(held()), $bytes: tier.budgetBytes * LOW_WATER });
@@ -2206,35 +2306,6 @@ function evictPastBudget(
     // Every other member past the low-water mark is chosen, so what is still past the budget is held.
     return { victims: chosen, holdsPastBudget: bytes - sumOf(chosen.map((victim) => victim.bytes)) > tier.budgetBytes };
   });
-  let evicted = 0;
-  inShortTransactions(tables.database, batchedByBytes(victims, EVICTED_BYTES_PER_TRANSACTION), (batch) => {
-    const unused = batch.filter(({ member, writtenAt }) => tier.stillStamped.get(member, writtenAt) !== undefined);
-    forget(unused.map(({ member }) => member));
-    evicted += unused.length;
-  }, () => { tables.database.exec(INCREMENTAL_VACUUM_SQL); });
-  if (holdsPastBudget) tables.retention.onTierPastBudget(tier.name);
-  return evicted;
-}
-
-/**
- * Some victims in batches, each ended by the one that brings it to `limit` bytes.
- *
- * @param victims - The victims
- * @param limit - The bytes that end a batch
- * @returns The batches, in order
- */
-function batchedByBytes(victims: readonly Victim[], limit: number): readonly (readonly Victim[])[] {
-  const batches: Victim[][] = [];
-  let bytes = limit;
-  for (const victim of victims) {
-    if (bytes >= limit) {
-      batches.push([]);
-      bytes = 0;
-    }
-    batches.at(-1)?.push(victim);
-    bytes += victim.bytes;
-  }
-  return batches;
 }
 
 /**
@@ -3002,8 +3073,8 @@ function pairId(blob: string, partition: string): string {
  * @param keys - The keys
  * @yields Batches of at most {@link KEY_BATCH_SIZE}; nothing at all when empty
  */
-function* batched<T>(items: readonly T[], size = KEY_BATCH_SIZE): Generator<readonly T[]> {
-  for (let start = 0; start < items.length; start += size) {
-    yield items.slice(start, start + size);
+function* batched<T>(items: readonly T[]): Generator<readonly T[]> {
+  for (let start = 0; start < items.length; start += KEY_BATCH_SIZE) {
+    yield items.slice(start, start + KEY_BATCH_SIZE);
   }
 }
