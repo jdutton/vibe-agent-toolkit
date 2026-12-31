@@ -54,6 +54,7 @@ const store = openSqliteFactStore({
   blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+  onTierPastBudget: (tier) => console.warn(`one run holds more than the ${tier} budget`),
 });
 
 // What your scan made, the id of its root, and the git tree it read.
@@ -195,28 +196,30 @@ every repository on the machine shares it.
 its variant and the number of its instance's row in `row_set_instances`), when a write last held it and
 the `storedRowBytes` of its stored rows and of the ledger row itself, so a row set with no rows is
 bounded too. A
-`writeRowSets` keeps the newest row sets whose bytes fit `rowSetTierBudgetBytes`
-and evicts the rest in the same transaction, never one the write holds, and
+`writeRowSets` that leaves more than `rowSetTierBudgetBytes` keeps the newest row sets whose
+bytes fit nine tenths of it and evicts the rest in the same transaction, never one the write holds, and
 answers how many it evicted; an
 evicted row set leaves every table of its instance together with its ledger row,
 and an instance's row leaves with its last one.
 Each tier sums its own ledger on every write and runs the one eviction statement
-(`tierPastBudgetSql`), which sorts the ledger, only when the sum is over its budget. Row sets sharing one `writtenAt` go by identity, so
+(`tierPastBudgetSql`), which sorts the ledger, only when the sum is over its budget. It evicts down to
+nine tenths of the budget, so that a full tier does not sort and evict on every write. Row sets sharing one `writtenAt` go by identity, so
 among those the order they were filed in decides nothing. The option is required:
-the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (1,000,000,000), several times what one run over a
-large repository was measured to hold. A write whose run holds more than the budget by itself keeps
-it all and tells `onRowSetsPastBudget`: a later write that holds less then evicts some of it.
+the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (500,000,000), over twice what one run over a
+large repository was measured to hold; the constant's comment has what a larger one costs in time under the write lock.
 
 **Stored reduce answers have a third budget.** The `reduce_keys` ledger records
 when a write last held each answer and the bytes of its rows, calls and document;
 `writeReduces` evicts past `reduceTierBudgetBytes` the same way. The option is
 required: the CLI passes `DEFAULT_REDUCE_TIER_BUDGET_BYTES` (256,000,000).
 
-Every budget is global, and filling one tier evicts nothing from another.
+Every budget is global, and filling one tier evicts nothing from another. A write whose run holds more
+of a tier than its budget by itself keeps it all and tells `onTierPastBudget` the tier (`'blob'`, `'rowSet'`
+or `'reduce'`), which is required as the budgets are: a later write that holds less then evicts some of it.
 
 The file is therefore bounded by **three** byte budgets plus the extent tier's
 retention, not by one. The 130 MB figure is the blob tier's alone; a full
-row-set tier adds 700 to 850 MB of pages beyond it, by measured ratios that are not
+row-set tier adds 350 to 410 MB of pages beyond it, by measured ratios that are not
 a bound either. The reduce tier's 256,000,000 are logical bytes
 too, and their size on disk is not measured.
 

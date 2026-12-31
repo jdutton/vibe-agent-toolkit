@@ -259,7 +259,7 @@ beforeAll(async () => {
   for (const [name, { content }] of Object.entries(FIXTURE)) writeFileSync(safePath.join(root, name), content);
 
   // The projection lane: derive every blob and file its facts in the store.
-  const writer = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: storeDirectory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const writer = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: storeDirectory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   const keyOf = new Map<string, ContentKey>();
   try {
     const { projection } = await withPopulationRun(NO_GIT_MEMBERS, (run) => buildResourceProjection({
@@ -275,7 +275,7 @@ beforeAll(async () => {
   }
 
   // A second connection, so every fact comes back through SQLite rather than a handle's memory.
-  const reader: FactStore = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: storeDirectory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  const reader: FactStore = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: storeDirectory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   try {
     const stored = (await reader.readBlobFacts([...new Set(keyOf.values())], ALL_BLOB_REQUEST)).rows;
     const facts = blobFactsReader(stored);

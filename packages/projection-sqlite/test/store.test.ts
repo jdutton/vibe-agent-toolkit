@@ -36,6 +36,7 @@ import {
   storedRowSetSpecs,
 } from '@vibe-agent-toolkit/resources';
 import {
+  budgetLeaving,
   contractRowSet,
   contractReduceSubject,
   contractReduceWrite,
@@ -58,6 +59,7 @@ import {
   KEY_BATCH_SIZE,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
   openSqliteFactStore,
+  type SqliteStoreOptions,
 } from '../src/store.js';
 import { encodeRow, type SqliteResultValue } from '../src/values.js';
 
@@ -95,7 +97,7 @@ beforeEach(() => {
 /** Opens {@link store} on {@link directory} for each test of the calling `describe`: first in it, and only where a test uses it. */
 function withOpenStore(): void {
   beforeEach(() => {
-    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   });
 
   afterEach(async () => {
@@ -671,7 +673,7 @@ describe('lifetime', () => {
     await store.writeExtent(KEY, sampleExtentRows(KEY.rootId));
     await store.close();
 
-    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     expect((await store.readExtent(KEY, ALL_EXTENT_REQUEST))?.resources).toHaveLength(1);
   });
 
@@ -781,7 +783,7 @@ describe('a row this process already decoded from the file is counted as repeate
   it('a second connection on the same file shares the ledger, and the last close drops it', async () => {
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
     const rows = readWorkCounters()['store.rows.decoded.persistent'];
-    const second = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const second = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     try {
       await second.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
       expect(readWorkCounters()['store.rows.decoded.repeated']).toBe(rows);
@@ -789,7 +791,7 @@ describe('a row this process already decoded from the file is counted as repeate
       await second.close();
     }
     await store.close();
-    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    store = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 
     await store.readBlobFacts([FIRST_BLOB], ALL_BLOB_REQUEST);
 
@@ -1019,7 +1021,7 @@ function strandedExtentRows(): number {
  * convincing.
  */
 function openWithRetention(retainedExtentsPerRoot: number): FactStore {
-  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, retainedExtentsPerRoot, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 }
 
 /** Total rows a tree occupies across every extent-scoped table. */
@@ -1040,7 +1042,7 @@ describe('eviction', () => {
     // job directory, a subdirectory a command ran from — kept its trees forever.
     // Six copies of one repository measured six roots and six stored trees, none
     // ever reclaimed, in a store that is on by default.
-    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const first = treeKey('tree-1', 'root-first');
     await evicting.writeExtent(first, extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-1', 'root-second'), extentBundle(BROAD));
@@ -1059,7 +1061,7 @@ describe('eviction', () => {
   it('counts a root as recent when ANY of its trees was written recently', async () => {
     // A busy root rewriting its newest tree must not be aged out behind a quiet
     // one, which is the reason retention was per root in the first place.
-    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     await evicting.writeExtent(treeKey('tree-1', 'root-busy'), extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-1', 'root-quiet'), extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-2', 'root-busy'), extentBundle(BROAD));
@@ -1090,7 +1092,7 @@ describe('eviction', () => {
   });
 
   it('counts a root as recent when ANY of its trees was served recently', async () => {
-    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, retainedExtentsPerRoot: 3, retainedRoots: 2, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const served = treeKey('tree-1', 'root-served');
     await evicting.writeExtent(served, extentBundle(BROAD));
     await evicting.writeExtent(treeKey('tree-1', 'root-idle'), extentBundle(BROAD));
@@ -1109,7 +1111,7 @@ describe('eviction', () => {
     const patientMs = 10_000;
     const written = treeKey('tree-1');
     await store.writeExtent(written, extentBundle(BROAD));
-    const patient = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, busyTimeoutMs: patientMs, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const patient = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, busyTimeoutMs: patientMs, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const holder = new DatabaseSync(safePath.join(directory, 'projection.db'));
     try {
       holder.exec('BEGIN IMMEDIATE');
@@ -1289,7 +1291,7 @@ describe('eviction', () => {
  * @returns An open store on this case's directory
  */
 function openWithBlobBudget(blobTierBudgetBytes: number): FactStore {
-  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
 }
 
 /** A harness pair's partition value, as the row type declares it. */
@@ -1397,7 +1399,7 @@ describe('the blob tier is bounded', () => {
     // eviction could never attribute them, and the tier grew with nothing but
     // the release namespace rotating to bound it. Measured on a 12,602-file
     // adopter tree it is 153,245 of the store's 193,605 rows.
-    const evicting = openWithBlobBudget(2 * sampleBytes());
+    const evicting = openWithBlobBudget(budgetLeaving(2 * sampleBytes()));
     const oldest = contentKey('a');
     await evicting.writeBlobFacts(uncoveredBlobWrite(sampleBlobRows(oldest)));
     ageStampsOf(directory, 'blob_keys');
@@ -1496,7 +1498,7 @@ describe('the blob tier is bounded', () => {
     // The oversized write above holds more than the budget until a later write
     // reclaims the surplus — so the bound is still a bound. Room for the next
     // write's key and one declined key: two keys survive it.
-    const evicting = openWithBlobBudget(sampleBytes() + declinedBytes());
+    const evicting = openWithBlobBudget(budgetLeaving(sampleBytes() + declinedBytes()));
     await evicting.writeBlobFacts(uncoveredBlobWrite({
       blobs: [], blobReferences: [], blobSections: [], harnessBlobFacts: [], harnessBlobImports: [], skillTextFacts: [], skillTextMatches: [],
       blobConditions: ['a', 'b', 'c', 'd'].flatMap((seed) => declinedBlobRows(contentKey(seed)).blobConditions),
@@ -1515,7 +1517,7 @@ describe('the blob tier is bounded', () => {
       const absent = safePath.join(directory, 'never-created');
       let thrown: unknown;
       try {
-        openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: absent, blobTierBudgetBytes: budget as number, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+        openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: absent, blobTierBudgetBytes: budget as number, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
       } catch (error) {
         thrown = error;
       }
@@ -1530,7 +1532,7 @@ describe('the blob tier is bounded', () => {
       const absent = safePath.join(directory, 'never-created');
       let thrown: unknown;
       try {
-        openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: absent, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: budget as number });
+        openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: absent, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: budget as number });
       } catch (error) {
         thrown = error;
       }
@@ -1648,14 +1650,14 @@ const conditionRowBytes = (messageLength: number): number => 36 + messageLength;
 
 describe('the blob tier is kept within a byte budget', () => {
   it('evicts the oldest keys until the newest fit, by their bytes and not their count', async () => {
-    // Five single-key writes of unequal size, oldest first; the budget is the
-    // bytes of three of them (B, C, D: 136 + 236 + 136 = 508). Newest first after
-    // each write, a key goes once the running sum passes 508:
-    //   C: C 236, B 372, A 808 -> A goes;  E: E 336, D 472, C 708 -> C and B go.
+    // Five single-key writes of unequal size, oldest first; an eviction leaves the
+    // bytes of three of them (B, C, D: 136 + 236 + 136 = 508) out of a budget of 565.
+    // Newest first, a key goes once the running sum passes 508:
+    //   B: B 136, A 572 -> A goes;  E: E 336, D 472, C 708 -> C and B go.
     // A window of three keys would keep C; the byte budget keeps D and E alone.
     const sizes = { a: 400, b: 100, c: 200, d: 100, e: 300 } as const;
-    const budget = conditionRowBytes(sizes.b) + conditionRowBytes(sizes.c) + conditionRowBytes(sizes.d);
-    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const budget = budgetLeaving(conditionRowBytes(sizes.b) + conditionRowBytes(sizes.c) + conditionRowBytes(sizes.d));
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     for (const [seed, length] of Object.entries(sizes)) {
       ageStampsOf(directory, 'blob_keys');
       await evicting.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(contentKey(seed), length)));
@@ -1680,7 +1682,7 @@ describe('the blob tier is kept within a byte budget', () => {
       ...emptyBlobRows(),
       blobConditions: keys.flatMap((key, index) => sizedConditionRows(key, 100 + 50 * index).blobConditions),
     });
-    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     await evicting.writeBlobFacts(write(first));
     const afterFirst = first.map((key) => blobRowTotal(key));
     await evicting.writeBlobFacts(write(second));
@@ -1700,7 +1702,7 @@ describe('the blob tier is kept within a byte budget', () => {
     const budget = 2 * conditionRowBytes(100) + 50;
     const ahead = contentKey('ahead');
     const held = [contentKey('h1'), contentKey('h2')];
-    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const evicting = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: budget, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     await evicting.writeBlobFacts(uncoveredBlobWrite(sizedConditionRows(ahead, 100)));
     const database = new DatabaseSync(safePath.join(directory, 'projection.db'));
     try {
@@ -1818,14 +1820,16 @@ function reduceLedgerKeys(at: string = directory): string[] {
  * for the tiers' independence.
  *
  * @param budgets - Each tier's budget; the default for one not named
- * @returns Which blob keys, row sets and reduces survived, each sorted
+ * @returns Which blob keys, row sets and reduces survived, each sorted, and the tiers the store said one write alone passes
  */
-async function tierSurvivors(budgets: { blobTierBudgetBytes?: number; rowSetTierBudgetBytes?: number; reduceTierBudgetBytes?: number }): Promise<{ keys: string[]; rowSets: string[]; reduces: string[] }> {
+async function tierSurvivors(budgets: { blobTierBudgetBytes?: number; rowSetTierBudgetBytes?: number; reduceTierBudgetBytes?: number }): Promise<{ keys: string[]; rowSets: string[]; reduces: string[]; told: string[] }> {
+  const told: string[] = [];
   const bounded = openSqliteFactStore({
     directory,
     blobTierBudgetBytes: budgets.blobTierBudgetBytes ?? DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: budgets.rowSetTierBudgetBytes ?? DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: budgets.reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+    onTierPastBudget: (tier) => { told.push(tier); },
   });
   try {
     for (const seed of ['tier-a', 'tier-b']) await bounded.writeRowSets(uncoveredRowSetWrite(contractRowSet(contractRowSetId(seed))));
@@ -1834,7 +1838,7 @@ async function tierSurvivors(budgets: { blobTierBudgetBytes?: number; rowSetTier
   } finally {
     await bounded.close();
   }
-  return { keys: Object.keys(ledgerBytes()).sort(compareCodeUnits), rowSets: Object.keys(rowSetLedgerBytes(directory)).sort(compareCodeUnits), reduces: reduceLedgerKeys() };
+  return { keys: Object.keys(ledgerBytes()).sort(compareCodeUnits), rowSets: Object.keys(rowSetLedgerBytes(directory)).sort(compareCodeUnits), reduces: reduceLedgerKeys(), told };
 }
 
 describe('the three tiers are bounded independently', () => {
@@ -1843,25 +1847,43 @@ describe('the three tiers are bounded independently', () => {
   const allReduces = ['reduce-tier-a', 'reduce-tier-b'];
 
   it('a row-set budget of one byte evicts row sets and no blob key or reduce', async () => {
-    const { keys, rowSets, reduces } = await tierSurvivors({ rowSetTierBudgetBytes: 1 });
+    const { keys, rowSets, reduces, told } = await tierSurvivors({ rowSetTierBudgetBytes: 1 });
     expect(keys).toEqual(allBlobKeys);
     expect(rowSets).toEqual([rowSetIdText(contractRowSetId('tier-b'))]);
     expect(reduces).toEqual(allReduces);
+    expect(told).toEqual(['rowSet', 'rowSet']);
   });
 
   it('a blob budget of one byte evicts blob keys and no row set or reduce', async () => {
-    const { keys, rowSets, reduces } = await tierSurvivors({ blobTierBudgetBytes: 1 });
+    const { keys, rowSets, reduces, told } = await tierSurvivors({ blobTierBudgetBytes: 1 });
     expect(keys).toEqual([contentKey('tier-b')]);
     expect(rowSets).toEqual(allRowSets);
     expect(reduces).toEqual(allReduces);
+    expect(told).toEqual(['blob', 'blob']);
   });
 
   // Red seen: the reduce write's `evictPastBudget` run over the blob tier's ledger instead of its own evicted blob keys with the reduces.
   it('a reduce budget of one byte evicts reduces and no blob key or row set', async () => {
-    const { keys, rowSets, reduces } = await tierSurvivors({ reduceTierBudgetBytes: 1 });
+    const { keys, rowSets, reduces, told } = await tierSurvivors({ reduceTierBudgetBytes: 1 });
     expect(keys).toEqual(allBlobKeys);
     expect(rowSets).toEqual(allRowSets);
     expect(reduces).toEqual(['reduce-tier-b']);
+    expect(told).toEqual(['reduce', 'reduce']);
+  });
+});
+
+describe('an eviction', () => {
+  // Red: it stopped at the budget, so at a full tier every later write evicted again.
+  it('leaves room for the next writes, which evict nothing', async () => {
+    const setOf = (n: number): ReturnType<typeof contractRowSet> => contractRowSet(contractRowSetId(`set${String(n).padStart(2, '0')}`));
+    await onRowSetStore(DEFAULT_ROW_SET_TIER_BUDGET_BYTES, async (store) => { await store.writeRowSets(uncoveredRowSetWrite(setOf(0))); });
+    const each = Object.values(rowSetLedgerBytes(directory))[0] ?? 0;
+    // Twenty fit, and the twenty-first sends the tier to nine tenths of that: eighteen.
+    await onRowSetStore(each * 20, async (store) => {
+      const evicted: number[] = [];
+      for (let n = 1; n < 24; n++) evicted.push(await store.writeRowSets(uncoveredRowSetWrite(setOf(n))));
+      expect(evicted).toEqual([...Array.from({ length: 19 }, () => 0), 3, 0, 0, 3]);
+    });
   });
 });
 
@@ -1880,20 +1902,20 @@ describe('one run\'s row sets over the budget', () => {
       await store.writeRowSets(uncoveredRowSetWrite(first));
       expect(told, 'history').toEqual([]);
       await store.writeRowSets({ sets: [second], coveredAtRead: [first.id], restampsCovered: false });
-      expect(told, 'holds').toEqual(['told']);
-    }, () => { told.push('told'); });
+      expect(told, 'holds').toEqual(['rowSet']);
+    }, (tier) => { told.push(tier); });
     expect(Object.keys(rowSetLedgerBytes(directory)).sort(compareCodeUnits)).toEqual([first, second].map(({ id }) => rowSetIdText(id)).sort(compareCodeUnits));
   });
 });
 
 /** Run `work` on a store under a row-set budget, and close it. */
-async function onRowSetStore(rowSetTierBudgetBytes: number, work: (store: FactStore) => Promise<void>, onRowSetsPastBudget?: () => void): Promise<void> {
+async function onRowSetStore(rowSetTierBudgetBytes: number, work: (store: FactStore) => Promise<void>, onTierPastBudget: SqliteStoreOptions['onTierPastBudget'] = () => undefined): Promise<void> {
   const bounded = openSqliteFactStore({
     directory,
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes,
     reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
-    ...(onRowSetsPastBudget === undefined ? {} : { onRowSetsPastBudget }),
+    onTierPastBudget,
   });
   try {
     await work(bounded);
@@ -1942,7 +1964,7 @@ describe('a lens write is not hydration', () => {
 it('a fresh store is opened without a pause', async () => {
   const wait = vi.spyOn(Atomics, 'wait');
   try {
-    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(directory, 'fresh'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: safePath.join(directory, 'fresh'), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
     expect(wait).not.toHaveBeenCalled();
   } finally {
     wait.mockRestore();
@@ -1971,7 +1993,7 @@ function refusedSwitch(into: string, busyTimeoutMs: number): { readonly failure:
     throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 });
   });
   try {
-    openSqliteFactStore({ busyTimeoutMs, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: into, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    openSqliteFactStore({ busyTimeoutMs, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: into, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
   } catch (failure) {
     return { failure, waits };
   }
@@ -2020,7 +2042,7 @@ describe('an open that fails after the connection opened releases it', () => {
       writeFileSync(file, Buffer.alloc(4096, 0x5a));
       const closes = vi.spyOn(DatabaseSync.prototype, 'close');
 
-      expect(() => openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: corrupt, busyTimeoutMs: 0, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/a run marked it after/u);
+      expect(() => openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: corrupt, busyTimeoutMs: 0, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES })).toThrow(/a run marked it after/u);
       // The store's own connection and its lock, the lock asked for alone, and the lock of the second look.
       expect(closes).toHaveBeenCalledTimes(4);
     } finally {
@@ -2050,6 +2072,7 @@ describe('the store states its purpose for every file it touches', () => {
         blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
         rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
         reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+        onTierPastBudget: () => undefined,
       });
     });
     await opened?.close();

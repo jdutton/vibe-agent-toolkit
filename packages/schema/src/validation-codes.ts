@@ -1051,7 +1051,7 @@ export const CODE_REGISTRY = {
   MAP_GLOB_KIND_MISMATCH: entry(
     'finding',
     'warning',
-    'An include glob of a map in resources.maps, or one alternative of a glob in braces, matches files, and the input.kinds of the map\'s module take none of them, so the map skips them all. A glob the map takes any file of is not reported, however many others it skips; a map that takes no file at all breaks the checks that reach it instead. Reported only for maps the run reaches.',
+    'An include glob of a map in resources.maps matches files, and the input.kinds of the map\'s module take none of them, so the map skips them all. A glob the map takes any file of is not reported, however many others it skips; a map that takes no file at all breaks the checks that reach it instead. Reported only for maps the run reaches.',
     'Add the kinds the message names to input.kinds in the module, or take those files out of the map: fix the glob, or name them under exclude. To accept it, set resources.validation.severity.MAP_GLOB_KIND_MISMATCH to ignore.',
     'map_glob_kind_mismatch',
   ),

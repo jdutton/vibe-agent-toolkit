@@ -29,6 +29,7 @@ import {
   storedRelationSpecs,
 } from '@vibe-agent-toolkit/resources';
 import {
+  budgetLeaving,
   contractBlobRows,
   contractRowSet,
   contractRowSetId,
@@ -117,7 +118,7 @@ async function runChild(args: readonly string[]): Promise<{ code: number; stderr
 
 /** Open a store on the shared directory. */
 function open(options: Partial<Omit<SqliteStoreOptions, 'directory'>> = {}) {
-  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, ...options, directory });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, ...options, directory });
 }
 
 describe('connection configuration', () => {
@@ -230,7 +231,7 @@ function armKey(seed: string): ContentKey {
 const UNCOVERED = ['7', '8'].map((seed) => armKey(seed));
 const MARKER_OF = { A: armKey('a'), B: armKey('b') } as const;
 const COVERED_BY = { A: ['1', '2', '3'], B: ['4', '5', '6'] } as const;
-/** The window, in keys; each writer's budget is this many keys' recorded bytes. */
+/** The window, in keys; an eviction under each writer's budget leaves room for this many keys' recorded bytes. */
 const TWO_WRITER_WINDOW = 6;
 
 type Writer = keyof typeof COVERED_BY;
@@ -317,7 +318,7 @@ function rowSetLedgerAndRows(): LedgerAndRows {
 /**
  * The bytes one seeded key records: every key of the arm carries the same rows
  * but its key, and every key is the same length, so all record alike, which is
- * what lets a byte budget of N keys' bytes hold exactly N keys.
+ * what lets an eviction leave exactly N keys.
  *
  * @returns The one size every seeded key records
  */
@@ -374,7 +375,7 @@ async function runTwoWriters(argsOf: (writer: Writer) => readonly string[]): Pro
 describe('two writers sharing one store', () => {
   it('leave the ledger and the rows agreeing, and keep the later writer\'s whole held set', async () => {
     await seedInterleaved();
-    const windowBytes = TWO_WRITER_WINDOW * oneKeyBytes();
+    const windowBytes = budgetLeaving(TWO_WRITER_WINDOW * oneKeyBytes());
     const barrier = mkdirSyncReal(safePath.join(directory, 'barrier'));
     const heldBy = (writer: Writer): string[] =>
       [...UNCOVERED, MARKER_OF[writer], ...COVERED_BY[writer].map((seed) => armKey(seed))];
@@ -455,7 +456,7 @@ function oneRowSetBytes(): number {
 describe('two writers sharing one store\'s row-set tier', () => {
   it('leave the ledger and the rows agreeing, and keep every row set the later writer held', async () => {
     await seedRowSetsInterleaved();
-    const windowBytes = TWO_WRITER_WINDOW * oneRowSetBytes();
+    const windowBytes = budgetLeaving(TWO_WRITER_WINDOW * oneRowSetBytes());
     const barrier = mkdirSyncReal(safePath.join(directory, 'barrier'));
     const other = { A: 'B', B: 'A' } as const;
     const extractedBy = (writer: Writer): string[] => [...ROW_SET_UNCOVERED, ROW_SET_MARKER_OF[writer], ...ROW_SET_COVERED_BY[other[writer]]];

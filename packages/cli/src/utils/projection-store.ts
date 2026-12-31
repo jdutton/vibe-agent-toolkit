@@ -581,6 +581,13 @@ function noticeCacheRootInsideTree(root: string): void {
   );
 }
 
+/** What a run holds of each tier, as its operator would name it, and the tier's budget. */
+const TIER_PAST_BUDGET: Readonly<Record<ProjectionSqlite.BudgetedTier, (backend: Backend) => readonly [held: string, budget: number]>> = {
+  blob: (backend) => ['facts of the documents it read', backend.DEFAULT_BLOB_TIER_BUDGET_BYTES],
+  rowSet: (backend) => ['rows for data files, scripts and your maps', backend.DEFAULT_ROW_SET_TIER_BUDGET_BYTES],
+  reduce: (backend) => ['answers about imports, tsconfig files, schemas and your maps\' declarations', backend.DEFAULT_REDUCE_TIER_BUDGET_BYTES],
+};
+
 /** How long a connection waits on a lock: the backend's own option, and only it. */
 type StorePatience = Pick<ProjectionSqlite.SqliteStoreOptions, 'busyTimeoutMs'>;
 
@@ -612,12 +619,13 @@ function loadStore(backend: Backend, patience: StorePatience | undefined): FactS
     onSound: (reason) => {
       noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run marked it after "${reason}", which is probably a defect in VAT: please report it.`, path);
     },
-    onRowSetsPastBudget: () => {
+    onTierPastBudget: (tier) => {
+      const [held, budget] = TIER_PAST_BUDGET[tier](backend);
       noticeToOperator(
         'storeFull',
-        `This run's rows for data files, scripts and your maps take more than the ${backend.DEFAULT_ROW_SET_TIER_BUDGET_BYTES.toLocaleString('en-US')} bytes the projection store at ${path} keeps for them. `
+        `This run's ${held} take more than the ${budget.toLocaleString('en-US')} bytes the projection store at ${path} keeps for them. `
         + 'It holds them all for now, but a later run that writes may drop some, so later runs may compute them again and take longer. The answers are unaffected.',
-        path,
+        `${tier} ${path}`,
       );
     },
   });
@@ -677,6 +685,8 @@ export async function openPrivateStore(parent: string, made: (directory: string)
       blobTierBudgetBytes: NO_TIER_BUDGET,
       rowSetTierBudgetBytes: NO_TIER_BUDGET,
       reduceTierBudgetBytes: NO_TIER_BUDGET,
+      // Nothing passes no budget.
+      onTierPastBudget: () => undefined,
     });
   });
   return { ...codingFailures(store, refusing), attachedTo: (target, schema, work) => refusingOf(() => store.attachedTo(target, schema, work)) };

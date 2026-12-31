@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { type RowSetId, rowSetIdText, type WholeRowSet, storedRowSetSpecs } from '@vibe-agent-toolkit/resources';
-import { contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
+import { budgetLeaving, contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +42,7 @@ function filesOf(count: number, parts: Partial<RowSetId> = {}): WholeRowSet[] {
 
 /** Run `use` on a store under this case's directory, and close it. */
 async function onStore(rowSetTierBudgetBytes: number, use: (store: ReturnType<typeof openSqliteFactStore>) => unknown): Promise<void> {
-  const store = openSqliteFactStore({ directory, rowSetTierBudgetBytes, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
+  const store = openSqliteFactStore({ directory, rowSetTierBudgetBytes, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined });
   try {
     await use(store);
   } finally {
@@ -141,9 +141,9 @@ describe('the row-set ledger', () => {
     });
     const [ofKeyRow = 0] = Object.values(rowSetLedgerBytes(directory));
 
-    // Room for the row set the write holds, and for two key rows.
+    // An eviction leaves room for the row set the write holds, and for two key rows.
     const last = contractRowSet(contractRowSetId('last'));
-    await onStore((ofRows ?? 0) + 3 * ofKeyRow, (store) => store.writeRowSets(uncoveredRowSetWrite(last)));
+    await onStore(budgetLeaving((ofRows ?? 0) + 3 * ofKeyRow), (store) => store.writeRowSets(uncoveredRowSetWrite(last)));
     const left = Object.keys(rowSetLedgerBytes(directory));
     expect(left).toContain(rowSetIdText(last.id));
     expect(left).toHaveLength(3);

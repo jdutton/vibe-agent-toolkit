@@ -74,7 +74,7 @@ describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, m
 
   const victims = (held: readonly string[], budget: number): unknown[] => {
     const nameOf = new Map(FILED.map(([name]) => [named(database, name), name]));
-    return database.prepare(sql).all(JSON.stringify(held.map((name) => named(database, name))), budget).map((row) => nameOf.get(row[member] as string | number));
+    return database.prepare(sql).all({ $held: JSON.stringify(held.map((name) => named(database, name))), $bytes: budget }).map((row) => nameOf.get(row[member] as string | number));
   };
 
   it('names the members past the budget, newest first, and never a held one', () => {
@@ -90,7 +90,7 @@ describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, m
   // A miss that walks the held members costs held times unheld. Read from the compiled program: the
   // query plan prints the same steps for both, and a time would depend on the machine.
   it('looks a member up among the held ones and never walks them', () => {
-    const program = database.prepare(`EXPLAIN ${sql}`).all('[]', 0);
+    const program = database.prepare(`EXPLAIN ${sql}`).all({ $held: '[]', $bytes: 0 });
     const cursorsOf = (opcodes: readonly string[]): unknown[] => program.filter((step) => opcodes.includes(String(step['opcode']))).map((step) => step['p1']);
     const lookedUp = cursorsOf(['Found', 'NotFound']);
     const walked = cursorsOf(['Rewind']);

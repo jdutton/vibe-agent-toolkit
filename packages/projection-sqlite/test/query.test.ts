@@ -547,7 +547,7 @@ describe('the file-backed fact store answers no SQL, and holds what the run data
     // The type says so (the factory returns `FactStore`); this pins that no
     // method hides behind the narrowed type either. A statement there would
     // answer from every repository on the machine.
-    const onDisk = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const onDisk = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     try {
       // @ts-expect-error -- the port has no SQL surface
       expect(onDisk.query).toBeUndefined();
@@ -561,7 +561,7 @@ describe('the file-backed fact store answers no SQL, and holds what the run data
   });
 
   it('returns the same rows from every table as the run database, for the same projection', async () => {
-    const writer = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const writer = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     const { blobs, extent } = splitProjectionByScope(sampleProjection([FIRST_BLOB, SECOND_BLOB]));
     await writer.writeBlobFacts(uncoveredBlobWrite(blobs));
     await writer.writeExtent({ rootId: 'root-1', treeHash: 'tree-aaa' }, extent);

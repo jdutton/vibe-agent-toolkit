@@ -27,6 +27,7 @@ try {
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+    onTierPastBudget: () => undefined,
     onDiscard: () => {
       discards += 1;
     },

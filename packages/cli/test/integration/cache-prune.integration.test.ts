@@ -115,7 +115,7 @@ describe('pruneCacheRoot', () => {
     await fs.rm(safePath.join(root, CURRENT, OLD_STORE, 'projection.db'));
     const heldOld = new DatabaseSync(safePath.join(root, '0.1.9', 'projection-x', 'projection.db'));
     heldOld.exec('PRAGMA journal_mode = WAL; CREATE TABLE kept (n)');
-    const heldShape = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: safePath.join(root, CURRENT, OLD_STORE), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
+    const heldShape = openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: safePath.join(root, CURRENT, OLD_STORE), blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES });
     try {
       const { data } = await pruneCacheRoot({ root, namespace: CURRENT, keptStore: KEPT_STORE, dryRun: false, storeInUse });
 

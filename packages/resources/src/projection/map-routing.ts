@@ -105,27 +105,6 @@ export function mapGlobInertFindings(paths: readonly string[], reached: readonly
   ];
 }
 
-/** The most alternatives a glob in braces is read as; one with more is read as it is written. */
-const MOST_ALTERNATIVES = 64;
-/** Braces that hold no others: a list, `{ts,tsx}`, when there is a comma in them, else a range, `{1..3}`. */
-const INNER_BRACES = /\{[^{}]*\}/gu;
-
-/** The globs a glob in braces stands for: `*.{ts,tsx}` is `*.ts` and `*.tsx`. */
-function alternativesOf(glob: string): readonly string[] {
-  let globs: readonly string[] = [glob];
-  for (;;) {
-    const next = globs.flatMap((each) => {
-      const list = [...each.matchAll(INNER_BRACES)].find(([braces]) => braces.includes(','));
-      if (list === undefined) return [each];
-      const [before, after] = [each.slice(0, list.index), each.slice(list.index + list[0].length)];
-      return list[0].slice(1, -1).split(',').map((item) => `${before}${item}${after}`);
-    });
-    if (next.length === globs.length) return [...new Set(globs)];
-    if (next.length > MOST_ALTERNATIVES) return [glob];
-    globs = next;
-  }
-}
-
 /** The files the config of one map chose, by what its module makes of them. */
 export interface ChosenFiles {
   readonly taken: readonly string[];
@@ -133,28 +112,22 @@ export interface ChosenFiles {
 }
 
 /**
- * One `MAP_GLOB_KIND_MISMATCH` for each `include` glob of `map` that finds files of which the map takes none. A glob in
- * braces is judged alternative by alternative, for each names files of its own. One the map takes a single file of says
- * nothing: a broad glob is meant to find more than the map reads. Nor does a map that takes no file at all, which breaks
- * what reaches it, or that may be empty.
+ * One `MAP_GLOB_KIND_MISMATCH` for each `include` glob of `map` that finds files of which the map takes none. A glob is
+ * judged as config writes it, as {@link mapGlobInertFindings} judges it. One the map takes a single file of says nothing: a broad
+ * glob is meant to find more than the map reads. Nor does a map that takes no file at all, which breaks what reaches it, or
+ * that may be empty.
  */
 export function mapGlobKindFindings(map: string, { taken, skipped }: ChosenFiles, routing: MapsRouting): ValidationIssue[] {
   const globs = routing.maps.get(map);
   if (globs === undefined || globs.allowEmpty || taken.length === 0 || skipped.length === 0) return [];
   return globs.includeGlobs.flatMap(({ glob, matches }) => {
-    if (!skipped.some(({ path }) => matches(path))) return [];
-    const idle = named(alternativesOf(glob)).filter((each) => skipped.some(({ path }) => each.matches(path)) && !taken.some((path) => each.matches(path)));
-    if (idle.length === 0) return [];
-    const files = skipped.filter(({ path }) => idle.some((each) => each.matches(path)));
+    const files = skipped.filter(({ path }) => matches(path));
+    if (files.length === 0 || taken.some((path) => matches(path))) return [];
     const kinds = [...Map.groupBy(files, ({ takenAs }) => takenAs)].map(([kind, of]) => `${kind} (${String(of.length)})`).toSorted((a, b) => (a < b ? -1 : 1)).join(', ');
     const field = `resources.maps.${map}.include`;
-    const own = idle.length === 1 && idle[0]?.glob === glob;
-    const verb = idle.length === 1 ? 'matches' : 'match';
-    const parts = idle.map((each) => `"${each.glob}"`).join(' and ');
-    const which = own ? ' matches' : `: its ${parts} ${verb}`;
     return [createRegistryIssue(
       'MAP_GLOB_KIND_MISMATCH',
-      `${field} glob "${glob}"${which} ${String(files.length)} ${files.length === 1 ? 'file' : 'files'}, and the map \`${map}\` takes none of them, for its module's \`input.kinds\` has no kind that would: ${kinds}. Add the kind to the module, or keep the files from the map: fix the glob, or use \`exclude\`.`,
+      `${field} glob "${glob}" matches ${String(files.length)} ${files.length === 1 ? 'file' : 'files'}, and the map \`${map}\` takes none of them, for its module's \`input.kinds\` has no kind that would: ${kinds}. Add the kind to the module, or keep the files from the map: fix the glob, or use \`exclude\`.`,
       { field },
     )];
   });

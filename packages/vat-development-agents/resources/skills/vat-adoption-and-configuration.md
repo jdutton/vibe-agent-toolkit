@@ -198,9 +198,9 @@ measure yours with `du` after a warm run. Internals: [where the caches live](htt
   keeps the three most recently used (written or served) trees per root, the eight most recently
   used roots and the most recent
   content keys whose facts fit 190 MB of stored row bytes (about 130 MB on disk), and, on a separate budget on top of that, the most
-  recent `data__*`, `ts__*` and map row sets that fit 1,000 MB of stored row bytes (700 to 850 MB on disk; a run whose own pass that says so on stderr),
+  recent `data__*`, `ts__*` and map row sets that fit 500 MB of stored row bytes (350 to 410 MB on disk as measured, which is not a bound),
   and, on a third budget, the most recent stored tsconfig and import-resolution answers that fit
-  256 MB of logical row bytes (size on disk not measured);
+  256 MB of logical row bytes (size on disk not measured). A run that passes any of these budgets by itself says so on stderr;
   the parse cache keeps everything until `vat cache clear`, or until `vat cache prune` runs under
   another release.
 - **Key the cache on** runner OS, architecture, installed Node version,

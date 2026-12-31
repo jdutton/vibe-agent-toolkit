@@ -587,8 +587,9 @@ export interface FactStore {
    * whether it is present; (2) replaces the keys uncovered at read or evicted
    * since, and the pairs not settled at read, but skips an evicted key read
    * narrowly ({@link BlobFactsWrite.narrowAtRead}); (3) re-stamps every held key,
-   * after the inserts and before eviction; (4) keeps the newest keys whose
-   * recorded bytes fit the backend's byte budget and evicts the rest, never a
+   * after the inserts and before eviction; (4) when the tier is
+   * past the backend's byte budget, keeps the newest keys whose recorded bytes fit
+   * nine tenths of it, so a full tier does not evict on every write, and evicts the rest, never a
    * key the write holds: those are excluded by key, not by timestamp, so neither
    * a tree larger than the budget nor a store stamped by a faster clock can
    * evict the write's own keys.
@@ -646,8 +647,8 @@ export interface FactStore {
    * every table of its instance), recorded with the `storedRowBytes` of its rows and the
    * `rowSetKeyRowBytes` of its own ledger row; (2) with `restampsCovered`, re-stamps each
    * `coveredAtRead` id still in the ledger, its rows and its recorded bytes kept; one evicted since
-   * the read is left absent, since the write carries no row of it; (3) evicts past the row-set
-   * budget, newest kept, never an id the write names. An id in both lists is replaced. A row set is
+   * the read is left absent, since the write carries no row of it; (3) past the row-set
+   * budget evicts down to nine tenths of it, newest kept, never an id the write names. An id in both lists is replaced. A row set is
    * matched by its whole identity at every step: two that differ in any one field are two. Only
    * successes are stored.
    *
@@ -693,7 +694,7 @@ export interface FactStore {
    * of them. A key already in the ledger is the same answer, so it inserts nothing and is
    * re-stamped, unless the write `replace`s it: then the held answer is forgotten and the write's
    * filed in its place. Every key in `held` is re-stamped too and never evicted by this write; the tier is
-   * then evicted past its budget, oldest first. Only an answer its key decides is stored.
+   * then, past its budget, evicted down to nine tenths of it, oldest first. Only an answer its key decides is stored.
    *
    * With no `writes` it files nothing and only re-stamps `held`: a courtesy to the ledger, so the
    * backend makes it best-effort and resolves `false` when the re-stamp did not land (a busy,

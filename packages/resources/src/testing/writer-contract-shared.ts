@@ -1,9 +1,23 @@
 /**
- * What the blob-tier and row-set-tier writer contracts share: the cases both tiers run, named once
- * so the two suites cannot drift apart on what a case claims, and the fixture minting they both do.
+ * What the writer contracts share: the share of its budget an eviction leaves; and, for the blob and row-set tiers,
+ * the cases both run, named once so the two suites cannot drift apart on what a case claims, and the
+ * fixture minting they both do.
  */
 
 import { deepStrictEqual } from 'node:assert/strict';
+
+/** The share of a passed budget an eviction leaves in every byte-budgeted tier. */
+export const EVICTION_LEAVES = 0.9;
+
+/**
+ * The budget whose eviction leaves room for exactly `bytes`.
+ *
+ * @param bytes - The bytes an eviction is to leave room for
+ * @returns The budget, itself more than `bytes`
+ */
+export function budgetLeaving(bytes: number): number {
+  return Math.ceil(bytes / EVICTION_LEAVES);
+}
 
 /** What a contract subject offers a case about recency. */
 export interface StampAging {

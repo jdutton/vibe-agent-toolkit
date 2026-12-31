@@ -33,6 +33,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import {
   REDUCE_WRITER_CONTRACT,
+  budgetLeaving,
   contractReduceRows,
   contractReduceSubject,
   contractReduceWrite,
@@ -80,6 +81,7 @@ function openTier(reduceTierBudgetBytes?: number, busyTimeoutMs?: number): { rea
     blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
     rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     reduceTierBudgetBytes: reduceTierBudgetBytes ?? DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+    onTierPastBudget: () => undefined,
   });
   return { store, at };
 }
@@ -320,7 +322,7 @@ describe('candidates and eviction under a clock that does not move', () => {
     await probe.store.writeReduces([contractReduceWrite('k0', contractReduceSubject('p0/tsconfig.json'))], []);
     const size = ledgerOf(probe.at)['k0'] ?? 0;
     await probe.store.close();
-    const { store, at } = openTier(2 * size);
+    const { store, at } = openTier(budgetLeaving(2 * size));
 
     for (const n of [1, 2, 3]) await store.writeReduces([contractReduceWrite(`k${String(n)}`, contractReduceSubject(`p${String(n)}/tsconfig.json`))], []);
 

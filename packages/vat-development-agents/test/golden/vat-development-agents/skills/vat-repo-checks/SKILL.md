@@ -108,8 +108,9 @@ for (const [broken, problem] of [
 assert.deepEqual((await check('process.env.HOME;', '[]\n')).rows.at(-1), { path: 'docs/env.yaml', finding_line: null, problem: 'lists no variable' });
 ```
 
-The rule starts from the name `process`, so it does not see `globalThis.process` or `import { env } from 'node:process'`. The
-second is a row of `ts_imports`: a rule that must hold against it adds that arm. Say in the check's `description` what a rule leaves out.
+The rule starts from a `process` that is the global or an import, so it does not see `globalThis.process`, `import { env } from 'node:process'`,
+`import proc from 'node:process'` or `const process = require('node:process')`. The imports are rows of `ts_imports`: a rule that must hold against
+them adds that arm. Say in the check's `description` what a rule leaves out.
 
 ## Traps
 
@@ -132,7 +133,7 @@ second is a row of `ts_imports`: a rule that must hold against it adds that arm.
   miss it. [This statement](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#vat-resources-check-path) lists the files a rule should read and does not.
 - **`include` chooses files, and the module's `input.kinds` turns some away.** A glob whose files are all turned away is the
   `MAP_GLOB_KIND_MISMATCH` warning in a run, but not in `runCheckOnFiles`. A glob that gives the map any file says nothing of the rest:
-  `src/**` with `kinds: ['ts']` skips each `.tsx` in silence.
+  `src/**` or `*.{ts,tsx}` with `kinds: ['ts']` skips each `.tsx` in silence. Write `*.ts` and `*.tsx` as two globs to be told.
 - **A map is given no path.** It has the text or tree, its `kind` and its `parameters`, and a script's `tree.fileName` is not the file's name. VAT adds `path` to each row, so a rule about where
   a file lies is SQL.
 
