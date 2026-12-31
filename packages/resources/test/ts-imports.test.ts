@@ -5,7 +5,6 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
 import { bareSpecifierPackage } from '../src/projection/bare-specifier.js';
 import {
   isBuiltinSpecifier,
@@ -13,6 +12,7 @@ import {
   tsImportsRows,
 } from '../src/projection/ts-imports.js';
 import type { TsImportRow } from '../src/schemas/projection-ts.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 describe('bareSpecifierPackage', () => {
   it.each([
@@ -111,7 +111,7 @@ describe('lexicalTargetOf', () => {
 /** One `ts__imports` row of `kind` and `specifier`, every one of the same bytes and variant. */
 function importOf(kind: TsImportRow['kind'], specifier: string): TsImportRow {
   return {
-    blob: keyContent('x', 'none').key, variant: 'dts', ordinal: 0, kind, specifier, specifierForm: 'string', argumentCount: null, typeOnly: false, hasClause: false,
+    blob: testKeyed('x', 'none').key, variant: 'dts', ordinal: 0, kind, specifier, specifierForm: 'string', argumentCount: null, typeOnly: false, hasClause: false,
     hasDefault: false, hasNamespace: false, namedBindings: null, typeOnlyNamed: null, resolutionMode: null, attributeType: null,
     scope: 'module', line: 1, column: 1, nodeLine: 1, nodeColumn: 1,
   };

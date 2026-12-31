@@ -11,7 +11,7 @@ import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { evaluateChangedFilesLens } from '../../src/utils/changed-files-lens.js';
-import { storeFilesUnder } from '../helpers/projection-store-probe.js';
+import { filesUnder, storeFilesUnder } from '../helpers/projection-store-probe.js';
 import { ask, askAll, checkRun, queryLaneDirs } from '../helpers/query-lane-asks.js';
 
 import { executeCli, getBinPath } from './test-common.js';
@@ -24,11 +24,11 @@ const TREE = {
     extractors: { data: { include: ['*.json'] } }, maps: { raw_t: { module: './m.ts', include: ['*.json'] } }, checks: CHECKS,
   } }),
   'm.ts': "import { defineMap } from 'vibe-agent-toolkit/authoring';\nexport default defineMap({ input: { kinds: ['raw'] }, tables: { lines: { line: { type: 'text', max: 1024 } } }, map: ({ text }) => ({ lines: [{ line: text }] }) });\n",
-  'config.json': `{"auth":"${TOKEN}"}`,
+  'config.json': `{"auth":"keys/${TOKEN}.pem"}`,
   'plain.json': '{"a":1}',
 };
 const ROUTES = ['raw_t__routes', 'data__routes'].map((table) => `SELECT path, state, code FROM ${table} WHERE path IN ('config.json', 'plain.json') ORDER BY path`);
-const EVERY_TEXT = ['SELECT * FROM raw_t__lines', 'SELECT * FROM data__nodes'];
+const EVERY_TEXT = ['SELECT * FROM raw_t__lines', 'SELECT * FROM data__nodes', 'SELECT * FROM blob_references'];
 
 const FACTS = (path: string): unknown => ({ path, state: 'facts', code: null });
 const READ = [[FACTS('config.json'), FACTS('plain.json')], [FACTS('config.json'), FACTS('plain.json')]];
@@ -82,7 +82,7 @@ describe.skipIf(LINKS === null)('a project opened directly and through a link, o
       mayHold ||= !withheld;
       if (withheld) expect(JSON.stringify([rows, findings, checked, shown])).not.toContain(TOKEN);
       // Where the file may be read it is: a withheld token is not a lost one.
-      else expect(rows.slice(ROUTES.length).map((table) => JSON.stringify(table).includes(TOKEN))).toEqual([true, true]);
+      else expect(rows.slice(ROUTES.length).map((table) => JSON.stringify(table).includes(TOKEN))).toEqual([true, true, true]);
       expect(checked.issues.filter(({ code }) => code === 'DATA_CREDENTIAL_FILE_NOT_ROUTED').map(({ location }) => location)).toEqual(withheld ? ['config.json'] : []);
       const files = storeFilesUnder(cache);
       expect(files).toHaveLength(1);
@@ -100,6 +100,21 @@ it.skipIf(LINKS === null)('a second run through the link is served from the stor
   expect(second.population).toBe('store');
   expect(second.rows).toEqual(first.rows);
   expect(JSON.stringify(second)).not.toContain(TOKEN);
+});
+
+it.skipIf(LINKS === null).each([['named as', undefined, '.ssh'], ['to', '.ssh', 'project']])('validate through a link %s a credentials folder stores and says nothing of a listed file\'s text', async (_, folder, name) => {
+  const direct = dirs.plantTree({
+    'vibe-agent-toolkit.config.yaml': JSON.stringify({ resources: { include: ['**/*.md'] } }),
+    'CLAUDE.md': '# P\n\n@notes.md\n',
+    'notes.md': `# ${TOKEN}\n\n@keys/${TOKEN}.md and [gone](./${TOKEN}.md)\n`,
+  }, folder);
+  const cache = dirs.freshCache();
+  const { status, stdout, stderr } = await executeCli(getBinPath(import.meta.url), ['resources', 'validate', linkTo(direct, name)], { cwd: direct, env: { VAT_CACHE_DIR: cache } });
+  expect(status, stderr).toBe(0);
+  const stored = filesUnder(cache);
+  expect(stored.length).toBeGreaterThan(0);
+  expect(stored.filter((file) => readFileSync(file).includes(TOKEN))).toEqual([]);
+  expect(`${stdout}${stderr}`).not.toContain(TOKEN);
 });
 
 /** A project below its repository's top, whose files name one another by absolute path in both spellings. */

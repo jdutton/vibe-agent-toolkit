@@ -50,8 +50,9 @@ including link integrity checking and anchor validation.
 `--format json` (schema: `packages/cli/schemas/resources-scan.json`); logs on
 stderr.
 
-- `examined` — files enumerated, admitted or not. The scan's only findings are
-  the files it could not admit.
+- `examined` — files enumerated, admitted or not. The scan's findings are
+  the files it could not admit, and a `DOCUMENT_WITHHELD` warning for each document on the
+  credentials list, whose links and headings it did not count.
 - `durationMs` — wall time of the run.
 - `data.root` is stated once and is the only absolute path in the document;
   every `data.files[].path` is relative to it.
@@ -349,6 +350,8 @@ plan.
 | `skill_text_facts` | `blob` | `lineCount`, `h1`, `frontmatterFence` (`none`, `unclosed`, `closed`), `matchCount`, `held` |
 | `skill_text_matches` | `blob`, `ordinal` | `family`, `patternId`, `line`, `matchText`, `loneSurrogates` |
 
+A `blob_conditions` row of code `BLOB_TEXT_WITHHELD`, severity `info`, is a file on the [credentials list](#configuration): it has no rows about its text because VAT keeps none. `check` names each such document (`DOCUMENT_WITHHELD`) and script (`TS_CREDENTIAL_FILE_NOT_ROUTED`), `query` says so on stderr when its statement reads what they say, and `validate` and `scan` name each document. A listed file no parser reads (a `.env`, a `.pem`) is not named.
+
 - **`blob_sections.title` is the heading's text as a reader sees it**, without its markup:
   `## [1.2.0](url)` and ``## `1.2.0` `` both have the title `1.2.0`. For a heading's link, join
   `blob_references` on `blob` and `line = lineStart`.
@@ -541,7 +544,8 @@ whose root is an object:
 **TypeScript relations**: the module surface of TypeScript and JavaScript files as their syntax
 states it, read only when a statement names a `ts__*` relation or `ts_imports` (routing:
 `resources.extractors.ts`, under [Configuration](#configuration)). Every git-content file with a
-routed extension outside `**/node_modules/**` is routed, case-sensitively, to one variant, and parsed
+routed extension outside `**/node_modules/**` and not on the [credentials list](#configuration) (`.env.js`; each is a
+`TS_CREDENTIAL_FILE_NOT_ROUTED` warning) is routed, case-sensitively, to one variant, and parsed
 by the TypeScript VAT ships (`createSourceFile`, never a program, never the project's own
 TypeScript) under a fixed file name per variant, so a file's rows depend on its bytes and variant
 alone:
@@ -1290,8 +1294,10 @@ one), is routed like any ordinary file, so keep secrets out of files a glob rout
 not routed at all, wherever they lie, so in a project that is itself in a folder named `.docker` its
 `config.json` is not. The folders are those of the project's real path and of the path given to the
 command as its argument. VAT does not see the name of a link in the middle of a chain, nor, except on Windows, of one reached by `cd` or `--cwd`: give the path
-as the argument where the command takes one, or list the file under `exclude` (for maps, `resources.unmapped`). The rule is for `data` rows and maps; markdown and
-TypeScript facts are not covered: the frontmatter of a `.env.md`, or the import specifiers of a `.env.ts`, are stored. The kinds: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `*.env`, `.envrc`, `.docker/config.json`, `.dockercfg`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `kubeconfig`, `kubeconfig.yaml`, `kubeconfig.yml`, `*.kubeconfig`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`, `application_default_credentials.json`, `.htpasswd`, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.der`, `*.gpg`, `*.jks`, `*.keystore`, `*.ppk`, `*.crt`, `*.cer`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
+as the argument where the command takes one, or list the file under `exclude` (for maps, `resources.unmapped`). Nothing else of a listed
+file's text is stored either: no reference, heading, frontmatter or TypeScript fact, of a `.env.md` or a `.env.ts` as of a `.env`. Its path and size are, its
+`contentKey` starts `withheld.`, and `blob_conditions` says so with one `BLOB_TEXT_WITHHELD` row, which is no finding. A document or script left unread is named by a warning (`DOCUMENT_WITHHELD`, `TS_CREDENTIAL_FILE_NOT_ROUTED`), and a listed file is refused as a schema. A link to it is still checked, an anchor into it is
+not, and an import of it resolves. A known limit: a URL's login or query in a file that is not on the list is stored as written, in the store and in the parse cache, because a link check needs the real URL to ask it (`https://user:token@host/`, `?sig=...`). Keep such URLs out of files VAT reads; after one is removed and its token revoked, `vat cache clear` removes what was stored. The kinds: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `*.env`, `.envrc`, `.docker/config.json`, `.dockercfg`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `kubeconfig`, `kubeconfig.yaml`, `kubeconfig.yml`, `*.kubeconfig`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`, `application_default_credentials.json`, `.htpasswd`, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.der`, `*.gpg`, `*.jks`, `*.keystore`, `*.ppk`, `*.crt`, `*.cer`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
 `.yarnrc.yml` or `.yarnrc.yaml` is variant `yarnrc`: it is read as YAML and only these top-level
 keys are kept: `checksumBehavior`, `compressionLevel`, `defaultSemverRangePrefix`, `enableGlobalCache`, `enableImmutableInstalls`, `enableScripts`, `enableStrictSsl`, `enableTelemetry`, `nmHoistingLimits`, `nmMode`, `nodeLinker`, `npmPublishAccess`, `npmPublishRegistry`, `npmRegistries`, `npmRegistryServer`, `npmScopes`, `packageExtensions`, `plugins`, `pnpMode`, `supportedArchitectures`, `yarnPath`. Any other key answers zero rows, so a check about one (`enableHardenedMode`,
 `npmMinimalAgeGate`, `catalog`, `cacheFolder`) passes on nothing. Under a kept key every key starting

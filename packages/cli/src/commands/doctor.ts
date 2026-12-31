@@ -13,6 +13,7 @@ import {
   loadSchema,
   type CollectionValidation,
   type SchemaLoadFailure,
+  quotableParserError,
 } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type FindingsReport, type Gate, type OkReport, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, fsFaultOf, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
@@ -583,7 +584,12 @@ function vatSourceManifest(projectRoot: string): CliManifest | undefined {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`packages/cli/package.json is unreadable: ${reason}`, { cause: error });
   }
-  const manifest = JSON.parse(raw) as CliManifest;
+  let manifest: CliManifest;
+  try {
+    manifest = JSON.parse(raw) as CliManifest;
+  } catch (error) {
+    throw quotableParserError(error, cliPackagePath);
+  }
   return manifest.name === '@vibe-agent-toolkit/cli' ? manifest : undefined;
 }
 

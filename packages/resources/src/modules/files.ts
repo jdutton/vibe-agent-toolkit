@@ -37,7 +37,6 @@ export function repositoryFiles({ root, isListed, linksAsFiles, isCredentialFile
   };
   const problemOf = (path: string): string | undefined => {
     if (isAbsolutePath(path) || relativeEscapesRoot(path)) return 'It is outside the repository';
-    if (isCredentialFile(path)) return 'It is a credential file';
     return isListed(path) ? undefined : NO_SUCH_FILE;
   };
   /** Git lists what its index names, so this finds what a snapshot would not hold: a file whose folder is a link since, or that is a folder. */
@@ -45,7 +44,9 @@ export function repositoryFiles({ root, isListed, linksAsFiles, isCredentialFile
     const absolute = safePath.join(root, path);
     const found = lstatSync(absolute);
     if (isUnderLink(path) || (!found.isFile() && !found.isSymbolicLink())) return NO_SUCH_FILE;
-    return found.isSymbolicLink() || linksAsFiles.has(absolute) ? 'It is reached through a symbolic link' : undefined;
+    // Before the list is asked: that follows a link, and its answer would say what the link leads to.
+    if (found.isSymbolicLink() || linksAsFiles.has(absolute)) return 'It is reached through a symbolic link';
+    return isCredentialFile(path) ? 'It is a credential file' : undefined;
   };
   return {
     read: (path) => {

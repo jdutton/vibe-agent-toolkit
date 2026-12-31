@@ -68,7 +68,7 @@
 
 import type { Stats } from 'node:fs';
 
-import { countWork, forEachInOrder, fsFaultOf, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { countWork, forEachInOrder, fsFaultOf, isPathAbsentError, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import {
   crawlDirectory,
   crawlPathFilter,
@@ -85,12 +85,14 @@ import {
   gitNoAnswerError,
   gitSnapshotAbsentEntries,
   gitSnapshotError,
+  type GitMembers,
   type GitTreeSnapshot,
   gitTreeSnapshot,
   isGitIgnored,
 } from '@vibe-agent-toolkit/utils/git';
-import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinUnder, lstatSync, readEnv, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
+import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinUnder, lstatSync, readEnv, readFileSync, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
+import { type LookedUpPlace, type ResolvedPlace, resolveRootPath, type RunRoot } from './identity.js';
 import { populationMemberFilter, type MemberAdmission, type PopulationMembers } from './population-members.js';
 import type { ObservedShape, PathShape, StatedShape } from './realizations.js';
 import { once } from './row-set-consumers.js';
@@ -277,6 +279,53 @@ class ListingRefusals {
 }
 
 /**
+ * The crawl's word on where a file really lies: under the crawl's own root, no link and behind none, so nothing need be
+ * looked up. Only this module can make one, and only of a path it knows this of. A git snapshot records a link as a link
+ * and nothing beneath one; a look at a name git's own walk reached says what that name is; and a walk that follows no
+ * link returns none. A path merely listed is not vouched for: `git ls-files --cached` names a file whose folder has
+ * become a link.
+ *
+ * It says what stood there when the crawl looked: a file made a link between that and its read is not seen.
+ */
+class VouchedFile {
+  readonly #absolutePath: string;
+  readonly #realUnder: (root: RunRoot | undefined) => string;
+
+  constructor(absolutePath: string, realUnder: (root: RunRoot | undefined) => string) {
+    this.#absolutePath = absolutePath;
+    this.#realUnder = realUnder;
+  }
+
+  /** Where `absolutePath` really lies, or nothing when this is said of another path. */
+  realPlaceOf(absolutePath: string, root: RunRoot | undefined): string | undefined {
+    return absolutePath === this.#absolutePath ? this.#realUnder(root) : undefined;
+  }
+}
+export type { VouchedFile };
+
+/** Where a file really lies: vouched for by the crawl, looked up or resolved already, or `look` to look it up. */
+export type FilePlace = VouchedFile | LookedUpPlace | ResolvedPlace | 'look';
+
+/**
+ * What a crawl of `root` vouches with: a file's path under where the root itself really lies. A run that crawls its own
+ * settled root has asked that already; for any other asker it is asked once.
+ */
+function vouchingUnder(root: string): (absolutePath: string) => VouchedFile {
+  let real: string | undefined;
+  return (absolutePath) => new VouchedFile(absolutePath, (asker) => {
+    const settled: string | undefined = asker?.real;
+    if (settled === root) return absolutePath;
+    real ??= resolveRootPath(root);
+    return safePath.join(real, safePath.relative(root, absolutePath));
+  });
+}
+
+/** The place of a file the run reads from git's object store: what is read under its name is git's blob, whatever a link says. */
+export function placeOfMember(members: GitMembers, absolutePath: string): VouchedFile | undefined {
+  return members.memberAt(absolutePath) === undefined ? undefined : new VouchedFile(absolutePath, () => absolutePath);
+}
+
+/**
  * One path an enumeration source found, with whatever that source knew for free.
  */
 export interface EnumeratedPath {
@@ -298,6 +347,8 @@ export interface EnumeratedPath {
    * described.
    */
   shape: ObservedShape | null;
+  /** Required, so a new source must state that it cannot vouch for a path; a wrong word here stores a credentials file's text. */
+  place: FilePlace;
 }
 
 /** An enumeration strategy for one corpus root. */
@@ -443,6 +494,7 @@ export class FilesystemCrawlSource implements CrawlSource {
       unreadable: this.#refusals.undetermined,
     });
 
+    const vouched = vouchingUnder(this.#root);
     // `shape: null` even though `crawlDirectory` walked with `readdir`, which
     // does carry a dirent type. Supplying it here would erase the asymmetry the
     // module docstring describes, and it is not this change's measurement to
@@ -452,6 +504,7 @@ export class FilesystemCrawlSource implements CrawlSource {
     return absolutePaths.map((absolutePath) => ({
       absolutePath,
       shape: null,
+      place: vouched(absolutePath),
     }));
   }
 }
@@ -484,6 +537,8 @@ interface CrawlCandidate {
    * membership rather than describing it.
    */
   shape: ObservedShape | 'symlink' | null;
+  /** As {@link EnumeratedPath.place}. */
+  place: FilePlace;
 }
 
 /**
@@ -498,15 +553,15 @@ interface CrawlCandidate {
  * @param absolutePath - The path
  * @returns A candidate carrying no claims
  */
-function walkedCandidate(absolutePath: string): CrawlCandidate {
-  return { absolutePath, shape: null };
+function walkedCandidate(absolutePath: string, place: FilePlace): CrawlCandidate {
+  return { absolutePath, shape: null, place };
 }
 
 /**
  * Append a walk's paths as candidates. One at a time, never a spread: `push(...walked)` is an argument list, which throws `Maximum call stack size exceeded` past roughly 125,000 entries, and a walk is unbounded. A gitignored `.venv` holds 200,000.
  */
-function appendWalked(candidates: CrawlCandidate[], walked: readonly string[]): void {
-  for (const absolutePath of walked) candidates.push(walkedCandidate(absolutePath));
+function appendWalked(candidates: CrawlCandidate[], walked: readonly string[], vouched: (absolutePath: string) => FilePlace): void {
+  for (const absolutePath of walked) candidates.push(walkedCandidate(absolutePath, vouched(absolutePath)));
 }
 
 /**
@@ -551,6 +606,11 @@ function collapsedShape(absolutePath: string): StatedShape | 'symlink' | null {
     if (fsFaultOf(error) === undefined) throw error;
     return null;
   }
+}
+
+/** A look that found a file vouches for it: git's walk, which named it, enters no link. */
+function collapsedPlace({ absolutePath, shape }: CollapsedEntry, vouched: (absolutePath: string) => FilePlace): FilePlace {
+  return shape !== null && shape !== 'symlink' && shape.shape === 'file' ? vouched(absolutePath) : 'look';
 }
 
 /** One collapsed `ls-files --others --directory` entry, looked at ({@link collapsedShape}). */
@@ -651,6 +711,7 @@ export class GitCrawlSource implements CrawlSource {
       found.set(candidate.absolutePath, {
         absolutePath: candidate.absolutePath,
         shape: candidate.shape,
+        place: candidate.place,
       });
     };
 
@@ -660,9 +721,11 @@ export class GitCrawlSource implements CrawlSource {
     // `shape: 'file'` on all three counts, each from the snapshot rather than
     // from a stat — see {@link gitContentMembers}. A symlink is REPORTED as one
     // and declined by `record`, the one decision for both halves.
-    for (const absolutePath of files) record({ absolutePath, shape: 'file' });
-    for (const absolutePath of symlinks) record({ absolutePath, shape: 'symlink' });
-    for (const candidate of await this.#untrackedTerritory(admits, admitsContent, submodules)) record(candidate);
+    // A monitor's answer covers the untracked listing and the submodules too: with one, nothing git said is vouched for.
+    const vouched = fileMonitorAnswered(this.#root) ? (): FilePlace => 'look' : vouchingUnder(this.#root);
+    for (const absolutePath of files) record({ absolutePath, shape: 'file', place: vouched(absolutePath) });
+    for (const absolutePath of symlinks) record({ absolutePath, shape: 'symlink', place: 'look' });
+    for (const candidate of await this.#untrackedTerritory(admits, admitsContent, submodules, vouched)) record(candidate);
     // Last, so an ancestor already recorded by the snapshot as a FILE is not
     // relabelled. `shape` is unconditionally `'directory'`, which is sound
     // because these paths were DERIVED from the names of paths git or the walk
@@ -670,7 +733,7 @@ export class GitCrawlSource implements CrawlSource {
     // git nor a `followSymlinks: false` walk reports anything beneath a symlink,
     // so no ancestor reached here can be one.
     for (const absolutePath of ancestorDirectories([...found.keys()], this.#root)) {
-      record({ absolutePath, shape: 'directory' });
+      record({ absolutePath, shape: 'directory', place: 'look' });
     }
 
     return [...found.values()];
@@ -703,6 +766,7 @@ export class GitCrawlSource implements CrawlSource {
    * @param admits - The shipped include/exclude decision, for ignored territory
    * @param admitsContent - The decision for git's own territory: only what can never be content is dropped
    * @param submodules - Directories the snapshot named but did not describe
+   * @param vouched - The crawl's word on a file it looked at or walked to
    * @returns Candidates, files and directories alike, each carrying the prune
    *   list's `lstat` observation so `enumerate` can apply the one membership rule
    */
@@ -710,6 +774,7 @@ export class GitCrawlSource implements CrawlSource {
     admits: (absolutePath: string) => boolean,
     admitsContent: (absolutePath: string) => boolean,
     submodules: readonly string[],
+    vouched: (absolutePath: string) => FilePlace,
   ): Promise<CrawlCandidate[]> {
     const candidates: CrawlCandidate[] = [];
 
@@ -720,8 +785,8 @@ export class GitCrawlSource implements CrawlSource {
     // In order, here and below: the refusal collectors and symlink set are shared,
     // candidate order must be deterministic, and one listing at a time bounds fds.
     await forEachInOrder(submodules, async (submodule) => {
-      candidates.push(walkedCandidate(submodule));
-      appendWalked(candidates, await expandDirectory(submodule, admits, this.#refusals, 'inPopulation', this.#symlinks.add));
+      candidates.push(walkedCandidate(submodule, 'look'));
+      appendWalked(candidates, await expandDirectory(submodule, admits, this.#refusals, 'inPopulation', this.#symlinks.add), vouched);
     });
 
     // Ignored territory: descend, because the extent this feeds must still
@@ -741,6 +806,7 @@ export class GitCrawlSource implements CrawlSource {
       candidates.push({
         absolutePath: collapsed.absolutePath,
         shape: collapsed.shape,
+        place: collapsedPlace(collapsed, vouched),
       });
       // A DIFFERENT question from membership — whether to descend — and it is
       // asked of the link rather than of its target deliberately: following one
@@ -751,7 +817,7 @@ export class GitCrawlSource implements CrawlSource {
       // A refusal met down here is inside IGNORED territory by construction —
       // recorded, never fatal. See {@link ListingRefusals}.
       if (collapsed.isDirectory && collapsed.shape !== 'symlink') {
-        appendWalked(candidates, await expandDirectory(collapsed.absolutePath, admits, this.#refusals, 'inIgnoredTerritory', this.#symlinks.add));
+        appendWalked(candidates, await expandDirectory(collapsed.absolutePath, admits, this.#refusals, 'inIgnoredTerritory', this.#symlinks.add), vouched);
       }
     });
 
@@ -774,6 +840,7 @@ export class GitCrawlSource implements CrawlSource {
       candidates.push({
         absolutePath: collapsed.absolutePath,
         shape: collapsed.shape,
+        place: collapsedPlace(collapsed, vouched),
       });
     }
 
@@ -1098,7 +1165,8 @@ function otherCaseIn(directories: readonly string[]): (folder: string) => boolea
  */
 function namesGitLists(root: string, folder?: string): ReadonlySet<string> | undefined {
   // Whatever the case: git takes a folder's name from a pattern as it is typed, where a disk that ignores case has it otherwise.
-  const literal = folder?.replaceAll(/[\\*?[\]]/g, String.raw`\$&`);
+  // In brackets, as git for Windows takes a backslash in a pattern for a `/`. No name there holds one.
+  const literal = folder?.replaceAll(/[*?[]/g, '[$&]').replaceAll('\\', String.raw`\\`);
   const inFolder = literal === undefined ? {} : { patterns: [`:(icase,glob)${literal === '' ? '' : literal + '/'}*`], includeUntracked: true };
   const listed = gitLsFiles({ cwd: root, ...inFolder, unreadable: { degrade: () => undefined } });
   return listed === null ? undefined : new Set(listed.map((path) => safePath.join(root, path)));
@@ -1290,6 +1358,8 @@ interface ListedName {
    * ({@link observedShape}), `null` where the realization must stat it.
    */
   shape: PathShape | 'symlink' | 'absent' | null | undefined;
+  /** As {@link EnumeratedPath.place}: known of a name a walk reached, never of one git listed. */
+  readonly place: FilePlace;
 }
 
 /** A directory a {@link RootListing} could not list, and whose territory it is in. */
@@ -1436,10 +1506,11 @@ export class RootListing {
     const named = new NameSet(root);
     const links = new NameSet(root);
     const refusals: ListedRefusal[] = [];
-    const found = await walkNames(root, outputs, (link) => links.add(link, 'symlink'), (refusal) => {
+    const found = await walkNames(root, outputs, (link) => links.add(link, 'symlink', 'look'), (refusal) => {
       refusals.push({ refusal, territory: 'undetermined' });
     });
-    for (const absolutePath of found) named.add(absolutePath, null);
+    const vouched = vouchingUnder(root);
+    for (const absolutePath of found) named.add(absolutePath, null, vouched(absolutePath));
     return new RootListing('filesystem', root, outputs, { names: named.names, links: links.names, refusals, ignoredDirectories: [] });
   }
 
@@ -1531,11 +1602,11 @@ async function gitListed(
     // link in the index, so it is declined, not a member.
     const shape = observed === 'file' && linksAsFiles.has(absolutePath) ? 'symlink' : observed;
     if (shape === 'symlink') {
-      links.add(absolutePath, shape);
+      links.add(absolutePath, shape, 'look');
       continue;
     }
     if (shape === 'directory') repositories.push(absolutePath);
-    named.add(absolutePath, shape);
+    named.add(absolutePath, shape, 'look');
   }
   named.addAncestors();
 
@@ -1576,7 +1647,7 @@ function admittedMembers(names: readonly ListedName[], admits: (relativePath: st
     const shape = observedShape(name);
     // A link is never a member; every name that is one was declined when listed.
     if (shape === 'absent' || shape === 'symlink') continue;
-    members.push({ absolutePath: name.absolutePath, shape });
+    members.push({ absolutePath: name.absolutePath, shape, place: name.place });
   }
   return members;
 }
@@ -1599,7 +1670,7 @@ class NameSet {
     return [...this.#byPath.values()];
   }
 
-  readonly add = (absolutePath: string, shape: ListedName['shape']): void => {
+  readonly add = (absolutePath: string, shape: ListedName['shape'], place: FilePlace): void => {
     const normalized = toForwardSlash(absolutePath);
     if (this.#byPath.has(normalized)) return;
     // Every name is beneath the root, so its relative spelling is a slice: one
@@ -1607,7 +1678,7 @@ class NameSet {
     const relativePath = normalized.startsWith(this.#prefix)
       ? normalized.slice(this.#prefix.length)
       : relativeToRoot(normalized, this.#root);
-    this.#byPath.set(normalized, { absolutePath: normalized, relativePath, shape });
+    this.#byPath.set(normalized, { absolutePath: normalized, relativePath, shape, place });
   };
 
   /**
@@ -1616,7 +1687,7 @@ class NameSet {
    * directory with it.
    */
   addAncestors(): void {
-    for (const directory of ancestorDirectories([...this.#byPath.keys()], this.#root)) this.add(directory, undefined);
+    for (const directory of ancestorDirectories([...this.#byPath.keys()], this.#root)) this.add(directory, undefined, 'look');
   }
 }
 
@@ -1756,22 +1827,8 @@ function gitMarkerIsReadable(gitRoot: string): boolean {
   // Every probe reads its link chain beneath the repository root first (`link-following.ts`).
   const present = (path: string): boolean => followedKindSync(path, gitRoot) !== 'absent';
   try {
-    const kind = followedKindSync(marker, gitRoot);
-    if (kind === 'absent') return false;
-    if (kind === 'directory') {
-      return present(safePath.join(marker, 'HEAD'));
-    }
-
-    // A `.git` FILE is a pointer — a linked worktree or a submodule. It is only
-    // as good as the gitdir it names, which is exactly what goes missing when
-    // the parent checkout is deleted out from under it.
-    const pointer = readTextContentSync(marker)
-      .text.split('\n')
-      .map((line) => line.trim())
-      .find((line) => line.startsWith(GITDIR_PREFIX));
-    if (pointer === undefined) return false;
-    const target = safePath.resolve(gitRoot, pointer.slice(GITDIR_PREFIX.length).trim());
-    return present(safePath.join(target, 'HEAD'));
+    const gitDirectory = gitDirectoryOf(gitRoot, marker);
+    return gitDirectory !== undefined && present(safePath.join(gitDirectory, 'HEAD'));
   } catch (error) {
     // The filesystem refusing the marker is the same answer as absent: do not
     // select an enumerator that will throw on it. The command then reports
@@ -1781,6 +1838,56 @@ function gitMarkerIsReadable(gitRoot: string): boolean {
     // follow it — so it is not selected, on the same terms.
     if (!isLinkChainRefusedError(error) && fsFaultOf(error) === undefined) throw error;
     return false;
+  }
+}
+
+/** Where a repository keeps its index and `HEAD`: its `.git`, or what a `.git` file points at. */
+function gitDirectoryOf(gitRoot: string, marker: string): string | undefined {
+  const kind = followedKindSync(marker, gitRoot);
+  if (kind === 'absent') return undefined;
+  return kind === 'directory' ? marker : pointedAt(gitRoot, marker);
+}
+
+/** The folder a `.git` file names. */
+function pointedAt(gitRoot: string, marker: string): string | undefined {
+  // A `.git` FILE is a pointer — a linked worktree or a submodule. It is only
+  // as good as the gitdir it names, which is exactly what goes missing when
+  // the parent checkout is deleted out from under it.
+  const pointer = readTextContentSync(marker)
+    .text.split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.startsWith(GITDIR_PREFIX));
+  return pointer === undefined ? undefined : safePath.resolve(gitRoot, pointer.slice(GITDIR_PREFIX.length).trim());
+}
+
+/** The signature of the index extension git keeps a file monitor's answers in, and drops with the monitor. */
+const FILE_MONITOR_EXTENSION = 'FSMN';
+
+/**
+ * Whether git may have taken a file monitor's word (`core.fsmonitor`) that a tracked file is unchanged, and so not looked
+ * at it: a monitor that is wrong leaves a file that has become a link described as a file. True when the index cannot say.
+ */
+function fileMonitorAnswered(root: string): boolean {
+  const gitRoot = gitFindRoot(root);
+  if (gitRoot === null) return true;
+  const marker = safePath.join(gitRoot, '.git');
+  try {
+    // Git has read both by now, so neither is looked at first. A `.git` that is a file points at the folder that holds the index.
+    const index = readIfThere(safePath.join(marker, 'index')) ?? readIfThere(safePath.join(pointedAt(gitRoot, marker) ?? marker, 'index'));
+    return index?.includes(FILE_MONITOR_EXTENSION) ?? true;
+  } catch (error) {
+    if (fsFaultOf(error) === undefined) throw error;
+    return true;
+  }
+}
+
+/** A file's bytes, or nothing when it is not there. */
+function readIfThere(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if (isPathAbsentError(error)) return undefined;
+    throw error;
   }
 }
 

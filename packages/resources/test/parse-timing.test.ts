@@ -29,6 +29,7 @@ import {
   TIER_PASS_NAMES,
   TierPass,
 } from '../src/parse-timing.js';
+import { testDecision } from '../src/testing/test-content-key.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures — external constants, never derived from the code under test.
@@ -158,7 +159,7 @@ function groupOf(thread: ParseThreadTiming, kind: string): ParseTimingKind {
  * which counts the hit or miss on THIS thread; the parse itself runs in a worker.
  */
 function parseKeyed(keyed: ParsableContent, cache: ParseCache): Promise<unknown> {
-  return parseContentCached(keyed.content, keyed.parserKind, { dispatcher: undefined, cache });
+  return parseContentCached(keyed.content, testDecision('in-memory', keyed.parserKind), { dispatcher: undefined, cache });
 }
 
 /** Every pass row's `calls` for one kind, in dump order. Excludes the total. */

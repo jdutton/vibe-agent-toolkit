@@ -8,6 +8,24 @@
  */
 
 import type { ReportError } from '@vibe-agent-toolkit/schema';
+import { parseAllDocuments } from 'yaml';
+
+/** One finding of a YAML report, as a test compares it. */
+interface PrintedFinding {
+  readonly code: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly location?: string;
+}
+
+/**
+ * @param printed - What a command wrote, its YAML report first
+ * @returns The findings of that report
+ */
+export function reportFindings(printed: string): readonly PrintedFinding[] {
+  const { findings = [] } = (parseAllDocuments(printed)[0]?.toJSON() ?? {}) as { findings?: readonly PrintedFinding[] };
+  return findings;
+}
 
 /**
  * @param report - Any report envelope (or a document typed like one)

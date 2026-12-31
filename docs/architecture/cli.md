@@ -553,7 +553,8 @@ parses.
 
 `--check <name>` runs one check, declared or built in, or each one named when it is given more than once,
 and plans from the statements of those alone (`plannedFor`): their `sql` and their `examined`. It hydrates, extracts and
-evaluates only the relations they name, so it costs what those checks cost. A built-in names none.
+evaluates only the relations they name, so it costs what those checks cost. A built-in plans none; which
+listed documents it could not see is told from its SQL twin.
 
 - **The check answers as it does in a full run**: the same findings, codes and severities, the same
   row count and examined count, `RESOURCE_CHECK_EXAMINED_NOTHING` included. A statement reads only

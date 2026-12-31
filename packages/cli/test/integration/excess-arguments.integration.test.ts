@@ -15,13 +15,12 @@
  * its own (`audit` does) and nothing public says which ones do.
  */
 
-import { Command, CommanderError, type Argument, type Option } from 'commander';
+import { type Command, CommanderError, type Argument, type Option } from 'commander';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { COMMAND_LOADERS } from '../../src/command-loaders.js';
 import { applyCommandTreePolicy, REPEATED_OPTION_CODE } from '../../src/command-tree.js';
-import { doctorCommand } from '../../src/commands/doctor.js';
 import { isRepeatable } from '../../src/utils/repeatable-option.js';
+import { type CommandNode, commandNodes, registeredRoot } from '../helpers/registered-commands.js';
 
 const EXTRA = 'zz-excess-operand';
 
@@ -36,20 +35,6 @@ const VARIADIC_LEAVES = ['claude context'];
 
 /** Thrown by the root `preAction` hook: the command accepted its argv. */
 class AcceptedSentinel extends Error {}
-
-interface Node {
-  readonly path: readonly string[];
-  readonly command: Command;
-}
-
-function walk(command: Command, path: readonly string[], out: Node[]): Node[] {
-  for (const sub of command.commands) {
-    const subPath = [...path, sub.name()];
-    out.push({ path: subPath, command: sub });
-    walk(sub, subPath, out);
-  }
-  return out;
-}
 
 function placeholderFor(argument: Argument): string {
   return argument.argChoices?.[0] ?? 'placeholder';
@@ -66,7 +51,7 @@ function mandatoryOptionArgv(option: Option): string[] {
  * too, so an optional operand cannot absorb the extra), its mandatory options,
  * and then one operand more than it declares.
  */
-function excessArgv(node: Node): string[] {
+function excessArgv(node: CommandNode): string[] {
   const mandatory = node.command.options.filter((option) => option.mandatory);
   return [
     ...node.path,
@@ -97,15 +82,13 @@ async function parseEnding(root: Command, argv: string[]): Promise<CommanderErro
 
 describe('every vat verb refuses an excess positional argument', () => {
   let root: Command;
-  let nodes: Node[];
+  let nodes: CommandNode[];
 
   beforeEach(async () => {
-    root = new Command('vat');
-    for (const load of Object.values(COMMAND_LOADERS)) root.addCommand(await load());
-    doctorCommand(root);
+    root = await registeredRoot();
     applyCommandTreePolicy(root);
 
-    nodes = walk(root, [], []);
+    nodes = commandNodes(root);
     const silent = { writeOut: (): void => {}, writeErr: (): void => {} };
     root.configureOutput(silent);
     root.hook('preAction', () => {

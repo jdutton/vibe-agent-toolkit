@@ -227,6 +227,8 @@ export interface AppliedFilesConfig {
    * `ENOTSUP` naming neither the entry nor the path.
    */
   skipped: DroppedGlobMatch[];
+  /** Each file copied, with the one it is a copy of: what says whether a packaged file is one VAT withholds. */
+  copies: { absSource: string; absDest: string }[];
 }
 
 /**
@@ -1210,6 +1212,7 @@ interface EntryOutcome {
   dropped: DroppedGlobMatch[];
   /** Matches that are not copyable files. Always empty for a non-glob entry. */
   skipped: DroppedGlobMatch[];
+  copies: { absSource: string; absDest: string }[];
   /** Deferred integrity work, or `undefined` when the entry did not opt in. */
   pending: PendingIntegrity | undefined;
 }
@@ -1228,6 +1231,7 @@ async function applyGlobFileEntry(
     dests: copied,
     dropped,
     skipped,
+    copies: pairs,
     pending: fileEntry.integrity === true ? { entry: fileEntry, pairs, rels } : undefined,
   };
 }
@@ -1293,6 +1297,7 @@ async function applyNonGlobFileEntry(
       dests: [normalizeRelPath(fileEntry.dest)],
       dropped: [],
       skipped: [],
+      copies: [{ absSource: absoluteSource, absDest }],
       pending: optedIn
         ? { entry: fileEntry, pairs: [{ absSource: absoluteSource, absDest }], rels: undefined }
         : undefined,
@@ -1304,6 +1309,7 @@ async function applyNonGlobFileEntry(
     dests: [relDest],
     dropped: [],
     skipped: [],
+    copies: [{ absSource, absDest }],
     pending: optedIn ? { entry: fileEntry, pairs: [{ absSource, absDest }], rels: undefined } : undefined,
   };
 }
@@ -1365,6 +1371,7 @@ export async function applyFilesConfig(opts: ApplyFilesConfigOptions): Promise<A
   const dests: string[] = [];
   const dropped: DroppedGlobMatch[] = [];
   const skipped: DroppedGlobMatch[] = [];
+  const copies: AppliedFilesConfig['copies'] = [];
   const pending: PendingIntegrity[] = [];
 
   // In order: ordered writes — a later entry may overwrite an earlier dest, and the last one wins.
@@ -1375,6 +1382,7 @@ export async function applyFilesConfig(opts: ApplyFilesConfigOptions): Promise<A
     appendAll(dests, outcome.dests);
     appendAll(dropped, outcome.dropped);
     appendAll(skipped, outcome.skipped);
+    appendAll(copies, outcome.copies);
     if (outcome.pending) pending.push(outcome.pending);
   });
 
@@ -1394,5 +1402,5 @@ export async function applyFilesConfig(opts: ApplyFilesConfigOptions): Promise<A
   // would tell the author their remediation failed when it worked.
   const reportableSkipped = skipped.filter((s) => !shippedDests.has(normalizeRelPath(s.dest)));
 
-  return { dests, dropped: reportableDropped, skipped: reportableSkipped };
+  return { dests, dropped: reportableDropped, skipped: reportableSkipped, copies };
 }

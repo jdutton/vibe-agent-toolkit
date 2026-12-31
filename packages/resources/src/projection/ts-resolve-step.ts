@@ -29,7 +29,8 @@
  * - The tsconfig family's refusal, as it stands (no TypeScript is loaded).
  * - A file a closure reaches (a root file, or a `file` target) with a TS/JS extension the handle
  *   answers `absent`: `DATA_REQUEST_UNROUTED` when it is not routed as `ts` (unrouted, `exclude`d,
- *   under `node_modules`), else the pair's own code (`TS_FILE_NO_ROWS`, ...), with the data stage's
+ *   under `node_modules`; one the credentials rule refuses is recorded and followed no further, never
+ *   a refusal), else the pair's own code (`TS_FILE_NO_ROWS`, ...), with the data stage's
  *   remedy and retryability; the message names the config and the file.
  * - A `package.json` TypeScript reads while it resolves, whose `json` pair has no rows, likewise.
  *

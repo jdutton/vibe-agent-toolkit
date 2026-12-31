@@ -34,8 +34,8 @@ const ProvenanceSchema = z.strictObject({
   subpath: z.string().optional(),
 });
 
-/** A path a lane enumerated and could not read, root-relative, and why. */
-const UncheckedPathSchema = z.strictObject({ path: z.string(), reason: z.string() });
+/** A path a lane enumerated and could not read, root-relative, why, and the fix when it is not to make the path readable. */
+const UncheckedPathSchema = z.strictObject({ path: z.string(), reason: z.string(), fix: z.string().optional() });
 
 /**
  * One record the compatibility analyzer produced (evidence, observation,

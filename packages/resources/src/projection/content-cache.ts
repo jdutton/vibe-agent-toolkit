@@ -65,11 +65,13 @@ import { openAhead, type OpensAhead } from '@vibe-agent-toolkit/utils/process';
 
 import {
   type ContentKey,
+  decisionId,
+  type FileDecision,
   formatContentKey,
   isHeldForRun,
   type KeyedContent,
   keyedFromBytes,
-  NO_PARSER_KIND,
+  hasParser,
   type ParserKind,
   readContentWithKey,
   readKeyedBytes,
@@ -77,9 +79,10 @@ import {
 } from '../content-key.js';
 import { isParseLimitError, type ParseLimits, resolveParseLimits } from '../parse-limits.js';
 
-import { admitsGitContent } from './crawl-source.js';
-import { type RunRoot, runRootOf } from './identity.js';
+import { admitsGitContent, type EnumeratedPath, type FilePlace, placeOfMember } from './crawl-source.js';
+import { lookUpPlace, type RunRoot, runRootOf } from './identity.js';
 import { OPENS_WORTH_A_THREAD } from './opens-worth-a-thread.js';
+import { decideCopy, decideMarkdown } from './router.js';
 
 /**
  * The limits every population parses under. A population takes no limits of its own: its
@@ -193,6 +196,9 @@ interface ContentRead {
 export class RunContentCache {
   /** Each read held for the run ({@link isHeldForRun}), by settled path and parser kind. */
   readonly #entries = new Map<string, ContentRead>();
+  readonly #markdownFiles = new Map<string, FileDecision<'markdown'>>();
+  readonly #copies = new Map<string, string>();
+  readonly #places = new Map<string, Exclude<FilePlace, 'look'>>();
   /**
    * Each size refusal this run gave, by the same key: a file past the cap is
    * refused once per run, by its size and before a byte is read, and every later
@@ -253,8 +259,31 @@ export class RunContentCache {
     return relativeEscapesRoot(relative) ? resolved : safePath.join(real, relative);
   }
 
-  #cacheKey(absolutePath: string, parserKind: ParserKind): string {
-    return cacheKey(this.#settled(absolutePath), parserKind);
+  /**
+   * Take the packager's record of the files it copied, each copy by its forward-slashed path with its
+   * source, so that {@link markdownFile} judges a copy by its source: its own name may not say what it holds.
+   */
+  noteCopies(sources: ReadonlyMap<string, string>): void {
+    for (const [copy, source] of sources) {
+      this.#copies.set(copy, source);
+      this.#markdownFiles.delete(copy);
+    }
+  }
+
+  /** `decideMarkdown`, asked once per path per run: it looks up where the file really lies. */
+  markdownFile(path: string): FileDecision<'markdown'> {
+    const absolutePath = safePath.resolve(path);
+    let file = this.#markdownFiles.get(absolutePath);
+    if (file === undefined) {
+      const source = this.#copies.get(absolutePath);
+      file = source === undefined ? decideMarkdown(absolutePath) : decideCopy(absolutePath, this.markdownFile(source));
+      this.#markdownFiles.set(absolutePath, file);
+    }
+    return file;
+  }
+
+  #cacheKey(file: FileDecision): string {
+    return cacheKey(this.#settled(file.path), file);
   }
 
   /**
@@ -293,18 +322,18 @@ export class RunContentCache {
    */
   async learnSizes(
     root: string,
-    kindOf: (absolutePath: string) => ParserKind,
+    kindOf: (absolutePath: string, place: FilePlace) => ParserKind,
     sizesOf: (keys: readonly ContentKey[]) => Promise<ReadonlyMap<ContentKey, number>>,
   ): Promise<boolean> {
     if (this.memberKeysUnder(root) === 'disk') return false;
     const kinds = new Map<ContentKey, ParserKind>();
     for (const [path, member] of this.#membersUnder(root)) {
-      const kind = kindOf(path);
+      const kind = kindOf(path, this.placeOf(path, undefined));
       kinds.set(memberKey(member, kind), kind);
     }
     const sizes = await sizesOf([...kinds.keys()]);
     for (const [key, size] of sizes) this.#storedSizes.set(key, size);
-    return [...kinds].some(([key, kind]) => kind !== NO_PARSER_KIND && !sizes.has(key));
+    return [...kinds].some(([key, kind]) => hasParser(kind) && !sizes.has(key));
   }
 
   /**
@@ -338,6 +367,24 @@ export class RunContentCache {
     });
   }
 
+  /** What a crawl of this run says of where its files lie, for {@link placeOf}. */
+  notePlaces(enumerated: readonly EnumeratedPath[]): void {
+    for (const { absolutePath, place } of enumerated) {
+      if (place !== 'look') this.#places.set(absolutePath, place);
+    }
+  }
+
+  /** Where a file of this run lies: as its crawl or git's snapshot says, else looked up, once. */
+  placeOf(absolutePath: string, root: RunRoot | undefined): Exclude<FilePlace, 'look'> {
+    let place = this.#places.get(absolutePath);
+    if (place === undefined) {
+      const members = this.#memberAt(absolutePath)?.members;
+      place = (members === undefined ? undefined : placeOfMember(members, absolutePath)) ?? lookUpPlace(absolutePath, root);
+      this.#places.set(absolutePath, place);
+    }
+    return place;
+  }
+
   /** The run's members, resolved at most once; a failed resolve is held and rethrown. */
   #resolvedMembers(): GitMembers | null {
     if (this.#membersOf === null) return null;
@@ -354,17 +401,15 @@ export class RunContentCache {
    * same error and count a disk read gives ({@link refuseContentBySize}); that refusal is held as
    * {@link read}'s is. Any other path is {@link read} and its key.
    *
-   * @param absolutePath - Absolute path to key
-   * @param parserKind - The parser these bytes will actually be handed to
    * @returns The key
    * @throws What {@link read} throws, and a member's `GitObjectMissingError` when git does not hold
    *   its object
    */
-  async key(absolutePath: string, parserKind: ParserKind): Promise<ContentKey> {
-    const found = this.#memberAt(absolutePath);
-    if (found === undefined) return (await this.read(absolutePath, parserKind)).key;
-    await this.#admitMember(found, absolutePath, this.#cacheKey(absolutePath, parserKind), parserKind);
-    return memberKey(found.member, parserKind);
+  async key(file: FileDecision): Promise<ContentKey> {
+    const found = this.#memberAt(file.path);
+    if (found === undefined) return (await this.read(file)).key;
+    await this.#admitMember(found, file, this.#cacheKey(file));
+    return memberKey(found.member, file.filedAs);
   }
 
   /**
@@ -422,14 +467,12 @@ export class RunContentCache {
    * the parse would refuse it ({@link isSizeRefusal}); that refusal is held, so the run refuses the
    * file once and every later lane is handed the same refusal.
    *
-   * @param absolutePath - Absolute path to read
-   * @param parserKind - The parser these bytes will actually be handed to
    * @returns The content, its key, and the parser it routes to
    * @throws Whatever `readFile` throws — callers decide whether that is fatal — and a
    *   `ParseLimitError` (`inputBytes`) for a parsed kind past the run's input cap
    */
-  async read(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent> {
-    return (await this.readWithBytes(absolutePath, parserKind)).keyed;
+  async read(file: FileDecision): Promise<KeyedContent> {
+    return (await this.readWithBytes(file)).keyed;
   }
 
   /**
@@ -438,13 +481,11 @@ export class RunContentCache {
    * scans a file's undecoded text rather than its decoded content. The same read: a member's bytes
    * from git, any other file's from disk, held to the same cap and refused the same way.
    *
-   * @param absolutePath - Absolute path to read
-   * @param parserKind - The parser its content routes to, which files the read
    * @returns The read, and its bytes when its decode is not plain UTF-8
    * @throws What {@link read} throws
    */
-  async readWithBytes(absolutePath: string, parserKind: ParserKind): Promise<ContentRead> {
-    const key = this.#cacheKey(absolutePath, parserKind);
+  async readWithBytes(file: FileDecision): Promise<ContentRead> {
+    const key = this.#cacheKey(file);
     const held = this.#entries.get(key);
     if (held !== undefined) {
       this.#hits += 1;
@@ -453,16 +494,16 @@ export class RunContentCache {
 
     if (this.#refused.has(key)) throw this.#refused.get(key);
 
-    const found = this.#memberAt(absolutePath);
+    const found = this.#memberAt(file.path);
     this.#misses += 1;
-    if (found !== undefined) return this.#hold(key, await this.#readMember(found, absolutePath, key, parserKind));
+    if (found !== undefined) return this.#hold(key, await this.#readMember(found, file, key));
 
     // The population's own cap, never a caller's: the dispatcher, the store key and the refusal
     // sentence read the same {@link POPULATION_PARSE_LIMITS}, so no run reads past the cap on one
     // lane and refuses at it on the next.
     let read: ContentRead;
     try {
-      const { keyed, bytes } = await readKeyedBytes(absolutePath, parserKind, POPULATION_PARSE_LIMITS.inputBytes);
+      const { keyed, bytes } = await readKeyedBytes(file, POPULATION_PARSE_LIMITS.inputBytes);
       read = contentReadOf(keyed, bytes);
     } catch (error) {
       if (isSizeRefusal(error)) this.#refused.set(key, error);
@@ -519,13 +560,13 @@ export class RunContentCache {
    * the store does not hold the object ({@link learnSizes}), holding that refusal under `key` as a
    * disk read's is.
    */
-  async #admitMember({ member, members }: FoundMember, absolutePath: string, key: string, parserKind: ParserKind): Promise<void> {
+  async #admitMember({ member, members }: FoundMember, file: FileDecision, key: string): Promise<void> {
     if (this.#refused.has(key)) throw this.#refused.get(key);
-    const refusal = this.openRefusal(absolutePath);
+    const refusal = this.openRefusal(file.path);
     if (refusal !== null) throw refusal.refused;
-    const size = this.#storedSizes.get(memberKey(member, parserKind)) ?? await members.sizeOf(member);
+    const size = this.#storedSizes.get(memberKey(member, file.filedAs)) ?? await members.sizeOf(member);
     try {
-      refuseContentBySize(size, parserKind, POPULATION_PARSE_LIMITS.inputBytes);
+      refuseContentBySize(size, file.parserKind, POPULATION_PARSE_LIMITS.inputBytes);
     } catch (error) {
       this.#refused.set(key, error);
       throw error;
@@ -535,18 +576,18 @@ export class RunContentCache {
   /** A member's bytes from git, decoded under its member key once its size is admitted. */
   async #readMember(
     found: FoundMember,
-    absolutePath: string,
+    file: FileDecision,
     key: string,
-    parserKind: ParserKind,
   ): Promise<ContentRead> {
-    await this.#admitMember(found, absolutePath, key, parserKind);
-    const contentKey = memberKey(found.member, parserKind);
-    let read = this.#memberReads.get(contentKey);
+    await this.#admitMember(found, file, key);
+    const contentKey = memberKey(found.member, file.filedAs);
+    const reading = `${file.parserKind} ${contentKey}`;
+    let read = this.#memberReads.get(reading);
     if (read === undefined) {
-      read = found.members.bytesOf(found.member).then((bytes) => contentReadOf(keyedFromBytes(bytes, parserKind, contentKey), bytes));
-      this.#memberReads.set(contentKey, read);
+      read = found.members.bytesOf(found.member).then((bytes) => contentReadOf(keyedFromBytes(bytes, file, contentKey), bytes));
+      this.#memberReads.set(reading, read);
       // Answered or failed, the next path that asks reads again.
-      const settle = (): void => { this.#memberReads.delete(contentKey); };
+      const settle = (): void => { this.#memberReads.delete(reading); };
       read.then(settle, settle).catch(() => undefined);
     }
     return read;
@@ -585,40 +626,34 @@ function contentReadOf(keyed: KeyedContent, bytes: Uint8Array): ContentRead {
  * `collectRealization` and the blob-derivation stage must read *identically* or
  * the second one is not reusing the first one's read.
  *
- * @param absolutePath - Absolute path to read
- * @param parserKind - The parser these bytes will actually be handed to
  * @param cache - The run's cache, or `null` for a caller outside a population that parses nothing it reads
  * @returns The content, its key, and the parser it routes to
  */
 export function readKeyedContent(
-  absolutePath: string,
-  parserKind: ParserKind,
+  file: FileDecision,
   cache: RunContentCache | null,
 ): Promise<KeyedContent> {
   // `null` is a caller outside a population whose read no parse of this run follows (the CLI's
   // enumeration oracle): it is for the bytes themselves, so it has no cap.
   return cache === null
-    ? readContentWithKey(absolutePath, parserKind, null)
-    : cache.read(absolutePath, parserKind);
+    ? readContentWithKey(file, null)
+    : cache.read(file);
 }
 
 /**
  * Key a path, through a run's cache, or, for a caller outside a population, from disk with no cap:
  * {@link readKeyedContent}'s rule for a caller that needs only the key.
  *
- * @param absolutePath - Absolute path to key
- * @param parserKind - The parser these bytes will actually be handed to
  * @param cache - The run's cache, or `null` for a caller outside a population that parses nothing it reads
  * @returns The key
  */
 export async function keyOfContent(
-  absolutePath: string,
-  parserKind: ParserKind,
+  file: FileDecision,
   cache: RunContentCache | null,
 ): Promise<ContentKey> {
   return cache === null
-    ? (await readContentWithKey(absolutePath, parserKind, null)).key
-    : cache.key(absolutePath, parserKind);
+    ? (await readContentWithKey(file, null)).key
+    : cache.key(file);
 }
 
 /**
@@ -646,10 +681,9 @@ function memberKey(member: GitMember, parserKind: ParserKind): ContentKey {
   return formatContentKey({ parserKind, keyKind: member.keyKind, hex: member.oid });
 }
 
-/** The `(path, parserKind)` pair an entry is filed under. */
-function cacheKey(absolutePath: string, parserKind: ParserKind): string {
+function cacheKey(absolutePath: string, file: FileDecision): string {
   // The space is a separator, not decoration — the same construction
-  // `mintResourceId` uses. A parser kind is `markdown` or `html` and contains no
-  // space, so no two distinct pairs can spell one key.
-  return `${parserKind} ${toForwardSlash(safePath.resolve(absolutePath))}`;
+  // `mintResourceId` uses. A parser kind contains no space, so no two distinct
+  // readings can spell one key.
+  return `${decisionId(file)} ${toForwardSlash(safePath.resolve(absolutePath))}`;
 }

@@ -321,6 +321,20 @@ export function edgeBigintStatSync(path: string): BigIntStats {
 }
 
 /**
+ * Where `path` (crawled beneath `within`) really lies, read off the walk alone, so a component a run
+ * has read costs nothing again and the kernel's realpath is never asked: a name keeps the spelling
+ * the path or a link gave it. `undefined` when the path leads to nothing.
+ *
+ * @throws as {@link followedStatSync}
+ */
+export function walkedPlaceSync(path: string, within: string): string | undefined {
+  return crawledIn(within, () => {
+    const end = walkedEnd(path, within, HOST_PATH_FLAVOR);
+    return end.kind === 'at' ? end.at : undefined;
+  });
+}
+
+/**
  * What `path` (crawled beneath `within`) resolves to, its links followed — `undefined` when it
  * resolves to nothing: absent, a dangling link, a cycle, or a chain the kernel itself calls a loop.
  *
@@ -369,9 +383,22 @@ export function requireFollowedStatSync(path: string, within: string): Stats {
 /** The asynchronous {@link requireFollowedStatSync}. */
 export async function requireFollowedStat(path: string, within: string): Promise<Stats> {
   return await crawledIn(within, async () => {
-    const at = requireSomethingAt(path, within, 'stat');
-    return await followedCall(path, at, () => stat(path));
+    return await statAt(path, requireSomethingAt(path, within, 'stat'));
   });
+}
+
+/** The kernel's `stat` of a path whose links were read, and led to `at`. */
+async function statAt(path: string, at: string): Promise<Stats> {
+  return await followedCall(path, at, () => stat(path));
+}
+
+/**
+ * {@link requireFollowedStat} of a path whose links {@link walkedPlaceSync} has read already, so they are not read again.
+ *
+ * @param at - What that walk answered for `path`
+ */
+export async function statWalkedTo(path: string, at: string, within: string): Promise<Stats> {
+  return await crawledIn(within, async () => await statAt(path, at));
 }
 
 /**

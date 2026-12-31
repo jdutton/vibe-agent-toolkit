@@ -14,7 +14,7 @@ import { classifyFsFault, everywhere } from '../src/errors/fs-fault.js';
 import { probeCaseFolding } from '../src/io/fs/case-rule.js';
 import { requireConfirmedAbsent } from '../src/io/fs/confirmed-absent.js';
 import { fsBoundary } from '../src/io/fs/fs-boundary.js';
-import { followedStatSync, withPlaceKindSnapshot, withWalkPlaceKindSnapshot } from '../src/io/fs/link-following.js';
+import { followedStatSync, walkedPlaceSync, withPlaceKindSnapshot, withWalkPlaceKindSnapshot } from '../src/io/fs/link-following.js';
 import { mkdirSyncReal, mkdirSyncRealAs, normalizedTmpdir } from '../src/io/fs/path-io.js';
 import { entryPresentAs, pathPresent } from '../src/io/fs/path-present.js';
 import { findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
@@ -118,6 +118,17 @@ describe('the guarded walk and its probes count and classify their io (S2)', () 
     });
     expect(delta['io.fs.realpath']).toBe(1);
     expectAllInsideTheRoot(delta);
+  });
+
+  it('where a file lies is read off the run\'s one walk: a file beside it costs its own look, and the same file none', () => {
+    nodeFs.writeFileSync(at('src/dir/beside.txt'), 'x');
+    withPlaceKindSnapshot(at('src'), () => {
+      const placed = (name: string) => measuredIo(() => walkedPlaceSync(at(name), at('src')));
+      expect(placed('src/dir/file.txt').answer).toBe(at('src/dir/file.txt'));
+      expect(placed('src/dir/beside.txt').delta).toEqual({ 'io.fs.lstat': 1, 'io.place.root': 1 });
+      expect(placed('src/dir/file.txt').delta).toEqual({});
+      expect(placed('src/dir/gone.txt').answer).toBeUndefined();
+    });
   });
 
   it('a walk that resolved its root first leaves the bracket after it nothing to ask', () => {

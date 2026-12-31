@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { ALLOWLISTED_CREDENTIAL_KINDS_PROSE, REFUSED_CREDENTIAL_KINDS_PROSE } from '../src/projection/data-credential-files.js';
-import { YARNRC_KEPT_KEYS_PROSE } from '../src/projection/data-yarnrc.js';
+import { YARNRC_KEPT_KEYS_PROSE } from '../src/projection/data-kept-keys.js';
 
 /** A repo file's text, by path from the repository root. */
 function repoFile(relative: string): string {

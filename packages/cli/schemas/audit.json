@@ -469,6 +469,9 @@
         },
         "reason": {
           "type": "string"
+        },
+        "fix": {
+          "type": "string"
         }
       },
       "required": [

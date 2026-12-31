@@ -5,10 +5,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { formatContentKey, keyContent } from '../src/content-key.js';
+import { formatContentKey } from '../src/content-key.js';
 import { ParseCache } from '../src/parse-cache.js';
 import { ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
 import type { ParsePool } from '../src/parse-pool.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 const REFUSED = new Error('refused');
 
@@ -28,7 +29,7 @@ const FILE = { content: '{}', byteLength: 2, decoding: { encodingSource: 'defaul
 
 /** Every kind of job, asked of a dispatcher. */
 const JOBS: Readonly<Record<string, (parses: ParseDispatcher) => Promise<unknown>>> = {
-  parse: (parses) => parses.parse({ ...keyContent('# One\n', 'markdown'), byteLength: 6 }),
+  parse: (parses) => parses.parse({ ...testKeyed('# One\n', 'markdown'), byteLength: 6 }),
   harnessFacts: (parses) => parses.harnessFacts('claude-code' as never, FILE),
   rowSets: (parses) => parses.rowSets({} as never, FILE),
   tsconfig: (parses) => parses.tsconfig({} as never),
@@ -65,7 +66,7 @@ describe('ParseDispatcher.reportFilesTo', () => {
   });
 
   it('reports a file git holds once for each parse it runs, and never while a parse is stuck', async () => {
-    const document = { ...keyContent('# One\n', 'markdown'), key: formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: 'a'.repeat(40) }), byteLength: 6 };
+    const document = { ...testKeyed('# One\n', 'markdown'), key: formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: 'a'.repeat(40) }), byteLength: 6 };
     const parses = dispatcher({} as never);
     let reported = 0;
     parses.reportFilesTo(() => { reported += 1; });
@@ -111,7 +112,7 @@ describe('ParseDispatcher.reportFilesTo', () => {
     let reported = 0;
     parses.reportFilesTo(() => { reported += 1; });
 
-    await expect(parses.parse({ ...keyContent('# Two\n', 'markdown'), byteLength: Number.MAX_SAFE_INTEGER })).rejects.toMatchObject({ limit: 'inputBytes' });
+    await expect(parses.parse({ ...testKeyed('# Two\n', 'markdown'), byteLength: Number.MAX_SAFE_INTEGER })).rejects.toMatchObject({ limit: 'inputBytes' });
     expect(reported).toBe(1);
   });
 });

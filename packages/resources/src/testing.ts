@@ -58,8 +58,8 @@ export { pastDataBytes } from './testing/data-cap-fixtures.js';
 export { mapRoutesSpec, mapTableSpec } from './projection/map-relations.js';
 export { encodedRows, MAP_INSTANCE } from './projection/map-row-sets.js';
 
-// The one way a fixture writes a content key it did not compute from bytes.
-export { testContentKey } from './testing/test-content-key.js';
+// The one way a fixture writes a content key it did not compute from bytes, or a decision the router did not make.
+export { testContentKey, testDecision, testKeyed } from './testing/test-content-key.js';
 
 // The query lane's view of a projection, for suites that build one from fixture rows.
 export { queryProjectionOf } from './projection/query-projection.js';

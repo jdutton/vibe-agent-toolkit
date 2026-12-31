@@ -46,7 +46,7 @@ import {
 } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { computeContentKey, type KeyedContent, keyContent } from '../src/content-key.js';
+import { computeContentKey, type KeyedContent } from '../src/content-key.js';
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';
 import type { DocumentParserKind } from '../src/mime-type.js';
@@ -84,6 +84,7 @@ import {
   __writeParseTimingDumpForTest,
   type ParseTimingDump,
 } from '../src/parse-timing.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { dataOnPool, tsOnPool } from './helpers/row-set-jobs.js';
 import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled } from './helpers/ts-nesting.js';
@@ -2618,7 +2619,7 @@ describe('a run whose expensive documents come last', () => {
     const { widest } = await widestLiveWorkerThreads(() => driveInOrder(
       documents,
       dispatcher,
-      (content) => dispatcher.parse(keyContent(content, 'markdown')),
+      (content) => dispatcher.parse(testKeyed(content, 'markdown')),
       ({ content }) => {
         emitted.push(content);
         widths.push(dispatcher.width);

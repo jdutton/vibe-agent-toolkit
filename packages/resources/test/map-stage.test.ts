@@ -2,7 +2,7 @@ import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { keyContent, parseContentKey } from '../src/content-key.js';
+import { parseContentKey } from '../src/content-key.js';
 import { mimeTypeForPath } from '../src/mime-type.js';
 import { type LoadedMap, loadMap } from '../src/modules/load-map.js';
 import { ParseLimitError, ParseWorkerDiedError, resolveDataOutputCaps } from '../src/parse-limits.js';
@@ -11,8 +11,10 @@ import type { ReachedMap } from '../src/projection/map-loading.js';
 import { mapsRoutingFor } from '../src/projection/map-routing.js';
 import type { MapRowRow } from '../src/projection/map-row-sets.js';
 import { MapStage, type MapStageInput, type MapStageResult, routeMaps, type StagedMap } from '../src/projection/map-stage.js';
+import { decideFile, isWithheld } from '../src/projection/router.js';
 import { type RowSetId, rowSetIdText } from '../src/projection/row-set-id.js';
 import type { MapConfig } from '../src/schemas/project-config.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { extractDataRows } from './helpers/data-rows.js';
@@ -65,6 +67,8 @@ interface Run {
   readonly files: Readonly<Record<string, string>>;
   readonly unmapped?: string[];
   readonly root?: string;
+  /** Files the population filed as listed for where they lie, whatever they are called. */
+  readonly leadToListed?: readonly string[];
   readonly over?: Partial<MapStageInput>;
   /** The store the run keeps its rows in; none unless given. */
   readonly store?: FakeFactStore;
@@ -77,9 +81,10 @@ interface Run {
 /** What a run gave, and the rows each map's relations are made from. */
 type Staged = MapStageResult & { readonly rows: (name: Name) => readonly MapRowRow[]; readonly isPastCap: boolean };
 
-async function staged({ maps, files, unmapped = [], root = '/repo', over = {}, store, held = 10_000, data = [] }: Run): Promise<Staged> {
+async function staged({ maps, files, unmapped = [], root = '/repo', leadToListed = [], over = {}, store, held = 10_000, data = [] }: Run): Promise<Staged> {
   const config = Object.fromEntries(Object.entries(maps).map(([name, map]) => [name, { module: './rule.ts', include: ['**'], ...map }]));
-  const keyed = new Map(Object.entries(files).map(([path, text]) => [path, keyContent(text, 'none')]));
+  const isListed = (path: string): boolean => leadToListed.includes(path) || isWithheld(decideFile(`${root}/${path}`, null, rootAt(root), 'look'));
+  const keyed = new Map(Object.entries(files).map(([path, text]) => [path, testKeyed(text, isListed(path) ? 'withheld' : 'none')]));
   const stage = new MapStage(await routeMaps({
     projection: {
       roots: [rootAt(root)],
@@ -89,7 +94,7 @@ async function staged({ maps, files, unmapped = [], root = '/repo', over = {}, s
     maps: Object.keys(maps).map((name) => reached(name, name as Name)),
     routing: mapsRoutingFor({ resources: { maps: config, unmapped } }),
     gitContentPaths: () => undefined,
-    content: { read: ({ absolutePath }) => Promise.resolve(keyed.get(absolutePath.slice(root.length + 1)) ?? null), readUnkeyed: () => Promise.reject(new Error('every file is keyed')) },
+    content: { placeOf: () => 'look', read: ({ absolutePath }) => Promise.resolve(keyed.get(absolutePath.slice(root.length + 1)) ?? null), readUnkeyed: () => Promise.reject(new Error('every file is keyed')) },
     runJob: jobsHere(),
     keepsPrinted: false,
     ...over,
@@ -135,7 +140,7 @@ describe('the rows of a run', () => {
       { root: 'r', path, variant: 'raw', seq: 0, long: false, text: 'one' }, { root: 'r', path, variant: 'raw', seq: 1, long: true, text: 'two!' },
     ]));
     expect(mapOf(result, 'raw_lines').examined).toBe(2);
-    expect(rowsOf(result, 'raw_lines', 'routes')).toMatchObject([{ blob: keyContent('one\ntwo!', 'none').key }, { blob: keyContent('one\ntwo!', 'none').key }]);
+    expect(rowsOf(result, 'raw_lines', 'routes')).toMatchObject([{ blob: testKeyed('one\ntwo!', 'none').key }, { blob: testKeyed('one\ntwo!', 'none').key }]);
     expect(result.noRows).toEqual([]);
   });
 
@@ -257,10 +262,10 @@ describe('a file that gives no rows', () => {
       { path: 'big', contentState: 'oversize', contentFaultClass: null }, { path: 'later', contentState: 'deferred', contentFaultClass: null },
       { path: 'locked', contentState: 'unreadable', contentFaultClass: 'refused' }, { path: 'gone', contentState: 'deferred', contentFaultClass: null },
     ] as const;
-    const keyed = keyContent('a', 'none');
+    const keyed = testKeyed('a', 'none');
     const result = await staged({ maps: { raw_lines: {} }, files: {}, over: {
       projection: { roots: [rootAt('/repo')], resolutionContexts: [], resourceRealizations: realizations.map((each) => ({ ...each, extentId: 'e', contentKey: null, mime: null })) },
-      content: { read: () => Promise.resolve(keyed), readUnkeyed: (path) => (path === '/repo/later' ? Promise.resolve(keyed) : Promise.reject(Object.assign(new Error('gone'), { code: 'ENOENT' }))) },
+      content: { placeOf: () => 'look', read: () => Promise.resolve(keyed), readUnkeyed: ({ path }) => (path === '/repo/later' ? Promise.resolve(keyed) : Promise.reject(Object.assign(new Error('gone'), { code: 'ENOENT' }))) },
     } });
     expect(rowsOf(result, 'raw_lines', 'routes')).toMatchObject([
       { path: 'big', blob: null, state: 'defective', code: 'PARSE_LIMIT_EXCEEDED' }, { path: 'later', blob: keyed.key, state: 'facts', code: null },
@@ -269,7 +274,7 @@ describe('a file that gives no rows', () => {
   });
 
   it('is refused to every map when it is gone or has changed since the run keyed it', async () => {
-    const read = (text: string | null) => ({ readUnkeyed: () => Promise.reject(new Error('unasked')), read: () => Promise.resolve(text === null ? null : keyContent(text, 'none')) });
+    const read = (text: string | null) => ({ placeOf: () => 'look' as const, readUnkeyed: () => Promise.reject(new Error('unasked')), read: () => Promise.resolve(text === null ? null : testKeyed(text, 'none')) });
     const codes = await Promise.all([null, 'other'].map(async (text) => {
       const result = await staged({ maps: { raw_lines: {}, raw_nuls: {} }, files: { 'a.txt': 'x' }, over: { content: read(text) } });
       return [...routesOf(result, 'raw_lines'), ...routesOf(result, 'raw_nuls')];
@@ -390,6 +395,28 @@ describe('what the maps of a run print', () => {
   });
 });
 
+describe('a file that the population filed as a credential file, under an ordinary name', () => {
+  const run: Run = { maps: {}, files: { 'settings.txt': TOKEN }, leadToListed: ['settings.txt'], over: { keepsPrinted: true } };
+
+  it('is given to no map that keeps free text', async () => {
+    expect(routesOf(await staged({ ...run, maps: { raw_lines: {} } }), 'raw_lines')).toEqual([['settings.txt', 'refused', 'MAP_CREDENTIAL_FILE']]);
+  });
+
+  it('has what a module says and prints of it withheld, and is told to a reduce above', async () => {
+    const result = await staged({ ...run, maps: { raw_fails: {}, raw_prints: {} } });
+    expect(result.noRows.map(({ message }) => message.includes('(withheld'))).toEqual([true]);
+    expect(result.printed).toEqual(['(withheld: the file is on the list of credential files)']);
+    expect(mapOf(result, 'raw_prints').readsCredentials()).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  it('is so before the run has keyed it', async () => {
+    const realization = { extentId: 'e', path: '.env', contentKey: null, contentState: 'deferred', contentFaultClass: null, mime: null } as const;
+    const result = await staged({ maps: { raw_lines: {} }, files: {}, over: { projection: { roots: [rootAt('/repo')], resolutionContexts: [], resourceRealizations: [realization] } } });
+    expect(routesOf(result, 'raw_lines')).toEqual([['.env', 'refused', 'MAP_CREDENTIAL_FILE']]);
+  });
+});
+
 describe('a credential file', () => {
   it('gives its positions to a map that keeps no text, and its token to nothing', async () => {
     const result = await staged({ maps: { raw_nuls: {} }, files: { 'prod.tfvars': `key = "${TOKEN}\0"` } });
@@ -402,7 +429,7 @@ describe('a credential file', () => {
     const run: Run = { maps: { raw_lines: {} }, files: { '.env': TOKEN }, over: { runJob: jobsHere((job) => jobs.push(job.task)) } };
     const result = await staged(run);
     expect([jobs, routesOf(result, 'raw_lines'), said(result.noRows)]).toEqual([[], [['.env', 'refused', 'MAP_CREDENTIAL_FILE']], [['MAP_FILE_NO_ROWS', 'error', '.env']]]);
-    expect(rowsOf(result, 'raw_lines', 'routes')).toMatchObject([{ blob: keyContent(TOKEN, 'none').key }]);
+    expect(rowsOf(result, 'raw_lines', 'routes')).toMatchObject([{ blob: testKeyed(TOKEN, 'withheld').key }]);
     // Running again never helps.
     expect(result.noRows[0]?.fix).toMatch(/^keep it from the map/u);
     expect(JSON.stringify(result.noRows)).not.toContain(TOKEN);
@@ -485,7 +512,7 @@ describe('the rows a store keeps', () => {
     const cold = await counted({ maps, files, store });
     const warm = await counted({ maps, files, store });
     expect([answerOf(cold.result), answerOf(warm.result)]).toEqual([answerOf(off), answerOf(off)]);
-    expect([cold.jobs, warm.jobs]).toEqual([[3, 3, 3], []]);
+    expect([cold.jobs, warm.jobs]).toEqual([[3, 3, 3, 2], []]);
     const edited = await counted({ maps, files: { ...files, 'c.txt': 'new' }, store });
     expect(edited.jobs).toEqual([3]);
   });
@@ -575,13 +602,13 @@ describe('the rows a store keeps', () => {
   it('never hold a file that could not be read', async () => {
     const run: Run = { maps: { raw_nuls: {} }, files: { 'a.txt': 'a' }, store };
     const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
-    const stopped = await staged({ ...run, over: { content: { read: () => Promise.reject(denied), readUnkeyed: () => Promise.reject(denied) } } });
+    const stopped = await staged({ ...run, over: { content: { placeOf: () => 'look', read: () => Promise.reject(denied), readUnkeyed: () => Promise.reject(denied) } } });
     expect([routesOf(stopped, 'raw_nuls'), store.rowSetLedgerBytes()]).toEqual([[['a.txt', 'defective', 'BLOB_UNREADABLE']], {}]);
   });
 
   it('hold no message for a credential file, and a file of the same text still gets its own', async () => {
     const keptText = (): string => JSON.stringify(store.copyRowSets(ids, 'mapFailures'));
-    const ids = [{ contentKey: keyContent(TOKEN, 'none').key, instance: 'map', variant: 'raw', ...reached('raw_fails', 'raw_fails').digests }];
+    const ids = [{ contentKey: testKeyed(TOKEN, 'withheld').key, instance: 'map', variant: 'raw', ...reached('raw_fails', 'raw_fails').digests }];
     const said = async (paths: readonly string[]): Promise<{ readonly messages: Record<string, readonly boolean[]>; readonly jobs: number }> => {
       const { result, jobs } = await counted({ maps: { raw_fails: {} }, files: Object.fromEntries(paths.map((path) => [path, TOKEN])), store });
       return { messages: Object.fromEntries(result.noRows.map(({ location, message }) => [location, [message.includes('withheld'), message.includes(TOKEN)]])), jobs: jobs.length };
@@ -591,7 +618,7 @@ describe('the rows a store keeps', () => {
     expect([keptText().includes('MAP_FAILED'), keptText().includes(TOKEN)]).toEqual([true, false]);
     expect(await said(['.env'])).toEqual({ messages: { '.env': withheld }, jobs: 0 });
     expect(await said(['.env', 'a.txt'])).toEqual({ messages: { '.env': withheld, 'a.txt': shown }, jobs: 1 });
-    // What a.txt may show is kept now, and serves both.
+    // Each is served what is kept under its own key.
     expect(await said(['.env', 'a.txt'])).toEqual({ messages: { '.env': withheld, 'a.txt': shown }, jobs: 0 });
   });
 });

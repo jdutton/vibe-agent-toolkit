@@ -88,7 +88,7 @@ describe('a .ts file a collection types text/markdown: every parser-kind site ag
   });
 
   it('blob refusals: the not-admitted log words that oversize realization as the parse refusal', () => {
-    expect(unkeyedEntry({ contentState: 'oversize', mime: AS_PROSE })).toEqual(INPUT_CAP_REFUSAL);
+    expect(unkeyedEntry({ contentState: 'oversize' }, 'markdown')).toEqual(INPUT_CAP_REFUSAL);
   });
 
   it('path-only callers: parserKindForPath answers none (recorded divergence)', () => {

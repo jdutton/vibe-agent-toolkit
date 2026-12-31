@@ -50,7 +50,7 @@
   required.** `parseFrontmatter(input, route)` and `readDeclaredSkillName(path, route)` return
   promises; pass `{ dispatcher }` inside a run, `{ dispatcher: undefined }` for one read.
   `parseFrontmatter` takes the content with the size of the bytes it came from: pass
-  `readContentForParse`'s result for a file, `inMemoryContent(text)` for text you hold.
+  `readContentForParse`'s result for a file, `keyContent(text, decideMarkdown(path))` for text you hold.
   `parseFrontmatter` takes its value from the worker's decode, so a cyclic anchor or a block nested
   past `outputDepth` is refused there exactly as the crawl refuses it, and its "not a YAML mapping"
   message no longer names the decoded type. `readDeclaredSkillName` throws the refusal for a
@@ -188,7 +188,7 @@
 - **API.** `@vibe-agent-toolkit/resources`: `ParseLimitError`, `ParseWorkerDiedError`,
   `isParseLimitError`, `isParseWorkerDiedError`, `ParseLimits`, `ParserUnavailableError`,
   `parseFileCached`, `parseContentCached` (each taking a required route), `readContentForParse`,
-  `parseInputRefusal`, `MeasuredContent` / `inMemoryContent`,
+  `parseInputRefusal`, `MeasuredContent` / `keyContent`,
   `ParseDispatcher` (its `inputBytes` the cap it runs under), `withParseDispatcher`,
   `readContentWithKey`, `readKeyedContent`, `RunContentCache` (taking no options: its reads are held to the population's
   own input cap), `calculateChecksumFromContent`, `ResourceRegistry.getParseRefusedResources()`

@@ -17,8 +17,8 @@ import { basename } from 'node:path';
 
 import {
   isPlainUtf8Decoding,
-  MARKDOWN_BY_CONTRACT,
   NO_GIT_MEMBERS,
+  isWithheld,
   type ParseDispatcher,
   readContentForParse,
   type ResourceLink,
@@ -27,9 +27,11 @@ import {
   SKILL_TEXT_DECLARATION,
   skillTextFactsOf,
   type SkillTextFacts,
+  wayOffCredentialsList,
   withParseDispatcher,
 } from '@vibe-agent-toolkit/resources';
-import { countWork, type FsSide, safePath, type TextProvenance, withFsFault } from '@vibe-agent-toolkit/utils';
+import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { compareCodeUnits, countWork, type FsSide, issueLocation, safePath, type TextProvenance, withFsFault } from '@vibe-agent-toolkit/utils';
 
 /**
  * The run a skills-lane read belongs to: the population source that answers
@@ -95,6 +97,32 @@ export function runContentOf(dispatcher: ParseDispatcher): RunContentCache {
   const content = dispatcher.content;
   if (content instanceof RunContentCache) return content;
   throw new Error('This parse dispatcher serves no run: it carries no RunContentCache for a lane to read through.');
+}
+
+/** Whether a document a skill links is on the credentials list, which leaves it unread. */
+export function isLeftUnread(path: string, dispatcher: ParseDispatcher): boolean {
+  return isWithheld(runContentOf(dispatcher).markdownFile(path));
+}
+
+/**
+ * The listed documents each run has reported, by the step that did. The steps are apart because a build shows what its
+ * check found only when that check fails, and what its packaging found otherwise.
+ */
+const reportedByRun = { check: new WeakMap<ParseDispatcher, Set<string>>(), package: new WeakMap<ParseDispatcher, Set<string>>() };
+
+/** One `DOCUMENT_WITHHELD` warning per document left unread that this step of the run has not reported yet, however many skills link it. */
+export function leftUnreadIssues(paths: readonly string[], step: keyof typeof reportedByRun, dispatcher: ParseDispatcher, locationRoot: string): ValidationIssue[] {
+  const reported = reportedByRun[step].get(dispatcher) ?? new Set();
+  reportedByRun[step].set(dispatcher, reported);
+  const fresh = [...new Set(paths)].filter((path) => !reported.has(path)).toSorted(compareCodeUnits);
+  for (const path of fresh) reported.add(path);
+  return fresh.map((path) => createRegistryIssue(
+    'DOCUMENT_WITHHELD',
+    'This document is on the list of files that hold credentials, so VAT neither followed nor rewrote its links. '
+      + 'A bundle of the skill does not carry what it links, and a relative link in it may be broken there. '
+      + `${wayOffCredentialsList(path)}, if it holds none.`,
+    { location: issueLocation(path, locationRoot) },
+  ));
 }
 
 /** How a document's bytes were decoded: what the store's `blobs` row and a read's `KeyedContent` both say. */
@@ -219,12 +247,12 @@ export async function linkedFileSkillText(file: string, document: SkillDocument,
  * linked-file lane's, the implicit-reference scan's) have always run over. Not a decode of the
  * file's content: its content is the run's decoded read, and these scans deliberately do not use it.
  *
- * @param file - The file, absolute
+ * @param file - The file, absolute, never one a lane leaves unread for being on the credentials list
  * @param content - The run's content reader
  * @returns The text
  */
 export async function rawUtf8Text(file: string, content: RunContentCache): Promise<string> {
-  const { keyed, bytes } = await content.readWithBytes(file, MARKDOWN_BY_CONTRACT);
+  const { keyed, bytes } = await content.readWithBytes(content.markdownFile(file));
   return bytes === null ? keyed.content : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf-8');
 }
 
@@ -245,7 +273,8 @@ export function readSkillDocument(skillPath: string, run: SkillTextRun | undefin
 
 /** {@link readSkillDocument}, on a run. */
 async function readSkillDocumentOn(skillPath: string, run: SkillTextRun, side: FsSide): Promise<SkillDocument> {
-  const stored = await run.source.storedDocument(skillPath, MARKDOWN_BY_CONTRACT);
+  const file = runContentOf(run.dispatcher).markdownFile(skillPath);
+  const stored = await run.source.storedDocument(file);
   if (stored !== undefined) {
     const { frontmatter, frontmatterError, frontmatterNotAMapping, links, skillText } = stored.facts;
     return {
@@ -255,11 +284,11 @@ async function readSkillDocumentOn(skillPath: string, run: SkillTextRun, side: F
       links,
       skillText,
       decoding: stored.decoding,
-      text: async () => (await readContentForParse(skillPath, MARKDOWN_BY_CONTRACT, { dispatcher: run.dispatcher })).content,
+      text: async () => (await readContentForParse(file, { dispatcher: run.dispatcher })).content,
     };
   }
   const keyed = await withFsFault({ side, origin: 'content', action: `read ${skillPath}`, path: skillPath }, () =>
-    readContentForParse(skillPath, MARKDOWN_BY_CONTRACT, { dispatcher: run.dispatcher }),
+    readContentForParse(file, { dispatcher: run.dispatcher }),
   );
   const parsed = await run.dispatcher.parse(keyed);
   if (parsed.skillText === null) throw new Error(`The markdown parse of ${skillPath} carried no skill-text record`);
@@ -287,7 +316,7 @@ async function readSkillDocumentOn(skillPath: string, run: SkillTextRun, side: F
  * @returns The record, or `undefined`
  */
 export async function storedSkillText(file: string, run: SkillTextRun): Promise<SkillTextFacts | undefined> {
-  return (await run.source.storedDocument(file, 'markdown'))?.facts.skillText;
+  return (await run.source.storedDocument(runContentOf(run.dispatcher).markdownFile(file)))?.facts.skillText;
 }
 
 /**

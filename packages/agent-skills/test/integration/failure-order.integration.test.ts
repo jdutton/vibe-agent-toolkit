@@ -13,8 +13,8 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-/** A read of one path: the shape both mocked reads are driven through. */
-type PathRead = (path: string) => Promise<never>;
+/** A read of one decided file: the shape both mocked reads are driven through. */
+type PathRead = (file: { readonly path: string }) => Promise<never>;
 
 const mocks = vi.hoisted(() => ({ parseFileCached: vi.fn<PathRead>() }));
 
@@ -33,7 +33,7 @@ const { detectMissingReferencedPaths } = await import('../../src/validators/refe
  */
 function failFirstStartedLast(mock: Mock<PathRead>): string[] {
   const started: string[] = [];
-  mock.mockImplementation((path) => {
+  mock.mockImplementation(({ path }) => {
     started.push(path);
     const delay = started.length === 1 ? 30 : 1;
     return new Promise((_resolve, reject) => {

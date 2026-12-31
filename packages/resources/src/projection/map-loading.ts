@@ -4,7 +4,7 @@
  */
 
 import { readParameters } from '@vibe-agent-toolkit/schema/module-parameters';
-import { countWork, everywhere, mapWithConcurrency, relativeEscapesRoot, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { countWork, everywhere, mapWithConcurrency, safePath, VatError } from '@vibe-agent-toolkit/utils';
 import { GIT_NO_ANSWER_CODE, gitFindRoot, gitLinksCheckedOutAsFiles } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent, resolveAssetReference } from '@vibe-agent-toolkit/utils/io';
 
@@ -14,12 +14,12 @@ import { loadMap, type LoadedMap, loadReduce, type ModuleRefusal } from '../modu
 import { SearchParametersSchema, TEXT_SEARCH, textSearchModule } from '../modules/text-search.js';
 import type { MapConfig, ReduceConfig } from '../schemas/project-config.js';
 
-import { listedGitContentHolds, snapshotGitContentHolds } from './crawl-source.js';
-import { credentialFileOf } from './data-credential-files.js';
+import { type FilePlace, listedGitContentHolds, snapshotGitContentHolds } from './crawl-source.js';
 import { resolveRootPath, type RunRoot, runRootOf } from './identity.js';
 import { digestOf } from './map-declaration-subject.js';
 import { type MapStore, readingOnce, storedDeclarations } from './map-declarations.js';
 import type { ReachedReduce } from './reduce-in-a-run.js';
+import { decideFile, isWithheld } from './router.js';
 import { once } from './row-set-consumers.js';
 import type { RowSetDigests } from './row-set-id.js';
 
@@ -90,11 +90,15 @@ interface ModulesPlace {
 /**
  * The one view of those files that a run's maps and reduces share: git is asked when the first module is looked for.
  *
+ * @param placeOf - Where the modules are
+ * @param fileAt - Where a file really lies ({@link RunContentCache.placeOf}), or `look` from a caller that has no run
  * @returns A function that throws the coded error of git when it gives no answer about them, or whose `files` do
  */
-export const filesOfModules = (placeOf: () => ModulesPlace): (() => FilesOfModules) => once(() => filesAround(placeOf()));
+export const filesOfModules = (placeOf: () => ModulesPlace, fileAt: PlaceOfFile): (() => FilesOfModules) => once(() => filesAround(placeOf(), fileAt));
 
-function filesAround({ root, isCrawled }: ModulesPlace): FilesOfModules {
+type PlaceOfFile = (absolutePath: string, root: RunRoot) => FilePlace;
+
+function filesAround({ root, isCrawled }: ModulesPlace, fileAt: PlaceOfFile): FilesOfModules {
   const repository = repositoryOf(root);
   const top = repository.real;
   const holds = (isCrawled ? snapshotGitContentHolds : listedGitContentHolds)(top);
@@ -104,8 +108,9 @@ function filesAround({ root, isCrawled }: ModulesPlace): FilesOfModules {
   if (linksAsFiles === null) throw new VatError(GIT_NO_ANSWER_CODE, 'git did not say which files of the repository are links, so no module can be read.');
   // A link may lead to the project alone, so what is under it is judged as the project's own too.
   const isCredentialFile = (path: string): boolean => {
-    const own = safePath.relative(root.real, safePath.join(top, path));
-    return credentialFileOf({ root: repository, path }) !== undefined || (!relativeEscapesRoot(own) && credentialFileOf({ root, path: own }) !== undefined);
+    const absolute = safePath.join(top, path);
+    const place = fileAt(absolute, repository);
+    return [repository, root].some((under) => isWithheld(decideFile(absolute, null, under, place)));
   };
   const isListed = (path: string): boolean => holds(safePath.join(top, path));
   return { top, files: readingOnce(repositoryFiles({ root: top, isListed, linksAsFiles, isCredentialFile })) };

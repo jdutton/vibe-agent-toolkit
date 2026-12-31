@@ -64,7 +64,7 @@ function relationsOf(files: readonly File[], rowSets: MapRelations['rowSets'], m
   };
 }
 
-const rowSet = (id: RowSetId, rows: readonly MapRowRow[]): RowSetWrite['sets'][number] => ({ id, rows: { mapFailures: [], mapRows: rows } });
+const rowSet = (id: RowSetId, rows: readonly MapRowRow[]): RowSetWrite['sets'][number] => ({ id, keepsText: true, rows: { mapFailures: [], mapRows: rows } });
 
 async function withMaps<T>(maps: readonly MapRelations[], use: (database: RunDatabase) => T): Promise<T> {
   const database = hydrateRunDatabase({ rootId: 'r', relations: new Map() });
@@ -210,7 +210,7 @@ async function costOf(fileCount: number): Promise<Readonly<Record<'read' | 'copy
   const sets = instances.flatMap((instance) => files.map(({ key, state }) => {
     const id = { ...instance, contentKey: key };
     const failure = { blob: key, variant: 'raw', code: 'MADE_UP', message: 'm', thrown: null, withheld: false };
-    return state === undefined ? rowSet(id, encodedRows(id, TABLES, { values: [], marks: [{ whole: 1 }] })) : { id, rows: { mapFailures: [failure], mapRows: [] } };
+    return state === undefined ? rowSet(id, encodedRows(id, TABLES, { values: [], marks: [{ whole: 1 }] })) : { id, keepsText: true, rows: { mapFailures: [failure], mapRows: [] } };
   }));
   const ids = sets.map(({ id }) => id);
   await store.writeRowSets({ sets, coveredAtRead: [], restampsCovered: true });

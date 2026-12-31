@@ -1,6 +1,7 @@
 /**
  * The credentials file kinds: the `data` instance never stores one whole, whatever glob matches it; a map that keeps
- * free text is never given one; and no module of a map is one. This module is the ONE place that names them, decides
+ * free text is never given one; no module of a map is one; and every other lane stores nothing of its text (the parser
+ * kind `withheld`, decided by `router.ts`'s `decided`, and refused again where the store is written). This module is the ONE place that names them, decides
  * each kind's stance for `data`, and holds the one case rule (case-insensitive) every kind is matched under.
  *
  * ## What the rule is, and what it is not
@@ -15,7 +16,8 @@
  * secret in a file under any other name (a `secrets.yml`, a hard link to a
  * listed file, which no name check can detect) is routed like any ordinary file, and its values
  * become rows. The rule is "keep secrets out of files a glob routes", and this list is the backstop
- * for the common tool-written ones.
+ * for the common tool-written ones. A URL's login or query in a file off the list is stored as written: a link check
+ * has to ask the real URL.
  *
  * Each kind has one stance:
  *
@@ -33,20 +35,24 @@
  *
  * Some kinds are named by their folder (`.docker/config.json`), and a project may lie in that very
  * folder, so a file is judged by its absolute path: {@link credentialFileOf} takes its root with it. It is judged by
- * its real path and by the path given to the command as its argument, and by no other: the name of a link in the
- * middle of a chain is not seen, nor, except on Windows, of one reached by `cd` or `--cwd`.
+ * its own name, by where its links lead and by the path given to the command as its argument, and by no other: the name
+ * of a link in the middle of a chain is not seen, nor, except on Windows, of one reached by `cd` or `--cwd`.
  *
  * Matched case-insensitively, dot files as ordinary segments, at any depth. Adding an entry is a
  * code change reviewed as one.
  */
 
-import { isAbsoluteAnyPlatform, safePath } from '@vibe-agent-toolkit/utils';
+import { createHash } from 'node:crypto';
+
+import { isAbsoluteAnyPlatform, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import picomatch from 'picomatch';
 
+import type { KEPT_KEYS } from './data-kept-keys.js';
+import { canonicalJson } from './digest.js';
 import type { PlacedPath } from './extent-roots.js';
 
 /** What the data instance does with one credentials file kind. */
-type CredentialFileStance = 'ini' | 'yarnrc' | 'refuse';
+type CredentialFileStance = keyof typeof KEPT_KEYS | 'refuse';
 
 /** One credentials file kind: the globs that name it, what it is, and the stance. */
 interface CredentialFileKind {
@@ -87,6 +93,14 @@ const CREDENTIAL_FILE_KINDS: readonly CredentialFileKind[] = [
   { globs: ['rsa', 'dsa', 'ecdsa', 'ecdsa_sk', 'ed25519', 'ed25519_sk'].map((algorithm) => `**/id_${algorithm}`), what: 'an SSH private key', stance: 'refuse' },
 ];
 
+/**
+ * A digest of what the list decides, for the key a stored population is asked by: a run whose list differs, in a glob, a
+ * stance or the order, is served nothing another list let in.
+ */
+export function credentialsListDigest(kinds: readonly CredentialFileKind[] = CREDENTIAL_FILE_KINDS): string {
+  return createHash('sha256').update(canonicalJson(kinds.map(({ globs, stance }) => ({ globs, stance })))).digest('hex');
+}
+
 /** Every credentials glob is matched this way: dot files ordinary, case folded (a Windows `_NETRC`). */
 const CREDENTIAL_GLOB_OPTIONS = { dot: true, nocase: true } as const;
 
@@ -100,6 +114,9 @@ function matcherOf({ globs }: CredentialFileKind): (path: string) => boolean {
 
 const COMPILED: ReadonlyArray<{ readonly matches: (path: string) => boolean; readonly kind: CredentialFileKind }> = CREDENTIAL_FILE_KINDS
   .map((kind) => ({ matches: matcherOf(kind), kind }));
+
+/** What `**` does not cross. */
+const LINE_BREAKS = /[\n\r\u2028\u2029]/g;
 
 /** A credentials file's kind, as {@link credentialFileOf} answers it. */
 interface CredentialFile {
@@ -118,9 +135,33 @@ export function credentialFileOf({ root: { real, typed }, path }: PlacedPath): C
   const places = [...new Set([real, typed])].map((root) => {
     if (!isAbsoluteAnyPlatform(root)) throw new Error(`The root '${root}' is not absolute, so '${path}' cannot be judged as a credentials file.`);
     // `**` crosses no line break, and a folder above the project may hold one.
-    return safePath.join(root, path).replaceAll(/[\n\r\u2028\u2029]/g, '_');
+    return safePath.join(root, path).replaceAll(LINE_BREAKS, '_');
   });
+  return kindAt(places);
+}
+
+/** The first listed kind one of a file's places matches. */
+function kindAt(places: readonly string[]): CredentialFile | undefined {
   return COMPILED.find(({ matches }) => places.some(matches))?.kind;
+}
+
+/**
+ * {@link credentialFileOf} for a path under no root the caller holds, judged as it is written: an
+ * absolute path by every folder in it, a relative one by the folders it names.
+ */
+export function credentialFileNamed(path: string): CredentialFile | undefined {
+  return kindAt([safePath.join('/', path).replaceAll(LINE_BREAKS, '_')]);
+}
+
+/** Whether a path lies in, or is, a folder some glob names (`.ssh`, `.docker`). */
+const isUnderListedFolder = picomatch(
+  CREDENTIAL_FILE_KINDS.flatMap(({ globs }) => globs.flatMap((glob) => toForwardSlash(glob).split('/').slice(1, -1).flatMap((folder) => [`**/${folder}`, `**/${folder}/**`]))),
+  CREDENTIAL_GLOB_OPTIONS,
+);
+
+/** Whether a root's own folders can make a file under it a listed one. */
+export function rootNamesListedFolder(root: string): boolean {
+  return isUnderListedFolder(toForwardSlash(root).replaceAll(LINE_BREAKS, '_'));
 }
 
 /** Whether a path is an `.npmrc`, by its name alone, wherever it lies. */

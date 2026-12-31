@@ -57,6 +57,7 @@ import {
   type SkillPackagingConfig,
   RunContentCache,
 } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
@@ -336,7 +337,7 @@ async function addBlobReferences(
     for (const row of unparsed) {
       // (4b) …and each is a LEAF, so excluding it removes no edge from the base.
       // Read, counted, discarded — never added to the builder.
-      const parsed = await parseFileCached(safePath.join(root, row.path), 'markdown', { dispatcher });
+      const parsed = await parseFileCached(testDecision(safePath.join(root, row.path), 'markdown'), { dispatcher });
       expect({ path: row.path, links: parsed.links, lexical: parsed.lexicalReferences ?? [] })
         .toEqual({ path: row.path, links: [], lexical: [] });
     }
@@ -344,7 +345,7 @@ async function addBlobReferences(
     for (const { contentKey, path } of admitted) {
       // Sequential: `parseFileCached` reads the file, and fanning a whole corpus out
       // at once puts one handle per markdown file in flight for no shorter test.
-      const parsed = await parseFileCached(safePath.join(root, path), 'markdown', { dispatcher });
+      const parsed = await parseFileCached(testDecision(safePath.join(root, path), 'markdown'), { dispatcher });
       for (const row of blobReferencesFor(contentKey, parsed)) {
         builder.addBlobReference(row);
       }

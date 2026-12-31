@@ -7,7 +7,7 @@
 import { FS_CONCURRENCY, readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { keyContent, orderContentKeys, type ContentKey, type KeyedContent } from '../src/content-key.js';
+import { orderContentKeys, type ContentKey, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError, type ParseLimitName, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
 import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS } from '../src/projection/data-stage.js';
@@ -20,6 +20,7 @@ import type { RowSetWrite } from '../src/projection/store.js';
 import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
@@ -93,12 +94,12 @@ describe('runDataStage: routing states', () => {
       { path: 'gitignored/package.json', state: 'facts', code: null, variant: 'json' },
       { path: 'gone/package.json', state: 'refused', code: 'BLOB_UNREADABLE', variant: 'json' },
     ]);
-    expect(result.derived.dataRoutes?.[3]?.blob).toBe(keyContent('{"name":"d"}', 'none').key);
+    expect(result.derived.dataRoutes?.[3]?.blob).toBe(testKeyed('{"name":"d"}', 'none').key);
     expect(result.derived.dataRoutes?.every((row) => row.root === 'root-1')).toBe(true);
   });
 
   it('names each extraction failure by its state and code', async () => {
-    const changed = keyContent('{"was": 1}', 'none').key;
+    const changed = testKeyed('{"was": 1}', 'none').key;
     const limitOn = (limit: ParseLimitName) => (_variant: string, input: KeyedContent): Error | undefined =>
       input.content.includes(limit) ? new ParseLimitError(limit, 1) : undefined;
     const result = staged(await stage([

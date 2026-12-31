@@ -22,7 +22,7 @@ import {
   type LexicalReference,
   type ParseDispatcher,
   type ParserKind,
-  parserKindForPath,
+  decidePath,
   type ParseResult,
   readContentWithKey,
   relativize,
@@ -241,7 +241,7 @@ export function diffParseFactRows(first: ParseFactRow, other: ParseFactRow): str
  */
 async function readKeyedOrSkip(absolutePath: string, inputBytes: number): Promise<KeyedContent | null> {
   try {
-    return await readContentWithKey(absolutePath, parserKindForPath(absolutePath), inputBytes);
+    return await readContentWithKey(decidePath(absolutePath), inputBytes);
   } catch (error) {
     if (isPathAbsentError(error) || isParseLimitError(error)) return null;
     throw error;
@@ -253,7 +253,7 @@ async function readKeyedOrSkip(absolutePath: string, inputBytes: number): Promis
  *
  * ## Why the `none` branch comes first
  *
- * `parserKindForPath` has THREE answers and only two of them name a parser.
+ * A path's kind has THREE answers and only two of them name a parser.
  * Branching on `parserKind === 'html'` left `none` in the else arm, so a `.ts`
  * or `.json` was handed to `remark-parse` and the row was stamped
  * `parserKind: 'none'` while carrying remark's `links` and `headings` — an

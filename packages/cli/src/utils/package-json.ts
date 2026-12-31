@@ -13,6 +13,7 @@
  * already broken; the reader's job is to say so, not to proceed around it.
  */
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, isPathAbsentError } from '@vibe-agent-toolkit/utils';
 import { readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -39,7 +40,8 @@ export function readPackageJsonOrAbsent(pkgPath: string): Record<string, unknown
     parsed = JSON.parse(raw);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    throw new CommandRefusalError('INPUT_UNREADABLE', `${pkgPath} is not valid JSON: ${error.message}`, { cause: error });
+    const quotable = quotableParserError(error, pkgPath);
+    throw new CommandRefusalError('INPUT_UNREADABLE', `${pkgPath} is not valid JSON: ${quotable.message}`, { cause: quotable });
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new CommandRefusalError('INPUT_UNREADABLE', `${pkgPath} is not a JSON object, so it is not a package manifest`);

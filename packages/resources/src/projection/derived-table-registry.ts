@@ -85,6 +85,7 @@ import {
 import { ResolutionContextRowSchema } from '../schemas/projection-zones.js';
 
 import {
+  FILE_TEXT,
   OTHER,
   projectionRowShape,
   ROOT_RELATIVE_PATH,
@@ -169,7 +170,7 @@ export const DERIVED_TABLES = {
     // A normalized root-relative path for the "out-of-corpus" class, so the column can hold one.
     dstKey: ROOT_RELATIVE_PATH,
     dstResource: OTHER,
-    dstAnchor: OTHER,
+    dstAnchor: FILE_TEXT,
     tier: OTHER,
   }, 'lens'),
   claudeContextChains: derived(
@@ -191,7 +192,7 @@ export const DERIVED_TABLES = {
       path: ROOT_RELATIVE_PATH,
       loadClass: OTHER,
       admissionKind: OTHER,
-      pattern: OTHER,
+      pattern: FILE_TEXT,
       sizeCliff: OTHER,
       launchCharge: OTHER,
     },
@@ -210,18 +211,18 @@ export const DERIVED_TABLES = {
     root: OTHER, path: ROOT_RELATIVE_PATH, blob: OTHER, variant: OTHER, state: OTHER, code: OTHER,
   }, 'data'),
   dataValues: derived('dataValues', 'data__values', DataValueRowSchema, ['root', 'path', 'variant', 'doc', 'pointer'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, variant: OTHER, pointer: OTHER, key: OTHER, type: OTHER, lexeme: OTHER,
+    root: OTHER, path: ROOT_RELATIVE_PATH, variant: OTHER, pointer: FILE_TEXT, key: FILE_TEXT, type: OTHER, lexeme: FILE_TEXT,
   }, 'data'),
   // The workspace resolve step's relations (`workspace-packages.ts`): derived per run, never
   // stored, since membership, names and links each depend on many files.
   workspacePackages: derived('workspacePackages', 'workspace_packages', WorkspacePackageRowSchema, ['root', 'path'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, dir: ROOT_RELATIVE_PATH, name: OTHER, version: OTHER,
+    root: OTHER, path: ROOT_RELATIVE_PATH, dir: ROOT_RELATIVE_PATH, name: FILE_TEXT, version: FILE_TEXT,
   }, 'workspace'),
   workspaceDependencies: derived('workspaceDependencies', 'workspace_dependencies', WorkspaceDependencyRowSchema, ['root', 'path', 'field', 'name'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, field: OTHER, name: OTHER, range: OTHER, targetPath: ROOT_RELATIVE_PATH, protocol: OTHER,
+    root: OTHER, path: ROOT_RELATIVE_PATH, field: OTHER, name: FILE_TEXT, range: FILE_TEXT, targetPath: ROOT_RELATIVE_PATH, protocol: OTHER,
   }, 'workspace'),
   workspaceConditions: derived('workspaceConditions', 'workspace_conditions', WorkspaceConditionRowSchema, ['root', 'path', 'code', 'seq'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, code: OTHER, message: OTHER,
+    root: OTHER, path: ROOT_RELATIVE_PATH, code: OTHER, message: FILE_TEXT,
   }, 'workspace'),
   // Git's own content under each root, from the run's memoized snapshot (`git-content.ts`): derived
   // per run, never stored. `repository` is the repository relative to the analysis root, `''` for
@@ -232,11 +233,11 @@ export const DERIVED_TABLES = {
   // The tsconfig resolve step's relations (`tsconfig-step.ts`): derived per run, never stored, since
   // each config's answer depends on its chain, its references and the run's git content.
   tsconfigInvocations: derived('tsconfigInvocations', 'tsconfig_invocations', TsconfigInvocationRowSchema, ['root', 'path', 'script', 'segment', 'ordinal'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, script: OTHER, package: OTHER, packageDir: ROOT_RELATIVE_PATH,
+    root: OTHER, path: ROOT_RELATIVE_PATH, script: FILE_TEXT, package: FILE_TEXT, packageDir: ROOT_RELATIVE_PATH,
     compiler: OTHER, project: ROOT_RELATIVE_PATH, config: ROOT_RELATIVE_PATH,
   }, 'tsconfig'),
   tsconfigReferences: derived('tsconfigReferences', 'tsconfig_references', TsconfigReferenceRowSchema, ['root', 'config', 'ordinal'], {
-    root: OTHER, config: ROOT_RELATIVE_PATH, spec: OTHER, path: ROOT_RELATIVE_PATH,
+    root: OTHER, config: ROOT_RELATIVE_PATH, spec: FILE_TEXT, path: ROOT_RELATIVE_PATH,
   }, 'tsconfig'),
   tsconfigClosure: derived('tsconfigClosure', 'tsconfig_closure', TsconfigClosureRowSchema, ['root', 'config', 'member'], {
     root: OTHER, config: ROOT_RELATIVE_PATH, member: ROOT_RELATIVE_PATH,
@@ -251,10 +252,10 @@ export const DERIVED_TABLES = {
     root: OTHER, config: ROOT_RELATIVE_PATH, path: ROOT_RELATIVE_PATH,
   }, 'tsconfig'),
   tsconfigPaths: derived('tsconfigPaths', 'tsconfig_paths', TsconfigPathRowSchema, ['root', 'config', 'pattern', 'ordinal'], {
-    root: OTHER, config: ROOT_RELATIVE_PATH, pattern: OTHER, target: OTHER, basePath: ROOT_RELATIVE_PATH,
+    root: OTHER, config: ROOT_RELATIVE_PATH, pattern: FILE_TEXT, target: FILE_TEXT, basePath: ROOT_RELATIVE_PATH,
   }, 'tsconfig'),
   tsconfigConditions: derived('tsconfigConditions', 'tsconfig_conditions', TsconfigConditionRowSchema, ['root', 'path', 'code', 'seq'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, code: OTHER, message: OTHER, kind: OTHER, reached: ROOT_RELATIVE_PATH,
+    root: OTHER, path: ROOT_RELATIVE_PATH, code: OTHER, message: FILE_TEXT, kind: OTHER, reached: ROOT_RELATIVE_PATH,
   }, 'tsconfig'),
   // The `ts` instance's per-run relations, as the data instance's: never stored, since their keys
   // carry the root and the path. `lexicalTarget` is a relative specifier folded against the file's
@@ -263,22 +264,22 @@ export const DERIVED_TABLES = {
     root: OTHER, path: ROOT_RELATIVE_PATH, blob: OTHER, variant: OTHER, state: OTHER, code: OTHER,
   }, 'ts'),
   tsImports: derived('tsImports', 'ts_imports', TsImportsRowSchema, ['root', 'path', 'ordinal'], {
-    root: OTHER, path: ROOT_RELATIVE_PATH, variant: OTHER, kind: OTHER, specifier: OTHER, specifierForm: OTHER,
-    resolutionMode: OTHER, attributeType: OTHER, scope: OTHER, package: OTHER, lexicalTarget: ROOT_RELATIVE_PATH,
+    root: OTHER, path: ROOT_RELATIVE_PATH, variant: OTHER, kind: OTHER, specifier: FILE_TEXT, specifierForm: OTHER,
+    resolutionMode: OTHER, attributeType: FILE_TEXT, scope: OTHER, package: FILE_TEXT, lexicalTarget: ROOT_RELATIVE_PATH,
   }, 'ts'),
   // The resolve step's relations (`ts-resolve-step.ts`): what TypeScript resolves each reference to
   // under each demanded config, derived per run, never stored. A root-level condition row
   // (`TS_VERSION_SKEW`) has a null `config`, `path` and `ordinal`, as `edges.refOrdinal` can be null
   // inside its key; `compareRows` orders a null key column first.
   tsImportTargets: derived('tsImportTargets', 'ts_import_targets', TsImportTargetRowSchema, ['root', 'config', 'path', 'ordinal'], {
-    root: OTHER, config: ROOT_RELATIVE_PATH, path: ROOT_RELATIVE_PATH, kind: OTHER, specifier: OTHER, mode: OTHER,
-    targetKind: OTHER, target: ROOT_RELATIVE_PATH, package: OTHER,
+    root: OTHER, config: ROOT_RELATIVE_PATH, path: ROOT_RELATIVE_PATH, kind: OTHER, specifier: FILE_TEXT, mode: OTHER,
+    targetKind: OTHER, target: ROOT_RELATIVE_PATH, package: FILE_TEXT,
   }, 'tsResolve'),
   tsProgramFiles: derived('tsProgramFiles', 'ts_program_files', TsProgramFileRowSchema, ['root', 'config', 'path'], {
     root: OTHER, config: ROOT_RELATIVE_PATH, path: ROOT_RELATIVE_PATH,
   }, 'tsResolve'),
   tsImportConditions: derived('tsImportConditions', 'ts_import_conditions', TsImportConditionRowSchema, ['root', 'config', 'path', 'ordinal', 'code'], {
-    root: OTHER, config: ROOT_RELATIVE_PATH, path: ROOT_RELATIVE_PATH, code: OTHER, message: OTHER, declaredMajors: OTHER,
+    root: OTHER, config: ROOT_RELATIVE_PATH, path: ROOT_RELATIVE_PATH, code: OTHER, message: FILE_TEXT, declaredMajors: FILE_TEXT,
   }, 'tsResolve'),
 } as const satisfies Readonly<Record<string, DerivedTableSpec>>;
 

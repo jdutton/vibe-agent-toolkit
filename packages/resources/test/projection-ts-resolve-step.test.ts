@@ -470,6 +470,21 @@ describe('refusals', () => {
     expect(run.reads.at(-1)).toStrictEqual([{ root: ROOT_ID, path: 'src/lib/l.ts', instance: 'ts', variant: 'ts' }]);
   });
 
+  it('a reached file on the credentials list is a program file whose own imports are not followed, and refuses nothing', async () => {
+    const files = [
+      ...onePackage().filter(({ path }) => path !== 'src/index.ts'),
+      source('src/index.ts', "import { t } from './.env.js';", "export { l } from './lib/l.js';", 'export { t };'),
+      source('src/.env.ts', "import './beyond.js';", 'export const t = 1;'),
+      source('src/beyond.ts', 'export const b = 1;'),
+    ];
+    const rows = rowsOf(await resolve(files));
+    expect(rows.targets.map((row) => [row.path, row.specifier, row.targetKind, row.target])).toStrictEqual([
+      ['src/index.ts', './.env.js', 'file', 'src/.env.ts'],
+      ['src/index.ts', './lib/l.js', 'file', 'src/lib/l.ts'],
+    ]);
+    expect(rows.programFiles.map((row) => row.path)).toStrictEqual(['src/.env.ts', 'src/index.ts', 'src/lib/l.ts']);
+  });
+
   it('refuses at the first stuck config in root and config order, naming it, though a later config is stuck too', async () => {
     const stuckProject = (name: string): Realized[] => [
       json(`packages/${name}/package.json`, { name, type: 'module' }),

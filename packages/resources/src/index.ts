@@ -592,7 +592,6 @@ export {
   contentKeyParts,
   ContentKeySchema,
   formatContentKey,
-  inMemoryContent,
   isParsableContent,
   keyContent,
   orderContentKeys,
@@ -600,19 +599,31 @@ export {
   readContentWithKey,
   type ContentKey,
   type ContentKeyParts,
+  type FileDecision,
   type KeyKind,
   type KeyedContent,
   type MeasuredContent,
   type ParsableContent,
+  type ParserDecision,
   type ParserKind,
 } from './content-key.js';
 export type { DocumentParserKind } from './mime-type.js';
+export { quotableParserError } from './parser-error.js';
 // The run's one parse routing (projection/router.ts): `parserKindForPath` by the built-in table
 // alone, `parserKindForResolvedPath` through the run's collection MIME resolver, so a declared
-// `mimeType` overrides the extension table. `MARKDOWN_BY_CONTRACT` is the kind of a document a
-// contract makes markdown (a `SKILL.md`, a frontmatter block).
+// `mimeType` overrides the extension table. Every read, key and parse takes a
+// `FileDecision`, which only this module makes: `decidePath` by the path alone, `decideMarkdown` for a
+// document a contract makes markdown (a `SKILL.md`), `decisionOfText` for a block cut from a read one.
 export {
-  MARKDOWN_BY_CONTRACT,
+  decideCopy,
+  decideDocument,
+  decideKeyed,
+  decideMarkdown,
+  decideUnrecorded,
+  decidePath,
+  decisionOfText,
+  isWithheld,
+  wayOffCredentialsList,
   parseRoutingFor,
   parserKindForPath,
   parserKindForResolvedPath,
@@ -668,7 +679,8 @@ export { declaredTsconfigsOf } from './projection/tsconfig-declared.js';
 export { gitContentDemanded, gitContentListing } from './projection/git-content.js';
 // The run's root, settled: what judges a credentials file, and what a run finds, keys and reads its files under.
 export { asTyped, type RunRoot, runRootOf, toldTyped } from './projection/identity.js';
-export { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRoutingFor, tsRoutingFor, type DataRouting, type TsRouting } from './projection/router.js';
+export { fileTextColumns } from './projection/withheld-rows.js';
+export { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRoutingFor, documentWithheldIssue, tsCredentialFileFindings, tsRoutingFor, withheldDocumentFindings, type DataRouting, type TsRouting } from './projection/router.js';
 
 // Parse cache: the disk-backed store `ResourceRegistry` files parse facts in,
 // and where it puts them. Exported for two callers only — an operator surface
@@ -1093,6 +1105,7 @@ export {
   type CrawlSource,
   type CrawlSourceKind,
   type EnumeratedPath,
+  type FilePlace,
 } from './projection/crawl-source.js';
 
 // The resources lane's population, sourced from that extent instead of from
@@ -1281,7 +1294,7 @@ export { resolveDialectRef } from './projection/contributors/reference-dialect.j
 // including the non-markdown ones, because the raw-source reference lexer is
 // what lets a skill's `.mjs` scripts be closure members at all.
 export { populateBlobs, type BlobPopulationOptions, type BlobPopulationResult } from './projection/blob-population.js';
-export { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_PARSE_FAILED, BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED, BLOB_UNREADABLE } from './projection/blob-condition-codes.js';
+export { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_PARSE_FAILED, BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED, BLOB_TEXT_WITHHELD, BLOB_UNREADABLE } from './projection/blob-condition-codes.js';
 
 // A warm run's blob tier read failing is the store's refusal, by this code (the CLI's refusal table);
 // and what the stored admission reads of the tier, which the CLI's in-process cost arms damage table by table.

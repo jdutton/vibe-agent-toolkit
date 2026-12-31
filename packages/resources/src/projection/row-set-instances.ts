@@ -15,11 +15,12 @@ import type { ParseDispatcher } from '../parse-dispatcher.js';
 import { DATA_INSTANCE } from '../schemas/projection-data.js';
 import { TS_INSTANCE } from '../schemas/projection-ts.js';
 
+import type { ColumnRoles } from './column-kinds.js';
 import type { ExtractedDataRows } from './data-extractor.js';
 import { DERIVED_TABLES, isRowSetTable, storedRelationSpecs, type RowSetTableEntry } from './derived-table-registry.js';
 import type { RowOrderSource } from './export.js';
 import type { PlacedPath } from './extent-roots.js';
-import { dataCredentialFileFindings, dataRouteFor, routingEmptiness, tsRouteDecision, type DataRouting, type RealizedExtents, type TsRouting } from './router.js';
+import { dataCredentialFileFindings, dataRouteFor, routingEmptiness, tsCredentialFileFindings, tsRouteDecision, type DataRouting, type RealizedExtents, type TsRouting } from './router.js';
 import { BUILT_IN_DIGESTS, ROW_SET_INSTANCE_FIELDS, rowSetIdOf, type RowSetInstanceField, type RowSetDigests, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetRowTypes, RowSetTableName } from './row-set-table-registry.js';
 import type { ExtractedTsRows } from './ts-extractor.js';
@@ -72,6 +73,8 @@ export interface RowSetInstanceTable extends RowOrderSource {
   readonly name: string;
   /** Whether it is the instance's head table: one row per stored row set. */
   readonly head: boolean;
+  /** Which of its columns hold a file's text: what a store refuses of a file whose text is withheld. */
+  readonly columnRoles: ColumnRoles;
 }
 
 /** What a routed pair with no rows is, to its instance: what its one finding says. */
@@ -169,11 +172,12 @@ const TS_DESCRIPTOR: RowSetInstanceDescriptor = {
   noRows: { code: 'TS_FILE_NO_ROWS', answering: 'Every ts__* relation and ts_imports', routeAway: 'route it away with resources.extractors.ts.exclude' },
   gitContentOnly: true,
   derivedDemanded: (demand) => demand.tsRoutes || demand.tsImports || demand.tsResolve,
-  variantOf: ({ path }, routings) => {
-    const decision = tsRouteDecision(path, routings.ts);
+  variantOf: (file, routings) => {
+    const decision = tsRouteDecision(file, routings.ts);
     return 'variant' in decision ? decision.variant : undefined;
   },
-  emptiness: (routed, { ts }) => routingEmptiness(TS_INSTANCE, routed, ts),
+  emptiness: (routed, { ts }, projection) =>
+    routingEmptiness(TS_INSTANCE, routed, ts, routed === 0 ? tsCredentialFileFindings(projection, ts).length : 0),
   tablesOf: (rows) => {
     const { files, imports, importNames, exports } = rows as ExtractedTsRows;
     return {

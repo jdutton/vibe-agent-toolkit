@@ -77,6 +77,7 @@ import {
   readContentWithKey,
   uncoveredContentKeys,
 } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { FindingSchema, reportSchema } from '@vibe-agent-toolkit/schema';
 import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, isPathAbsentError, relativeEscapesRoot, safePath, toForwardSlash, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { frameBatchRecord, runGitBytes, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
@@ -3107,7 +3108,7 @@ async function hydrationFactsOf(run: RunRecord, members: number, inView: (path: 
     const { contentKey } = row;
     if (contentKey === null || !evictedKeys.has(contentKey) || !inView(row.path)) return [];
     const absolute = safePath.join(corpus, row.path);
-    return [readContentWithKey(absolute, keyParserKind(contentKey), null).then((keyed) => ({
+    return [readContentWithKey(testDecision(absolute, keyParserKind(contentKey)), null).then((keyed) => ({
       path: row.path,
       bytes: statSync(absolute).size,
       member: gitMembers.has(row.path),

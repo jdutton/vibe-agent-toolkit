@@ -119,6 +119,7 @@ Per-store configuration keeps multi-corpus projects (multilingual docs, product-
 - `vat rag query` returns empty: confirm `vat rag stats` shows non-zero chunks; re-run `vat rag index` after adding content.
 - Slow first index: the ONNX model downloads on first use (~23MB, int8-quantized) and caches under `~/.cache/vat-onnx-models/`.
 - Drift between indexed content and live docs: just re-run `vat rag index` — indexing is incremental (unchanged files are skipped by content hash, changed files have their stale chunks replaced; see `resourcesSkipped`/`chunksDeleted` in the output). For a full rebuild from scratch, run `vat rag clear` then `vat rag index`. There is no `--rebuild` flag.
+- A document missing with a `RAG_DOCUMENT_WITHHELD` warning is on VAT's list of files that hold credentials (`.env.md`, anything in `.ssh/`) and is never indexed: rename or move it. If an older index held it, `vat rag clear` removes the old copies.
 
 ## References
 

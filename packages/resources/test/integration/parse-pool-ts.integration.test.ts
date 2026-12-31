@@ -11,11 +11,11 @@
 
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { keyContent } from '../../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
 import { createParsePool } from '../../src/parse-pool.js';
 import { contentRoute } from '../../src/projection/document-facts.js';
 import type { TsVariant } from '../../src/schemas/projection-ts.js';
+import { testKeyed } from '../../src/testing/test-content-key.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { tsOnPool } from '../helpers/row-set-jobs.js';
 import {
@@ -58,7 +58,7 @@ describe('a ts extraction on the parse pool', () => {
   it('routes a file with a NUL byte as not text, the gate the stage applies before any ts job', () => {
     // The stage decides `BLOB_NOT_TEXT` from the read's decode, so a NUL never reaches the pool.
     const nul = String.fromCodePoint(0);
-    expect(contentRoute(keyContent(`export const a = 1;${nul}\n`, 'none')).kind).toBe('not-text');
+    expect(contentRoute(testKeyed(`export const a = 1;${nul}\n`, 'none')).kind).toBe('not-text');
   });
 
   it('is refused before dispatch when the file is past the input cap', async () => {

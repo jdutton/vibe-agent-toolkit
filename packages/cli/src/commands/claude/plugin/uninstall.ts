@@ -13,6 +13,7 @@
 
 
 import { getClaudeUserPaths, parsePluginKey, type UninstallAuthority, type UninstallPluginOptions, uninstallPlugins } from '@vibe-agent-toolkit/claude-marketplace';
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
@@ -231,7 +232,8 @@ function packageNameIn(dir: string): string {
   try {
     name = (JSON.parse(raw) as { name?: unknown }).name;
   } catch (error) {
-    throw new CommandRefusalError('INPUT_UNREADABLE', `${packageJsonPath} is not valid JSON: ${String(error)}`, { cause: error });
+    const quotable = quotableParserError(error, packageJsonPath);
+    throw new CommandRefusalError('INPUT_UNREADABLE', `${packageJsonPath} is not valid JSON: ${String(quotable)}`, { cause: quotable });
   }
   if (typeof name !== 'string' || name === '') {
     throw new CommandRefusalError('INPUT_UNREADABLE', `${packageJsonPath} declares no package name, so --all cannot find its plugins.`);

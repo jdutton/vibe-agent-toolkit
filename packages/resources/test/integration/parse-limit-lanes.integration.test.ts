@@ -25,6 +25,7 @@ import { describeBlobRefusals } from '../../src/projection/blob-refusals.js';
 import { splitProjectionByScope } from '../../src/projection/store.js';
 import { ResourceRegistry } from '../../src/resource-registry.js';
 import type { ValidationResult } from '../../src/schemas/validation-result.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { baseBuilderForRoot, conditionsWithCode, populateBlobsOnOwnDispatcher } from '../blob-fixture-population.js';
 import { deeplyNestedQuote } from '../parse-limit-fixtures.js';
 import { countFilesUnder, setupSubdirTestSuite } from '../test-helpers.js';
@@ -224,7 +225,7 @@ describe('a parse with no dispatcher of a document the bounded route refuses', (
     // No dispatcher passed: the call still parses in a bounded worker (there is
     // no unbounded lane), so it is refused, and leaves nothing a later run would serve.
     await expect(
-      parseFileCached(file, 'markdown', { dispatcher: undefined, cache: new ParseCache({ cacheDir, enabled: true }) }),
+      parseFileCached(testDecision(file, 'markdown'), { dispatcher: undefined, cache: new ParseCache({ cacheDir, enabled: true }) }),
     ).rejects.toMatchObject({ code: 'PARSE_LIMIT_EXCEEDED' });
     expect(await countFilesUnder(cacheDir)).toBe(0);
 

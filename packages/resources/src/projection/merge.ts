@@ -102,7 +102,7 @@ import {
   type StoredHarnessRows,
 } from './harness/harness-pass.js';
 import { HARNESS_PROFILES, type HarnessProfile } from './harness/profile.js';
-import type { RunRoot } from './identity.js';
+import type { AskedRoot, RunRoot } from './identity.js';
 import { ProjectionBuilder, type Projection } from './projection.js';
 import { PATH_BLOB_REQUEST, type PathProjection, QUERY_BLOB_REQUEST, type QueryBlobRows, type QueryPopulateResults, queryProjectionOf } from './query-projection.js';
 import { collectionMimeConflictCondition } from './realizations.js';
@@ -190,8 +190,8 @@ export type ContentParsing = typeof CONTENT_PARSING_DERIVE | typeof CONTENT_PARS
 
 /** What a population run needs to know. */
 export interface PopulateOptions {
-  /** Absolute corpus root every contributor's paths are relative to. */
-  root: string;
+  /** Absolute corpus root every contributor's paths are relative to, in the spelling the run was asked for. */
+  root: AskedRoot;
   /**
    * The run this population reads and parses through: its content cache and its
    * dispatcher. Required, because a population that read through its own would
@@ -553,7 +553,7 @@ export interface PopulateResult {
  * field means to it.
  */
 export interface TreePopulationOptions {
-  root: string;
+  root: AskedRoot;
   /** The run this population reads and parses through — see {@link PopulateOptions.run}. */
   run: PopulationRun;
   gitTracker?: GitTracker | undefined;
@@ -742,7 +742,7 @@ async function populateUnder<Hit extends PathProjection>(
   // in to prevent. Built here and nowhere else so its lifetime is this run's —
   // it accumulates conflicts, and a second instance would report one authoring
   // mistake twice.
-  const routing = createCollectionMimeResolver(options.collections);
+  const routing = createCollectionMimeResolver(options.collections, root);
 
   // The id the identity map mints `roots.id` as — see
   // {@link PopulationCache} on why the caller does not supply it.
@@ -1008,13 +1008,14 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
  * @returns Whether the store lacks a member a parser reads; false with no store, which is asked nothing
  */
 async function learnStoredSizes(options: PopulateOptions): Promise<boolean> {
-  const { real } = options.run.content.rootOf(options.root);
+  const root = options.run.content.rootOf(options.root);
+  const { real } = root;
   const reads = storeReadsOf(options);
   if (reads === undefined) return false;
-  const routing = createCollectionMimeResolver(options.collections);
+  const routing = createCollectionMimeResolver(options.collections, root);
   return await options.run.content.learnSizes(
     real,
-    (absolutePath) => parserKindForResolvedPath(absolutePath, routing, real),
+    (absolutePath, place) => parserKindForResolvedPath(absolutePath, routing, real, place),
     async (keys) => {
       const { blobs } = await reads.blobs(keys, { tables: ['blobs'], referenceForms: 'all' });
       return new Map(blobs.map((row) => [row.contentKey, row.bytes]));
@@ -1461,8 +1462,9 @@ export async function readStoredMembership<Table extends ExtentScopedTableName>(
   // way. The resolver is built and discarded here: only its `fingerprint` is
   // read, and the conflicts it would accumulate belong to the run's own
   // instance, which `populate` builds for itself.
-  const routing = createCollectionMimeResolver(options.collections);
-  const extent = await readStoredExtent(options, options.run.content.rootOf(options.root).id, routing, requested, request);
+  const root = options.run.content.rootOf(options.root);
+  const routing = createCollectionMimeResolver(options.collections, root);
+  const extent = await readStoredExtent(options, root.id, routing, requested, request);
   if (extent === undefined) return undefined;
   countWork('extent.served', 1);
   return {

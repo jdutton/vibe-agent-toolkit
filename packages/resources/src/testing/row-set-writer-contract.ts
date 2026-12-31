@@ -114,6 +114,7 @@ export function contractRowSet(id: RowSetIdOf<'data'>, extra = 0, documents = 1)
   const { variant } = id;
   return {
     id,
+    keepsText: true,
     rows: {
       dataFiles: [{ blob, variant, documents, bom: false, nodeCount: 1, maxDepth: 0 }],
       dataDocuments: [{ blob, variant, doc: 0, rootType: 'string', nodeCount: 1, maxDepth: 0 }],
@@ -138,6 +139,7 @@ export function contractTsRowSet(id: RowSetIdOf<'ts'>): ContractRowSet<'ts', 'ts
   const at = { line: 1, column: 1 } as const;
   return {
     id,
+    keepsText: true,
     rows: {
       tsFiles: [{ blob, variant, moduleSyntax: true, hasJsx: false, globalAugmentation: false }],
       tsImports: [{
@@ -168,6 +170,7 @@ function contractMapRowSet(seed: string, codeDigest = 'one', failure?: string): 
   const at = { blob: testContentKey('none', seed), variant: 'raw' };
   return {
     id: { ...contractMap(codeDigest), contentKey: at.blob, variant: at.variant },
+    keepsText: false,
     rows: {
       mapFailures: failure === undefined ? [] : [{ ...at, code: 'MAP_FAILED', message: failure, thrown: null, withheld: false }],
       mapRows: failure === undefined ? [{ ...at, table: 0, seq: 0, row: '[1]' }] : [],
@@ -366,18 +369,18 @@ function twinCase(field: keyof RowSetId): RowSetWriterContractCase {
 
 /** Row sets no store may file, each beside what is wrong with it. */
 function malformedRowSets(): readonly (readonly [fault: string, set: WholeRowSet])[] {
-  const { id, rows } = contractRowSet(contractRowSetId('malformed'));
+  const { id, rows, keepsText } = contractRowSet(contractRowSetId('malformed'));
   const partial = Object.fromEntries(Object.entries(rows).filter(([table]) => table !== 'dataConditions'));
   const other = contractRowSet(contractRowSetId('malformed-other')).rows;
   const jsonc = contractRowSet(contractRowSetId('malformed', 'jsonc')).rows;
   return [
-    ['a table of its instance missing', { id, rows: partial }],
-    ['a table of another instance', { id, rows: { ...rows, tsFiles: [] } }],
-    ['no head row', { id, rows: { ...rows, dataFiles: [] } }],
-    ['two head rows', { id, rows: { ...rows, dataFiles: [...rows.dataFiles, ...rows.dataFiles] } }],
-    ['a row of other bytes', { id, rows: { ...rows, dataNodes: other.dataNodes } }],
-    ['a row of another variant', { id, rows: { ...rows, dataNodes: jsonc.dataNodes } }],
-    ['an instance with no tables', { id: { ...id, instance: 'unknown' }, rows }],
+    ['a table of its instance missing', { id, keepsText, rows: partial }],
+    ['a table of another instance', { id, keepsText, rows: { ...rows, tsFiles: [] } }],
+    ['no head row', { id, keepsText, rows: { ...rows, dataFiles: [] } }],
+    ['two head rows', { id, keepsText, rows: { ...rows, dataFiles: [...rows.dataFiles, ...rows.dataFiles] } }],
+    ['a row of other bytes', { id, keepsText, rows: { ...rows, dataNodes: other.dataNodes } }],
+    ['a row of another variant', { id, keepsText, rows: { ...rows, dataNodes: jsonc.dataNodes } }],
+    ['an instance with no tables', { id: { ...id, instance: 'unknown' }, keepsText, rows }],
   ];
 }
 
@@ -626,12 +629,12 @@ export const ROW_SET_WRITER_CONTRACT: readonly RowSetWriterContractCase[] = [
     ...EMPTIED_CASE,
     run: (open) => withStore(open, WIDE_BUDGET, async (subject) => {
       const { store } = subject;
-      const { id, rows: filled } = contractTsRowSet(contractTsRowSetId('emptied'));
+      const { id, keepsText, rows: filled } = contractTsRowSet(contractTsRowSetId('emptied'));
       const emptied = { ...filled, tsImports: [], tsImportNames: [], tsExports: [] };
       await assertEmptied(
         subject,
         [filled, emptied],
-        (rows) => store.writeRowSets(uncoveredRowSetWrite({ id, rows })),
+        (rows) => store.writeRowSets(uncoveredRowSetWrite({ id, keepsText, rows })),
         async () => (await store.readRowSets([id], { tables: ['tsFiles', 'tsImports', 'tsImportNames', 'tsExports'] })).get(rowSetIdText(id)) ?? {},
       );
     }),

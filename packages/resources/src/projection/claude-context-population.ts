@@ -233,7 +233,7 @@ async function sharedEnumeration(root: string): Promise<CrawlSource> {
  * real population will register, and the moment it starts parsing content the
  * lane pays the blob stage twice.
  *
- * @param root - Absolute, already-resolved corpus root
+ * @param root - The root the run was asked for
  * @param gitTracker - The run's git oracle, or undefined. Passed through so the
  *   two passes ask the same question of the same tree — and it is not cosmetic
  *   here: with no tracker nothing is ignored, so {@link DECLINE_IGNORED}
@@ -331,13 +331,13 @@ async function claudeContextPopulationUnder(root: RealPath, options: TreePopulat
   // registry. See {@link readStoredMembership} on why a later registration
   // cannot make that key wrong, only make this read miss.
   const populateOptions = {
-    root,
+    root: options.root,
     registry,
     parameters,
     ...populationOracles(options),
   };
 
-  const discovered = await importRoots(populateOptions, contributors.filesystemId);
+  const discovered = await importRoots(root, populateOptions, contributors.filesystemId);
   // The discovery branch's replaying source becomes the run's, so the real pass
   // reuses that crawl instead of taking a second one.
   if (discovered.population === 'derived') source = discovered.source;
@@ -389,6 +389,7 @@ type ImportRoots =
  * contributors are registered AFTER this, one per root it names, and asking for
  * a contributor not yet registered is a guaranteed miss (`readStoredMembership`).
  *
+ * @param root - The root's real path, for the one crawl
  * @param populateOptions - The options the real population will run under
  * @param filesystemId - The enumerating contributor's id, from the instance
  * @returns The roots and where they came from; a `derived` answer also carries
@@ -396,6 +397,7 @@ type ImportRoots =
  *   same enumeration to the real pass rather than taking a second one
  */
 async function importRoots(
+  root: RealPath,
   populateOptions: PopulateOptions,
   filesystemId: string,
 ): Promise<ImportRoots> {
@@ -404,10 +406,9 @@ async function importRoots(
   ], ALL_EXTENT_REQUEST);
   if (stored !== undefined) return { population: 'store', roots: claudeImportRootsFrom(stored.resourceRealizations) };
 
-  const root = populateOptions.root;
   const source = await sharedEnumeration(root);
   return {
-    roots: await discoverImportRoots(root, populateOptions.gitTracker, source, populateOptions.run),
+    roots: await discoverImportRoots(populateOptions.root, populateOptions.gitTracker, source, populateOptions.run),
     population: 'derived',
     source,
   };

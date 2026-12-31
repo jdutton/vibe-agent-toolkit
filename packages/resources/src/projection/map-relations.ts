@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { ROOT_PATH_COLUMNS, routeRowSchema } from '../schemas/projection-row-set-columns.js';
 
-import { type ColumnRoles, OTHER, projectionRowShape, ROOT_RELATIVE_PATH } from './column-kinds.js';
+import { type ColumnRoles, FILE_TEXT, OTHER, projectionRowShape, ROOT_RELATIVE_PATH } from './column-kinds.js';
 import type { DerivedTableSpec } from './derived-table-registry.js';
 import type { MapRowRow } from './map-row-sets.js';
 import type { RowSetInstanceFields } from './row-set-id.js';
@@ -35,38 +35,37 @@ function valueSchema(column: ColumnSpec): z.ZodType {
   }
 }
 
-/** The columns a map's relations have beside the texts each declares. */
+/** The columns a map's relations have beside those each declares. */
 const MAP_ROLES: ColumnRoles = { root: OTHER, variant: OTHER, path: ROOT_RELATIVE_PATH };
 
-function relation(producer: 'map' | 'reduce', name: string, schema: z.ZodObject, primaryKey: readonly string[], texts: readonly string[], roles: ColumnRoles): DerivedTableSpec {
-  const columnRoles: ColumnRoles = { ...Object.fromEntries(texts.map((column) => [column, OTHER])), ...roles };
+function relation(producer: 'map' | 'reduce', name: string, schema: z.ZodObject, primaryKey: readonly string[], columnRoles: ColumnRoles): DerivedTableSpec {
   return { kind: 'derived', producer, key: name, name, schema, columns: Object.keys(projectionRowShape(schema)), primaryKey, columnRoles };
 }
 
-/** The columns a table declares, as schemas, and which of them are texts. */
-function declaredColumns(columns: TableSpecs[string]): { readonly schemas: Readonly<Record<string, z.ZodType>>; readonly texts: readonly string[] } {
+/** The columns a table declares, as schemas, and the role of each that is a text: it may hold a file's. */
+function declaredColumns(columns: TableSpecs[string]): { readonly schemas: Readonly<Record<string, z.ZodType>>; readonly textRoles: ColumnRoles } {
   return {
     schemas: Object.fromEntries(Object.entries(columns).map(([column, spec]) => [column, spec.nullable === true ? valueSchema(spec).nullable() : valueSchema(spec)])),
-    texts: Object.entries(columns).filter(([, { type }]) => type === 'text').map(([column]) => column),
+    textRoles: Object.fromEntries(Object.entries(columns).filter(([, { type }]) => type === 'text').map(([column]) => [column, FILE_TEXT])),
   };
 }
 
 export function mapTableSpec(map: string, table: string, columns: TableSpecs[string]): DerivedTableSpec {
-  const { schemas, texts } = declaredColumns(columns);
+  const { schemas, textRoles } = declaredColumns(columns);
   const schema = z.strictObject({ ...ROOT_PATH_COLUMNS, variant: VariantSchema, seq: z.int(), ...schemas });
   // `variant` is last: a file has one, so a join that leaves it out still finds its row by the key.
-  return relation('map', `${map}__${table}`, schema, ['root', 'path', 'seq', 'variant'], texts, MAP_ROLES);
+  return relation('map', `${map}__${table}`, schema, ['root', 'path', 'seq', 'variant'], { ...textRoles, ...MAP_ROLES });
 }
 
 /** A table of a reduce: each row's root, its place among those the reduce gave of that root, and the columns it declares. */
 export function reduceTableSpec(reduce: string, table: string, columns: TableSpecs[string]): DerivedTableSpec {
-  const { schemas, texts } = declaredColumns(columns);
-  return relation('reduce', `${reduce}__${table}`, z.strictObject({ root: ROOT_PATH_COLUMNS.root, seq: z.int(), ...schemas }), ['root', 'seq'], texts, { root: OTHER });
+  const { schemas, textRoles } = declaredColumns(columns);
+  return relation('reduce', `${reduce}__${table}`, z.strictObject({ root: ROOT_PATH_COLUMNS.root, seq: z.int(), ...schemas }), ['root', 'seq'], { ...textRoles, root: OTHER });
 }
 
 export function mapRoutesSpec(map: string): DerivedTableSpec {
   const name = `${map}__routes`;
-  return relation('map', name, routeRowSchema(VariantSchema, name), ['root', 'path'], ['blob', 'state', 'code'], MAP_ROLES);
+  return relation('map', name, routeRowSchema(VariantSchema, name), ['root', 'path'], { blob: OTHER, state: OTHER, code: OTHER, ...MAP_ROLES });
 }
 
 /** Whether a column of any table holds text its module chooses: such a map is given no credential file. */

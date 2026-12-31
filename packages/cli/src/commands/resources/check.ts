@@ -36,6 +36,7 @@ import { performance } from 'node:perf_hooks';
 import {
   bindBuiltinChecks,
   BUILTIN_CHECK_NAMES,
+  BUILTIN_CHECKS,
   checkStatements,
   describeUninterpretableExamined,
   describeUninterpretableRows,
@@ -80,7 +81,7 @@ import { assertDirectoryArgument, projectRootOrLoudCwd, projectRootOrNull } from
 import { filesReadFor, mapsField, type PrintedSink, reachIn, resourcesIn, unusedMapFindings } from '../../utils/projection-maps.js';
 import {
   blocksRead,
-  dataRoutingFindings,
+  rowSetRoutingFindings,
   RelationRefusedError,
   withQueriedProjection,
   type AskProjection,
@@ -1986,7 +1987,7 @@ export function runOutcome(options: {
     notAdmitted = [
       ...notAdmittedPopulationFindings(projection, root, validation),
       ...rowSetFindings,
-      ...dataRoutingFindings(root, projection, only === undefined ? undefined : reached),
+      ...rowSetRoutingFindings(root, projection, only === undefined ? undefined : [...reached, ...BUILTIN_CHECKS.filter(({ name }) => only.includes(name)).map(({ sqlTwin }) => sqlTwin)]),
       ...inertMapGlobs,
       // Which maps and reduces no check reaches is a question about every check, so a narrowed run does not ask it.
       ...(only === undefined ? unusedMapFindings(root) : []),

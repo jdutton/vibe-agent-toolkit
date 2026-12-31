@@ -1276,7 +1276,8 @@ export function chargeText(row: AccountedRow): string {
   // read as a bug in the measurement rather than as a formatting choice. This
   // changes only how the number is written, never whether one is written: the
   // null branch above is what keeps an unknown size out of the digits entirely.
-  return `${groupDigits(row.tokens)} tokens`;
+  const tokens = `${groupDigits(row.tokens)} tokens`;
+  return row.isUnread ? `${tokens} by its size: not read, because it is on the list of files that hold credentials` : tokens;
 }
 
 /**

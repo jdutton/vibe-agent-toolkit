@@ -17,6 +17,7 @@ import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { SkillSourceDescriptor } from '@vibe-agent-toolkit/resources';
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type RefusalCode, SKILL_TEST_REFUSAL_BY_ERROR_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, direntKind, everyInOrder, everywhere, isPathAbsentError, isVatError, mapInOrder, prefixMessageOnce, recordSuppressedFault, safePath, shownUrl, toForwardSlashAnyPlatform, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { pathPresent, applyTreePlan, disposeTempDir, homeDirectory, operatorEnvironment, readFileSync, readdirSync, renameFileAtomic, rmSync, planTreeChanges, mkdirSyncReal, ASSET_REFERENCE_UNRESOLVED_CODE, lstatSync, normalizedTmpdir, resolveAssetReference, writeFileSync } from '@vibe-agent-toolkit/utils/io';
@@ -771,7 +772,7 @@ function emitFrictionReport(frictionPath: string | undefined): void {
   } catch (err) {
     process.stderr.write(
       `warning: could not read the friction report at ${frictionPath}: ` +
-        `${err instanceof Error ? err.message : String(err)}\n`,
+        `${quotableParserError(err, frictionPath).message}\n`,
     );
     return;
   }
@@ -1020,7 +1021,7 @@ async function stageWorkspacesForRun(
   // directory and nothing ever re-checks. Cheap: the leaf sits directly under the
   // trusted tmp boundary, so the ancestry walk degrades to one lstat + stat.
   assertSafeHarnessRoot(workspacesRoot, process.getuid?.() ?? -1);
-  const suite = parseEvalSuite(readFileSync(evalsPath).toString('utf8'));
+  const suite = parseEvalSuite(readFileSync(evalsPath).toString('utf8'), evalsPath);
   return {
     workspacesRoot: await stageEvalWorkspaces({
       suite,
@@ -2830,7 +2831,7 @@ async function assertVatWroteArtifact(path: string, validate: (raw: unknown) => 
   } catch (err) {
     throw new InternalHarnessError(
       `vat-written ${label} at ${path} is not valid JSON (harness bug)${await quarantineArtifact(path)}: ` +
-        `${err instanceof Error ? err.message : String(err)}`,
+        `${quotableParserError(err, path).message}`,
     );
   }
   try {

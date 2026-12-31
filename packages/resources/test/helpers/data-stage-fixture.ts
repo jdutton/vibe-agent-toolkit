@@ -8,7 +8,7 @@
 import { WORK_COUNTER_NAMES, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { countersMoved } from '@vibe-agent-toolkit/utils/testing';
 
-import { keyContent, type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
+import { type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps } from '../../src/parse-limits.js';
 import { DATA_CONSUMERS, extractDataRowSets } from '../../src/projection/data-extractor.js';
 import {
@@ -26,6 +26,7 @@ import { runStoredReads } from '../../src/projection/stored-reads.js';
 import { extractTsRowSets, TS_CONSUMERS } from '../../src/projection/ts-extractor.js';
 import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput } from '../../src/projection/tsconfig-parse.js';
 import type { ContentState } from '../../src/schemas/projection-resources.js';
+import { testKeyed } from '../../src/testing/test-content-key.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
 import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS, type StoreBudgets } from '../fake-fact-store.js';
@@ -79,7 +80,7 @@ export function projectionOf(files: readonly Realized[]): DataStageProjection {
     resolutionContexts: ids.map((id, index) => ({ contextId: `extent-${String(index + 1)}`, species: 'extent', kind: 'tree', rootId: id, extentContextId: null, role: 'primary' })),
     resourceRealizations: files.map((file) => {
       const state = file.state ?? 'keyed';
-      const keyed = state === 'keyed' ? file.recorded ?? keyContent(file.text ?? '', 'none').key : null;
+      const keyed = state === 'keyed' ? file.recorded ?? testKeyed(file.text ?? '', 'none').key : null;
       const contentFaultClass = state === 'unreadable' ? file.faultClass ?? 'absent' : null;
       return { extentId: file.root === 'root-2' ? 'extent-2' : 'extent-1', path: file.path, contentState: state, contentKey: keyed, contentFaultClass, mime: 'application/json' };
     }),
@@ -93,12 +94,13 @@ export function contentOf(files: readonly Realized[], reads: Map<string, number>
     reads.set(absolutePath, (reads.get(absolutePath) ?? 0) + 1);
     const file = byPath.get(absolutePath);
     if (file?.fault !== undefined) throw Object.assign(new Error(`${file.fault}: open '${absolutePath}'`), { code: file.fault, syscall: 'open', path: absolutePath });
-    return file?.text === undefined ? null : keyContent(file.text, parserKind);
+    return file?.text === undefined ? null : testKeyed(file.text, parserKind);
   };
   return {
+    placeOf: () => 'look',
     read: ({ absolutePath }) => settled(() => read(absolutePath, 'none')),
-    readUnkeyed: (absolutePath, parserKind) => settled(() => {
-      const keyed = read(absolutePath, parserKind);
+    readUnkeyed: ({ path, parserKind }) => settled(() => {
+      const keyed = read(path, parserKind);
       if (keyed === null) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
       return keyed;
     }),

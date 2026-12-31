@@ -47,7 +47,7 @@
 
 import { deepFreeze } from '@vibe-agent-toolkit/utils';
 
-import { type ContentKey, contentKeyParts, NO_PARSER_KIND } from '../content-key.js';
+import { type ContentKey, contentKeyParts, hasParser, type ParserKind } from '../content-key.js';
 import type { ParseLimits } from '../parse-limits.js';
 import type { ResourceRealizationRow } from '../schemas/projection-resources.js';
 
@@ -62,7 +62,7 @@ import {
 } from './blob-resource-facts.js';
 import { POPULATION_PARSE_LIMITS } from './content-cache.js';
 import type { QueryProjection } from './query-projection.js';
-import { parserKindForMime } from './router.js';
+import { mimeRoutesTo } from './router.js';
 import type { AdmittedFacts } from './run-population.js';
 import { keyedContentKeys } from './store-hydration.js';
 import type { BlobRequest } from './store.js';
@@ -246,7 +246,7 @@ const NOT_ADMITTED = 'not-admitted';
  * @param parserKind - The parser this view routes the file to
  * @returns What to do before the tier is read
  */
-export function storedRoute(realization: StoredRealization | undefined, parserKind: string): StoredRoute {
+export function storedRoute(realization: StoredRealization | undefined, parserKind: ParserKind): StoredRoute {
   if (realization === undefined) return COMPUTE;
   if (realization.contentState === 'keyed' && realization.contentKey !== null) {
     return contentKeyParts(realization.contentKey).parserKind === parserKind ? { kind: 'read', contentKey: realization.contentKey } : COMPUTE;
@@ -254,9 +254,8 @@ export function storedRoute(realization: StoredRealization | undefined, parserKi
   if (realization.contentState !== 'oversize') return COMPUTE;
   // Only a kind a parser reads is refused at the one input cap, in a sentence that names the cap.
   // One nothing parses is refused by the cold read for its size, which the store does not hold.
-  const kind = parserKindForMime(realization.mime);
-  if (kind === NO_PARSER_KIND || kind !== parserKind) return COMPUTE;
-  const entry = unkeyedEntry(realization);
+  if (!hasParser(parserKind) || !mimeRoutesTo(realization.mime, parserKind)) return COMPUTE;
+  const entry = unkeyedEntry(realization, parserKind);
   return entry === undefined ? COMPUTE : { kind: NOT_ADMITTED, entry };
 }
 
@@ -320,7 +319,7 @@ interface StoredRouteAnswer {
  */
 export async function storedComputeBy(
   realization: StoredRealization | undefined,
-  parserKind: string,
+  parserKind: ParserKind,
   facts: StoredContent['facts'],
 ): Promise<StoredRouteAnswer> {
   const route = storedRoute(realization, parserKind);

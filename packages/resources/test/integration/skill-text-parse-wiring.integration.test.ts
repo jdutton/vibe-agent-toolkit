@@ -24,6 +24,7 @@ import { ParseDispatcher, parseFileCached } from '../../src/parse-dispatcher.js'
 import { NO_GIT_MEMBERS, RunContentCache } from '../../src/projection/content-cache.js';
 import { skillTextFactsOf } from '../../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../../src/skill-text/declaration.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { PAST_BOUND_MATCHES } from '../helpers/past-default-caps.js';
 import { ENCODINGS, LF_TEXT } from '../skill-text/encoding-cases.js';
 import { PAST_BOUND_TEXT } from '../skill-text/past-bound.js';
@@ -61,8 +62,8 @@ describe('the string the record is computed over is the string the skills lane s
     const dispatcher = new ParseDispatcher(new ParseCache({ enabled: false }), { content });
     try {
       // The SKILL.md lane's string, then the bundled-file lane's.
-      const parsed = await parseFileCached(file, 'markdown', { dispatcher });
-      const bundled = (await content.read(file, 'markdown')).content;
+      const parsed = await parseFileCached(testDecision(file, 'markdown'), { dispatcher });
+      const bundled = (await content.read(testDecision(file, 'markdown'))).content;
       expect(parsed.content).toBe(bundled);
       expect(bundled).toBe(decoded);
       expect(parsed.skillText).toStrictEqual(skillTextFactsOf(bundled, SKILL_TEXT_DECLARATION));
@@ -80,12 +81,12 @@ describe('a record past the bound the caches hold', () => {
     await fs.writeFile(heldFile, LF_TEXT);
     const dispatcher = new ParseDispatcher(cacheOnDisk(), {});
     try {
-      const past = await parseFileCached(pastFile, 'markdown', { dispatcher });
+      const past = await parseFileCached(testDecision(pastFile, 'markdown'), { dispatcher });
       expect(past.skillText?.matches).toHaveLength(PAST_BOUND_MATCHES);
       expect(past.links.map((link) => link.href)).toEqual(['./a.md']);
       expect(past.headings.map((heading) => heading.text)).toEqual(['Big']);
       expect(past.frontmatter).toEqual({ name: 'big' });
-      await parseFileCached(heldFile, 'markdown', { dispatcher });
+      await parseFileCached(testDecision(heldFile, 'markdown'), { dispatcher });
     } finally {
       await dispatcher.shutdown();
     }

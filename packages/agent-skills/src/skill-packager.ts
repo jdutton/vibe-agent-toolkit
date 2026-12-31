@@ -16,19 +16,20 @@
 import { basename, dirname } from 'node:path';
 
 import {
-  contentKeyParts,
+  decideKeyed,
+  decideMarkdown,
+  decidePath,
   DeferredArtifacts,
   formatContentKey,
   collectionCompileOptions,
   isSchemaLoadError,
+  isWithheld,
   loadSchema,
-  MARKDOWN_BY_CONTRACT,
   ResourceRegistry,
   openFrontmatter,
   parseFileCached,
   parseRefusedEntryFor,
   parseRefusedMessage,
-  parserKindForPath,
   partitionNotAdmitted,
   resolveLocalHref,
   rewriteFrontmatterUriReferencesFromSchema,
@@ -37,13 +38,13 @@ import {
   type DuplicateIdCollision,
   type LinkRewriteRule,
   type ParseDispatcher,
-  type ParserKind,
   type ParseRefusedResource,
   type ParseResult,
   type ProjectConfig,
   type RunContentCache,
   type SchemaClosure,
   type ResourceLink,
+  type FileDecision,
   type ResourceMetadata,
   type UnreadableResource,
 } from '@vibe-agent-toolkit/resources';
@@ -75,6 +76,7 @@ import {
 import { packagingInputError, SKILL_NAME_NOT_A_SEGMENT_CODE, SkillPackageChecksFailedError } from './packaging-errors.js';
 import { refusedAmong, SKILL_REACHED_REFUSAL_CONSEQUENCE } from './parse-refusal-issues.js';
 import { checkMissingReferencedPaths, checkPackagedLinks, checkUnreferencedFiles, PackagedOutput } from './post-build-checks.js';
+import { leftUnreadIssues } from './skill-text-lane.js';
 import {
   checkPackagedTestInput,
   partitionTestInputFileEntries,
@@ -935,6 +937,7 @@ async function preparePackage(
       () => mkdir(outputPath, { recursive: true }),
     );
 
+    const leftUnread: string[] = [];
     await copyAndRewriteFiles(skillPath, bundledFiles, {
       outputPath,
       pathMap,
@@ -953,6 +956,7 @@ async function preparePackage(
       collectionSchemas,
       projectRoot,
       content: options.registries.content,
+      leftUnread,
       warn: (message) => process.stderr.write(`warning: ${message}\n`),
     });
 
@@ -978,7 +982,10 @@ async function preparePackage(
     //
     // The checks from here to `checkMissingReferencedPaths` share one listing, and one read of each
     // document: every file is in place now, and nothing is written there again before step 14.
-    const packaged = new PackagedOutput(outputPath, options.registries.dispatcher);
+    const packaged = new PackagedOutput(outputPath, options.registries.dispatcher, new Map([
+      ...[...pathMap].map(([source, copy]) => [toForwardSlash(copy), source] as const),
+      ...appliedFiles.copies.map(({ absSource, absDest }) => [toForwardSlash(absDest), absSource] as const),
+    ]));
     validateNoNestedSkillMd(packaged, skillMetadata.name);
 
     // 13b. Post-build integrity checks (unreferenced files, broken packaged links).
@@ -1065,6 +1072,7 @@ async function preparePackage(
       ...testInputLinkIssues(excludedReferences, testInputDirs, projectRoot),
       ...deferredAssetsToIssues(deferredAssets, projectRoot),
       ...outsideSkillDirLinksToIssues(outsideSkillDirLinks, projectRoot),
+      ...leftUnreadIssues(leftUnread, 'package', options.registries.dispatcher, projectRoot),
     ];
 
     // ONE ledger for BOTH lanes below. `options.validation.allow` governs the
@@ -1094,7 +1102,7 @@ async function preparePackage(
 
     // 13c. Run full validation suite on built output
     const postBuildValidation = await runPostBuildValidation(
-      outputPath,
+      packaged,
       options.validation,
       buildRunLedger,
       { registries: options.registries, outputs: writing },
@@ -1392,13 +1400,13 @@ function withIssues(framework: FrameworkResult, issues: readonly ValidationIssue
 }
 
 /**
- * Run full validation suite against built output (context = 'built').
+ * Run full validation suite against built output.
  * Source-only codes are automatically filtered out by validateSkillForPackaging.
  *
  * `allowLedger` is required, not optional: this lane is one half of a build, so
  * it must never conclude on its own that an allow entry matched nothing.
  *
- * It validates the BUILT tree under `outputPath` against the run's view of the
+ * It validates the BUILT tree of `packaged` against the run's view of the
  * project root the built SKILL.md resolves to, with the bundle layered over it
  * (`withOwnBundle`): the view never holds this run's output.
  *
@@ -1452,20 +1460,20 @@ function withIssues(framework: FrameworkResult, issues: readonly ValidationIssue
  * lane sharing the view; this is not a one-lane fix.
  */
 function runPostBuildValidation(
-  outputPath: string,
+  packaged: PackagedOutput,
   validation: ValidationConfig | undefined,
   allowLedger: AllowUsageLedger,
   run: { readonly registries: RunSkillRegistries; readonly outputs: readonly string[] },
 ): Promise<PackagingValidationResult> {
   const { registries, outputs } = run;
-  const builtSkillPath = safePath.join(outputPath, 'SKILL.md');
+  const builtSkillPath = safePath.join(packaged.dir, 'SKILL.md');
   return validateSkillForPackaging(
     builtSkillPath,
     // The built copy of a skill the packager let through: nothing in it was refused at
     // the crawl, so a refusal here is this run's read-back, and no config clears it.
     {},
     validation ? { validation } : undefined,
-    'built',
+    packaged,
     // The built skill IS this run's output, inside the project the check crawls — and so is
     // everything else the run writes (`outputs`, the previous output beside a staged one).
     { allowLedger, registries, unreadable: 'refuse', outputs, checkUnreferencedFiles: false },
@@ -1506,7 +1514,7 @@ function unreadableFault(entry: UnreadableResource, ctx: FsFaultContext): unknow
 async function parseSkillOrRefuse(skillPath: string, dispatcher: ParseDispatcher): Promise<Awaited<ReturnType<typeof parseFileCached>>> {
   try {
     // On the run's dispatcher: the run holds one pool open, never one per parse.
-    return await parseFileCached(skillPath, MARKDOWN_BY_CONTRACT, { dispatcher, side: 'source' });
+    return await parseFileCached(decideMarkdown(skillPath), { dispatcher, side: 'source' });
   } catch (error) {
     const refused = parseRefusedEntryFor(skillPath, error);
     if (refused === undefined) throw error;
@@ -2323,6 +2331,8 @@ interface CopyRewriteContext {
    * links were parsed from, so it is read once per run and never a second way.
    */
   content: RunContentCache;
+  /** Collects each document left unread for being on the credentials list. */
+  leftUnread: string[];
   /** Sink for non-fatal copy/rewrite diagnostics (verbatim copies, un-appliable rewrites). */
   warn: (message: string) => void;
 }
@@ -2474,17 +2484,16 @@ function withoutSpan(link: ResourceLink): ResourceLink {
 }
 
 /**
- * The parser kind a rewritten file is read under: the one the registry keyed it under, so the read
- * comes back under the key its links were parsed from; a file the registry holds no record of
- * routes as the router routes its path.
- *
- * @param resource - The registry's record of the file, if it holds one
- * @param sourcePath - The file's path
- * @returns The parser kind
+ * How a file is read to rewrite its links: as its content key says, which names the bytes they were parsed
+ * from, or as its path routes when the registry holds no record of it. `undefined` for one that is not
+ * rewritten, such as one on the credentials list: neither its body nor its frontmatter is read, so it ships as it is.
  */
-function rewriteParserKind(resource: ResourceMetadata | undefined, sourcePath: string): ParserKind {
-  if (resource !== undefined) return contentKeyParts(resource.contentKey).parserKind;
-  return parserKindForPath(sourcePath);
+function decideToRewrite(sourcePath: string, resource: ResourceMetadata | undefined, ctx: CopyRewriteContext): FileDecision | undefined {
+  if (!ctx.rewriteLinks || !/\.(?:md|html?)$/i.test(sourcePath)) return undefined;
+  const file = resource === undefined ? decidePath(sourcePath) : decideKeyed(sourcePath, resource.contentKey);
+  if (!isWithheld(file)) return file;
+  ctx.leftUnread.push(sourcePath);
+  return undefined;
 }
 
 async function copyAndRewriteFile(
@@ -2500,18 +2509,12 @@ async function copyAndRewriteFile(
   // "linked file" sends the author looking for a link that does not exist.
   const subject = `${role} ${issueLocation(sourcePath, ctx.projectRoot) || '.'}`;
 
-  const lower = sourcePath.toLowerCase();
-  const isMarkdown = lower.endsWith('.md');
-  const isHtml = lower.endsWith('.html') || lower.endsWith('.htm');
-
-  // Non-rewritable files or rewriting disabled: plain binary copy
-  if ((!isMarkdown && !isHtml) || !ctx.rewriteLinks) {
+  const resource = ctx.fromRegistry.getResource(safePath.resolve(sourcePath));
+  const file = decideToRewrite(sourcePath, resource, ctx);
+  if (file === undefined) {
     await copyIntoBundle(subject, sourcePath, ctx.outputPath, targetPath);
     return;
   }
-
-  // Look up the resource in the "from" registry: its content key names the bytes its links were parsed from.
-  const resource = ctx.fromRegistry.getResource(safePath.resolve(sourcePath));
 
   // Read source file.
   //
@@ -2533,10 +2536,9 @@ async function copyAndRewriteFile(
   // `utf-8` read did on the copy as well as the rewrite.
   // Not "copy": the read is the step that failed, and this lane reads before
   // it rewrites, so naming the copy would point past the actual failure.
-  const parserKind = rewriteParserKind(resource, sourcePath);
   const keyed = await withFsFault(
     { side: 'source', origin: 'content', action: `read ${subject} for link rewriting` },
-    () => ctx.content.read(sourcePath, parserKind),
+    () => ctx.content.read(file),
   );
   if (resource !== undefined && keyed.key !== resource.contentKey) {
     throw packagingInputError(
@@ -2573,7 +2575,7 @@ async function copyAndRewriteFile(
   }
 
   // HTML: offset-splice link rewrite (no frontmatter, no template body rewrite).
-  if (isHtml) {
+  if (/\.html?$/i.test(sourcePath)) {
     const rewriteHref = buildHrefRewriter(
       ctx.fromRegistry,
       ctx.toRegistry,

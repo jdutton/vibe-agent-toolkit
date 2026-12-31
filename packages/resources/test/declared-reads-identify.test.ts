@@ -12,18 +12,19 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { keyContent, type ContentKey } from '../src/content-key.js';
+import { type ContentKey } from '../src/content-key.js';
 import { declaredPairKey, declaredReadsOver, type DeclaredPair } from '../src/projection/declared-reads.js';
 import { dataRoutingFor, tsRoutingFor } from '../src/projection/router.js';
 import { rowSetIdOf, rowSetIdText } from '../src/projection/row-set-id.js';
 import type { DataRouteRow } from '../src/schemas/projection-data.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { rootAt } from './helpers/run-root.js';
 
 const ROOT = 'root-1';
 const CONFIG = { resources: { extractors: { data: { exclude: ['secret/**'] } } } };
-const BLOB_A = keyContent('{"a": 1}', 'none').key;
-const BLOB_B = keyContent('{"a": 2}', 'none').key;
+const BLOB_A = testKeyed('{"a": 1}', 'none').key;
+const BLOB_B = testKeyed('{"a": 2}', 'none').key;
 
 const ROUTES: readonly DataRouteRow[] = [
   { root: ROOT, path: 'package.json', blob: BLOB_A, variant: 'json', state: 'facts', code: null },
@@ -49,7 +50,7 @@ function handleOver(declared: readonly DeclaredPair[], answer: () => Promise<nev
     routing: { data: dataRoutingFor(CONFIG), ts: tsRoutingFor(CONFIG) },
     roots: [rootAt('/repo', { id: ROOT })],
     routes: ROUTES.map((row) => ({ row, id: row.blob === null ? undefined : rowSetIdOf(row.blob as ContentKey, 'data', row.variant) })),
-    tsRoutes: undefined,
+    tsRoutes: [],
     read: () => {
       reads.count++;
       return answer();
@@ -61,6 +62,7 @@ function handleOver(declared: readonly DeclaredPair[], answer: () => Promise<nev
 
 describe('DeclaredReads.identify', () => {
   const declared = ['package.json', 'other/package.json', 'edited/package.json', 'bad/package.json', 'notes/a.txt', 'secret/package.json'].map((path) => pair(path));
+  const listed: DeclaredPair = { root: ROOT, path: 'src/.env.js', instance: 'ts', variant: 'js' };
 
   it('answers a routed pair with its row-set id text and a pair with no rows with its absence code, reading nothing', async () => {
     const { handle, reads } = handleOver(declared);
@@ -72,6 +74,11 @@ describe('DeclaredReads.identify', () => {
     expect(identities.get(declaredPairKey(pair('secret/package.json')))).toBe('DATA_REQUEST_UNROUTED');
     expect(identities.size).toBe(declared.length);
     expect(reads.count).toBe(0);
+  });
+
+  it('sets a file the credentials rule refuses apart: a stored answer that stopped at an excluded file is not its answer', async () => {
+    const identities = await handleOver([listed]).handle.identify([listed]);
+    expect(identities.get(declaredPairKey(listed))).toBe('DATA_REQUEST_UNROUTED credentials');
   });
 
   it('gives equal bytes one identity and different bytes another, whatever the path', async () => {

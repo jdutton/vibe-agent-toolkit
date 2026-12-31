@@ -6,9 +6,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
 import { rowSetIdOf } from '../src/projection/row-set-id.js';
 import { STORE_BOOKKEEPING_TABLES, rowSetKeyRowBytes, storedRowBytes } from '../src/projection/store-bookkeeping.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 describe('storedRowBytes', () => {
   it('counts a string by its UTF-8 bytes, not its code units', () => {
@@ -38,7 +38,7 @@ describe('storedRowBytes', () => {
 describe('rowSetKeyRowBytes', () => {
   const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
   const { columns } = rowSetKeys;
-  const [ID, STAMP] = [rowSetIdOf(keyContent('a', 'none').key, 'data', 'json'), '2026-01-01T00:00:00.000Z'];
+  const [ID, STAMP] = [rowSetIdOf(testKeyed('a', 'none').key, 'data', 'json'), '2026-01-01T00:00:00.000Z'];
 
   afterEach(() => {
     vi.restoreAllMocks();

@@ -5,8 +5,7 @@
 
 import { followedStatSync } from '@vibe-agent-toolkit/utils/io';
 
-import { toMarkdownResource } from '../compiler/markdown-parser.js';
-import { readMarkdownText } from '../compiler/markdown-text.js';
+import { readMarkdownResource } from '../compiler/markdown-text.js';
 import type { MarkdownResource } from '../compiler/types.js';
 
 /** A parsed markdown file with the text it was parsed from. */
@@ -37,8 +36,8 @@ export function getMarkdownResource(filePath: string, within: string): SourcedMa
   const cached = cache.get(filePath);
   if (cached !== undefined && cached.mtime === mtime) return cached.resource;
 
-  const source = readMarkdownText(filePath);
-  const resource = { ...toMarkdownResource(source), source };
+  const read = readMarkdownResource(filePath);
+  const resource = { ...read.resource, source: read.source };
   if (mtime !== undefined) cache.set(filePath, { resource, mtime });
   return resource;
 }

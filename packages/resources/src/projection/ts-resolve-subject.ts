@@ -25,7 +25,8 @@
  * ## What it does not do
  *
  * An unresolved reference is a row, never a refusal. A reached TS/JS file the handle has no facts
- * for ends the walk as `stuck`, and a `package.json` TypeScript read that has no rows ends it as
+ * for ends the walk as `stuck` (one the credentials rule refuses is recorded, with no references of
+ * its own), and a `package.json` TypeScript read that has no rows ends it as
  * `packageNoRows`; the caller turns either into the step's refusal, which needs the data stage's own
  * absence answer.
  */
@@ -37,7 +38,7 @@ import type { TsFacade } from '../ts-facade.js';
 import type ts from '../vendor/typescript.cjs';
 
 import { bareSpecifierPackage } from './bare-specifier.js';
-import type { ReachedFacts, ResolveHandle, ResolveSubjectResult, SubjectCounts } from './subject-handle.js';
+import type { ReachedFacts, ReachedWithheld, ResolveHandle, ResolveSubjectResult, SubjectCounts } from './subject-handle.js';
 import { foldedBy, parentDirectoryWithoutTypeScript, syntheticPathsOf, SYNTHETIC_ROOT, type SyntheticPaths } from './synthetic-root.js';
 import { collected, joinsProgram, pathsMatch, tripleSlashPathTarget, TsStandIns, type StandInFile } from './ts-stand-ins.js';
 import { tsVariantOf } from './ts-variant.js';
@@ -165,12 +166,14 @@ class SubjectWalk {
   }
 
   /** One reached file: its references' rows, and the files they add to the next level. */
-  #visit(path: string, facts: ReachedFacts | undefined, follows: boolean, walk: { readonly distance: Map<string, number>; readonly next: string[] }): Stopped | undefined {
+  #visit(path: string, facts: ReachedFacts | ReachedWithheld | undefined, follows: boolean, walk: { readonly distance: Map<string, number>; readonly next: string[] }): Stopped | undefined {
     if (facts === undefined) {
       // A file the `ts` instance never parses (a `.json` input) has no references; any other stops the walk.
       const variant = tsVariantOf(path);
       return variant === undefined ? undefined : { outcome: 'stuck', path, variant };
     }
+    // On the credentials list: reached, so a reference to it resolves, and never read, so the walk ends there.
+    if (facts === 'withheld') return undefined;
     const reached = this.#targetsOf(path, facts);
     const [missed] = this.#handle.missedPackages();
     if (missed !== undefined) return { outcome: 'packageNoRows', path: missed };

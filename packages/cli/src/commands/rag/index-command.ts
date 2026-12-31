@@ -58,7 +58,7 @@ export function providerIndexIssues(
 
 /**
  * The provider's warnings (a chunk budget clamped to the model's limit, a metadata
- * value it could not store), as findings: the provider prints nothing itself.
+ * value it could not store, a file on the credentials list it left out), as findings: the provider prints nothing itself.
  *
  * @param warnings - `IndexResult['warnings']`, absent when there were none
  * @param locations - Registry id to the resource's path relative to the crawl root
@@ -86,7 +86,7 @@ interface IndexReportInput {
   /** Resources submitted: every file the crawl enumerated, read or not. */
   examined: number;
   /** The counters only: the failures arrive as `issues`, already located. */
-  result: Pick<IndexResult, 'resourcesIndexed' | 'resourcesSkipped' | 'resourcesEmpty' | 'resourcesUpdated' | 'chunksCreated' | 'chunksDeleted'>;
+  result: Pick<IndexResult, 'resourcesIndexed' | 'resourcesSkipped' | 'resourcesEmpty' | 'resourcesUpdated' | 'resourcesWithheld' | 'chunksCreated' | 'chunksDeleted'>;
   /** Every document the index does not hold, from both sources. */
   issues: readonly ValidationIssue[];
   durationMs: number;
@@ -111,6 +111,7 @@ export function buildIndexReport(input: IndexReportInput): RagIndexReport {
       resourcesSkipped: result.resourcesSkipped,
       resourcesEmpty: result.resourcesEmpty,
       resourcesUpdated: result.resourcesUpdated,
+      resourcesWithheld: result.resourcesWithheld,
       chunksCreated: result.chunksCreated,
       chunksDeleted: result.chunksDeleted,
     },

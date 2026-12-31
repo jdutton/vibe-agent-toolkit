@@ -1078,6 +1078,25 @@ export const CODE_REGISTRY = {
     'data_credential_file_not_routed',
   ),
 
+  // The `ts` twin: no glob names a script, its extension does. `warning` for the same reason:
+  // a check that bans an import passes over a file nobody read.
+  TS_CREDENTIAL_FILE_NOT_ROUTED: entry(
+    'finding',
+    'warning',
+    'A script (.ts, .js and the like) is on the credentials list (DATA_CREDENTIAL_FILE_NOT_ROUTED), such as .env.js or a script in a .ssh folder, so the ts instance never reads it. The rule is built in. A ts__* or ts_imports statement answers zero rows about the file, and the imports it makes are not followed.',
+    'Rename the script if it holds no secret. To silence the warning for one path, route it away with resources.extractors.ts.exclude, or waive it with resources.validation.allow.TS_CREDENTIAL_FILE_NOT_ROUTED.',
+    'ts_credential_file_not_routed',
+  ),
+
+  // `warning`: the document is counted as examined, and an author who relied on the check must learn it said nothing.
+  DOCUMENT_WITHHELD: entry(
+    'finding',
+    'warning',
+    'A Markdown or HTML document is on the credentials list (DATA_CREDENTIAL_FILE_NOT_ROUTED), such as .env.md or a document in a .ssh folder, so nothing in it was read: not its links, its frontmatter or its markup.',
+    'Rename the document, or move it out of the folder that lists it, if it holds no secret. Otherwise leave it out with resources.exclude, or waive it with resources.validation.allow.DOCUMENT_WITHHELD (of a document a skill links, with validation.allow in the config of the skill).',
+    'document_withheld',
+  ),
+
   // ---------------------------------------------------------------------------
   // Refusal codes — the run could not do its job. A report's `error.code` is
   // always one of these, and none is a `validation.severity` / `allow` key.
@@ -1311,6 +1330,7 @@ export type NonOverridableCode =
   | 'RAG_DOCUMENT_INDEX_FAILED'
   | 'RAG_CHUNKING_CONFIG_ADJUSTED'
   | 'RAG_METADATA_NOT_STORED'
+  | 'RAG_DOCUMENT_WITHHELD'
   // `vat corpus scan`
   | 'CORPUS_ENTRY_INCOMPLETE'
   // `vat claude plugin uninstall`

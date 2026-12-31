@@ -10,8 +10,6 @@ import type { MapKinds } from '../modules/declaration.js';
 import type { ProjectConfig } from '../schemas/project-config.js';
 
 import { reachOf } from './adopter-reach.js';
-import { credentialFileOf } from './data-credential-files.js';
-import type { PlacedPath } from './extent-roots.js';
 import { compileGlobs, IN_NODE_MODULES, mapKindFor, type PathMatcher } from './router.js';
 
 interface NamedGlob { readonly glob: string; readonly matches: PathMatcher }
@@ -63,20 +61,24 @@ type MapRoute =
   | { readonly became: 'withheld'; readonly kind: MapKind; readonly why: 'keeps text' | 'not raw' }
   | { readonly became: 'mapped'; readonly kind: MapKind };
 
-/**
- * A credential file reaches a map only as `raw`: `data` reads two of them through a list of keys, and a tree would hold all.
- *
- * @param mime - The type of the file's realization
- */
-export function routeForMap(file: PlacedPath, mime: string | null, map: string, { kinds, keepsText }: MapReads, routing: MapsRouting): MapRoute {
-  const { path } = file;
+/** A file a map may be given. */
+export interface MapCandidate {
+  readonly path: string;
+  /** The type of its realization. */
+  readonly mime: string | null;
+  /** Whether it is on the list of credential files, as the router decided it. Asked only where that changes the answer. */
+  readonly isListed: () => boolean;
+}
+
+/** A credential file reaches a map only as `raw`: `data` reads two of them through a list of keys, and a tree would hold all. */
+export function routeForMap({ path, mime, isListed }: MapCandidate, map: string, { kinds, keepsText }: MapReads, routing: MapsRouting): MapRoute {
   const globs = routing.maps.get(map);
   if (globs === undefined || IN_NODE_MODULES(path) || routing.unmapped(path) || globs.exclude(path) || !globs.include(path)) return { became: 'not chosen' };
   const own = mapKindFor(path, mime, routing.jsonc);
   const parsed = own !== undefined && kinds[own] === true ? own : undefined;
   const kind = parsed ?? (kinds.raw === true ? 'raw' : undefined);
   if (kind === undefined) return { became: 'dropped' };
-  if ((parsed === undefined && !keepsText) || credentialFileOf(file) === undefined) return { became: 'mapped', kind };
+  if ((parsed === undefined && !keepsText) || !isListed()) return { became: 'mapped', kind };
   if (kinds.raw !== true) return { became: 'withheld', kind, why: 'not raw' };
   return keepsText ? { became: 'withheld', kind: 'raw', why: 'keeps text' } : { became: 'mapped', kind: 'raw' };
 }

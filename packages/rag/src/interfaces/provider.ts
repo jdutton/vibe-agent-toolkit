@@ -100,6 +100,8 @@ export interface IndexProgress {
   resourcesUpdated: number;
   /** Resources that chunked to nothing so far (see {@link IndexResult.resourcesEmpty}) */
   resourcesEmpty: number;
+  /** Resources left out so far for being on the credentials list */
+  resourcesWithheld: number;
   /** Chunks created so far */
   chunksCreated: number;
   /** Elapsed time in milliseconds */

@@ -53,7 +53,8 @@ import type { EvidenceRecord, Observation } from '../evidence/index.js';
 import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssues, type SkillFileEntry, unreadableSourceIssue } from '../files-config.js';
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
-import { readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
+import { isHtml, type PackagedOutput } from '../post-build-checks.js';
+import { isLeftUnread, leftUnreadIssues, readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
   insideAnyOf,
@@ -352,7 +353,7 @@ async function bundledText(file: string, dispatcher: ParseDispatcher): Promise<s
   const content = dispatcher.content;
   if (content === undefined) return (await readTextContent(file)).text;
   try {
-    return (await content.read(file, 'markdown')).content;
+    return (await content.read(runContentOf(dispatcher).markdownFile(file))).content;
   } catch (error) {
     if (!isParseLimitError(error)) throw error;
     return runContentOf(dispatcher).readPastCap(file);
@@ -384,6 +385,24 @@ function registryIssueAt(
 }
 
 /**
+ * The bundled markdown VAT reads, and the documents it leaves unread: an HTML page too, since the packager would
+ * rewrite its links, and a SKILL.md in a listed folder, which is itself read but whose links the walk holds none of.
+ * A build reports each at its source, so its copy is passed over here.
+ */
+function bundledDocuments(skillPath: string, files: readonly string[], context: SkillPhase, dispatcher: ParseDispatcher): { readonly read: string[]; readonly unread: string[] } {
+  const isUnread = (file: string): boolean =>
+    context === 'source' ? isLeftUnread(file, dispatcher) : context.listedSourceOf(file) !== undefined;
+  const documents = files.filter((file) => isHtml(file) || file.endsWith('.md'));
+  return {
+    read: documents.filter((file) => !isHtml(file) && !isUnread(file)),
+    unread: context === 'source' ? [skillPath, ...documents].filter(isUnread) : [],
+  };
+}
+
+/** What is validated: a skill's source, or the output the packager made of it, which carries the record of what each file is a copy of. */
+type SkillPhase = 'source' | PackagedOutput;
+
+/**
  * The registry a skill is validated against: the run's view of the skill's
  * project root (or, for a skill with no project root, of its own directory),
  * crawled once per run under the caller's ruling.
@@ -391,7 +410,7 @@ function registryIssueAt(
  * @param skillPath - Path to SKILL.md
  * @param projectRoot - The root the view covers
  * @param shared - The run's context
- * @param context - `built` for output this run wrote, which the view never holds — see {@link withOwnBundle}
+ * @param context - The packager's output, for one this run wrote, which the view never holds — see {@link withOwnBundle}
  * @returns A registry whose links are resolved and that covers `skillPath`, and
  *   every parse refusal behind it — the view's and, when a built bundle is
  *   layered over it, the bundle's (the layered copy carries only its own log)
@@ -400,14 +419,16 @@ async function registryForSkill(
   skillPath: string,
   projectRoot: string,
   shared: SkillValidationSharedContext,
-  context: 'source' | 'built',
+  context: SkillPhase,
 ): Promise<{ registry: ResourceRegistry; parseRefused: ParseRefusedResource[] }> {
   const { unreadable, outputs } = shared;
-  const base = await shared.registries.forRoot(projectRoot, { unreadable, outputs });
+  // A bundle written in no project is its own root: a crawl of it would read each copy by its new name.
+  const isOwnRoot = context !== 'source' && safePath.resolve(projectRoot) === safePath.resolve(context.dir);
+  const base = isOwnRoot ? await shared.registries.emptyRoot(projectRoot) : await shared.registries.forRoot(projectRoot, { unreadable, outputs });
   // The view "covers" the skill by directory alone — one crawled before a build wrote
   // the bundle covers it and holds none of it — so it takes the layering.
-  const registry = context === 'built' && base.getResource(safePath.resolve(skillPath)) === undefined
-    ? await withOwnBundle(base, dirname(skillPath), unreadable, outputs)
+  const registry = context !== 'source' && base.getResource(safePath.resolve(skillPath)) === undefined
+    ? await withOwnBundle(base, context, unreadable, outputs)
     : base;
   const parseRefused = registry === base
     ? base.getParseRefusedResources()
@@ -432,17 +453,18 @@ const outsideBuildOutput = crawlPathFilter(['**/*'], BUILD_OUTPUT_GLOBS);
  * never learns of the bundle.
  *
  * @param registry - The project root's view
- * @param bundleDir - The directory holding the built SKILL.md
+ * @param packaged - The bundle, and the record of what each file in it is a copy of
  * @param unreadable - The caller's ruling, for a bundle directory that cannot be listed
  * @param outputs - What the run writes: the bundle's side of any fault
  * @returns A registry that holds the bundle, links resolved
  */
 async function withOwnBundle(
   registry: ResourceRegistry,
-  bundleDir: string,
+  packaged: PackagedOutput,
   unreadable: PopulationUnreadablePolicy,
   outputs: readonly string[],
 ): Promise<ResourceRegistry> {
+  const bundleDir = packaged.dir;
   const root = registry.baseDir ?? bundleDir;
   if (!outsideBuildOutput(toForwardSlash(safePath.relative(root, safePath.join(bundleDir, 'SKILL.md'))))) return registry;
   const bundle = await crawlDirectory({
@@ -456,7 +478,10 @@ async function withOwnBundle(
     outputs,
   });
   const copies = registry.getAllResources().map((resource) => ({ ...resource, links: resource.links.map((link) => ({ ...link })) }));
-  const layered = ResourceRegistry.fromResources(root, copies, registry.config === undefined ? undefined : { config: registry.config });
+  const layered = ResourceRegistry.fromResources(root, copies, {
+    copySourceOf: (path) => packaged.sourceOf(path),
+    ...(registry.config === undefined ? {} : { config: registry.config }),
+  });
   await layered.addResources(bundle).catch((error: unknown) => {
     // A registry takes every file it reads for an input; these are the run's own output.
     if (!isFsFaultError(error)) throw error;
@@ -639,7 +664,7 @@ function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' |
  *   only the verb knows which config governs the run; `{}` when none does, or when the caller
  *   resolves those codes itself (`vat audit`)
  * @param packagingConfig - The skill's packaging configuration (depth, excludes, validation), if any
- * @param context - Whether the skill is being validated from source or built output
+ * @param context - The skill's source, or the packager's own output
  * @param shared - The run's context: its skill registries, ruling and run-wide memos. Every
  *   parse this validator makes runs on the run's one dispatcher (`shared.registries.dispatcher`)
  * @returns Validation result with active errors, warnings, and allowed issues
@@ -648,7 +673,7 @@ export async function validateSkillForPackaging(
   skillPath: string,
   resourcesValidation: ValidationConfig,
   packagingConfig: SkillPackagingConfig | undefined,
-  context: 'source' | 'built',
+  context: SkillPhase,
   shared: SkillValidationSharedContext,
 ): Promise<PackagingValidationResult> {
   const run: SkillTextRun = shared.registries;
@@ -668,7 +693,7 @@ export async function validateSkillForPackaging(
 
   // A `built` skill is VAT's own output re-read: every read of its tree the OS refuses is the
   // destination's, never the user's input. The ONE mapping; every read below takes `side`.
-  const side: FsSide = context === 'built' ? 'destination' : 'source';
+  const side: FsSide = context === 'source' ? 'source' : 'destination';
   const parsed = await parseSkillMarkdown(skillPath, side, locationRoot, run);
   const notAdmitted: NotAdmittedPolicy = { resourcesValidation, roots: { locationRoot, projectRoot } };
   if ('limit' in parsed) return parseLimitResult(skillPath, parsed.limit, packagingConfig, shared, notAdmitted);
@@ -788,7 +813,7 @@ export async function validateSkillForPackaging(
     excludeNavigationFiles,
     deferredArtifacts: deferred,
     // A built skill is this run's output: an ignore rule over it (a gitignored `out/`) hides nothing.
-    ownOutputDir: context === 'built' ? dirname(skillPath) : undefined,
+    ownOutputDir: context === 'source' ? undefined : dirname(skillPath),
     faultSide: () => side,
   };
   if (shared.gitTracker !== undefined) {
@@ -834,7 +859,8 @@ export async function validateSkillForPackaging(
   // reachable bundled doc for non-portable asset references (the agent reads
   // and copies invocations from reference files too, not just SKILL.md).
   let totalLines = skillLines;
-  const bundledMarkdown = bundledFiles.filter((file) => file.endsWith('.md'));
+  const { read: bundledMarkdown, unread } = bundledDocuments(skillPath, bundledFiles, context, run.dispatcher);
+  appendAll(rawIssues, leftUnreadIssues(unread, 'check', run.dispatcher, locationRoot));
   // Anchor contract: never hand a producer an absolute path as `location`.
   const bundledLocations = bundledMarkdown.map((file) => issueLocation(file, locationRoot));
   // Independent reads, folded below in bundle order.
@@ -889,9 +915,9 @@ export async function validateSkillForPackaging(
   }
 
   // Filter out source-only codes when validating built output
-  const filteredIssues = context === 'built'
-    ? rawIssues.filter(issue => !SOURCE_ONLY_CODES.has(issue.code))
-    : rawIssues;
+  const filteredIssues = context === 'source'
+    ? rawIssues
+    : rawIssues.filter(issue => !SOURCE_ONLY_CODES.has(issue.code));
 
   // Run through the unified validation framework.
   //

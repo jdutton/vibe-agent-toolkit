@@ -110,7 +110,8 @@ export interface DeclaredReads {
    * Some declared pairs' identities, reading no rows: a stored answer that read them is valid while
    * these are equal, and the declared set is the same one `read` holds, so a served subject still
    * declares its places. A routed pair's identity is its row-set id text; a pair with no rows has the
-   * code of its absence (`DATA_REQUEST_UNROUTED`, or its `data__routes` code).
+   * code of its absence (`DATA_REQUEST_UNROUTED`, or its `data__routes` code), marked when the
+   * credentials rule is the reason.
    *
    * @param pairs - The pairs, each in the declared set
    * @returns Each pair's identity, by {@link declaredPairKey}
@@ -207,11 +208,21 @@ export function declaredReadsOver(declared: readonly DeclaredPair[], basis: Decl
       assertDeclared(pairs);
       const identities = pairs.map((pair) => {
         const entry = resolvePair(pair, routeAt, basis);
-        return [declaredPairKey(pair), 'id' in entry ? rowSetIdText(entry.id) : entry.absent.code] as const;
+        return [declaredPairKey(pair), 'id' in entry ? rowSetIdText(entry.id) : absenceIdentity(entry.absent)] as const;
       });
       return new Map<string, string>(identities);
     }),
   };
+}
+
+/** An absence's identity: its code, and apart from every other unrouted pair one the credentials rule refuses, which a step may answer differently. */
+function absenceIdentity(absent: Extract<DeclaredAnswer<never>, { state: 'absent' }>): string {
+  return isRefusedCredential(absent) ? `${absent.code} credentials` : absent.code;
+}
+
+/** Whether a pair is absent because the credentials rule keeps its text from being read. */
+export function isRefusedCredential(absent: Extract<DeclaredAnswer<never>, { state: 'absent' }>): boolean {
+  return absent.cause === 'unrouted' && absent.reason.kind === 'credentials';
 }
 
 /**
@@ -273,13 +284,13 @@ function resolvePair(pair: DeclaredPair, routeAt: RoutesByInstance, basis: Pick<
  * @returns The variant to read, or the reason it is not routed
  */
 function routedAs(pair: DeclaredPair, { routing, roots }: Pick<DeclaredReadsBasis, 'routing' | 'roots'>): { readonly readAs: DataVariant | TsVariant } | { readonly reason: DataRequestUnroutedReason } {
+  const root = roots.find(({ id }) => id === pair.root);
+  if (root === undefined) return { reason: NOT_IN_RUN };
   if (pair.instance === 'ts') {
-    const decision = tsRouteDecision(pair.path, routing.ts);
+    const decision = tsRouteDecision({ root, path: pair.path }, routing.ts);
     if (!('variant' in decision)) return { reason: decision.unrouted === 'extension' ? { kind: 'unrouted' } : { kind: decision.unrouted } };
     return decision.variant === pair.variant ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
   }
-  const root = roots.find(({ id }) => id === pair.root);
-  if (root === undefined) return { reason: NOT_IN_RUN };
   const decision = dataRouteDecision({ root, path: pair.path }, routing.data);
   if (!('variant' in decision)) return { reason: { kind: decision.unrouted } };
   return answeredFrom(pair.variant, decision.variant) ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };

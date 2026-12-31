@@ -13,7 +13,7 @@ import type { FixtureConsumers } from './data-stage-fixture.js';
 /** One table, its rows as its schema says. */
 function table(key: string, name: string, own: z.ZodRawShape, head: boolean, primaryKey: readonly string[]): RowSetInstanceTable {
   const schema = z.object({ blob: z.string(), variant: z.string(), ...own }).strict();
-  return { key, name, head, schema, columns: Object.keys(schema.shape), primaryKey };
+  return { key, name, head, schema, columns: Object.keys(schema.shape), primaryKey, columnRoles: {} };
 }
 
 /** The entry: every file the `data` instance's routing reads as strict JSON. */

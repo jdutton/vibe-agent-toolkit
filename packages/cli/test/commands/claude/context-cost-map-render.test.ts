@@ -69,6 +69,7 @@ function rowOf(overrides: Partial<AccountedRow> = {}): AccountedRow {
     path: 'CLAUDE.md',
     tokens: 1200,
     bytes: 4800,
+    isUnread: false,
     loadClass: 'always',
     admissions: [{ kind: 'ancestry', dir: '', local: false }],
     sizeCliff: 'loaded',

@@ -59,7 +59,7 @@ import {
 import { SkillTextFactsRowSchema, SkillTextMatchRowSchema } from '../schemas/projection-skill-text.js';
 import { ResolutionContextRowSchema, ZoneProvenanceRowSchema } from '../schemas/projection-zones.js';
 
-import { OTHER, projectionRowShape, ROOT_RELATIVE_PATH, type ColumnRoles } from './column-kinds.js';
+import { FILE_TEXT, OTHER, projectionRowShape, ROOT_RELATIVE_PATH, type ColumnRoles } from './column-kinds.js';
 import type { Projection } from './projection.js';
 
 /** The field of {@link Projection} a table's rows are carried under. */
@@ -125,7 +125,7 @@ export interface ProjectionTableSpec<
   readonly columns: readonly ColumnOf<Row>[];
   /**
    * Every `text` and `json` column, classified: a path relative to the root it was observed under
-   * (or a value carrying one), or anything else. See {@link ColumnRoles}.
+   * (or a value carrying one), text of a file, or anything else. See {@link ColumnRoles}.
    */
   readonly columnRoles: ColumnRoles<ColumnOf<Row>>;
   /**
@@ -185,7 +185,7 @@ export const PROJECTION_TABLES = {
   // `roots.path` is ABSOLUTE, which is why it is `other`: it names the root, not a place in one.
   roots: table('roots', 'extent', RootRowSchema, ['id'], { id: OTHER, path: OTHER }),
   resources: table('resources', 'extent', ResourceRowSchema, ['resourceId'], {
-    resourceId: OTHER, kind: OTHER, origin: OTHER, vatId: OTHER,
+    resourceId: OTHER, kind: OTHER, origin: OTHER, vatId: FILE_TEXT,
   }),
   resourceRealizations: table('resourceRealizations', 'extent', ResourceRealizationRowSchema, ['extentId', 'path'], {
     resourceId: OTHER,
@@ -205,7 +205,7 @@ export const PROJECTION_TABLES = {
     resourceId: OTHER, extentId: OTHER,
   }, 'extentId'),
   resourceTags: table('resourceTags', 'extent', ResourceTagRowSchema, ['resourceId', 'tag', 'value', 'source'], {
-    resourceId: OTHER, tag: OTHER, value: OTHER, source: OTHER,
+    resourceId: OTHER, tag: FILE_TEXT, value: FILE_TEXT, source: OTHER,
   }),
   // `sourcePath`/`sourceLine`/`sourceRef` are in the key so two distinguishable
   // references provoking the same code at the same path — from two referrers,
@@ -226,14 +226,14 @@ export const PROJECTION_TABLES = {
     path: ROOT_RELATIVE_PATH,
     code: OTHER,
     severity: OTHER,
-    message: OTHER,
+    message: FILE_TEXT,
     resourceId: OTHER,
     sourcePath: ROOT_RELATIVE_PATH,
-    sourceRef: OTHER,
-    matchedPattern: OTHER,
+    sourceRef: FILE_TEXT,
+    matchedPattern: FILE_TEXT,
     targetFaultClass: OTHER,
     // Opaque caller data, copied verbatim and never interpreted.
-    matchedPayload: OTHER,
+    matchedPayload: FILE_TEXT,
   }, 'extentId'),
   // No context column, for the same reason `resources` and `resource_tags` have
   // none: a `paths:` glob is a fact about the rules file's IDENTITY, not about
@@ -241,8 +241,8 @@ export const PROJECTION_TABLES = {
   // closure that reaches it. Merged by primary key, never partitioned.
   claudeRulePatterns: table('claudeRulePatterns', 'extent', ClaudeRulePatternRowSchema, ['resourceId', 'ordinal'], {
     resourceId: OTHER,
-    // The glob as authored is `other`; its glob-free leading segments are a root-relative prefix.
-    pattern: OTHER,
+    // The glob as authored is `fileText`; its glob-free leading segments are a root-relative prefix.
+    pattern: FILE_TEXT,
     literalPrefix: ROOT_RELATIVE_PATH,
     witnessPath: ROOT_RELATIVE_PATH,
     status: OTHER,
@@ -256,37 +256,37 @@ export const PROJECTION_TABLES = {
     parameterSet: ROOT_RELATIVE_PATH,
   }, 'contextId'),
   blobs: table('blobs', 'blob', BlobRowSchema, ['contentKey'], {
-    contentKey: OTHER, encoding: OTHER, encodingSource: OTHER, frontmatterError: OTHER, frontmatter: OTHER,
-    frontmatterValue: OTHER, anchors: OTHER,
+    contentKey: OTHER, encoding: OTHER, encodingSource: OTHER, frontmatterError: FILE_TEXT, frontmatter: FILE_TEXT,
+    frontmatterValue: FILE_TEXT, anchors: FILE_TEXT,
   }),
   // `rawRef` and `text` are what an author wrote, never resolved against a root.
   blobReferences: table('blobReferences', 'blob', BlobReferenceRowSchema, ['blob', 'ordinal'], {
-    blob: OTHER, rawRef: OTHER, text: OTHER, syntacticForm: OTHER, variableExpansion: OTHER,
+    blob: OTHER, rawRef: FILE_TEXT, text: FILE_TEXT, syntacticForm: OTHER, variableExpansion: OTHER,
   }),
   blobSections: table('blobSections', 'blob', BlobSectionRowSchema, ['blob', 'ordinal'], {
-    blob: OTHER, title: OTHER, slug: OTHER,
+    blob: OTHER, title: FILE_TEXT, slug: FILE_TEXT,
   }),
   blobConditions: table('blobConditions', 'blob', BlobConditionRowSchema, ['blob', 'code', 'ordinal', 'line', 'message'], {
-    blob: OTHER, code: OTHER, severity: OTHER, message: OTHER,
+    blob: OTHER, code: OTHER, severity: OTHER, message: FILE_TEXT,
   }),
   // ⛔ `blob` FIRST in both keys: a store keys every blob-tier select, delete
   // and eviction on a blob-scoped table's first primary-key column.
   // Partitioned by `harness`: derived lazily, per `(blob, harness)` a run reaches.
   // `paths` are the globs as authored, like `claude_rule_patterns.pattern`.
   harnessBlobFacts: table('harnessBlobFacts', 'blob', HarnessBlobFactsRowSchema, ['blob', 'harness'], {
-    blob: OTHER, harness: OTHER, paths: OTHER,
+    blob: OTHER, harness: OTHER, paths: FILE_TEXT,
   }, undefined, 'harness'),
   harnessBlobImports: table('harnessBlobImports', 'blob', HarnessBlobImportRowSchema, ['blob', 'harness', 'ordinal'], {
-    blob: OTHER, harness: OTHER, rawRef: OTHER, target: OTHER,
+    blob: OTHER, harness: OTHER, rawRef: FILE_TEXT, target: FILE_TEXT,
   }, undefined, 'harness'),
   // No partition column: a markdown parse produces the whole record, so these
   // are written with the blob's other rows and replaced by the same write.
   // `h1` and `matchText` are text as authored, never resolved against a root.
   skillTextFacts: table('skillTextFacts', 'blob', SkillTextFactsRowSchema, ['blob'], {
-    blob: OTHER, h1: OTHER, frontmatterFence: OTHER,
+    blob: OTHER, h1: FILE_TEXT, frontmatterFence: OTHER,
   }),
   skillTextMatches: table('skillTextMatches', 'blob', SkillTextMatchRowSchema, ['blob', 'ordinal'], {
-    blob: OTHER, family: OTHER, patternId: OTHER, matchText: OTHER, loneSurrogates: OTHER,
+    blob: OTHER, family: OTHER, patternId: OTHER, matchText: FILE_TEXT, loneSurrogates: FILE_TEXT,
   }),
 } as const satisfies { readonly [Name in ProjectionTableName]: ProjectionTableSpec<Name, ProjectionRow<Name>> };
 

@@ -102,6 +102,9 @@ import { Ajv, type Options as AjvOptions, type ValidateFunction } from 'ajv';
 
 import { createAjvWithUriFormats } from './ajv-factory.js';
 import { ajvKey, normalizeId, resolveRef, type UriResolver } from './ajv-keys.js';
+import { quotableParserError } from './parser-error.js';
+import { type ResolvedPlace, resolvePlace } from './projection/identity.js';
+import { decideFile, isWithheld, wayOffCredentialsList } from './projection/router.js';
 import { sanitizePaths, showPath } from './schema-message-paths.js';
 import { makeSchemaPermissive } from './schema-permissive.js';
 import type { CollectionValidation, ValidationMode } from './schemas/project-config.js';
@@ -552,14 +555,16 @@ class SchemaReader {
   }
 
   /**
-   * The real path of the file at `path`, located through the guarded seam (every
+   * The file at `path` and its real path, located through the guarded seam (every
    * link's text read, under the host's rules, before the kernel follows it), or
    * undefined when nothing is there.
    */
-  realFile(path: string, site: RefSite): string | undefined {
+  realFile(path: string, site: RefSite): ResolvedPlace | undefined {
     const at = { ...site, path };
     try {
-      return this.produced(realpathNativeSync(this.produced(path), this.baseDir ?? dirname(path)));
+      const place = resolvePlace(this.produced(path), this.baseDir ?? dirname(path));
+      this.produced(place.real);
+      return place;
     } catch (error) {
       if (isLinkChainRefusedError(error)) {
         throw this.fail('unreadable', at, `${this.shown(path)} is reached through a link to a network or device path; VAT never reads a schema from one`, error);
@@ -570,21 +575,26 @@ class SchemaReader {
     }
   }
 
-  /** The real path of `path`, which must be there. */
-  requireFile(path: string, site: RefSite): string {
-    const real = this.realFile(path, site);
-    if (real === undefined) throw this.fail('unresolved', { ...site, path }, `names no file: ${this.shown(path)}`);
-    return real;
+  /** {@link realFile} of a `path` that must be there. */
+  requireFile(path: string, site: RefSite): ResolvedPlace {
+    const place = this.realFile(path, site);
+    if (place === undefined) throw this.fail('unresolved', { ...site, path }, `names no file: ${this.shown(path)}`);
+    return place;
   }
 
   /**
    * Read, decode (BOM-safe, through the one decoder) and parse one schema file,
    * parsed by the extension it was named by. A message about the root names no
-   * file: the root's message already names it.
+   * file: the root's message already names it. A file on the credentials list is not opened:
+   * a schema's values are quoted by what it refuses, and are in the key of what it is stored for.
    */
-  readSchema(path: string, real: string, site: RefSite): ReadSchema {
+  readSchema(place: ResolvedPlace, site: RefSite): ReadSchema {
+    const { path, real } = place;
     const at = { ...site, path };
     const file = site.referrer === undefined ? '' : `${this.shown(path)} `;
+    if (isWithheld(decideFile(path, null, undefined, place))) {
+      throw this.fail('unreadable', at, `${file}is on the list of files that hold credentials, so VAT reads no schema from it. ${wayOffCredentialsList(path)}`);
+    }
     const parse = SCHEMA_PARSERS.get(extname(path).toLowerCase());
     if (parse === undefined) {
       throw this.fail('unsupported', at, `${file}is neither JSON (.json) nor YAML (.yaml, .yml)`);
@@ -608,7 +618,8 @@ class SchemaReader {
     try {
       parsed = parse(text);
     } catch (error) {
-      throw this.fail('invalid', at, `${file}does not parse: ${messageOf(error)}`, error);
+      const quotable = quotableParserError(error, path);
+      throw this.fail('invalid', at, `${file}does not parse: ${quotable.message}`, quotable);
     }
     if (typeof parsed === 'boolean' || (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed))) {
       return { schema: parsed, bytesDigest: textDigest(text) };
@@ -617,12 +628,6 @@ class SchemaReader {
   }
 }
 
-
-/** Where a file to load was found: the path it was reached at, and its real path. */
-interface Located {
-  readonly path: string;
-  readonly real: string;
-}
 
 /** A relative `$ref` the location rule found a file for. */
 interface ReachedByPath {
@@ -652,7 +657,7 @@ class ClosureCompile extends SchemaReader {
   /** Where each resolved reference was written, so a reference Ajv cannot resolve is named as written. */
   readonly sites = new Map<string, RefSite>();
   /** Where the location rule found each `$ref` text from each folder. */
-  readonly locations = new Map<string, Located>();
+  readonly locations = new Map<string, ResolvedPlace>();
   readonly ajv: Ajv;
   /** Ajv's own URI resolver, so every key here is the key Ajv computes. */
   readonly uri: UriResolver;
@@ -745,10 +750,10 @@ class ClosureCompile extends SchemaReader {
    * the same file. `root` is the root as {@link loadSchema} already read it, so
    * one read both picks the Ajv build and enters the closure.
    */
-  admit(located: Located, site: RefSite, root?: ReadSchema & { readonly shown: string }): LoadingFile {
+  admit(located: ResolvedPlace, site: RefSite, root?: ReadSchema & { readonly shown: string }): LoadingFile {
     const known = this.byRealPath.get(located.real);
     if (known !== undefined) return known;
-    const { schema, bytesDigest } = root ?? this.readSchema(located.path, located.real, site);
+    const { schema, bytesDigest } = root ?? this.readSchema(located, site);
     const shown = root?.shown;
     const uri = ajvKey(this.uri, pathToFileURL(located.real).href);
     const id = declaredId(schema);
@@ -807,7 +812,7 @@ class ClosureCompile extends SchemaReader {
     }
     const folder = toForwardSlash(dirname(writer.real));
     this.refuseIdRedirect(writer, folder, fact, key, site);
-    let located: Located;
+    let located: ResolvedPlace;
     try {
       located = this.locate(folder, uriPart, site);
     } catch (error) {
@@ -835,19 +840,12 @@ class ClosureCompile extends SchemaReader {
    *
    * @throws {SchemaLoadError} when the text names no file or one VAT will not read
    */
-  locate(folder: string, uriPart: string, site: RefSite): Located {
+  locate(folder: string, uriPart: string, site: RefSite): ResolvedPlace {
     const memo = `${folder}\n${uriPart}`;
     const known = this.locations.get(memo);
     if (known !== undefined) return known;
     const { path, beside } = this.besidePath(folder, uriPart, site);
-    const besideReal = this.realFile(beside, site);
-    let located: Located;
-    if (besideReal === undefined) {
-      const viaPackage = this.resolveAsset(path, folder, site);
-      located = { path: viaPackage, real: this.requireFile(viaPackage, site) };
-    } else {
-      located = { path: beside, real: besideReal };
-    }
+    const located = this.realFile(beside, site) ?? this.requireFile(this.resolveAsset(path, folder, site), site);
     this.locations.set(memo, located);
     return located;
   }
@@ -961,7 +959,7 @@ class ClosureCompile extends SchemaReader {
       if (error instanceof TypeError || error instanceof URIError) return;
       throw error;
     }
-    const real = this.realFile(keyPath, site);
+    const real = this.realFile(keyPath, site)?.real;
     if (real === undefined || real === held.file.real) return;
     const holder = held.by === 'id' ? 'the $id of ' + held.file.shown : describeOwner(held);
     throw this.fail(
@@ -1226,8 +1224,8 @@ export function loadSchema(specifier: string, baseDir: string, options: SchemaCo
   const reader = new SchemaReader(baseDir);
   reader.refuseNetworkText(specifier, rootSite);
   const path = reader.resolveAsset(specifier, baseDir, rootSite);
-  const located: Located = { path, real: reader.requireFile(path, rootSite) };
-  const rootRead = reader.readSchema(located.path, located.real, rootSite);
+  const located = reader.requireFile(path, rootSite);
+  const rootRead = reader.readSchema(located, rootSite);
   const compile = new ClosureCompile(baseDir, options, rootRead.schema);
   const key = compile.admit(located, rootSite, { ...rootRead, shown: specifier }).uri ?? '';
   return compile.result(key, compile.compile(key));

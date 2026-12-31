@@ -223,7 +223,7 @@ describe('a query', () => {
 
 describe('a project that lies in a folder whose files hold credentials', () => {
   const globs = ['**/*.yml', '**/*.json'];
-  const maps = { raw_text: { module: './tools/lines.ts', include: globs }, raw_stops: { module: './tools/throws.ts', include: globs } };
+  const maps = { raw_text: { module: './tools/lines.ts', include: globs }, raw_stops: { module: './tools/throws.ts', include: globs }, raw_words: { module: './tools/words.ts', include: globs } };
   const checks = {
     text: { description: 'text', sql: 'SELECT text FROM raw_text__lines UNION SELECT CAST(at AS TEXT) FROM raw_stops__hits' },
     data: { description: 'data', sql: 'SELECT path, scalarText FROM data__nodes JOIN data__routes USING (blob)' },
@@ -234,13 +234,16 @@ describe('a project that lies in a folder whose files hold credentials', () => {
     const files = {
       'vibe-agent-toolkit.config.yaml': configOf({ maps, checks, unmapped: [], extractors: { data: { include: globs } } }),
       'tools/lines.ts': TREE['tools/lines.ts'], 'tools/throws.ts': TREE['tools/throws.ts'],
+      'tools/words.ts': moduleOf("{ words: { word: { type: 'text', oneOf: ['token', 'none'] } } }", "return { words: [{ word: text.includes('token') ? 'token' : 'none' }] };"),
       [secret]: `{"token":"${TOKEN}"}\n`, 'app.yml': 'a: 1\n',
     };
     const at = dirs.plantTree(files, '.config');
-    const { rows, findings } = await askAll(at, ['SELECT path, state, code FROM raw_text__routes ORDER BY path', 'SELECT path FROM data__routes']);
+    const { rows, findings } = await askAll(at, ['SELECT path, state, code FROM raw_text__routes ORDER BY path', 'SELECT path FROM data__routes', 'SELECT path, word FROM raw_words__words ORDER BY path']);
     expect(rows).toEqual([
       [{ path: 'app.yml', state: 'facts', code: null }, { path: secret, state: 'refused', code: 'MAP_CREDENTIAL_FILE' }],
       [{ path: 'app.yml' }],
+      // A map that keeps no free text is given it, and its rows are stored: a word is one its own module lists.
+      [{ path: 'app.yml', word: 'none' }, { path: secret, word: 'token' }],
     ]);
     const said = await run(at, checks);
     expect(unownedOf(said)).toEqual(expect.arrayContaining([`DATA_CREDENTIAL_FILE_NOT_ROUTED ${secret}`, `MAP_FILE_NO_ROWS ${secret}`]));

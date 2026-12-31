@@ -5,13 +5,14 @@
  * source's config while the entry is scanned; the source itself is never written.
  */
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { keyedRecord } from '@vibe-agent-toolkit/schema';
 import { shownUrl } from '@vibe-agent-toolkit/utils';
 import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 import { z } from 'zod';
 
-import { CommandRefusalError, errorMessageOf } from '../../utils/command-refusal.js';
-import { readOperatorFile } from '../../utils/project-root-policy.js';
+import { CommandRefusalError } from '../../utils/command-refusal.js';
+import { readOperatorFile, refuseListedOperatorFile } from '../../utils/project-root-policy.js';
 
 const ValidationAllowEntrySchema = z.strictObject({
   code: z.string().min(1),
@@ -60,7 +61,8 @@ function parseSeed(path: string, raw: string): Seed {
   try {
     parsed = yaml.parse(raw);
   } catch (error) {
-    throw seedInvalid(path, errorMessageOf(error), error);
+    const quotable = quotableParserError(error, path);
+    throw seedInvalid(path, quotable.message, quotable);
   }
   const result = SeedSchema.safeParse(parsed);
   if (!result.success) throw seedInvalid(path, result.error.message, result.error);
@@ -71,11 +73,12 @@ function parseSeed(path: string, raw: string): Seed {
  * Load and validate `corpus/seed.yaml` (or another seed-shaped YAML file).
  *
  * @throws {CommandRefusalError} `USAGE_INVALID` when the file is not there (the
- *   argument names nothing); `INPUT_UNREADABLE` when the OS refuses it;
+ *   argument names nothing) or is on the credentials list; `INPUT_UNREADABLE` when the OS refuses it;
  *   `CONFIG_INVALID` for malformed YAML, a schema violation, or a duplicate
  *   `source` or `name`
  */
 export function loadSeedFile(path: string): Seed {
+  refuseListedOperatorFile(path, 'Seed file');
   const raw = readOperatorFile(path, { origin: 'argument', message: `Seed file not found: ${path}` });
   const seed = parseSeed(path, raw);
 

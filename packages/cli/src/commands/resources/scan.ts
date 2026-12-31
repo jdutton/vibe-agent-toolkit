@@ -3,7 +3,7 @@
  */
 
 import { type ContentKey, type CrawlSourceKind, notAdmittedCount, notAdmittedFindings, notAdmittedInScope } from '@vibe-agent-toolkit/resources';
-import { buildReport, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { buildReport, resolveFindings, toFindings, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
@@ -66,6 +66,8 @@ export interface ScanPayloadInput {
    * scan that omits them reports the survivors as the whole population.
    */
   notAdmitted: { readonly count: number; readonly findings: readonly ValidationIssue[] };
+  /** The documents among `resources` on the credentials list, whose links and headings no one counted. */
+  withheld: readonly ValidationIssue[];
   /** Resources per collection; `{}` when the project configures none. */
   collections: Record<string, { resourceCount: number }>;
   verbose: boolean;
@@ -93,12 +95,12 @@ function countHeadings(headings: readonly HeadingWithChildren[]): number {
  *
  * `examined` is the number of files scanned — the denominator the lab's
  * population facet reads, beside `data.files`: the admitted files plus every
- * one the crawl enumerated and did not admit. Those are the scan's only
- * findings, one each at its configured severity (an error by default, so exit
- * 1); a scan of nothing gets the writer's run-integrity refusal.
+ * one the crawl enumerated and did not admit. Those are findings, one each at its
+ * configured severity (an error by default, so exit 1), and so is each document
+ * left unread for being on the credentials list (a warning); a scan of nothing gets the writer's run-integrity refusal.
  */
 export function buildScanReport(input: ScanPayloadInput): ResourcesScanReport {
-  const { resources, root, extentSource, durationMs, collections, verbose, notAdmitted } = input;
+  const { resources, root, extentSource, durationMs, collections, verbose, notAdmitted, withheld } = input;
 
   const data: ResourcesScanData = {
     // Stated once, and the only absolute path in the document.
@@ -118,10 +120,10 @@ export function buildScanReport(input: ScanPayloadInput): ResourcesScanReport {
     );
   }
 
-  // `vat resources scan` offers no `--strict`; its only findings are the files it could not admit.
+  // `vat resources scan` offers no `--strict`.
   return buildReport({
     examined: resources.length + notAdmitted.count,
-    findings: toFindings([...notAdmitted.findings]),
+    findings: toFindings([...notAdmitted.findings, ...withheld]),
     data,
     gate: { strict: false },
     durationMs,
@@ -185,10 +187,12 @@ export async function scanCommand(
           config?.resources?.validation ?? {},
         ),
       };
-      reportFindings(notAdmitted.findings, { verbose: true, write: logger.warn });
+      const withheld = resolveFindings(registry.withheldDocuments(resources), config?.resources?.validation ?? {});
+      reportFindings([...notAdmitted.findings, ...withheld], { verbose: true, write: logger.warn });
 
       return buildScanReport({
         notAdmitted,
+        withheld,
         resources,
         root: projectRoot,
         extentSource: population.extentSource,

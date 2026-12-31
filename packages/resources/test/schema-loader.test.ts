@@ -10,6 +10,7 @@
 import { chmodSync, existsSync } from 'node:fs';
 import nodeOs from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
@@ -509,6 +510,43 @@ function packageWithRelativeRef(dir: string, extra: Record<string, object> = {})
     ...extra,
   });
 }
+
+const TOLD = 'zqMadeUpConst';
+const HOLDING = { const: TOLD };
+
+/** The refusal of `specifier`, which quotes nothing of the file. */
+function listedRefusal(dir: string, specifier: string): SchemaLoadError {
+  const error = sanitizedLoadError(dir, STRICT, specifier);
+  expect(inspect(error, { depth: null })).not.toContain(TOLD);
+  return error;
+}
+
+describe('loadSchema: a file on the credentials list', () => {
+  const suite = setupTempDirTestSuite('schema-loader-listed-');
+  beforeEach(suite.beforeEach);
+  afterEach(suite.afterEach);
+  it.each(['sch/credentials.json', 'sch/auth.json', 'sch/.env.yaml', '.ssh/s.json'])('is no schema, whether %s parses or not', (name) => {
+    for (const content of [HOLDING, `{ "const": ${TOLD}: `]) {
+      writeSchemaFiles(suite.tempDir, { [name]: content });
+
+      expect(listedRefusal(suite.tempDir, name)).toMatchObject({ reason: 'unreadable', message: expect.stringMatching(/list of files that hold credentials.*(?:Rename|Move) the file/) as string });
+    }
+  });
+
+  it('is none for a $ref either, which names it', () => {
+    writeSchemaFiles(suite.tempDir, { [ROOT]: titleRefSchema('./credentials.json'), 'credentials.json': HOLDING });
+
+    expect(listedRefusal(suite.tempDir, ROOT).message).toMatch(/credentials\.json is on the list/);
+  });
+
+  it.skipIf(symlinkCapability() === null)('is none under an ordinary name that links to it', () => {
+    writeSchemaFiles(suite.tempDir, { 'credentials.json': HOLDING });
+    const links = symlinkCapability();
+    if (links !== null) createSymlink(links, 'credentials.json', safePath.join(suite.tempDir, 'plain.json'), 'file');
+
+    expect(listedRefusal(suite.tempDir, 'plain.json').reason).toBe('unreadable');
+  });
+});
 
 describe('loadSchema: a file resolves its refs beside where it really is', () => {
   const suite = setupTempDirTestSuite('schema-loader-base-');

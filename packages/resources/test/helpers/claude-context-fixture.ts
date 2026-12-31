@@ -43,7 +43,7 @@
 import { forEachInOrder, safePath } from '@vibe-agent-toolkit/utils';
 import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 
-import { computeContentKey, keyContent, type ContentKey } from '../../src/content-key.js';
+import { computeContentKey, type ContentKey } from '../../src/content-key.js';
 import { parseMarkdownContent } from '../../src/link-parser.js';
 import { mimeTypeForPath } from '../../src/mime-type.js';
 import { blobRowFor, harnessRowsFor } from '../../src/projection/blob-facts.js';
@@ -74,6 +74,7 @@ import type { RunContentSource } from '../../src/projection/run-population.js';
 import type { BlobReferenceRow, ReferenceSyntacticForm } from '../../src/schemas/projection-blobs.js';
 import type { ResourceRealizationRow } from '../../src/schemas/projection-resources.js';
 import type { JsonValue } from '../../src/schemas/projection-shared.js';
+import { testKeyed } from '../../src/testing/test-content-key.js';
 
 /** One reference candidate to plant in a fixture blob (the hand-built path). */
 export interface FixtureRef {
@@ -428,7 +429,7 @@ export function contentSourceOver(root: string, files: Readonly<Record<string, s
   return {
     read: (entry) => {
       const text = byPath.get(entry.absolutePath);
-      return Promise.resolve(text === undefined ? null : keyContent(text, 'markdown'));
+      return Promise.resolve(text === undefined ? null : testKeyed(text, 'markdown'));
     },
   };
 }

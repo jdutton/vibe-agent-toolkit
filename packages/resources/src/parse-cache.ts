@@ -128,7 +128,7 @@ import { countWork, fsFaultOf, isPathAbsentError, isVatError, parseEnvBoolean, s
 import { CACHE_ENV, markVatCacheRoot, outside, readEnv, renameFileAtomicAs } from '@vibe-agent-toolkit/utils/io';
 
 import { parseCacheDirectory } from './cache-namespace.js';
-import { type ContentKey, contentKeyParts, type KeyedContent, parseContentKey } from './content-key.js';
+import { type ContentKey, contentKeyParts, isWithheldKey, type KeyedContent, parseContentKey } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue, FRONTMATTER_VALUE_MALFORMED } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
@@ -163,11 +163,15 @@ const SHARD_LENGTH = 2;
  * below. No well-formed key holds `..`, so the real shape rules that out
  * structurally. An unexpected shape is treated as a miss/no-op.
  *
+ * So is a key that says `withheld`: no entry is written or read for a file on the credentials list,
+ * whichever parser a lane ran over it. Every write of this cache, the worker's included, asks here.
+ *
  * @param key - What a caller handed in as a key
- * @returns Whether it is a well-formed key, safe to join into a path
+ * @returns Whether an entry may be filed under it: well formed, safe to join into a path, and not withheld
  */
-function isSafeKey(key: string): boolean {
-  return parseContentKey(key) !== undefined;
+function isFileable(key: string): boolean {
+  const parsed = parseContentKey(key);
+  return parsed !== undefined && !isWithheldKey(parsed);
 }
 
 /**
@@ -474,7 +478,7 @@ export class ParseCache {
     // Before the brackets, deliberately: a disabled cache and an unusable key
     // touch no disk, so charging `cache-read-io` here would publish a
     // per-document read cost for a run that never read anything.
-    if (!this.enabled || !isSafeKey(keyed.key)) return null;
+    if (!this.enabled || !isFileable(keyed.key)) return null;
 
     let raw: string;
     const readStartedAt = parseTimingStart();
@@ -572,7 +576,7 @@ export class ParseCache {
    */
   async [PERSIST](key: ContentKey, result: ParseResult): Promise<boolean> {
     // Outside the bracket for the same reason `get`'s guards are — see there.
-    if (!this.enabled || !isSafeKey(key)) return false;
+    if (!this.enabled || !isFileable(key)) return false;
     if (!storableUnderDefaultLimits(result.sizeBytes, result)) return false;
 
     const startedAt = parseTimingStart();

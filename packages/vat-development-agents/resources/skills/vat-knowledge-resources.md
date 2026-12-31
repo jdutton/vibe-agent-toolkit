@@ -374,7 +374,7 @@ It joins `ts_imports` on `(root, path, ordinal)`, and the `tsconfig_*` refusal r
 ### `ts__*` and `ts_imports`: TypeScript and JavaScript module syntax as rows
 
 Read only when a statement names one. Every git-content `.ts`, `.mts`, `.cts`, `.tsx`, `.js`,
-`.jsx`, `.mjs` and `.cjs` file outside `**/node_modules/**` is routed by extension (case-sensitive;
+`.jsx`, `.mjs` and `.cjs` file outside `**/node_modules/**` and not on the credentials list (`.env.js`; `check` names each: `TS_CREDENTIAL_FILE_NOT_ROUTED`) is routed by extension (case-sensitive;
 declaration files as `dts`), and parsed by the TypeScript VAT ships, never a program and never the
 project's own. Route files away with `resources.extractors.ts.exclude`; there is no `include`.
 Stored, keyed by `blob` and `variant`: `ts__files` (`moduleSyntax`, `hasJsx`,

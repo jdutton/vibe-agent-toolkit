@@ -12,7 +12,7 @@ import { basename, dirname } from 'node:path';
 
 import { linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
+import { realpathNativeSync, walkedPlaceSync } from '@vibe-agent-toolkit/utils/io';
 import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
 /** Hex characters kept from a SHA-256 digest. 128 bits — collision-free at any corpus size. */
@@ -40,10 +40,105 @@ export function resolveRootPath(absoluteRootPath: string): string {
   return realPathOrSelf(root, root);
 }
 
+/**
+ * Where a file really lies: links followed, or as near to it as the filesystem says. Read off the run's one walk of the
+ * tree, at a fifth of a `realpath`; that is asked when the walk fails, and of a spelling the disk may hold another way.
+ */
+export function realPlaceOf(absolutePath: string, root: RunRoot | undefined): string {
+  const path = safePath.resolve(absolutePath);
+  return walkOf(path, root) ?? realPathOrSelf(path, treeOf(path, root));
+}
+
+/** The tree a path's links are read beneath: its root, or its own folder outside that. */
+function treeOf(path: string, root: RunRoot | undefined): string {
+  return root === undefined || relativeEscapesRoot(safePath.relative(root.real, path)) ? safePath.resolve(path, '..') : root.real;
+}
+
+/** Where the walk of a path's links ends, unless it fails or only the disk can say what that place is called. */
+function walkOf(absolutePath: string, root: RunRoot | undefined): string | undefined {
+  const path = safePath.resolve(absolutePath);
+  if (mayBeSpeltAnotherWay(path, root)) return undefined;
+  const end = tryWalk(path, treeOf(path, root));
+  return end === undefined || mayBeSpeltAnotherWay(end, root) ? undefined : end;
+}
+
+/**
+ * Whether the disk may hold a path by another spelling than a change of case: a name Windows cut short (`ENV~1.MD`), or a
+ * letter a Mac's disk takes for others (a sharp s for `ss`). The root is not looked at: its spelling is the disk's own.
+ */
+function mayBeSpeltAnotherWay(path: string, root: RunRoot | undefined): boolean {
+  return /[~\u0080-\uFFFF]/.test(root === undefined ? path : safePath.relative(root.real, path));
+}
+
+/** Where one path really lies, as {@link lookUpPlace} found it: only that makes one, so holding one is having looked. */
+class LookedUpPlace {
+  readonly #absolutePath: string;
+  readonly #real: string;
+  /** Where the walk of its links ended, for a later call that would walk them again; nothing when it did not end at a file. */
+  readonly walkedTo: string | undefined;
+
+  constructor(absolutePath: string, root: RunRoot | undefined) {
+    this.#absolutePath = absolutePath;
+    this.walkedTo = walkOf(absolutePath, root);
+    this.#real = this.walkedTo ?? realPlaceOf(absolutePath, root);
+  }
+
+  /** Where `absolutePath` really lies, or nothing when this is said of another path. */
+  realPlaceOf(absolutePath: string): string | undefined {
+    return absolutePath === this.#absolutePath ? this.#real : undefined;
+  }
+}
+export type { LookedUpPlace };
+
+/** {@link realPlaceOf}, kept: for a run that asks about one file more than once. */
+export function lookUpPlace(absolutePath: string, root: RunRoot | undefined): LookedUpPlace {
+  return new LookedUpPlace(absolutePath, root);
+}
+
+/**
+ * Where one path really lies by the OS's own word, for a lane that reads the file there: making one is asking, so holding
+ * one is having asked, and what is read is what was judged. A path that names nothing, or a link refused, throws.
+ */
+class ResolvedPlace {
+  readonly path: string;
+  readonly real: string;
+
+  constructor(path: string, within: string) {
+    this.path = path;
+    this.real = realpathNativeSync(path, within);
+  }
+
+  /** Where `absolutePath` really lies, or nothing when this is said of another path. */
+  realPlaceOf(absolutePath: string): string | undefined {
+    return absolutePath === this.path ? this.real : undefined;
+  }
+}
+export type { ResolvedPlace };
+
+export function resolvePlace(path: string, within: string): ResolvedPlace {
+  return new ResolvedPlace(path, within);
+}
+
+/** {@link walkedPlaceSync}, or nothing when the OS refuses: as {@link tryRealPath} has it. */
+function tryWalk(path: string, within: string): string | undefined {
+  try {
+    return walkedPlaceSync(path, within);
+  } catch (error) {
+    linkResolutionFault(error);
+    return undefined;
+  }
+}
+
 declare const SETTLED: unique symbol;
 
 /** A path as {@link resolveRootPath} gave it: links followed, one spelling whichever way it was reached. */
 export type RealPath = string & { readonly [SETTLED]: true };
+
+/**
+ * A root as the run was asked for it, before `RunContentCache.rootOf` settles it. A {@link RealPath} is
+ * refused: it has lost the path typed, which can be what makes a file under it a credentials file.
+ */
+export type AskedRoot = string & { readonly [SETTLED]?: never };
 
 /**
  * A root as a run holds it. Files are found, keyed and read under {@link real}. {@link typed} is for what a user reads,

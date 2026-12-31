@@ -12,6 +12,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import type { EmbeddingProvider } from '@vibe-agent-toolkit/rag';
 import type { ContentTransformOptions, LinkType, ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import { computeContentKey, NO_GIT_MEMBERS, parseFileCached, parserKindForPath, RunContentCache } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createTempDirAsync } from '@vibe-agent-toolkit/utils/testing';
 import { expect } from 'vitest';
@@ -49,7 +50,7 @@ export async function createTestResource(
   filePath: string,
   resourceId = 'test-1'
 ): Promise<ResourceMetadata> {
-  const parseResult = await parseFileCached(filePath, 'markdown', { dispatcher: undefined });
+  const parseResult = await parseFileCached(testDecision(filePath, 'markdown'), { dispatcher: undefined });
   return {
     id: resourceId,
     filePath,

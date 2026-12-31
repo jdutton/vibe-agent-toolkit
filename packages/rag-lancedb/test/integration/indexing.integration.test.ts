@@ -26,6 +26,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 
 import { computeContentKey } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { RAG_DATABASE_UNREADABLE_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ZodObject, z } from 'zod';
@@ -55,7 +56,7 @@ async function indexTestChunksWithMetadata<TMetadata extends Record<string, unkn
 
   const resource = await createTestResource(doc, 'test-doc');
   const parseResult = await import('@vibe-agent-toolkit/resources').then((m) =>
-    m.parseFileCached(doc, 'markdown', { dispatcher: undefined })
+    m.parseFileCached(testDecision(doc, 'markdown'), { dispatcher: undefined })
   );
   const chunks = chunkResource(
     { ...resource, content: parseResult.content, frontmatter: {} },
@@ -488,7 +489,7 @@ Content for section 4 with even more text.`
       // Index security document
       const securityResource = await createTestResource(securityDoc, 'security-doc');
       const securityParseResult = await import('@vibe-agent-toolkit/resources').then((m) =>
-        m.parseFileCached(securityDoc, 'markdown', { dispatcher: undefined })
+        m.parseFileCached(testDecision(securityDoc, 'markdown'), { dispatcher: undefined })
       );
       const securityChunks = chunkResource(
         { ...securityResource, content: securityParseResult.content, frontmatter: {} },
@@ -522,7 +523,7 @@ Content for section 4 with even more text.`
       // Index API document
       const apiResource = await createTestResource(apiDoc, 'api-doc');
       const apiParseResult = await import('@vibe-agent-toolkit/resources').then((m) =>
-        m.parseFileCached(apiDoc, 'markdown', { dispatcher: undefined })
+        m.parseFileCached(testDecision(apiDoc, 'markdown'), { dispatcher: undefined })
       );
       const apiChunks = chunkResource(
         { ...apiResource, content: apiParseResult.content, frontmatter: {} },
@@ -980,7 +981,7 @@ This document covers authentication and authorization.`
 
       // Manually parse to get frontmatter (simulating what ResourceRegistry does)
       await import('@vibe-agent-toolkit/resources').then((m) =>
-        m.parseFileCached(fileWithFrontmatter, 'markdown', { dispatcher: undefined })
+        m.parseFileCached(testDecision(fileWithFrontmatter, 'markdown'), { dispatcher: undefined })
       );
 
       // Verify frontmatter is actually in the resource before indexing

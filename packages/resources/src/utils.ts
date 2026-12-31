@@ -551,6 +551,12 @@ export function decodeJsonPointerSegment(segment: string): string {
   return segment.replaceAll('~1', '/').replaceAll('~0', '~');
 }
 
+/** The keys and indexes a JSON Pointer names, in order; none for the root's. */
+export function jsonPointerSegments(pointer: string): string[] {
+  // eslint-disable-next-line local/no-hardcoded-path-split -- JSON Pointer RFC 6901 delimiter, not a file path
+  return pointer === '' ? [] : pointer.slice(1).split('/').map(decodeJsonPointerSegment);
+}
+
 /**
  * Format a JSON Pointer (RFC 6901) as developer-friendly dotted notation.
  *
@@ -562,12 +568,8 @@ export function decodeJsonPointerSegment(segment: string): string {
  *   formatJsonPointerAsDotted('')                       // ''
  */
 export function formatJsonPointerAsDotted(pointer: string): string {
-  if (pointer === '') return '';
-  // eslint-disable-next-line local/no-hardcoded-path-split -- JSON Pointer RFC 6901 delimiter, not a file path
-  const segments = pointer.slice(1).split('/').map(decodeJsonPointerSegment);
-
   let out = '';
-  for (const seg of segments) {
+  for (const seg of jsonPointerSegments(pointer)) {
     if (isCanonicalArrayIndex(seg)) {
       out += `[${seg}]`;
     } else {

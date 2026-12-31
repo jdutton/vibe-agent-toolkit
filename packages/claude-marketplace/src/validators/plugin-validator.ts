@@ -10,6 +10,7 @@ import {
 	resolveAnchorRoot,
 	type ValidationResult,
 } from '@vibe-agent-toolkit/agent-skills';
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, parseShippedJson, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { openForReading } from '@vibe-agent-toolkit/utils/io';
@@ -140,7 +141,7 @@ export async function validatePlugin(
 		issues.push({
 			severity: 'error',
 			code: 'PLUGIN_INVALID_JSON',
-			message: `Failed to parse plugin.json: ${error instanceof Error ? error.message : 'Unknown error'}`,
+			message: `Failed to parse plugin.json: ${quotableParserError(error, pluginJsonPath).message}`,
 			location,
 			fix: 'Fix JSON syntax errors in plugin.json',
 		});

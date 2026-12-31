@@ -163,11 +163,14 @@ describe('a check over a few files', () => {
   });
 
   it('warns that no config compiles the files, where the check or its reduce reads what imports lead to', async () => {
-    const source = { 'a.ts': "import './b.js';\n", 'b.ts': 'export {};\n', 'tsconfig.json': '{ "include": ["*.ts"] }' };
+    const source = { 'a.ts': "import './b.js';\n", 'b.ts': 'export {};\n', 'tsconfig.json': '{ "include": ["*.ts"] }', '.env.ts': `import './${TOKEN}.js';\n` };
     const compiled = { ...source, 'package.json': '{ "scripts": { "build": "tsc -p ." } }' };
     const warning = expect.stringContaining('`ts_import_targets`') as unknown;
-    expect(await run('targets', source)).toEqual({ outcome: 'passed', rows: [], findings: [], examined: null, printed: [warning] });
-    expect((await run('targets-reduced', source)).printed).toEqual(['counting 0', warning]);
+    const unread = expect.objectContaining({ severity: 'warning', code: 'TS_CREDENTIAL_FILE_NOT_ROUTED', path: '.env.ts' }) as unknown;
+    expect(await run('targets', source)).toEqual({ outcome: 'passed', rows: [], findings: [unread], examined: null, printed: [warning] });
+    const reduced = await run('targets-reduced', source);
+    expect(reduced.printed).toEqual(['counting 0', warning]);
+    expect(JSON.stringify(reduced)).not.toContain(TOKEN);
     expect(await run('targets', compiled)).toMatchObject({ outcome: 'failed', rows: [{ path: 'a.ts' }], printed: [] });
     // A file that imports nothing has no rows for a good reason.
     expect((await run('targets', { ...compiled, 'a.ts': 'export {};\n' })).printed.join('')).not.toContain('ts_import_targets');

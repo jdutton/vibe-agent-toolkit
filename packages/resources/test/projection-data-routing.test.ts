@@ -13,9 +13,10 @@ import { resolveFindings, type ValidationIssue } from '@vibe-agent-toolkit/schem
 import { describe, expect, it } from 'vitest';
 
 import type { PlacedPath } from '../src/projection/extent-roots.js';
-import { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRouteDecision, dataRouteFor, type DataRouting, dataRoutingFor, routingEmptiness } from '../src/projection/router.js';
+import { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRouteDecision, dataRouteFor, type DataRouting, dataRoutingFor, routingEmptiness, tsCredentialFileFindings, tsRoutingFor, withheldDocumentFindings } from '../src/projection/router.js';
 import { ProjectConfigSchema, type ProjectConfig } from '../src/schemas/project-config.js';
 import { DATA_INSTANCE } from '../src/schemas/projection-data.js';
+import { testContentKey } from '../src/testing.js';
 
 import { claimingRouting } from './helpers/claiming-routing.js';
 import { rootAt } from './helpers/run-root.js';
@@ -34,7 +35,7 @@ function credentialFindings(paths: readonly string[], routing: DataRouting, root
   return dataCredentialFileFindings({
     roots: [rootAt(root)],
     resolutionContexts: [],
-    resourceRealizations: paths.map((path) => ({ extentId: 'e', path, contentState: 'keyed' })),
+    resourceRealizations: paths.map((path) => ({ extentId: 'e', path, contentState: 'keyed', contentKey: testContentKey('none', path), mime: null })),
   }, routing);
 }
 
@@ -248,7 +249,7 @@ describe('dataRoutingFor: declared and allowEmpty', () => {
 
 describe('routingEmptiness: a declared data instance that routes nothing refuses', () => {
   const emptinessOf = (data: Record<string, unknown> | undefined, routed: number): string | undefined =>
-    routingEmptiness(DATA_INSTANCE, routed, dataRoutingFor(data === undefined ? undefined : configWith(data)));
+    routingEmptiness(DATA_INSTANCE, routed, dataRoutingFor(data === undefined ? undefined : configWith(data)), 0);
 
   it('is undefined with no data block, whatever routed', () => {
     expect(emptinessOf(undefined, 0)).toBeUndefined();
@@ -263,7 +264,8 @@ describe('routingEmptiness: a declared data instance that routes nothing refuses
     const message = routingEmptiness('data', 0, routing, 2);
     expect(message).toContain('credentials rule refused 2 file(s)');
     expect(message).toContain('DATA_CREDENTIAL_FILE_NOT_ROUTED');
-    expect(routingEmptiness('data', 0, routing)).not.toContain('credentials');
+    expect(routingEmptiness('data', 0, routing, 0)).not.toContain('credentials');
+    expect(routingEmptiness('ts', 0, { declared: true, allowEmpty: false }, 1)).toMatch(/credentials rule refused 1 file\(s\).*TS_CREDENTIAL_FILE_NOT_ROUTED/);
   });
 
   it('does not refuse over an include glob that matches nothing while the block routes other files', () => {
@@ -277,7 +279,7 @@ describe('routingEmptiness: a declared data instance that routes nothing refuses
 
 describe('dataIncludeGlobInertFindings: an include glob that routes nothing is a named warning', () => {
   const REALIZATIONS = [
-    ...['package.json', 'config/app.json', 'notes/a.yaml', 'ci/b.yml', 'notes/c.toml', 'records/d.ndjson', 'node_modules/x/settings.json'].map((path) => ({ path, contentState: 'keyed' as const })),
+    ...['package.json', 'config/app.json', 'notes/a.yaml', 'ci/b.yml', 'notes/c.toml', 'records/d.ndjson', 'node_modules/x/settings.json'].map((path) => ({ path, contentState: 'keyed' as const, contentKey: null, mime: null })),
     // No content: never routed, so it matches no glob.
     { path: 'linked/dangling.json', contentState: 'none' as const },
   ];
@@ -359,6 +361,46 @@ describe('a project that lies in a folder the credentials rule names', () => {
   it('still reads its own config and settings as their variants', () => {
     const variants = ['package.json', '.npmrc', '.yarnrc.yml'].map((path) => dataRouteFor({ root: rootAt('/home/u/.config'), path }, dataRoutingFor(configWith(EVERY_ROUTE))));
     expect(variants).toEqual(['jsonc', 'ini', 'yarnrc']);
+  });
+});
+
+describe('tsCredentialFileFindings: a script on the credentials list is a named warning', () => {
+  const FILES = ['src/.env.ts', '.env.js', '.env.d.ts', '.ssh/a.mjs', '.env', 'src/a.ts', 'node_modules/p/.env.js', 'old/.env.js', 'src/.env.ts'];
+  const findings = tsCredentialFileFindings({
+    roots: [rootAt(ROOT)],
+    resolutionContexts: [],
+    resourceRealizations: FILES.map((path) => ({ extentId: 'e', path, contentState: 'keyed' as const, contentKey: testContentKey('none', path), mime: null })),
+  }, tsRoutingFor(ProjectConfigSchema.parse({ resources: { extractors: { ts: { exclude: ['old/**'] } } } })));
+
+  it('names each once, at its path, with the ways out, and none that is no script, no project file or excluded', () => {
+    expect(findings.map(({ code, severity, location }) => [code, severity, location])).toEqual(
+      ['src/.env.ts', '.env.js', '.env.d.ts', '.ssh/a.mjs'].map((path) => ['TS_CREDENTIAL_FILE_NOT_ROUTED', 'warning', path]),
+    );
+    expect(findings[0]?.message).toContain('resources.extractors.ts.exclude');
+    expect(findings[0]?.message).toContain('resources.validation.allow.TS_CREDENTIAL_FILE_NOT_ROUTED');
+  });
+});
+
+describe('a realized file is judged by its own key, which followed its links', () => {
+  const keyed = (path: string, kind: 'withheld' | 'none' | 'markdown', mime: string | null = null) =>
+    ({ extentId: 'e', path, contentState: 'keyed' as const, contentKey: testContentKey(kind, path), mime });
+  const extent = {
+    roots: [rootAt(ROOT)],
+    resolutionContexts: [],
+    resourceRealizations: [
+      keyed('conf/a.json', 'withheld'), keyed('conf/b.json', 'none'), keyed('.yarnrc.yml', 'withheld'), keyed('src/a.ts', 'withheld'), keyed('src/b.ts', 'none'),
+      keyed('docs/a.md', 'withheld', 'text/markdown'), keyed('docs/b.md', 'markdown', 'text/markdown'), keyed('.env', 'withheld'),
+    ],
+  };
+  const locations = (findings: readonly ValidationIssue[]): unknown[] => findings.map(({ location }) => location);
+
+  it('is refused each instance under an ordinary name, but for what keeps an allowlist, and is named', () => {
+    expect(locations(dataCredentialFileFindings(extent, dataRoutingFor(configWith({ include: ['**/*.json', '**/*.yml'] }))))).toEqual(['conf/a.json']);
+    expect(locations(tsCredentialFileFindings(extent, tsRoutingFor(undefined)))).toEqual(['src/a.ts']);
+  });
+
+  it('is named as a document when a parser would have read it, and not otherwise', () => {
+    expect(locations(withheldDocumentFindings(extent))).toEqual(['docs/a.md']);
   });
 });
 

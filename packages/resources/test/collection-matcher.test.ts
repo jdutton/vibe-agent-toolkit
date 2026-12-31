@@ -196,7 +196,7 @@ describe('a holder of the config compiles each collection once, not once per fil
     const resolver = createCollectionMimeResolver({
       prose: { include: [TEST_PATTERN_DOCS], mimeType: 'text/markdown' },
       untyped: { include: ['**/*.md'] },
-    });
+    }, undefined);
     for (let i = 0; i < 5; i++) {
       expect(resolver.mimeFor(`/project/docs/doc-${i}.md`, `docs/doc-${i}.md`)).toBe('text/markdown');
     }

@@ -43,7 +43,7 @@ export async function runReduceOnRows({ config, reduce: name, rows }: ReduceOnRo
   if (!inConfig.ok) return unusable(inConfig.message);
   const { configs: reduces, configDir } = inConfig;
   return withParseDispatcher(async ({ moduleJob: runJob }) => {
-    const answer = await reduceLoader({ reduces, configDir, around: filesOfModules(() => ({ root: runRootOf(configDir), isCrawled: false })), runJob })(name);
+    const answer = await reduceLoader({ reduces, configDir, around: filesOfModules(() => ({ root: runRootOf(configDir), isCrawled: false }), () => 'look'), runJob })(name);
     if (!answer.ok) return unusable(answer.refusal.message, answer.refusal.printed);
     const { reduce } = answer.reached;
     const problem = rowsProblem(name, Object.keys(reduce.rows), rows);

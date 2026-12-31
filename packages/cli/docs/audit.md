@@ -72,7 +72,8 @@ says so: a `SCAN_PATH_UNREADABLE` of the run is left out when a skill or a plugi
 one for the same path that is at least as severe. No other finding stands for another.
 
 With `--compat` or `--settings`, a file that the check needs and cannot use has a
-second finding, `COMPAT_NOT_CHECKED`: that answer is incomplete without the file.
+second finding, `COMPAT_NOT_CHECKED`: that answer is incomplete without the file. A file
+on VAT's credentials list (`docs/validation-codes.md`) is one that `--compat` does not read.
 Count the paths, not the findings, to count what is broken.
 
 ### Files that nothing links

@@ -8,7 +8,7 @@
 import { basename, extname } from 'node:path';
 
 import { anchoredAt, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import type { MapKind } from '@vibe-agent-toolkit/schema/module-types';
+import type { MapKind, TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
 import { countWork, FS_CONCURRENCY, mapWithConcurrency, safePath } from '@vibe-agent-toolkit/utils';
 
 import type { ContentKey } from '../content-key.js';
@@ -17,16 +17,17 @@ import { type LoadedMap, reads } from '../modules/load-map.js';
 import { mapFile, type MapOutcome } from '../modules/map-file.js';
 
 import { BLOB_NOT_TEXT } from './blob-condition-codes.js';
-import { credentialFileOf } from './data-credential-files.js';
 import { contentKeyOf, contentUnder, type DataStageContent, failureOf, gitContentTest, type MapRowSets, type MapRowTarget, type PairFailure, remedyFor } from './data-stage.js';
 import { type PlacedPath, type RootedExtents, rootsByExtent } from './extent-roots.js';
 import { type MapRefusal, oneByOne, type ReachedMap } from './map-loading.js';
 import { keepsText, type MapRelations, mapRoutesSpec, mapTableSpec } from './map-relations.js';
-import { GLOB_HINT, mapGlobInertFindings, type MapsRouting, routeForMap } from './map-routing.js';
+import { GLOB_HINT, type MapCandidate, mapGlobInertFindings, type MapsRouting, routeForMap } from './map-routing.js';
 import { encodedRows, MAP_INSTANCE, type MapFailureRow, type MapRowRow } from './map-row-sets.js';
 import type { QueryProjection } from './query-projection.js';
+import { isListedRealization } from './router.js';
 import { ROW_SET_INSTANCE_FIELDS, type RowSetId, type RowSetInstanceFields } from './row-set-id.js';
 import type { FactStore, MapRowSetsRead, RowSetGroup } from './store.js';
+import { isOfWithheldFile } from './withheld-rows.js';
 
 export interface MapStageInput {
   readonly projection: RootedExtents & {
@@ -65,9 +66,8 @@ export interface MapStageResult {
   readonly printed: readonly string[];
 }
 
-interface MappedFile {
+interface MappedFile extends MapCandidate {
   readonly root: string;
-  readonly path: string;
   readonly placed: PlacedPath;
   readonly absolutePath: string;
   readonly realization: MapStageInput['projection']['resourceRealizations'][number];
@@ -117,15 +117,18 @@ const credentialFile = (why: keyof typeof CREDENTIAL_WORDS): Failure => ({
 const unread = (failure: PairFailure): Failure => ({ state: failure.state, code: failure.code, detail: failure.detail, thrown: null, withheld: false, fix: remedyFor(failure, ROUTE_AWAY) });
 
 /** The git content of the run, in the projection's order. */
-function gitContentFiles({ projection, gitContentPaths }: MapStageInput): MappedFile[] {
+function gitContentFiles({ projection, gitContentPaths, content }: MapStageInput): MappedFile[] {
   const rootOf = rootsByExtent(projection);
   const isGitContent = gitContentTest(gitContentPaths);
   return projection.resourceRealizations.flatMap((realization) => {
     // A submodule is one name of git's and no file.
     if (realization.contentState === 'none') return [];
     const root = rootOf(realization.extentId);
-    const { path } = realization;
-    return isGitContent(root, path) ? [{ root: root.id, path, placed: { root, path }, absolutePath: safePath.join(root.real, path), realization }] : [];
+    const { path, mime } = realization;
+    if (!isGitContent(root, path)) return [];
+    const absolutePath = safePath.join(root.real, path);
+    const isListed = (): boolean => isListedRealization(realization, absolutePath, root, () => content.placeOf(absolutePath, root));
+    return [{ root: root.id, path, mime, isListed, placed: { root, path }, absolutePath, realization }];
   });
 }
 
@@ -138,7 +141,7 @@ function routed(reached: ReachedMap, at: number, { maps, routing }: MapStageInpu
   const routes: Route[] = [];
   const dropped = new Map<string, number>();
   for (const [index, file] of files.entries()) {
-    const answer = routeForMap(file.placed, file.realization.mime, name, takes, routing);
+    const answer = routeForMap(file, name, takes, routing);
     if (answer.became === 'dropped') dropped.set(extensionOf(file.path), (dropped.get(extensionOf(file.path)) ?? 0) + 1);
     else if (answer.became !== 'not chosen') routes.push({ file, place: index * maps.length + at, kind: answer.kind, withheld: answer.became === 'withheld' ? answer.why : null });
   }
@@ -164,13 +167,14 @@ interface RowSet {
   readonly absolutePath: string;
   /** That of the first file it is asked for. */
   place: number;
-  /** The file and the map of each time it is asked for. */
-  readonly askedBy: { readonly file: MappedFile; readonly map: ReachedMap }[];
+  /** The map of each time it is asked for. */
+  readonly askedBy: ReachedMap[];
 }
 /** The row sets of all maps with the same digests, of one kind, by content key. */
 interface Group {
   readonly instance: RowSetInstanceFields;
   readonly variant: MapKind;
+  readonly keepsText: boolean;
   readonly rowSets: Map<ContentKey, RowSet>;
 }
 
@@ -178,17 +182,11 @@ function rowSetIn(group: Group, key: ContentKey, { file, place }: Route, map: Re
   const rowSet = group.rowSets.get(key) ?? { key, group, ifNotText, isRouted: false, absolutePath: file.absolutePath, place, askedBy: [] };
   group.rowSets.set(key, rowSet);
   rowSet.place = Math.min(rowSet.place, place);
-  rowSet.askedBy.push({ file, map });
+  rowSet.askedBy.push(map);
   return rowSet;
 }
 
 const idOf = ({ key, group: { instance, variant } }: RowSet): RowSetId => ({ contentKey: key, variant, ...instance });
-
-/**
- * Whether some file that asks for it may show what the module's own error says: one that is no credential file. Asked only
- * where a map threw, for judging a path is dear beside serving its rows.
- */
-const isShown = ({ askedBy }: RowSet): boolean => askedBy.some(({ file: { placed } }) => credentialFileOf(placed) === undefined);
 
 /** What one map is asked of one file: a row set, or nothing, for the file cannot be read or is kept from it. */
 interface Asked {
@@ -200,7 +198,7 @@ interface Asked {
 
 /** What a map's answer is kept as: a failure the file's own bytes decide, or its rows. */
 function failureRow(rowSet: RowSet, { code, detail, thrown }: Failure): MapFailureRow {
-  const withheld = thrown !== null && !isShown(rowSet);
+  const withheld = thrown !== null && isOfWithheldFile(rowSet.key);
   return { blob: rowSet.key, variant: rowSet.group.variant, code, message: detail, thrown: withheld ? null : thrown, withheld };
 }
 
@@ -275,15 +273,15 @@ type Identity = Awaited<ReturnType<typeof contentKeyOf>>;
 /** The key of each file some map is given, read now where the run has not read it yet. */
 async function identitiesOf(maps: readonly RoutedMap[], content: DataStageContent): Promise<ReadonlyMap<MappedFile, Identity>> {
   const files = [...new Set(maps.flatMap(({ routes }) => routes.filter(({ withheld }) => withheld === null).map(({ file }) => file)))];
-  return new Map(await mapWithConcurrency(files, async (file) => [file, await contentKeyOf({ ...file.realization, absolutePath: file.absolutePath }, content)] as const));
+  return new Map(await mapWithConcurrency(files, async (file) => [file, await contentKeyOf({ ...file.realization, placed: file.placed, absolutePath: file.absolutePath }, content)] as const));
 }
 
 /** What each map is asked, in the order of the files, and the row sets that takes. */
 function askedOf(maps: readonly RoutedMap[], identities: ReadonlyMap<MappedFile, Identity>): Pick<RoutedMaps, 'asked' | 'groups'> {
   const groups = new Map<string, Group>();
-  const groupOf = (instance: RowSetInstanceFields, variant: MapKind): Group => {
+  const groupOf = (instance: RowSetInstanceFields, variant: MapKind, tables: TableSpecs): Group => {
     const text = JSON.stringify([variant, ...ROW_SET_INSTANCE_FIELDS.map((field) => instance[field])]);
-    const group = groups.get(text) ?? { instance, variant, rowSets: new Map() };
+    const group = groups.get(text) ?? { instance, variant, keepsText: keepsText(tables), rowSets: new Map() };
     groups.set(text, group);
     return group;
   };
@@ -292,7 +290,7 @@ function askedOf(maps: readonly RoutedMap[], identities: ReadonlyMap<MappedFile,
     // Found once for the map, not once a file.
     const own = new Map<MapKind, Group>();
     const ownGroup = (kind: MapKind): Group => {
-      const group = own.get(kind) ?? groupOf({ instance: MAP_INSTANCE, ...digests }, kind);
+      const group = own.get(kind) ?? groupOf({ instance: MAP_INSTANCE, ...digests }, kind, map.map.tables);
       own.set(kind, group);
       return group;
     };
@@ -318,12 +316,12 @@ const WITHHELD = '(withheld: the file is on the list of credential files)';
 interface Defect { readonly map: string; readonly file: MappedFile; readonly failure: Failure }
 
 /**
- * What a module's own error said is shown, for it may be all there is to go by. A credential file's is withheld: that is
- * decided by each path, so a file of the same text elsewhere still shows its own.
+ * What a module's own error said is shown, for it may be all there is to go by. A credential file's is withheld; a file of
+ * the same text elsewhere has another key, and shows its own.
  */
 function wordsOf({ file, failure }: Defect): string {
   if (failure.thrown === null && !failure.withheld) return failure.detail;
-  const isWithheld = failure.withheld || credentialFileOf(file.placed) !== undefined;
+  const isWithheld = failure.withheld || file.isListed();
   const own = isWithheld ? WITHHELD : String(failure.thrown);
   return `${failure.detail}: ${own}`;
 }
@@ -409,7 +407,7 @@ export class MapStage implements MapRowSets {
     this.groups = routedMaps.groups.map((group) => ({ instance: group.instance, variant: group.variant, contentKeys: [...group.rowSets.keys()] }));
   }
 
-  /** Takes what the store holds. A failure kept without its message serves no file that may show it: the file is mapped again. */
+  /** Takes what the store holds. */
   serve(read: readonly MapRowSetsRead[]): number {
     this.#unserved = new Set(this.#routed.groups.flatMap(({ rowSets }, at) => {
       const answer = read[at];
@@ -417,9 +415,7 @@ export class MapStage implements MapRowSets {
       const rest = answer.missing.flatMap((key) => rowSets.get(key) ?? []);
       for (const failure of answer.failures) {
         const rowSet = rowSets.get(failure.blob);
-        if (rowSet === undefined) continue;
-        if (failure.withheld && isShown(rowSet)) rest.push(rowSet);
-        else this.#fail(rowSet, storedFailure(failure));
+        if (rowSet !== undefined) this.#fail(rowSet, storedFailure(failure));
       }
       return rest;
     }));
@@ -491,16 +487,16 @@ export class MapStage implements MapRowSets {
   /** Stores the rows, or a failure the file's text decides: never one of this run's time, memory or thread, nor of a read. */
   async #write(rowSet: RowSet, of: Made['of'], write: Extract<MapRowTarget, { readonly write: unknown }>['write']): Promise<void> {
     if (!('failure' in of)) {
-      await write({ id: idOf(rowSet), rows: { mapFailures: [], mapRows: of.rows } }, of.bytes);
+      await write({ id: idOf(rowSet), rows: { mapFailures: [], mapRows: of.rows }, keepsText: rowSet.group.keepsText }, of.bytes);
     } else if (of.isOfText) {
       const row = failureRow(rowSet, of.failure);
-      await write({ id: idOf(rowSet), rows: { mapFailures: [row], mapRows: [] } }, JSON.stringify(row).length);
+      await write({ id: idOf(rowSet), rows: { mapFailures: [row], mapRows: [] }, keepsText: rowSet.group.keepsText }, JSON.stringify(row).length);
     }
   }
 
   /** The code of each map with a row set to make. One that will not load has no answer at all, whatever the store holds of it. */
   async #load(left: readonly RowSet[], loaded: Map<ReachedMap, LoadedMap>): Promise<void> {
-    const asking = new Set(left.flatMap(({ askedBy }) => askedBy.map(({ map }) => map)));
+    const asking = new Set(left.flatMap(({ askedBy }) => askedBy));
     await oneByOne([...asking].filter((reached) => !loaded.has(reached) && !this.#unusable.has(reached.name)), async (reached) => {
       const answer = await reached.load();
       if (answer.ok) loaded.set(reached, answer.map);
@@ -513,7 +509,7 @@ export class MapStage implements MapRowSets {
     const { content, runJob, keepsPrinted } = this.#routed.input;
     const kind = sharing[0]?.group.variant ?? 'raw';
     const jobs = sharing.flatMap((rowSet) => {
-      const map = rowSet.askedBy.map(({ map: reached }) => loaded.get(reached)).find((each) => each !== undefined);
+      const map = rowSet.askedBy.map((reached) => loaded.get(reached)).find((each) => each !== undefined);
       return map !== undefined && reads(map, kind) ? [{ rowSet, map }] : [];
     });
     const [first] = jobs;
@@ -525,7 +521,7 @@ export class MapStage implements MapRowSets {
       const outcomes = await mapFile(runJob, jobs.map(({ map }) => map), { kind, text: read.keyed.content, byteLength: read.keyed.byteLength }, { keepPrinted: keepsPrinted });
       return jobs.map(({ rowSet, map }, index) => {
         const outcome = outcomes[index] as MapOutcome;
-        if (outcome.printed.length > 0) this.#printed.set(rowSet, isShown(rowSet) ? outcome.printed : [WITHHELD]);
+        if (outcome.printed.length > 0) this.#printed.set(rowSet, isOfWithheldFile(rowSet.key) ? [WITHHELD] : outcome.printed);
         return madeOf(rowSet, map, outcome);
       });
     } catch (error) {
@@ -546,7 +542,7 @@ export class MapStage implements MapRowSets {
       staged: new Map(maps.filter(({ reached: { name } }) => !this.#unusable.has(name)).map(({ reached, dropped }) => {
         const own = askedBy.get(reached.name) ?? [];
         const read = own.filter((each) => this.#failureOf(each) === undefined);
-        return [reached.name, { relations: this.#relationsOf(reached, own, store), examined: read.length, dropped, readsCredentials: () => read.some(({ route: { file: { placed } } }) => credentialFileOf(placed) !== undefined) }];
+        return [reached.name, { relations: this.#relationsOf(reached, own, store), examined: read.length, dropped, readsCredentials: () => read.some(({ route: { file } }) => file.isListed()) }];
       })),
       refused: new Map([...refused, ...[...this.#unusable].map(([name, { code, message }]) => [name, { code, message }] as const)]),
       noRows: noRowsFindings(defects),

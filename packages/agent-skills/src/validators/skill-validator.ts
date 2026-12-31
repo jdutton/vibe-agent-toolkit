@@ -23,7 +23,7 @@ import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot }
 import type { EvidenceRecord } from '../evidence/index.js';
 import { parseRefusalIssue } from '../parse-refusal-issues.js';
 import { frontmatterVerdictOf } from '../parsers/frontmatter-parser.js';
-import { linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
+import { isLeftUnread, leftUnreadIssues, linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
 
 import { detectBundledResourceWithoutLinks } from './bundled-resource-link-detection.js';
 import { observationToIssue, runCompatDetectors } from './compat-detectors.js';
@@ -446,6 +446,10 @@ async function traverseLinks(
     // Each file's links, frontmatter and record: the run's store's when it holds
     // the file, else its parse, a counted miss.
     let document: SkillDocument;
+    if (currentPath !== resolvedSkillPath && isLeftUnread(currentPath, run.dispatcher)) {
+      appendAll(issues, leftUnreadIssues([currentPath], 'check', run.dispatcher, locationRoot));
+      return;
+    }
     try {
       // The SKILL.md is the document the caller already read; every other file is read here.
       document = currentPath === resolvedSkillPath ? root : await readSkillDocument(currentPath, run, side);

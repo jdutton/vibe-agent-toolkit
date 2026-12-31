@@ -209,7 +209,7 @@ Parse YAML frontmatter from SKILL.md content, in the bounded parse worker. `rout
 `{ dispatcher }` inside a run that holds one (`withParseDispatcher`), `{ dispatcher: undefined }` for a single read.
 `input` is the content with the size of the bytes it came from: a file read with
 `readContentForParse` (which refuses one past the route's parse input cap by its size before
-reading it), or `inMemoryContent(text)` for text you hold. Content past the cap is refused whole
+reading it), or `keyContent(text, decideMarkdown(path))` for text you hold, with the path it came from. Content past the cap is refused whole
 (`cause` is a `ParseLimitError`).
 
 **Example:**

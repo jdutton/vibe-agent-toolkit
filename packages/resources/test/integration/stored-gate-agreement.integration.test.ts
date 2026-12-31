@@ -24,7 +24,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { openGitObjectReaders, GitTracker } from '@vibe-agent-toolkit/utils/git';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContentKey } from '../../src/content-key.js';
+import type { ContentKey, ParserKind } from '../../src/content-key.js';
 import { ParseCache } from '../../src/parse-cache.js';
 import { ParseDispatcher } from '../../src/parse-dispatcher.js';
 import { reviveParserThrow } from '../../src/parse-limits.js';
@@ -38,6 +38,7 @@ import { storedComputeBy, type StoredContent } from '../../src/projection/stored
 import { runStoredReads } from '../../src/projection/stored-reads.js';
 import { ResourceRegistry } from '../../src/resource-registry.js';
 import type { CollectionConfig, ProjectConfig } from '../../src/schemas/project-config.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { FakeFactStore, noDatabaseFile, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { failingParsePolicy } from '../helpers/failing-parse-policy.js';
 import { createCommittedRepo } from '../test-helpers.js';
@@ -87,7 +88,7 @@ afterEach(async () => {
 /** One question: a file, under a parser. */
 interface Ask {
   readonly path: string;
-  readonly parserKind: string;
+  readonly parserKind: ParserKind;
 }
 
 /** Both answers to one {@link Ask}: whether each says the store serves it. */
@@ -167,11 +168,11 @@ async function bothAnswers(view: FactStore): Promise<{ answers: Answers[]; keys:
     if (stored === null) throw new Error('the warm run did not hit');
     // The gate's routing from the constructor `vat validate`'s `gateOptionsFor` calls (that lives in
     // the cli, which this package cannot import): `parseRoutingFor`, with no config here.
-    const routing = parseRoutingFor(undefined, population.root);
+    const routing = parseRoutingFor(undefined, population.root, population.content.rootOf(population.root));
     const relative = (path: string): string => safePath.relative(root, path);
     const asks: Ask[] = [...stored.members.keys(), safePath.join(root, LATE)].map((path) => ({
       path,
-      parserKind: parserKindForResolvedPath(path, routing.resolver, routing.baseDir),
+      parserKind: parserKindForResolvedPath(path, routing.resolver, routing.baseDir, 'look'),
     }));
     // A member asked under another parser than the one its key names.
     asks.push({ path: safePath.join(root, 'docs/a.md'), parserKind: 'none' });
@@ -179,7 +180,7 @@ async function bothAnswers(view: FactStore): Promise<{ answers: Answers[]; keys:
     for (const ask of asks) {
       const gate = (await storedComputeBy(stored.members.get(ask.path), ask.parserKind, stored.facts)).computeBy === null;
       let computed = false;
-      await population.admit(ask.path, ask.parserKind, () => {
+      await population.admit(testDecision(ask.path, ask.parserKind), () => {
         computed = true;
         return Promise.resolve(COMPUTED);
       });
@@ -309,16 +310,16 @@ describe('a collection whose mimeType retypes a member', () => {
     const seen = await inRun(store, RETYPED, async (population, stored) => {
       if (stored === null) throw new Error('the warm run did not hit');
       // The gate's routing, as `vat validate` builds it (`parseRoutingFor`) over the same config.
-      const routing = parseRoutingFor(config, population.root);
-      const gateKind = parserKindForResolvedPath(note, routing.resolver, routing.baseDir);
+      const routing = parseRoutingFor(config, population.root, population.content.rootOf(population.root));
+      const gateKind = parserKindForResolvedPath(note, routing.resolver, routing.baseDir, 'look');
       const gate = (await storedComputeBy(stored.members.get(note), gateKind, stored.facts)).computeBy === null;
       // Admission's routing: the registry's own resolver over the same config, observed at `admit`.
       const registryKinds: string[] = [];
       let computed = false;
       const admit = population.admit.bind(population);
-      vi.spyOn(population, 'admit').mockImplementation((absolutePath, parserKind, compute) => {
-        registryKinds.push(parserKind);
-        return admit(absolutePath, parserKind, () => {
+      vi.spyOn(population, 'admit').mockImplementation((file, compute) => {
+        registryKinds.push(file.parserKind);
+        return admit(file, () => {
           computed = true;
           return compute();
         });
@@ -327,8 +328,8 @@ describe('a collection whose mimeType retypes a member', () => {
       return { gateKind, registryKinds, gate, admission: !computed };
     });
 
-    const unconfigured = parseRoutingFor(undefined, root);
-    expect(parserKindForResolvedPath(note, unconfigured.resolver, unconfigured.baseDir), 'the override changes the kind').toBe('none');
+    const unconfigured = parseRoutingFor(undefined, root, undefined);
+    expect(parserKindForResolvedPath(note, unconfigured.resolver, unconfigured.baseDir, 'look'), 'the override changes the kind').toBe('none');
     expect(seen).toEqual({ gateKind: 'markdown', registryKinds: ['markdown'], gate: true, admission: true });
   });
 });

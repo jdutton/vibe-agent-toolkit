@@ -19,7 +19,7 @@ import {
 
 import { isSizeRefusal, keyOfContent, type RunContentCache } from './content-cache.js';
 import { relativize } from './root-relative-path.js';
-import { type CollectionMimeConflict, type CollectionMimeResolver, mimeFor, parserKindForMime } from './router.js';
+import { type CollectionMimeConflict, type CollectionMimeResolver, decideFile, mimeFor } from './router.js';
 
 /**
  * When a realization should pay to read and hash a path's bytes.
@@ -439,10 +439,9 @@ async function keyOrState(
   }
   try {
     const contentKey = await keyOfContent(
-      absolutePath,
       // The row's OWN type, never the path-only `parserKindForPath`: a declared
       // `mimeType` must reach the parser, not merely the column.
-      parserKindForMime(mime),
+      decideFile(absolutePath, mime, context.mimeResolver?.root, context.contentCache?.placeOf(absolutePath, context.mimeResolver?.root) ?? 'look'),
       context.contentCache,
     );
     return { contentKey, contentState: 'keyed', contentFaultClass: null };

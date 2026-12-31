@@ -9,10 +9,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  fileTextColumns,
   projectionColumnTypes,
   queryableRelationSpecs,
   rootlessPathRelations,
 } from '../src/index.js';
+import { isProjectionTable, storedRelationSpecs } from '../src/projection/derived-table-registry.js';
+import { storedRowSetSpecs } from '../src/projection/map-row-sets.js';
 
 /** One fixed order for column names, so the two sides compare as sets. */
 function byName(left: string, right: string): number {
@@ -29,6 +32,61 @@ describe('columnRoles', () => {
       .map(([column]) => column)
       .sort(byName);
     expect(Object.keys(spec.columnRoles).sort(byName)).toStrictEqual(text);
+  });
+});
+
+/**
+ * The text columns of the blob-keyed tables that hold no text of a file, named outright: a `fileText`
+ * column is one the store's write point refuses for a file on the credentials list, so a column added
+ * here says in review that it holds none.
+ */
+describe('the blob-keyed columns that hold no text of a file', () => {
+  it('are exactly these', () => {
+    const keyed = [...storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'blob'), ...storedRowSetSpecs()];
+    const other = Object.fromEntries(keyed
+      .map(({ name, columnRoles }) => [name, Object.entries(columnRoles).filter(([, role]) => role !== 'fileText').map(([column]) => column).sort(byName)]));
+    expect(other).toStrictEqual({
+      blobs: ['contentKey', 'encoding', 'encodingSource'],
+      blob_references: ['blob', 'syntacticForm', 'variableExpansion'],
+      blob_sections: ['blob'],
+      blob_conditions: ['blob', 'code', 'severity'],
+      harness_blob_facts: ['blob', 'harness'],
+      harness_blob_imports: ['blob', 'harness'],
+      skill_text_facts: ['blob', 'frontmatterFence'],
+      skill_text_matches: ['blob', 'family', 'patternId'],
+      data__files: ['blob', 'variant'],
+      data__documents: ['blob', 'rootType', 'variant'],
+      data__nodes: ['blob', 'type', 'variant'],
+      data__conditions: ['blob', 'code', 'severity', 'variant'],
+      ts__files: ['blob', 'variant'],
+      ts__imports: ['blob', 'kind', 'resolutionMode', 'scope', 'specifierForm', 'variant'],
+      ts__import_names: ['blob', 'variant'],
+      ts__exports: ['blob', 'kind', 'space', 'variant'],
+      map_rows: ['blob', 'variant'],
+      map_failures: ['blob', 'code', 'message', 'variant'],
+    });
+  });
+});
+
+/**
+ * The columns of the tables of a tree that do hold a file's text. The store refuses none of them: what fills them reads the
+ * facts of a parse, and there are none of a file on the credentials list. So a column added here says in review where its
+ * text comes from.
+ */
+describe('the columns of the tables of a tree that hold text of a file', () => {
+  it('are exactly these', () => {
+    const held = storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'extent')
+      .flatMap((spec) => fileTextColumns(spec).map((column) => `${spec.name}.${column}`));
+    expect(held.toSorted(byName)).toStrictEqual([
+      'claude_rule_patterns.pattern',
+      'realization_conditions.matchedPattern',
+      'realization_conditions.matchedPayload',
+      'realization_conditions.message',
+      'realization_conditions.sourceRef',
+      'resource_tags.tag',
+      'resource_tags.value',
+      'resources.vatId',
+    ]);
   });
 });
 

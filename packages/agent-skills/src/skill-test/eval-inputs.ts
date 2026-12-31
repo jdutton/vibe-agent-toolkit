@@ -1,3 +1,4 @@
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { wholeNumber } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, forEachInOrder, FsFaultError, isFsFaultError, safePath, VatError, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { followedKindSync, copyRegularFile, copyTree, type FollowedPathKind, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
@@ -237,8 +238,8 @@ export type EvalSuite = z.infer<typeof EvalSuiteSchema>;
  */
 export type ToolExpectations = NonNullable<EvalEntry['toolExpectations']>;
 
-/** Parse + validate a skill-test eval suite. Throws {@link EvalInputError} on any problem. */
-export function parseEvalSuite(jsonText: string): EvalSuite {
+/** Parse + validate a skill-test eval suite, read from `path`. Throws {@link EvalInputError} on any problem. */
+export function parseEvalSuite(jsonText: string, path: string): EvalSuite {
   let raw: unknown;
   try {
     raw = JSON.parse(jsonText);
@@ -246,7 +247,7 @@ export function parseEvalSuite(jsonText: string): EvalSuite {
     // V8 quotes a verbatim, unescaped slice of the offending bytes into its
     // SyntaxError message — a suite file that is nothing but ANSI escapes would
     // otherwise repaint the operator's terminal from vat's own error line.
-    throw new EvalInputError(`evals.json is not valid JSON: ${quoteSuiteText((e as Error).message)}`);
+    throw new EvalInputError(`evals.json is not valid JSON: ${quoteSuiteText(quotableParserError(e, path).message)}`);
   }
   const result = EvalSuiteSchema.safeParse(raw);
   if (!result.success) {

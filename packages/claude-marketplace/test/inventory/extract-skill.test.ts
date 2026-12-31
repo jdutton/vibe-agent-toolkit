@@ -446,7 +446,9 @@ describe('a SKILL.md the registry crawl could not read', () => {
 
 	it('is still walked when the OS will not resolve the project root', async () => {
 		const { root, skillPath } = linkedSkill(suite.getTempDir());
-		const session = installFaultFs({ within: root, faults: [1, 2, 3, 4].map((nth) => ({ op: 'realpath', path: (path: string) => path === root, errno: 'EACCES', nth })) });
+		// The first two times it is asked: by the crawl, and by the registry, which settles its root once.
+		const refused = { op: 'realpath', path: (path: string) => path === root, errno: 'EACCES', nth: 1 } as const;
+		const session = installFaultFs({ within: root, faults: [refused, { ...refused }] });
 		let inv: Awaited<ReturnType<typeof extract>>;
 		try {
 			inv = await extract(skillPath);
@@ -454,7 +456,7 @@ describe('a SKILL.md the registry crawl could not read', () => {
 			session.restore();
 		}
 
-		expect(session.fired.length).toBeGreaterThan(0);
+		expect(session.fired).toHaveLength(2);
 		expect(inv.manifest.name).toBe('one');
 		expect(inv.files.linked).toEqual([safePath.join(root, 'skills', 'one', REFERENCE_FILENAME)]);
 		expect(inv.parseErrors).toEqual([]);

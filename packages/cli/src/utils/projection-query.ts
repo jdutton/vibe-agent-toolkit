@@ -58,6 +58,8 @@ import {
   buildResourceProjection,
   compilersFromConfig,
   dataCredentialFileFindings,
+  tsCredentialFileFindings,
+  withheldDocumentFindings,
   dataIncludeGlobInertFindings,
   dataRoutingFor,
   dataStageContentOf,
@@ -118,6 +120,7 @@ import {
   lensRelationNames,
   lensPopulationOf,
   planHydration,
+  readsDocuments,
   readsPathsOnly,
   type LensEvaluation,
   type LensRefusal,
@@ -669,7 +672,7 @@ export async function withQueriedProjection<T>(
     // before: while the store has room without pushing rows out, the budget holds the run as a whole.
     // A file an adopter's maps run on is always told: how long a first run over all of them takes is theirs to decide.
     if (watched !== undefined) populationRun.dispatcher.reportFilesTo((isMapped) => { if (isMapped || tooFull || lost()) watched.madeRows(); });
-    const around = filesOfModules(() => placeOfModules(root, populationRun));
+    const around = filesOfModules(() => placeOfModules(root, populationRun), (path, under) => populationRun.content.placeOf(path, under));
     // Once, however often the run populates: only the maps have anything to ask of its store.
     let reduces: LoadedReduces | undefined;
     const gitNoAnswer = gitNoAnswerRefusal.bind(undefined, root);
@@ -1301,17 +1304,18 @@ export function tsResolveRelations(answer: TsResolveAnswer | undefined): { reado
 }
 
 /**
- * The project's data routing findings over one run's realizations: each
+ * The project's routing findings over one run's realizations: each
  * `resources.extractors.data.include` glob that routes nothing (`DATA_INCLUDE_GLOB_INERT`), and each
- * credentials file a glob would route that the built-in rule refuses
- * (`DATA_CREDENTIAL_FILE_NOT_ROUTED`), resolved through the project's own `resources.validation`, so
+ * credentials file a glob, or for `ts` its extension, would route that the built-in rule refuses
+ * (`DATA_CREDENTIAL_FILE_NOT_ROUTED`, `TS_CREDENTIAL_FILE_NOT_ROUTED`), and each document on the list, which
+ * nothing read (`DOCUMENT_WITHHELD`), resolved through the project's own `resources.validation`, so
  * a severity override (`ignore` drops them) holds on every verb. Never a refusal (the data stage
  * refuses only a block that routes nothing at all); `vat resources check` reports them as findings,
  * and `vat resources query`, whose document carries only the data files its answer omits
  * (`DATA_FILE_NO_ROWS`), writes them to stderr.
  *
- * Said only when a statement stages the `data` instance (a `data__*` relation, or a step over it; a
- * `ts` relation does not): only then can a glob or a refused file shape an answer. A full
+ * Each instance's are said only when a statement stages it (one of its relations, or a step over
+ * it), and a document's only when one reads a relation made of what documents say: only then can a glob or a refused file shape an answer. A full
  * `vat resources check` says them whatever its checks name, so it passes no statements.
  *
  * @param root - The project root whose config routes the instance
@@ -1322,20 +1326,22 @@ export function tsResolveRelations(answer: TsResolveAnswer | undefined): { reado
  * @param statements - The statements whose answers the findings are about, or undefined to say them whatever is named
  * @returns The findings, resolved
  */
-export function dataRoutingFindings(
+export function rowSetRoutingFindings(
   root: string,
   projection: Pick<PathProjection, 'resourceRealizations' | 'resolutionContexts' | 'roots'>,
   statements: readonly string[] | undefined,
 ): readonly ValidationIssue[] {
-  if (statements !== undefined) {
-    const demand = planHydration({ statements, roots: projection.roots }).rowSets;
-    if (demand === undefined || !instanceDemanded(demand, 'data')) return [];
-  }
+  const demand = statements === undefined ? undefined : planHydration({ statements, roots: projection.roots }).rowSets;
+  const isAsked = (block: RowSetBlock): boolean => statements === undefined || (demand !== undefined && instanceDemanded(demand, block));
+  const areDocumentsRead = statements === undefined || readsDocuments(statements);
+  if (!areDocumentsRead && !ROW_SET_BLOCKS.some(isAsked)) return [];
   const config = loadConfigCached(root, 'source');
-  const routing = dataRoutingFor(config);
+  const data = dataRoutingFor(config);
+  const placed = { ...projection, roots: [settledRoot(root)] };
   return resolveFindings([
-    ...dataIncludeGlobInertFindings(projection.resourceRealizations, routing),
-    ...dataCredentialFileFindings({ ...projection, roots: [settledRoot(root)] }, routing),
+    ...(isAsked('data') ? [...dataIncludeGlobInertFindings(projection.resourceRealizations, data), ...dataCredentialFileFindings(placed, data)] : []),
+    ...(isAsked('ts') ? tsCredentialFileFindings(placed, tsRoutingFor(config)) : []),
+    ...(areDocumentsRead ? withheldDocumentFindings(placed) : []),
   ], config?.resources?.validation ?? {});
 }
 

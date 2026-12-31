@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest';
 
 import { NO_PARSER_KIND } from '../src/content-key.js';
 import { mimeTypeForPath } from '../src/mime-type.js';
+import type { PlacedPath } from '../src/projection/extent-roots.js';
 import {
   createCollectionMimeResolver,
-  MARKDOWN_BY_CONTRACT,
   mimeFor,
-  parserKindForMime,
+  decideFile,
   parserKindForPath,
   routingEmptiness,
   tsRouteDecision,
@@ -24,7 +24,7 @@ import { isDeclarationName, tsVariantOf } from '../src/projection/ts-variant.js'
 import { ProjectConfigSchema } from '../src/schemas/project-config.js';
 import { TS_INSTANCE } from '../src/schemas/projection-ts.js';
 
-describe('parserKindForMime', () => {
+describe('decideFile: an ordinary file goes to its type\'s parser', () => {
   it.each([
     ['text/markdown', 'markdown'],
     ['text/html', 'html'],
@@ -32,7 +32,7 @@ describe('parserKindForMime', () => {
     ['application/x-unknown-to-vat', NO_PARSER_KIND],
     [null, NO_PARSER_KIND],
   ] as const)('%s -> %s', (mime, expected) => {
-    expect(parserKindForMime(mime)).toBe(expected);
+    expect(decideFile('/a/ordinary', mime, undefined, 'look').parserKind).toBe(expected);
   });
 });
 
@@ -53,12 +53,6 @@ describe('parserKindForPath', () => {
   });
 });
 
-describe('MARKDOWN_BY_CONTRACT', () => {
-  it('is the kind the router hands a .md file', () => {
-    expect(MARKDOWN_BY_CONTRACT).toBe(parserKindForPath('SKILL.md'));
-  });
-});
-
 describe('mimeFor', () => {
   const abs = '/repo/src/module.ts';
   const rel = 'src/module.ts';
@@ -70,13 +64,13 @@ describe('mimeFor', () => {
   it('with a resolver is the resolver', () => {
     const resolver = createCollectionMimeResolver({
       code: { include: ['**/*.ts'], mimeType: 'text/markdown' },
-    });
+    }, undefined);
     expect(mimeFor(resolver, abs, rel)).toBe('text/markdown');
     expect(mimeFor(resolver, abs, rel)).toBe(resolver.mimeFor(abs, rel));
   });
 
   it('with a resolver that declares nothing falls back to the built-in table', () => {
-    const resolver = createCollectionMimeResolver(undefined);
+    const resolver = createCollectionMimeResolver(undefined, undefined);
     expect(mimeFor(resolver, abs, rel)).toBe(mimeTypeForPath(abs));
   });
 });
@@ -84,6 +78,11 @@ describe('mimeFor', () => {
 /** A ts routing built from a parsed `resources.extractors.ts` block, or from no config at all. */
 function tsRoutingOf(block?: Record<string, unknown>): TsRouting {
   return tsRoutingFor(block === undefined ? undefined : ProjectConfigSchema.parse({ resources: { extractors: { ts: block } } }));
+}
+
+/** A path of an ordinary root. */
+function placed(path: string): PlacedPath {
+  return { root: { id: 'root-1', real: '/repo' as PlacedPath['root']['real'], typed: '/repo' }, path };
 }
 
 /** The red seed that tests only the three standard declaration suffixes. */
@@ -133,28 +132,28 @@ describe('tsVariantOf: the variant each extension names (case-sensitive)', () =>
 describe('tsRouteDecision: static routes, exclude, node_modules', () => {
   it('routes every member with a routed extension by default', () => {
     const routing = tsRoutingOf();
-    expect(tsRouteDecision('src/a.ts', routing)).toEqual({ variant: 'ts' });
-    expect(tsRouteDecision('types/a.d.ts', routing)).toEqual({ variant: 'dts' });
-    expect(tsRouteDecision('src/a.md', routing)).toEqual({ unrouted: 'extension' });
+    expect(tsRouteDecision(placed('src/a.ts'), routing)).toEqual({ variant: 'ts' });
+    expect(tsRouteDecision(placed('types/a.d.ts'), routing)).toEqual({ variant: 'dts' });
+    expect(tsRouteDecision(placed('src/a.md'), routing)).toEqual({ unrouted: 'extension' });
   });
 
   it('never routes a path under node_modules, at any depth', () => {
     const routing = tsRoutingOf({ exclude: [] });
-    expect(tsRouteDecision('node_modules/@acme/x/index.d.ts', routing)).toEqual({ unrouted: 'node-modules' });
-    expect(tsRouteDecision('packages/a/node_modules/x/a.js', routing)).toEqual({ unrouted: 'node-modules' });
+    expect(tsRouteDecision(placed('node_modules/@acme/x/index.d.ts'), routing)).toEqual({ unrouted: 'node-modules' });
+    expect(tsRouteDecision(placed('packages/a/node_modules/x/a.js'), routing)).toEqual({ unrouted: 'node-modules' });
   });
 
   it('lets exclude beat every routed extension and variant', () => {
     const routing = tsRoutingOf({ exclude: ['**/test/fixtures/invalid/**', 'gen/*.d.ts'] });
-    expect(tsRouteDecision('packages/a/test/fixtures/invalid/bad.ts', routing)).toEqual({ unrouted: 'excluded' });
-    expect(tsRouteDecision('gen/api.d.ts', routing)).toEqual({ unrouted: 'excluded' });
-    expect(tsRouteDecision('gen/api.ts', routing)).toEqual({ variant: 'ts' });
+    expect(tsRouteDecision(placed('packages/a/test/fixtures/invalid/bad.ts'), routing)).toEqual({ unrouted: 'excluded' });
+    expect(tsRouteDecision(placed('gen/api.d.ts'), routing)).toEqual({ unrouted: 'excluded' });
+    expect(tsRouteDecision(placed('gen/api.ts'), routing)).toEqual({ variant: 'ts' });
   });
 
   it('matches exclude globs anchored at the root, dot segments included', () => {
     const routing = tsRoutingOf({ exclude: ['.config/**'] });
-    expect(tsRouteDecision('.config/a.ts', routing)).toEqual({ unrouted: 'excluded' });
-    expect(tsRouteDecision('pkg/.config/a.ts', routing)).toEqual({ variant: 'ts' });
+    expect(tsRouteDecision(placed('.config/a.ts'), routing)).toEqual({ unrouted: 'excluded' });
+    expect(tsRouteDecision(placed('pkg/.config/a.ts'), routing)).toEqual({ variant: 'ts' });
   });
 
   it('is declared by a present block, even empty, and carries allowEmpty', () => {
@@ -182,12 +181,12 @@ describe('the ts config block', () => {
 
 describe('routingEmptiness: a declared instance that routes nothing refuses, by instance', () => {
   it('names the ts instance when a declared ts block routed nothing', () => {
-    expect(routingEmptiness(TS_INSTANCE, 0, tsRoutingOf({}))).toMatch(/^resources\.extractors\.ts is declared, but it routed no file/);
+    expect(routingEmptiness(TS_INSTANCE, 0, tsRoutingOf({}), 0)).toMatch(/^resources\.extractors\.ts is declared, but it routed no file/);
   });
 
   it('is undefined undeclared, when routed, or under allowEmpty', () => {
-    expect(routingEmptiness(TS_INSTANCE, 0, tsRoutingOf())).toBeUndefined();
-    expect(routingEmptiness(TS_INSTANCE, 3, tsRoutingOf({}))).toBeUndefined();
-    expect(routingEmptiness(TS_INSTANCE, 0, tsRoutingOf({ allowEmpty: true }))).toBeUndefined();
+    expect(routingEmptiness(TS_INSTANCE, 0, tsRoutingOf(), 0)).toBeUndefined();
+    expect(routingEmptiness(TS_INSTANCE, 3, tsRoutingOf({}), 0)).toBeUndefined();
+    expect(routingEmptiness(TS_INSTANCE, 0, tsRoutingOf({ allowEmpty: true }), 0)).toBeUndefined();
   });
 });

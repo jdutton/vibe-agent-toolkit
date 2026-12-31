@@ -1,5 +1,6 @@
 import type { PluginInventory, PluginRef } from '@vibe-agent-toolkit/agent-skills';
 import { MarketplaceManifestSchema } from '@vibe-agent-toolkit/agent-skills';
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, hasParentTraversalSegment, isPathAbsentError, isVatError, parseShippedJson, PathEscapesRootError, safePath, toForwardSlash, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { requireFollowedStatSync, normalizePath } from '@vibe-agent-toolkit/utils/io';
 
@@ -75,7 +76,8 @@ export async function extractClaudeMarketplaceInventory(
 	try {
 		raw = parseShippedJson(await readTreeText(options.purpose, manifestFilePath), 'claude-loads-a-mark');
 	} catch (e) {
-		parseErrors.push(recordedFailure(manifestFilePath, (e as Error).message, e));
+		const quotable = quotableParserError(e, manifestFilePath);
+		parseErrors.push(recordedFailure(manifestFilePath, quotable.message, quotable));
 		return new ClaudeMarketplaceInventory({
 			path: absolute,
 			manifest: {},

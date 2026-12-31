@@ -85,6 +85,8 @@ Output:
   - resourcesEmpty: files that chunked to nothing (frontmatter-only or blank);
     recorded, not searchable, not an error
   - resourcesUpdated: files with new content
+  - resourcesWithheld: files left out for being on the list of files that hold
+    credentials, each a RAG_DOCUMENT_WITHHELD warning at its path
   - chunksCreated / chunksDeleted: chunks added, and removed from updated files
   Each file NOT in the index is a finding at its path: RAG_DOCUMENT_INDEX_FAILED
   when it failed to chunk or embed, RESOURCE_UNREADABLE / RESOURCE_PARSE_* when
@@ -93,7 +95,7 @@ Output:
   RAG_CHUNKING_CONFIG_ADJUSTED warning, and a metadata field a document is indexed
   without, because the schema does not accept its value or a required one is absent,
   is a RAG_METADATA_NOT_STORED warning at the document's path (exit unaffected by
-  either). Findings also go to stderr.
+  any warning). Findings also go to stderr.
 
 Exit Codes:
   0 - Every submitted file indexed (or skipped as unchanged)

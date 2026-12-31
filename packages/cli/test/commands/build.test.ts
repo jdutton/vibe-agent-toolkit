@@ -33,6 +33,8 @@ describe('checkShippedPluginSkillLinks', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]?.code).toBe('PACKAGED_BROKEN_LINK');
     expect(issues[0]?.severity).toBe('error');
+    // Nothing on record says what a built file is a copy of, so the fix names both causes.
+    expect(issues[0]?.fix).toMatch(/copy of one on the list of files that hold credentials.*Otherwise report the issue/);
   });
 
   it('returns no issues for a shipped skill with only valid links', async () => {

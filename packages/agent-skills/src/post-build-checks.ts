@@ -8,12 +8,19 @@
 import { dirname } from 'node:path';
 
 import {
+  decideCopy,
+  decideDocument,
+  decideMarkdown,
+  decideUnrecorded,
+  type DocumentParserKind,
+  type FileDecision,
+  isWithheld,
   NO_GIT_MEMBERS,
   parseFileCached,
   type ParseDispatcher,
   type ParseRoute,
-  parserKindForPath,
   RunContentCache,
+  wayOffCredentialsList,
   withParseDispatcher,
 } from '@vibe-agent-toolkit/resources';
 import { type ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -57,12 +64,12 @@ const FENCED_CODE_REGEX = /```[\s\S]*?```/g;
 const INLINE_CODE_REGEX = /`[^`\n]*`/g;
 
 /**
- * Strip markdown code spans and fenced code blocks from content before
+ * Strip markdown code spans and fenced code blocks (their line ends stay, so a line keeps its number) from content before
  * scanning for links. Link-like patterns inside code are examples/templates
  * (e.g. `[text](path.md)` or ``` ```[x]({{var}}) ``` ```), not real links.
  */
 function stripCodeBlocks(content: string): string {
-  return content.replaceAll(FENCED_CODE_REGEX, '').replaceAll(INLINE_CODE_REGEX, '');
+  return content.replaceAll(FENCED_CODE_REGEX, (block) => '\n'.repeat(block.split('\n').length - 1)).replaceAll(INLINE_CODE_REGEX, '');
 }
 
 /** One entry of a packaged output that is not a directory. */
@@ -86,16 +93,44 @@ export class PackagedOutput {
   /** Parses the output's documents, reading each through the reader {@link text} reads it through. */
   readonly dispatcher: ParseDispatcher;
   readonly #texts = new Map<string, Promise<string>>();
+  readonly #sources: ReadonlyMap<string, string> | undefined;
 
   /**
    * @param dir - Absolute path to the packaged output
    * @param dispatcher - The run's parse dispatcher; it must carry the run's content reader
+   * @param sources - The file each packaged one is a copy of, by its forward-slashed path, or
+   *   `undefined` for a caller that did not package it: nothing then says what a file here holds, so
+   *   none of it is filed
    */
-  constructor(dir: string, dispatcher: ParseDispatcher) {
+  constructor(dir: string, dispatcher: ParseDispatcher, sources: ReadonlyMap<string, string> | undefined) {
     this.dir = dir;
+    this.#sources = sources;
     this.dispatcher = dispatcher;
+    if (sources !== undefined) runContentOf(dispatcher).noteCopies(sources);
     this.files = walkDir(dir);
     this.paths = new Set(this.files.map(({ path }) => toForwardSlash(path)));
+  }
+
+  /** Whether the packager handed over what each file is a copy of. */
+  get isRecorded(): boolean {
+    return this.#sources !== undefined;
+  }
+
+  /** The file a packaged one is a copy of, when that is on record. */
+  sourceOf(path: string): string | undefined {
+    return this.#sources?.get(toForwardSlash(path));
+  }
+
+  /** The file on the credentials list a packaged one holds, its source or itself, when it is one. */
+  listedSourceOf(path: string): string | undefined {
+    const source = this.sourceOf(path) ?? path;
+    return isWithheld(decideMarkdown(source)) ? source : undefined;
+  }
+
+  /** The decision a document is read by: its source's, since a copy's own name may not say what it holds. */
+  decide<K extends DocumentParserKind>(path: string, parserKind: K): FileDecision<K> {
+    if (this.#sources === undefined) return decideUnrecorded(path, parserKind);
+    return decideCopy(path, decideDocument(this.sourceOf(path) ?? path, parserKind));
   }
 
   /** The markdown and HTML documents, in listing order. */
@@ -120,7 +155,7 @@ export class PackagedOutput {
 
   async #read(path: string): Promise<string> {
     try {
-      const { keyed, bytes } = await runContentOf(this.dispatcher).readWithBytes(path, parserKindForPath(path));
+      const { keyed, bytes } = await runContentOf(this.dispatcher).readWithBytes(this.decide(path, isHtml(path) ? 'html' : 'markdown'));
       return bytes === null ? keyed.content : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf-8');
     } catch (error) {
       if (parseRefusalIssue(error, path, this.dir) === undefined) throw error;
@@ -130,7 +165,7 @@ export class PackagedOutput {
 }
 
 /** Whether a packaged file is one the HTML parser reads. */
-function isHtml(path: string): boolean {
+export function isHtml(path: string): boolean {
   return path.endsWith('.html') || path.endsWith('.htm');
 }
 
@@ -168,18 +203,28 @@ function outputProbe(path: string): FsFaultContext {
   return { side: 'destination', origin: 'content', action: `examine the packaged output at ${path}`, path };
 }
 
+/** A local link of a content file, without its fragment. */
+interface LocalLink {
+  readonly href: string;
+  readonly line: number | undefined;
+}
+
 /**
- * Extract local file link hrefs from markdown content.
+ * Extract local file links from markdown content.
  * Skips external URLs, anchor-only links, and mailto links.
  * Also skips link-like patterns inside fenced code blocks and inline code
  * spans — those are examples/templates, not real links.
  */
-function extractLocalLinks(content: string): string[] {
+function extractLocalLinks(content: string): LocalLink[] {
   const stripped = stripCodeBlocks(content);
-  const links: string[] = [];
+  const links: LocalLink[] = [];
+  let line = 1;
+  let counted = 0;
   let match: RegExpExecArray | null;
   while ((match = INLINE_LINK_REGEX.exec(stripped)) !== null) {
     const href = match[1];
+    line += stripped.slice(counted, match.index).split('\n').length - 1;
+    counted = match.index;
     // Skip empty, external URLs, anchors, mailto
     if (!href || href.startsWith('http://') || href.startsWith('https://') ||
         href.startsWith('#') || href.startsWith('mailto:')) {
@@ -188,7 +233,7 @@ function extractLocalLinks(content: string): string[] {
     // Strip fragment
     const [withoutFragment] = href.split('#');
     if (withoutFragment) {
-      links.push(withoutFragment);
+      links.push({ href: withoutFragment, line });
     }
   }
   return links;
@@ -213,30 +258,30 @@ async function extractLocalHrefs(filePath: string, output: PackagedOutput): Prom
     let result: Awaited<ReturnType<typeof parseFileCached>>;
     try {
       // The packaged output this build just wrote: a refused read is the destination's, not the user's input.
-      result = await parseFileCached(filePath, 'html', { dispatcher: output.dispatcher, side: 'destination' });
+      result = await parseFileCached(output.decide(filePath, 'html'), { dispatcher: output.dispatcher, side: 'destination' });
     } catch (error) {
       const refused = parseRefusalIssue(error, filePath, output.dir);
       if (refused === undefined) throw error;
-      return { hrefs: [], refused };
+      return { links: [], refused };
     }
     return {
-      hrefs: result.links
+      links: result.links
         .filter(link => link.type === 'local_file')
         .map(link => {
           const [withoutFragment] = link.href.split('#');
-          return withoutFragment ?? '';
+          return { href: withoutFragment ?? '', line: link.line };
         })
-        .filter(href => href.length > 0),
+        .filter(({ href }) => href.length > 0),
     };
   }
   // Markdown: read content and regex-match. The packaged output, as above.
   const content = await withFsFault({ side: 'destination', action: `read back the packaged ${filePath} to check its links` }, () => output.text(filePath));
-  return { hrefs: extractLocalLinks(content) };
+  return { links: extractLocalLinks(content) };
 }
 
-/** A content file's local hrefs, and the finding when the worker refused to parse it this run. */
+/** A content file's local links, and the finding when the worker refused to parse it this run. */
 interface HrefRead {
-  readonly hrefs: string[];
+  readonly links: readonly LocalLink[];
   readonly refused?: ValidationIssue;
 }
 
@@ -257,6 +302,26 @@ const NEVER_PACKAGED_LINK_FIX =
   'agent-instruction or navigation files). Ship it by adding an explicit `files:` entry that ' +
   'names it (`source: <path>`), point the link at content that does ship, or drop the link.';
 
+/** The same, for a link in a copy of a file on the credentials list: VAT reads no link in one, so it rewrote none. */
+function withheldLinkFix(source: string): string {
+  return 'This file is on the list of files that hold credentials, so VAT neither followed nor rewrote its links. ' +
+    `${wayOffCredentialsList(source)}, or drop the link.`;
+}
+
+/** The same for an output with no record of what its files are copies of: the cause may be that one, or VAT. */
+const UNRECORDED_LINK_FIX =
+  'If this file is a copy of one on the list of files that hold credentials (docs/validation-codes.md, DATA_CREDENTIAL_FILE_NOT_ROUTED), '
+  + 'VAT neither followed nor rewrote its links: rename or move the source file so that it is not on that list, or drop the link. '
+  + 'Otherwise report the issue: it indicates a VAT bug.';
+
+/** The `fix` of a broken link whose cause is known not to be a VAT bug; nothing when it is not. */
+function brokenLinkFix(file: string, output: PackagedOutput, wasDropped: boolean): Pick<ValidationIssue, 'fix'> {
+  if (wasDropped) return { fix: NEVER_PACKAGED_LINK_FIX };
+  const listed = output.listedSourceOf(file);
+  if (listed !== undefined) return { fix: withheldLinkFix(listed) };
+  return output.isRecorded ? {} : { fix: UNRECORDED_LINK_FIX };
+}
+
 /**
  * Extra detail (with a leading space) when a broken link's target is a file a
  * glob `files:` entry actually dropped in THIS build, otherwise `''`.
@@ -276,8 +341,14 @@ function neverPackagedClause(href: string, wasDropped: boolean): string {
   );
 }
 
+/** Which link is broken. Where a link of a file on the credentials list leads is text of that file: its line says which. */
+function brokenLinkDetail({ href, line }: LocalLink, from: string, isListed: boolean, wasDropped: boolean): Pick<ValidationIssue, 'line'> & { readonly detail: string } {
+  if (!isListed) return { detail: `link: ${href} from ${from}${neverPackagedClause(href, wasDropped)}` };
+  return { detail: `the link on line ${line ?? '?'} of ${from}, a file on the list of files that hold credentials`, ...(line !== undefined && { line }) };
+}
+
 /**
- * Check hrefs from a content file against allFileSet and return PACKAGED_BROKEN_LINK
+ * Check links from a content file against allFileSet and return PACKAGED_BROKEN_LINK
  * issues for any that don't resolve to a file in the packaged output.
  *
  * Shared by markdown and HTML broken-link checks to eliminate duplicate resolve/emit logic.
@@ -289,15 +360,16 @@ function neverPackagedClause(href: string, wasDropped: boolean): string {
  */
 function collectBrokenLinkIssues(
   sourceFile: string,
-  hrefs: string[],
-  allFileSet: ReadonlySet<string>,
-  outputDir: string,
+  links: readonly LocalLink[],
+  output: PackagedOutput,
   droppedDestSet: ReadonlySet<string>,
 ): ValidationIssue[] {
+  const { dir: outputDir, paths: allFileSet } = output;
   const issues: ValidationIssue[] = [];
   const relativeSourcePath = toForwardSlash(safePath.relative(outputDir, sourceFile));
-  for (const href of hrefs) {
-    const resolved = toForwardSlash(safePath.resolve(dirname(sourceFile), href));
+  const isListed = output.listedSourceOf(sourceFile) !== undefined;
+  for (const link of links) {
+    const resolved = toForwardSlash(safePath.resolve(dirname(sourceFile), link.href));
     if (!allFileSet.has(resolved)) {
       // A link whose target is a directory that EXISTS in the output is valid —
       // walkDir populates allFileSet with FILES only, so directory paths are never
@@ -319,11 +391,9 @@ function collectBrokenLinkIssues(
       const code = evaluate(makeRuleContext({ subject: 'edge', phase: 'built', existsAtSource: false }));
       if (code !== null) {
         const wasDropped = droppedDestSet.has(toForwardSlash(safePath.relative(outputDir, resolved)));
-        const issue = materializeIssue(code, {
-          location: relativeSourcePath,
-          detail: `link: ${href} from ${relativeSourcePath}${neverPackagedClause(href, wasDropped)}`,
-        });
-        issues.push(wasDropped ? { ...issue, fix: NEVER_PACKAGED_LINK_FIX } : issue);
+        const { detail, ...where } = brokenLinkDetail(link, relativeSourcePath, isListed, wasDropped);
+        const issue = materializeIssue(code, { location: relativeSourcePath, detail });
+        issues.push({ ...issue, ...where, ...brokenLinkFix(sourceFile, output, wasDropped) });
       }
     }
   }
@@ -357,9 +427,9 @@ async function collectReferencedPaths(output: PackagedOutput): Promise<Set<strin
     if (withFsFaultSync(outputProbe(filePath), () => followedKindSync(filePath, outputDir)) === 'absent') return;
 
     // A refused file's finding is {@link checkPackagedLinks}'s to report: it reads every content file.
-    const { hrefs } = await extractLocalHrefs(filePath, output);
+    const { links } = await extractLocalHrefs(filePath, output);
 
-    for (const href of hrefs) {
+    for (const { href } of links) {
       const resolved = toForwardSlash(safePath.resolve(dirname(filePath), href));
       referenced.add(resolved);
 
@@ -513,7 +583,8 @@ export async function checkUnreferencedFiles(
  * @param target The packaging target the output was produced for.
  */
 export function checkMissingReferencedPaths(output: PackagedOutput, target: PackagingTarget): Promise<ValidationIssue[]> {
-  const docFiles = output.documents().filter(f => f.endsWith('.md'));
+  // A finding quotes the path a document names, so a copy of a file on the credentials list is not asked.
+  const docFiles = output.documents().filter(f => f.endsWith('.md') && output.listedSourceOf(f) === undefined);
   return detectMissingReferencedPaths(docFiles, output.dir, target, { dispatcher: output.dispatcher });
 }
 
@@ -538,7 +609,7 @@ export function checkBrokenPackagedLinks(
  */
 export function withPackagedOutput<T>(outputDir: string, work: (output: PackagedOutput) => Promise<T>, route: ParseRoute): Promise<T> {
   return withParseDispatcher(
-    (dispatcher) => work(new PackagedOutput(outputDir, dispatcher)),
+    (dispatcher) => work(new PackagedOutput(outputDir, dispatcher, undefined)),
     { dispatcher: route.dispatcher, policy: { content: new RunContentCache(NO_GIT_MEMBERS) } },
   );
 }
@@ -568,6 +639,6 @@ export async function checkPackagedLinks(output: PackagedOutput, droppedDests: r
   return linkableFiles.flatMap((sourceFile, index) => {
     const read = reads[index];
     if (read?.refused !== undefined) return [read.refused];
-    return collectBrokenLinkIssues(sourceFile, read?.hrefs ?? [], output.paths, output.dir, droppedDestSet);
+    return collectBrokenLinkIssues(sourceFile, read?.links ?? [], output, droppedDestSet);
   });
 }

@@ -361,6 +361,7 @@ export class FilesystemExtentContributor implements ExtentContributor {
     // root; they differ in what they cost and in what they already know.
     const source = this.#sourceFor(base.root);
     const enumerated = await source.enumerate();
+    base.contentCache.notePlaces(enumerated);
 
     const resources = new Map<string, ResourceRow>();
     const realizations: ResourceRealizationRow[] = [];

@@ -1,7 +1,7 @@
 import { basename, extname } from 'node:path';
 
 import { detectorFrontmatter, type EvidenceRecord, type Observation } from '@vibe-agent-toolkit/agent-skills';
-import { classifyParseFailure, type ParseDispatcher, type ParseFailureKind, readContentForParse, SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
+import { classifyParseFailure, decideMarkdown, type FileDecision, isWithheld, type ParseDispatcher, type ParseFailureKind, readContentForParse, SKILL_TEXT_DECLARATION, skillTextFactsOf, wayOffCredentialsList, quotableParserError } from '@vibe-agent-toolkit/resources';
 import { issueLocation, mapWithConcurrency, parseShippedJson, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { openForReading, readFile } from '@vibe-agent-toolkit/utils/io';
 
@@ -41,8 +41,13 @@ interface FileCounts {
 }
 
 /** The JSON object `raw` holds. `null` is a `SyntaxError`, like non-JSON: the plugin's fault, not VAT's. */
-function parseConfig(raw: string, path: string, marked: Parameters<typeof parseShippedJson>[1]): Record<string, unknown> {
-  const parsed = parseShippedJson(raw, marked) as Record<string, unknown> | null;
+function parseConfig(raw: string, file: string, path: string, marked: Parameters<typeof parseShippedJson>[1]): Record<string, unknown> {
+  let parsed: Record<string, unknown> | null;
+  try {
+    parsed = parseShippedJson(raw, marked) as Record<string, unknown> | null;
+  } catch (error) {
+    throw quotableParserError(error, file);
+  }
   if (parsed === null) throw new SyntaxError(`${path} holds null, not an object`);
   return parsed;
 }
@@ -59,7 +64,7 @@ function readPluginManifest(pluginDir: string, locationRoot: string): Promise<Pl
 async function pluginManifestAt(manifestPath: string, locationRoot: string): Promise<PluginManifest> {
   const raw = await textOf(openForReading(manifestPath));
   const manifestLocation = issueLocation(manifestPath, locationRoot);
-  const parsed = parseConfig(raw, manifestLocation, 'claude-loads-a-mark');
+  const parsed = parseConfig(raw, manifestPath, manifestLocation, 'claude-loads-a-mark');
 
   if (!parsed['name'] || typeof parsed['name'] !== 'string') {
     // A `SyntaxError`, like non-JSON: the plugin's fault, not VAT's.
@@ -119,7 +124,7 @@ async function collectFiles(
  */
 function uncheckedEntry(absolutePath: string, reason: string, locationRoot: string): CompatibilityUnchecked {
   const path = issueLocation(absolutePath, locationRoot) || '.';
-  return { path, reason: reason.replaceAll(absolutePath, path) };
+  return { path, reason: reason.replaceAll(absolutePath, path), fix: undefined };
 }
 
 /**
@@ -139,7 +144,7 @@ export function classifyCompatibilityFailure(error: unknown): ParseFailureKind |
 type FileCounter = Exclude<keyof FileCounts, 'totalFiles'>;
 
 /**
- * Scan one file by what it is; `undefined` for a file no scanner reads.
+ * Scan one file by what it is; `undefined` for a file no scanner reads, and `listed` for one on the credentials list, left unread.
  * Throws the scanner's own error — the caller names the file as unchecked.
  */
 async function scanFile(
@@ -147,11 +152,14 @@ async function scanFile(
   fullPath: string,
   locationRoot: string,
   dispatcher: ParseDispatcher,
-): Promise<{ counter: FileCounter; evidence: EvidenceRecord[] } | undefined> {
+): Promise<{ counter: FileCounter; evidence: EvidenceRecord[] } | 'listed' | undefined> {
   const counter = counterOf(relativePath);
+  if (counter === undefined) return undefined;
+  // Asked once, before any scanner opens the file, whatever kind it is.
+  const file = decideMarkdown(fullPath);
+  if (isWithheld(file) && !CONTRACT_MARKDOWN.test(relativePath)) return 'listed';
   switch (counter) {
-    case undefined: return undefined;
-    case 'skillFiles': return { counter, evidence: await scanMarkdownFile(fullPath, locationRoot, dispatcher) };
+    case 'skillFiles': return { counter, evidence: await scanMarkdownFile(file, locationRoot, dispatcher) };
     case 'scriptFiles': return { counter, evidence: await scanScriptFile(fullPath, locationRoot) };
     case 'hookFiles': return { counter, evidence: await scanConfigFile(fullPath, locationRoot, scanHooksConfig) };
     case 'mcpConfigs': return { counter, evidence: await scanConfigFile(fullPath, locationRoot, scanMcpConfig) };
@@ -167,15 +175,19 @@ function counterOf(relativePath: string): FileCounter | undefined {
   return isMcpConfigFile(relativePath) ? 'mcpConfigs' : undefined;
 }
 
+/** A markdown file Claude Code itself reads as a skill, an agent or a command: read whatever its place. */
+const CONTRACT_MARKDOWN = /(?:^|\/)(?:SKILL\.md$|(?:agents|commands)\/.*\.md$)/i;
+
 /**
  * Scan a single markdown file for compatibility evidence.
  */
 async function scanMarkdownFile(
-  fullPath: string,
+  file: FileDecision<'markdown'>,
   locationRoot: string,
   dispatcher: ParseDispatcher,
 ): Promise<EvidenceRecord[]> {
-  const read = await readContentForParse(fullPath, 'markdown', { dispatcher });
+  const { path: fullPath } = file;
+  const read = await readContentForParse(file, { dispatcher });
   const facts = skillTextFactsOf(read.content, SKILL_TEXT_DECLARATION);
   const frontmatter = await detectorFrontmatter(read, { dispatcher });
   return [...scanCodeBlocks(facts, fullPath, locationRoot, frontmatter), ...scanFrontmatter(facts, fullPath, locationRoot, frontmatter)];
@@ -211,7 +223,7 @@ async function scanConfigFile(
   scan: typeof scanHooksConfig | typeof scanMcpConfig,
 ): Promise<EvidenceRecord[]> {
   const raw = (await readFile(fullPath)).toString('utf-8');
-  return scan(parseConfig(raw, fullPath, 'claude-refuses-a-mark'), fullPath, locationRoot);
+  return scan(parseConfig(raw, fullPath, fullPath, 'claude-refuses-a-mark'), fullPath, locationRoot);
 }
 
 /**
@@ -302,7 +314,10 @@ export async function analyzeCompatibility(
   const outcomes = await mapWithConcurrency(files, async (relativePath) => {
     const fullPath = safePath.join(pluginDir, relativePath);
     try {
-      return { scanned: await scanFile(relativePath, fullPath, locationRoot, dispatcher) };
+      const scanned = await scanFile(relativePath, fullPath, locationRoot, dispatcher);
+      if (scanned !== 'listed') return { scanned };
+      const listed = uncheckedEntry(fullPath, 'on the list of files that hold credentials, so VAT did not read it', locationRoot);
+      return { failed: { ...listed, fix: `${wayOffCredentialsList(fullPath)}, then re-run.` } };
     } catch (error) {
       classifyCompatibilityFailure(error);
       return { failed: uncheckedEntry(fullPath, reasonOf(error), locationRoot) };

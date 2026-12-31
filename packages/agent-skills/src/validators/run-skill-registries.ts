@@ -160,6 +160,15 @@ export class RunSkillRegistries {
     return this.#view(`validate\0${include.join('\n')}\0${resolved}`, resolved, ruling, () => this.#crawl(resolved, include, ruling, this.#options.configFor(resolved)));
   }
 
+  /** A view of `root` that holds nothing: for a caller that adds what it may read there itself. */
+  async emptyRoot(root: string): Promise<ResourceRegistry> {
+    return this.#viewOf(root, await this.#options.configFor(root));
+  }
+
+  #viewOf(root: string, config: ProjectConfig | undefined): ResourceRegistry {
+    return this.registry.view({ baseDir: root, ...(config === undefined ? {} : { config }) });
+  }
+
   /**
    * THE packaging registry of `root` for this run: every markdown file under it
    * (`LINK_GRAPH_MEMBER_GLOBS`), links resolved, under the root's config read
@@ -215,7 +224,7 @@ export class RunSkillRegistries {
     const recorded: PopulationUnreadablePolicy = unreadable === 'refuse'
       ? 'refuse'
       : { degrade: (refusal) => { refusals.push(refusal); unreadable.degrade(refusal); } };
-    const registry = this.registry.view({ baseDir: root, ...(config === undefined ? {} : { config }) });
+    const registry = this.#viewOf(root, config);
     // `skip`: no skills lane reports a directory it could not list inside ignored
     // territory (it validates skills, never the view's population conditions), so
     // a listing never walks ignored territory for them.

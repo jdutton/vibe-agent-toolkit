@@ -10,7 +10,7 @@
 import { dirname } from 'node:path';
 
 import { upsertTestConfig } from '@vibe-agent-toolkit/agent-skills';
-import { parseConfigAllowingUnknownKeys, type ProjectConfig, ProjectConfigSchema, readConfigText } from '@vibe-agent-toolkit/resources';
+import { parseConfigAllowingUnknownKeys, type ProjectConfig, ProjectConfigSchema, readConfigText, quotableParserError } from '@vibe-agent-toolkit/resources';
 import { buildReport, type Gate } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, isFsFaultError, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
 import { currentDirectory, replaceFile, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
@@ -179,10 +179,16 @@ export async function updateSkillTestConfig(
 ): Promise<string> {
   requireConfigPresent(configPath, configSide);
   const yamlText = await readConfigText(configPath, configSide);
-  const updatedYaml = upsertTestConfig(yamlText, skillName, knobs);
+  let updatedYaml: string;
+  let parsed: unknown;
+  try {
+    updatedYaml = upsertTestConfig(yamlText, skillName, knobs);
+    parsed = yaml.parse(updatedYaml) as unknown;
+  } catch (error) {
+    throw quotableParserError(error, configPath);
+  }
 
   // Validate the FULL updated config before it can be written.
-  const parsed = yaml.parse(updatedYaml) as unknown;
   let config: ProjectConfig;
   try {
     config = parseConfigAllowingUnknownKeys(ProjectConfigSchema, parsed, onWarn, { configPath });

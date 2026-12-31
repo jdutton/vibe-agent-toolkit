@@ -133,6 +133,7 @@ const FALLS_TO_CATCH_ALL: ReadonlySet<string> = new Set([
   'COMPONENT_PRESENT_BUT_UNDECLARED',
   // About a project's own `resources.extractors.data` routing, reported by `vat resources check`.
   'DATA_CREDENTIAL_FILE_NOT_ROUTED',
+  'TS_CREDENTIAL_FILE_NOT_ROUTED',
   'DATA_INCLUDE_GLOB_INERT',
   // About a project's resource collections' `validation.dataSchema`, reported by
   // `vat resources validate` over the files a collection claims; a skill review never
@@ -140,6 +141,8 @@ const FALLS_TO_CATCH_ALL: ReadonlySet<string> = new Set([
   'DATA_SCHEMA_ERROR',
   'DATA_SCHEMA_INERT',
   'DATA_SCHEMA_UNVALIDATED',
+  // About a document of a project's collections, reported by `vat resources validate`.
+  'DOCUMENT_WITHHELD',
   'DUPLICATE_RESOURCE_ID',
   'EXTENT_DIRECTORY_UNLISTABLE',
   'EXTENT_SYMLINK_NOT_REALIZED',

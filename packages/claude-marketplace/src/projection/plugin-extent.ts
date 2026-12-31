@@ -65,7 +65,7 @@ import { MarketplaceManifestSchema, type MarketplaceManifest } from '@vibe-agent
 import {
   CONDITION_WITHOUT_REFERENCE,
   extentContextId,
-  parserKindForPath,
+  decidePath,
   type ContributorStratum,
   type ExtentContribution,
   type ExtentContributor,
@@ -73,6 +73,7 @@ import {
   type ProjectionBase,
   type RealizationConditionRow,
   type ResourceRealizationRow,
+  quotableParserError,
 } from '@vibe-agent-toolkit/resources';
 import { appendAll, compareCodeUnits, forEachInOrder, fsFaultOf, isVatError, safePath } from '@vibe-agent-toolkit/utils';
 
@@ -759,7 +760,7 @@ async function readJson(base: ProjectionBase, manifestPath: string): Promise<{ v
   const absolutePath = absoluteOf(base, manifestPath);
   let text: string;
   try {
-    text = (await base.contentCache.read(absolutePath, parserKindForPath(absolutePath))).content;
+    text = (await base.contentCache.read(decidePath(absolutePath))).content;
   } catch (error) {
     const reason = readRefusal(error);
     if (reason === undefined) throw error;
@@ -769,6 +770,6 @@ async function readJson(base: ProjectionBase, manifestPath: string): Promise<{ v
     return { value: JSON.parse(text) };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    return { reason: `not valid JSON: ${error.message}` };
+    return { reason: `not valid JSON: ${quotableParserError(error, absolutePath).message}` };
   }
 }

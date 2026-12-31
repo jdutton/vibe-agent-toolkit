@@ -16,6 +16,7 @@ import { NO_GIT_MEMBERS } from '../../src/projection/content-cache.js';
 import type { PopulationCache } from '../../src/projection/merge.js';
 import { NO_POPULATION_CLAIMS } from '../../src/projection/population-members.js';
 import { type HomeSettlement, RunPopulation, withRunPopulation } from '../../src/projection/run-population.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { noDatabaseFile } from '../fake-fact-store.js';
 import { NO_ROW_SETS_OR_REDUCES } from '../helpers/no-reduces.js';
 
@@ -111,7 +112,7 @@ describe('onHomeSettled', () => {
       },
       (key, settlement) => calls.push({ key, settlement }),
       async (population, home) => {
-        await population.source.storedDocument(safePath.join(home, 'README.md'), 'markdown');
+        await population.source.storedDocument(testDecision(safePath.join(home, 'README.md'), 'markdown'));
         await flush();
         expect(calls, 'a question alone settles no crawl').toHaveLength(0);
         await enumerateHome(population, home);

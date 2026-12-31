@@ -1,3 +1,4 @@
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, isFsFaultError, issueLocation, parseShippedJson, promised, safePath } from '@vibe-agent-toolkit/utils';
 
@@ -63,7 +64,7 @@ function validateMarketplaceNow(marketplacePath: string, options?: AnchorRootOpt
 		issues.push({
 			severity: 'error',
 			code: 'MARKETPLACE_INVALID_JSON',
-			message: `Failed to parse marketplace.json: ${error instanceof Error ? error.message : 'Unknown error'}`,
+			message: `Failed to parse marketplace.json: ${quotableParserError(error, marketplaceJsonPath).message}`,
 			location,
 			fix: 'Fix JSON syntax errors in marketplace.json',
 		});

@@ -13,6 +13,7 @@ import {
   ProjectConfigSchema,
   readConfigTextSync,
   type ProjectConfig,
+  quotableParserError,
 } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
 import { readEnv, requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
@@ -90,7 +91,7 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
 
   try {
     const content = readConfigTextSync(configPath);
-    const parsed = yaml.parse(content);
+    const parsed = parsedConfig(content, configPath);
 
     // Validate with canonical schema from resources package.
     //
@@ -127,8 +128,18 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
     if (isFsFaultError(error)) throw error;
     const message = `Failed to load config: ${errorMessageOf(error)}`;
     if (isVatError(error, CONFIG_LOAD_CODE)) throw new VatError(CONFIG_LOAD_CODE, message, { cause: error });
-    if (error instanceof yaml.YAMLError) throw new VatError(CONFIG_LOAD_CODE, message, { cause: error });
     throw error;
+  }
+}
+
+/** The config's YAML, parsed; `CONFIG_LOAD` when it does not parse. */
+function parsedConfig(content: string, configPath: string): unknown {
+  try {
+    return yaml.parse(content);
+  } catch (error) {
+    // Whatever its class: an alias that names nothing is a `ReferenceError` that quotes it.
+    const quotable = quotableParserError(error, configPath);
+    throw new VatError(CONFIG_LOAD_CODE, quotable.message, { cause: quotable });
   }
 }
 

@@ -8,10 +8,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
 import { ParseLimitError } from '../src/parse-limits.js';
 import { rowSetIdOf } from '../src/projection/row-set-id.js';
 import { extractClaimedFile } from '../src/resource-registry.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { contentOf, extractorOf, ROOT } from './helpers/data-stage-fixture.js';
 import { rootAt } from './helpers/run-root.js';
@@ -20,7 +20,7 @@ const PATH = 'config/a.json';
 
 /** Extract `text` at {@link PATH}, recorded under `recorded`'s key (its own by default). */
 function extracted(text: string, recorded = text): ReturnType<typeof extractClaimedFile> {
-  const contentKey = keyContent(recorded, 'none').key;
+  const contentKey = testKeyed(recorded, 'none').key;
   const file = { absolutePath: `${ROOT}/${PATH}`, root: rootAt(ROOT), relativePath: PATH, contentKey, claims: [] };
   const extractor = extractorOf((_variant, input) => (input.content.includes('"heapMb"') ? new ParseLimitError('heapMb', 1) : undefined));
   return extractClaimedFile(file, rowSetIdOf(contentKey, 'data', 'json'), contentOf([{ path: PATH, text }]), extractor);
@@ -40,7 +40,7 @@ describe('extractClaimedFile', () => {
   });
 
   it('answers a read refused permission with its filesystem fault, the run\'s', async () => {
-    const contentKey = keyContent('{}', 'none').key;
+    const contentKey = testKeyed('{}', 'none').key;
     const file = { absolutePath: `${ROOT}/${PATH}`, root: rootAt(ROOT), relativePath: PATH, contentKey, claims: [] };
     const answer = await extractClaimedFile(file, rowSetIdOf(contentKey, 'data', 'json'), contentOf([{ path: PATH, fault: 'EACCES' }]), extractorOf(() => undefined));
     expect(answer).toStrictEqual({ failure: { state: 'defective', code: 'BLOB_UNREADABLE', fault: 'refused', cause: 'fs', decidedBy: 'run' } });

@@ -28,7 +28,7 @@ import type {
   MultipartResult,
   OrgApiClient,
 } from '@vibe-agent-toolkit/claude-marketplace';
-import { parseInputRefusal, SKILL_TEXT_DECLARATION, skillTextFactsOf, withParseDispatcher } from '@vibe-agent-toolkit/resources';
+import { decideMarkdown, keyContent, parseInputRefusal, SKILL_TEXT_DECLARATION, skillTextFactsOf, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { createAllowUsageLedger, runValidationFramework } from '@vibe-agent-toolkit/schema';
 import type { RefusalCode, ValidationConfig, ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextContent, everywhere, forEachInOrder, isAbsoluteAnyPlatform, isArchiveEntryReadRefusal, isVatError, safePath, toForwardSlash, toForwardSlashAnyPlatform, appendAll, plainUtf8Problem, visibleText } from '@vibe-agent-toolkit/utils';
@@ -832,7 +832,7 @@ function nameDeclaredIn(skillMdPath: string, within: string, size: number, read:
 			// bytes, the unit its size was held to.
 			return bytes === undefined
 				? Promise.resolve(undefined)
-				: declaredSkillNameIn({ content: decodeTextContent(bytes).text, byteLength: bytes.length }, { dispatcher });
+				: declaredSkillNameIn({ ...keyContent(decodeTextContent(bytes).text, decideMarkdown(skillMdPath)), byteLength: bytes.length }, { dispatcher });
 		};
 		// A parse refused for this run is the run's refusal, never "declares no name".
 		return declaredNameOrRefuse(skillMdPath, declared(), within);

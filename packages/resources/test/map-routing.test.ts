@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { mimeTypeForPath } from '../src/mime-type.js';
 import type { MapKinds } from '../src/modules/declaration.js';
-import { mapGlobInertFindings, mapsRoutingFor, mapUnusedFindings, routeForMap } from '../src/projection/map-routing.js';
+import { type MapCandidate, mapGlobInertFindings, mapsRoutingFor, mapUnusedFindings, routeForMap } from '../src/projection/map-routing.js';
+import { decideFile, isWithheld } from '../src/projection/router.js';
 import type { MapConfig } from '../src/schemas/project-config.js';
 
 import { rootAt } from './helpers/run-root.js';
@@ -14,9 +15,11 @@ function routingOf(map: Partial<MapConfig>, unmapped: string[] = []): ReturnType
   return mapsRoutingFor({ resources: { maps: { raw_words: { module: './rule.ts', include: ['**'], ...map } }, unmapped } });
 }
 
+const candidate = (path: string, mime: string | null, root = '/repo'): MapCandidate => ({ path, mime, isListed: () => isWithheld(decideFile(`${root}/${path}`, mime, rootAt(root), 'look')) });
+
 /** What becomes of `path` for the one map. */
 function routed(path: string, map: Partial<MapConfig> = {}, reads: { kinds: MapKinds; keepsText: boolean } = { kinds: RAW, keepsText: true }, unmapped: string[] = [], root = '/repo'): string {
-  const answer = routeForMap({ root: rootAt(root), path }, mimeTypeForPath(path), 'raw_words', reads, routingOf(map, unmapped));
+  const answer = routeForMap(candidate(path, mimeTypeForPath(path), root), 'raw_words', reads, routingOf(map, unmapped));
   return 'kind' in answer ? `${answer.became} ${answer.kind}` : answer.became;
 }
 
@@ -45,7 +48,7 @@ describe('the kind a file arrives as', () => {
   const DATA = { json: true, jsonc: true, jsonl: true, yaml: true } as const;
   const arrives = (path: string, kinds: MapKinds, data: { jsonc?: string[]; include?: string[]; exclude?: string[] } = {}, mime = mimeTypeForPath(path)): string => {
     const routing = mapsRoutingFor({ resources: { maps: { raw_words: { module: './rule.ts', include: ['**'] } }, extractors: { data } } });
-    const answer = routeForMap({ root: rootAt('/repo'), path }, mime, 'raw_words', { kinds, keepsText: false }, routing);
+    const answer = routeForMap(candidate(path, mime), 'raw_words', { kinds, keepsText: false }, routing);
     return 'kind' in answer ? `${answer.became} ${answer.kind}` : answer.became;
   };
 

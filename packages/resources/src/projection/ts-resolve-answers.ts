@@ -27,10 +27,10 @@ import type { TsRouteRow } from '../schemas/projection-ts.js';
 import type { RootDependence } from '../schemas/reduce-outcomes.js';
 import type { TsFacade } from '../ts-facade.js';
 
-import { declaredPairKey, type DeclaredAnswer, type DeclaredPair } from './declared-reads.js';
+import { declaredPairKey, type DeclaredAnswer, type DeclaredPair, isRefusedCredential } from './declared-reads.js';
 import type { RootTree } from './root-answers.js';
 import type { ReduceAnswers } from './stored-reduce.js';
-import type { ReachedFacts, ResolveCall, ResolveHandle, ResolveRun } from './subject-handle.js';
+import type { ReachedFacts, ReachedWithheld, ResolveCall, ResolveHandle, ResolveRun } from './subject-handle.js';
 import { foldedBy, isBelowWithoutTypeScript, joinedWithoutTypeScript, parentDirectoryWithoutTypeScript, syntheticPathsOf } from './synthetic-root.js';
 import { isBuiltinSpecifier, isImportingKind, tsImportsRows } from './ts-imports.js';
 import type { RunOutputMap } from './ts-output-map.js';
@@ -141,7 +141,7 @@ export interface ResolveRunState {
   readonly texts: Map<string, string>;
   /** Each `package.json` the handle answered absent. */
   readonly absentPackages: Map<string, Absent>;
-  readonly facts: Map<string, ReachedFacts>;
+  readonly facts: Map<string, ReachedFacts | ReachedWithheld>;
   readonly absentFiles: Map<string, Absent>;
   packagesLoaded: Promise<void> | undefined;
 }
@@ -292,7 +292,8 @@ async function holdFacts(run: ResolveRun, state: ResolveRunState, paths: readonl
   for (const answer of await run.declaredReads.read(pairs, TS_TABLES)) {
     const { path } = answer.pair;
     if (answer.state !== 'present') {
-      state.absentFiles.set(path, answer);
+      if (isRefusedCredential(answer)) state.facts.set(path, 'withheld');
+      else state.absentFiles.set(path, answer);
       continue;
     }
     const [file] = answer.rows.tsFiles;
@@ -373,7 +374,7 @@ export function resolveHandleOf(
     async facts(requested) {
       await loadPackages(run, state);
       await holdFacts(run, state, requested);
-      const found = new Map<string, ReachedFacts>();
+      const found = new Map<string, ReachedFacts | ReachedWithheld>();
       for (const path of requested) {
         recorder.ask('facts', path);
         const held = state.facts.get(path);

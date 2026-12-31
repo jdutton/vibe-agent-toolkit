@@ -211,6 +211,13 @@ describe('listedGitContentHolds: what git lists', () => {
     expect(spent(root, holds, [...paths, 'f0/none.ts', 'f6/none.ts'])).toEqual({ answers: [...paths.map(() => true), false, false], snapshots: 1 });
   });
 
+  it.skipIf(process.platform === 'win32')('finds a new file in a folder whose name holds every character a pattern gives a meaning, and in no folder that name would match', () => {
+    const odd = String.raw`o*d? [a-c] {b} \d !e`;
+    const root = repo('vat-git-content-odd-', { 'a.ts': 'export {};\n' }, '');
+    for (const folder of [odd, 'oxdx b {b} d !e']) writeFileIn(root, `${folder}/new.ts`, 'export {};\n');
+    expect(spent(root, listedGitContentHolds(root), [`${odd}/new.ts`, `${odd}/none.ts`])).toEqual({ answers: [true, false], calls: 2, snapshots: 0 });
+  });
+
   const thrownBy = (ask: () => unknown): unknown => { try { return ask(); } catch (error) { return { code: (error as { code?: unknown }).code, message: (error as Error).message }; } };
 
   it('gives the coded error a snapshot gives, where git gives no answer', () => {

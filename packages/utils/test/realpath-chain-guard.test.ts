@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LINK_CHAIN_REFUSED_CODE } from '../src/errors/errno-table.js';
 import { linkResolutionFault } from '../src/errors/fs-fault.js';
 import { FsLookupCache } from '../src/io/fs/fs-utils.js';
-import { assertLocalChain, followedKindSync, followedStatSync, realpathNative, realpathNativeSync } from '../src/io/fs/link-following.js';
+import { assertLocalChain, followedKindSync, followedStatSync, realpathNative, realpathNativeSync, walkedPlaceSync } from '../src/io/fs/link-following.js';
 import { canonicalPath } from '../src/io/fs/path-containment.js';
 import { normalizePath } from '../src/io/fs/path-io.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
@@ -187,6 +187,7 @@ describe('the link-following primitives ask the kernel only about a chain read a
   it.for([
     ['assertLocalChain', (path: string, within: string) => assertLocalChain(path, within, 'win32')],
     ['followedStatSync', followedStatSync],
+    ['walkedPlaceSync', walkedPlaceSync],
     ['realpathNativeSync', realpathNativeSync],
   ] as const)('%s throws a probe the OS refuses on the way, never leaving the answer to the kernel', ([, follow], { skip }) => {
     kernel = planted(root, skip);

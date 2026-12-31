@@ -164,7 +164,7 @@ describe('the filesystem extent', () => {
     const absolutePath = safePath.resolve(root, IGNORED_FILE);
     const source: CrawlSource = {
       kind: 'git',
-      enumerate: () => Promise.resolve([{ absolutePath, shape: { shape: 'file', mtime: carried } }]),
+      enumerate: () => Promise.resolve([{ absolutePath, place: 'look' as const, shape: { shape: 'file', mtime: carried } }]),
       unlistable: [],
       symlinks: [],
     };

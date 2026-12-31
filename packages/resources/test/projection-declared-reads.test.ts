@@ -7,7 +7,6 @@
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
 import { NO_DATA_STAGE_SEAMS, runDataStageWithReads, type DataStageSeams } from '../src/projection/data-stage.js';
 import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
@@ -18,6 +17,7 @@ import type { RowSetTableName } from '../src/projection/row-set-table-registry.j
 import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
@@ -126,7 +126,7 @@ describe.each(ARMS)('declared reads ($name)', ({ handle }) => {
     for (const [answer, path] of [[root, PACKAGE], [member, MEMBER], [tsconfig, TSCONFIG]] as const) {
       if (answer?.state !== 'present') throw new Error(`expected ${path} present, got ${JSON.stringify(answer)}`);
       expect(Object.keys(answer.rows).sort((a, b) => a.localeCompare(b))).toStrictEqual(['dataDocuments', 'dataNodes']);
-      const blob = keyContent(FILES.find((file) => file.path === path)?.text ?? '', 'none').key;
+      const blob = testKeyed(FILES.find((file) => file.path === path)?.text ?? '', 'none').key;
       expect(answer.rows.dataNodes.length).toBeGreaterThan(0);
       expect(answer.rows.dataNodes.every((row) => row.blob === blob && row.variant === answer.pair.variant)).toBe(true);
     }
@@ -249,7 +249,7 @@ describe.each(TS_ARMS)('declared reads over ts pairs ($name)', ({ store }) => {
     const declared = [tsPair(TS_OK)];
     const [answer] = await (await handle(declared)).read(declared, { tables: ['tsFiles', 'tsImports'] });
     if (answer?.state !== 'present') throw new Error(`expected present, got ${JSON.stringify(answer)}`);
-    const blob = keyContent(TS_FILES[0]?.text ?? '', 'none').key;
+    const blob = testKeyed(TS_FILES[0]?.text ?? '', 'none').key;
     expect(answer.rows.tsFiles).toHaveLength(1);
     expect(answer.rows.tsImports.map((row) => row.specifier)).toStrictEqual(['./b']);
     expect(answer.rows.tsImports.every((row) => row.blob === blob && row.variant === 'ts')).toBe(true);

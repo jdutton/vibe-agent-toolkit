@@ -7,6 +7,7 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { expect } from 'vitest';
 
+import type { PackageSkillResult } from '../../src/skill-packager.js';
 import { packageSkillInRun } from '../test-helpers.js';
 
 /**
@@ -20,11 +21,11 @@ import { packageSkillInRun } from '../test-helpers.js';
  * @param projectRoot - Root directory of the temporary test project
  * @returns `outputPath` (`<projectRoot>/dist/example`) for further assertions
  */
-export async function buildExampleSkill(projectRoot: string): Promise<{ outputPath: string }> {
+export async function buildExampleSkill(projectRoot: string): Promise<Pick<PackageSkillResult, 'outputPath' | 'postBuildIssues'>> {
   const skillPath = safePath.join(projectRoot, 'skills', 'example', 'SKILL.md');
   const outputPath = safePath.join(projectRoot, 'dist', 'example');
   // `dist/example` is a build directory the fixture owns: a second build replaces the first.
   const result = await packageSkillInRun(skillPath, { outputPath, formats: ['directory'], replaceExistingOutput: true });
   expect(result.hasErrors).toBe(false);
-  return { outputPath };
+  return { outputPath, postBuildIssues: result.postBuildIssues };
 }

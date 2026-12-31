@@ -94,7 +94,7 @@ function idOf(key: ContentKey, variant: Variant): RowSetId {
 
 /** Some row sets as one write, none of them held before it: each is one content key and variant's rows. */
 function writeOf(...sets: readonly DataRowSets[]): RowSetWrite {
-  return { sets: sets.map((rows) => ({ id: headId(rows), rows })), coveredAtRead: [], restampsCovered: true };
+  return { sets: sets.map((rows) => ({ id: headId(rows), keepsText: true, rows })), coveredAtRead: [], restampsCovered: true };
 }
 
 /** The id a row set's head row names. */
@@ -291,7 +291,7 @@ describe('copying a row-set table from the store', () => {
 
   it.each(DIGESTS)('copies the row set asked for and never one that differs in %s alone, whichever was filed first', async (field) => {
     const id = idOf(B, 'json');
-    await expectCopiedApart({ id, rows: rowSetOf(B, 'json', seedsFor('json')) }, { id: { ...id, [field]: 'another' }, rows: rowSetOf(B, 'json', seedsFor('jsonc')) }, {
+    await expectCopiedApart({ id, keepsText: true, rows: rowSetOf(B, 'json', seedsFor('json')) }, { id: { ...id, [field]: 'another' }, keepsText: true, rows: rowSetOf(B, 'json', seedsFor('jsonc')) }, {
       data__files: 'dataFiles', data__documents: 'dataDocuments', data__nodes: 'dataNodes', data__conditions: 'dataConditions',
     });
   });
@@ -299,7 +299,7 @@ describe('copying a row-set table from the store', () => {
   it.each(DIGESTS)('and so for a ts row set (%s)', async (field) => {
     const { id, rows } = contractTsRowSet(contractTsRowSetId('copied'));
     const foreign = { ...rows, tsImports: rows.tsImports.map((row) => ({ ...row, specifier: './foreign.js' })) };
-    await expectCopiedApart({ id, rows }, { id: { ...id, [field]: 'another' }, rows: foreign }, {
+    await expectCopiedApart({ id, keepsText: true, rows }, { id: { ...id, [field]: 'another' }, keepsText: true, rows: foreign }, {
       ts__files: 'tsFiles', ts__imports: 'tsImports', ts__import_names: 'tsImportNames', ts__exports: 'tsExports',
     });
   });
@@ -412,7 +412,7 @@ describe('data__values, joined from the routes and the nodes', () => {
   // field the copy's cases hold.
   it('joins the nodes of the ids it was given, digests and all, and no twin\'s', async () => {
     const twin = { ...idOf(A, 'json'), codeDigest: 'c1' };
-    await store.writeRowSets({ sets: [{ id: twin, rows: rowSetOf(A, 'json', seedsFor('jsonc')) }], coveredAtRead: [], restampsCovered: true });
+    await store.writeRowSets({ sets: [{ id: twin, keepsText: true, rows: rowSetOf(A, 'json', seedsFor('jsonc')) }], coveredAtRead: [], restampsCovered: true });
     const joined = async (...ids: RowSetId[]): Promise<unknown[]> => (await valuesOf([routeOf('a.json', A, 'json')], ids)).map((row) => row['value']);
     expect(await joined(idOf(A, 'json'))).toStrictEqual([null, 'json-value', 1]);
     expect(await joined(twin)).toStrictEqual([null, 'jsonc-value', 2]);

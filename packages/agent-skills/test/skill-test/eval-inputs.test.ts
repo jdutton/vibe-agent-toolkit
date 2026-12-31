@@ -5,7 +5,7 @@ import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
-import { EvalInputError, parseEvalSuite, stageEvalWorkspaces } from '../../src/skill-test/eval-inputs.js';
+import { EvalInputError, type EvalSuite, parseEvalSuite, stageEvalWorkspaces } from '../../src/skill-test/eval-inputs.js';
 
 const FIXTURES_DOC = 'fixtures/doc.md';
 const DESCRIPTIVE_ID = 'cast-smell-typed-column';
@@ -40,6 +40,9 @@ async function expectNoControlBytes(run: () => unknown): Promise<void> {
   expect(message).not.toContain(CR);
 }
 
+/** The suite `text` holds, read from an ordinary file. */
+const parsed = (text: string): EvalSuite => parseEvalSuite(text, '/suite/evals.json');
+
 const VALID = JSON.stringify({
   skill_name: 'demo',
   evals: [
@@ -50,7 +53,7 @@ const VALID = JSON.stringify({
 
 describe('parseEvalSuite', () => {
   it('parses a valid suite and preserves files', () => {
-    const suite = parseEvalSuite(VALID);
+    const suite = parsed(VALID);
     expect(suite.skill_name).toBe('demo');
     expect(suite.evals).toHaveLength(2);
     expect(suite.evals[1]?.files).toEqual([FIXTURES_DOC]);
@@ -58,17 +61,17 @@ describe('parseEvalSuite', () => {
 
   it('tolerates an optional top-level _comment', () => {
     const withComment = JSON.stringify({ _comment: ['note'], skill_name: 'demo', evals: [{ id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'] }] });
-    expect(() => parseEvalSuite(withComment)).not.toThrow();
+    expect(() => parsed(withComment)).not.toThrow();
   });
 
   it('throws EvalInputError on invalid JSON', () => {
-    expect(() => parseEvalSuite('{not json')).toThrow(EvalInputError);
+    expect(() => parsed('{not json')).toThrow(EvalInputError);
   });
 
   it('sanitizes the V8 parse message, which quotes the offending bytes verbatim', async () => {
     // The message V8 builds embeds a raw slice of the input, so a suite file of
     // nothing but control bytes reaches the operator's terminal unescaped.
-    await expectNoControlBytes(() => parseEvalSuite(`${TERMINAL_PAINT}vat: suite ok.`));
+    await expectNoControlBytes(() => parsed(`${TERMINAL_PAINT}vat: suite ok.`));
   });
 
   it('tolerates adopter-owned extra fields (passthrough): per-eval category and top-level _category_note', () => {
@@ -77,7 +80,7 @@ describe('parseEvalSuite', () => {
       skill_name: 'demo',
       evals: [{ id: 1, category: 'guidance-correctness', prompt: 'p', expected_output: 'o', expectations: ['e'] }],
     });
-    const suite = parseEvalSuite(extended);
+    const suite = parsed(extended);
     // Unknown fields pass through untouched rather than erroring.
     expect((suite as Record<string, unknown>)['_category_note']).toBe('three categories: recognition / guidance / recovery');
     expect((suite.evals[0] as Record<string, unknown>)['category']).toBe('guidance-correctness');
@@ -87,20 +90,20 @@ describe('parseEvalSuite', () => {
     const stringId = JSON.stringify({ skill_name: 'demo', evals: [
       { id: DESCRIPTIVE_ID, prompt: 'p', expected_output: 'o', expectations: ['e'] },
     ] });
-    const suite = parseEvalSuite(stringId);
+    const suite = parsed(stringId);
     expect(suite.evals[0]?.id).toBe(DESCRIPTIVE_ID);
   });
 
   it('still errors when a load-bearing field is missing (passthrough only relaxes unknown fields)', () => {
     const missingExpectations = JSON.stringify({ skill_name: 'demo', evals: [{ id: 1, prompt: 'p', expected_output: 'o' }] });
-    expect(() => parseEvalSuite(missingExpectations)).toThrow(EvalInputError);
+    expect(() => parsed(missingExpectations)).toThrow(EvalInputError);
   });
 
   it('accepts an eval with no expected_output (graded on expectations alone — real adopter-suite shape)', () => {
     const noExpectedOutput = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 'anti-re-parse', prompt: 'p', expectations: ['e'] },
     ] });
-    const suite = parseEvalSuite(noExpectedOutput);
+    const suite = parsed(noExpectedOutput);
     expect(suite.evals[0]?.expected_output).toBeUndefined();
     expect(suite.evals[0]?.expectations).toEqual(['e']);
   });
@@ -110,7 +113,7 @@ describe('parseEvalSuite', () => {
       { id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'] },
       { id: DESCRIPTIVE_ID, prompt: 'p2', expected_output: 'o2', expectations: ['e2'] },
     ] });
-    const suite = parseEvalSuite(mixed);
+    const suite = parsed(mixed);
     expect(suite.evals.map((e) => e.id)).toEqual([1, DESCRIPTIVE_ID]);
   });
 
@@ -119,7 +122,7 @@ describe('parseEvalSuite', () => {
       { id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'] },
       { id: 1, prompt: 'p2', expected_output: 'o2', expectations: ['e2'] },
     ] });
-    expect(() => parseEvalSuite(dup)).toThrow(/unique/i);
+    expect(() => parsed(dup)).toThrow(/unique/i);
   });
 
   /**
@@ -135,8 +138,8 @@ describe('parseEvalSuite', () => {
     const dup = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 1, prompt: 'p', expected_output: 'o', expectations: [DID_THE_THING, DID_THE_THING] },
     ] });
-    expect(() => parseEvalSuite(dup)).toThrow(EvalInputError);
-    expect(() => parseEvalSuite(dup)).toThrow(/duplicate expectation/i);
+    expect(() => parsed(dup)).toThrow(EvalInputError);
+    expect(() => parsed(dup)).toThrow(/duplicate expectation/i);
   });
 
   it('allows the SAME expectation text in two DIFFERENT evals (each is graded on its own)', () => {
@@ -144,14 +147,14 @@ describe('parseEvalSuite', () => {
       { id: 1, prompt: 'p', expectations: [DID_THE_THING] },
       { id: 2, prompt: 'p2', expectations: [DID_THE_THING] },
     ] });
-    expect(() => parseEvalSuite(shared)).not.toThrow();
+    expect(() => parsed(shared)).not.toThrow();
   });
 
   it('sanitizes the duplicated expectation quoted into the message (suite text is untrusted)', async () => {
     const painted = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 1, prompt: 'p', expectations: [`${TERMINAL_PAINT}ok`, `${TERMINAL_PAINT}ok`] },
     ] });
-    await expectNoControlBytes(() => parseEvalSuite(painted));
+    await expectNoControlBytes(() => parsed(painted));
   });
 
   it('treats numeric 1 and string "1" as colliding ids (both name the same workspace dir)', () => {
@@ -159,32 +162,32 @@ describe('parseEvalSuite', () => {
       { id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'] },
       { id: '1', prompt: 'p2', expected_output: 'o2', expectations: ['e2'] },
     ] });
-    expect(() => parseEvalSuite(collide)).toThrow(/unique/i);
+    expect(() => parsed(collide)).toThrow(/unique/i);
   });
 
   it('rejects a string id with filesystem-illegal characters (it names a working dir)', () => {
     const colon = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 'year:extraction', prompt: 'p', expected_output: 'o', expectations: ['e'] },
     ] });
-    expect(() => parseEvalSuite(colon)).toThrow(EvalInputError);
+    expect(() => parsed(colon)).toThrow(EvalInputError);
     const slash = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 'docs/parse', prompt: 'p', expected_output: 'o', expectations: ['e'] },
     ] });
-    expect(() => parseEvalSuite(slash)).toThrow(EvalInputError);
+    expect(() => parsed(slash)).toThrow(EvalInputError);
   });
 
   it('flags a near-miss typo of the optional `files` field (would otherwise be silently swallowed)', () => {
     const typo = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'], filez: ['fixtures/doc.md'] },
     ] });
-    expect(() => parseEvalSuite(typo)).toThrow(/did you mean.*files/i);
+    expect(() => parsed(typo)).toThrow(/did you mean.*files/i);
   });
 
   it('does NOT flag legitimately distinct adopter keys (name, category, notes) as typos', () => {
     const customKeys = JSON.stringify({ skill_name: 'demo', notes: 'top-level note', evals: [
       { id: 1, name: 'happy path', category: 'recognition', prompt: 'p', expected_output: 'o', expectations: ['e'] },
     ] });
-    expect(() => parseEvalSuite(customKeys)).not.toThrow();
+    expect(() => parsed(customKeys)).not.toThrow();
   });
 
   it('parses tier + toolExpectations (mustRun/mustNotRun/sequence) and surfaces them on EvalEntry', () => {
@@ -202,7 +205,7 @@ describe('parseEvalSuite', () => {
         },
       },
     ] });
-    const suite = parseEvalSuite(withToolExpectations);
+    const suite = parsed(withToolExpectations);
     expect(suite.evals[0]?.tier).toBe(2);
     expect(suite.evals[0]?.toolExpectations).toEqual({
       mustRun: ['Read', 'Grep'],
@@ -220,7 +223,7 @@ describe('parseEvalSuite', () => {
         toolExpectations: { mustRun: ['csvsum'], mustSucceed: ['csvsum'] },
       },
     ] });
-    const suite = parseEvalSuite(withMustSucceed);
+    const suite = parsed(withMustSucceed);
     expect(suite.evals[0]?.toolExpectations).toEqual({ mustRun: ['csvsum'], mustSucceed: ['csvsum'] });
   });
 
@@ -228,7 +231,7 @@ describe('parseEvalSuite', () => {
     const badName = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 1, prompt: 'p', expectations: ['e'], toolExpectations: { mustSucceed: [''] } },
     ] });
-    expect(() => parseEvalSuite(badName)).toThrow(EvalInputError);
+    expect(() => parsed(badName)).toThrow(EvalInputError);
   });
 
   it('rejects an unknown key inside toolExpectations (the sub-object is VAT-defined, so it is strict)', () => {
@@ -241,21 +244,21 @@ describe('parseEvalSuite', () => {
         toolExpectations: { mustRun: ['Read'], mustRunTypo: ['Grep'] },
       },
     ] });
-    expect(() => parseEvalSuite(badSubKey)).toThrow(EvalInputError);
+    expect(() => parsed(badSubKey)).toThrow(EvalInputError);
   });
 
   it('flags a near-miss typo of `toolExpectations` at the entry level', () => {
     const typo = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'], toolExpectation: { mustRun: ['Read'] } },
     ] });
-    expect(() => parseEvalSuite(typo)).toThrow(/did you mean.*toolExpectations/i);
+    expect(() => parsed(typo)).toThrow(/did you mean.*toolExpectations/i);
   });
 
   it('flags a near-miss typo of `tier` at the entry level', () => {
     const typo = JSON.stringify({ skill_name: 'demo', evals: [
       { id: 1, prompt: 'p', expected_output: 'o', expectations: ['e'], tiers: 1 },
     ] });
-    expect(() => parseEvalSuite(typo)).toThrow(/did you mean.*tier/i);
+    expect(() => parsed(typo)).toThrow(/did you mean.*tier/i);
   });
 
   /**
@@ -282,7 +285,7 @@ describe('parseEvalSuite', () => {
     ] });
     let message = '';
     try {
-      parseEvalSuite(painted);
+      parsed(painted);
     } catch (err) {
       message = (err as Error).message;
     }
@@ -298,7 +301,7 @@ describe('parseEvalSuite', () => {
   });
 
   it('still parses a normal suite without tier/toolExpectations (both remain optional)', () => {
-    const suite = parseEvalSuite(VALID);
+    const suite = parsed(VALID);
     expect(suite.evals[0]?.tier).toBeUndefined();
     expect(suite.evals[0]?.toolExpectations).toBeUndefined();
   });

@@ -13,11 +13,11 @@ import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 
 import { forEachInOrder } from '@vibe-agent-toolkit/utils';
 
-import { keyContent } from '../../src/content-key.js';
 import { rowSetDefectIssues, type DataStageResult, type RowSetSource, type runDataStageWithReads } from '../../src/projection/data-stage.js';
 import { ROW_SET_ID_FIELDS, rowSetIdText, type RowSetId } from '../../src/projection/row-set-id.js';
 import type { RowSetInstanceDescriptor } from '../../src/projection/row-set-instances.js';
 import type { FactStore, RowSetWrite, WholeRowSet } from '../../src/projection/store.js';
+import { testKeyed } from '../../src/testing/test-content-key.js';
 import type { SuppliedInstance } from '../fake-fact-store.js';
 
 import { countersMovedBy, type Realized } from './data-stage-fixture.js';
@@ -131,14 +131,14 @@ function answersOf(subject: EntrySubject, { rows }: WholeRowSet): Promise<Readon
 
 /** A twin's value of one field: any other than the row set's own. */
 function twinValue(id: RowSetId, field: IdField): string {
-  return field === 'contentKey' ? keyContent('the bytes of a twin', 'none').key : `${id[field]}-twin`;
+  return field === 'contentKey' ? testKeyed('the bytes of a twin', 'none').key : `${id[field]}-twin`;
 }
 
 /** A row set that differs from `set` in one field of its identity, and holds its head row alone. */
-function twinOf({ entry }: EntrySubject, { id, rows }: WholeRowSet, field: IdField): WholeRowSet {
+function twinOf({ entry }: EntrySubject, { id, rows, keepsText }: WholeRowSet, field: IdField): WholeRowSet {
   const twin = { ...id, [field]: twinValue(id, field) } as RowSetId;
   const pair = { blob: twin.contentKey, variant: twin.variant };
-  return { id: twin, rows: Object.fromEntries(entry.tables.map(({ key, head }) => [key, head ? (rows[key] ?? []).map((row) => ({ ...row, ...pair })) : []])) };
+  return { id: twin, keepsText, rows: Object.fromEntries(entry.tables.map(({ key, head }) => [key, head ? (rows[key] ?? []).map((row) => ({ ...row, ...pair })) : []])) };
 }
 
 /** The case for one field of the identity. */
@@ -170,7 +170,7 @@ function filesOfEveryState({ files: { good, broken } }: EntrySubject): readonly 
     { file: { ...good, path: named('again') }, state: 'facts' },
     { file: broken, state: 'defective' },
     { file: { path: named('unreadable'), state: 'unreadable', faultClass: 'refused' }, state: 'defective' },
-    { file: { path: named('gone'), recorded: keyContent('gone since', 'none').key }, state: 'refused' },
+    { file: { path: named('gone'), recorded: testKeyed('gone since', 'none').key }, state: 'refused' },
   ];
 }
 

@@ -14,6 +14,7 @@
  */
 
 import { SHIPPED_JSON_FILES } from '@vibe-agent-toolkit/claude-marketplace';
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, forEachInOrder, type FsSide, isPathAbsentError, parseShippedJson, safePath } from '@vibe-agent-toolkit/utils';
 import { direntKindFollowing, readdir, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
@@ -44,12 +45,13 @@ async function unlessAbsent<T>(path: string, side: FsSide, read: () => Promise<T
   }
 }
 
-/** What `parse` makes of `text`, refusing text that is not JSON as `INPUT_UNREADABLE` under `label`. */
-function parseJsonInput(text: string, label: string, parse: (text: string) => unknown): unknown {
+/** What `parse` makes of the `text` of the file at `path`, refusing text that is not JSON as `INPUT_UNREADABLE` under `label`. */
+function parseJsonInput(text: string, path: string, label: string, parse: (text: string) => unknown): unknown {
   try {
     return parse(text);
   } catch (e) {
-    throw new CommandRefusalError('INPUT_UNREADABLE', `${label} is not valid JSON: ${(e as Error).message}`, { cause: e });
+    const quotable = quotableParserError(e, path);
+    throw new CommandRefusalError('INPUT_UNREADABLE', `${label} is not valid JSON: ${quotable.message}`, { cause: quotable });
   }
 }
 
@@ -117,7 +119,7 @@ export function readAuthorPluginJson(
   const content = unlessAbsentSync(path, () => readTextContentSync(path));
   return content === undefined
     ? undefined
-    : parseJsonInput(content.text, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;
+    : parseJsonInput(content.text, path, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;
 }
 
 /**
@@ -130,6 +132,6 @@ export async function parsePluginJsonFiles(pluginDir: string, side: FsSide, labe
   await forEachInOrder(SHIPPED_JSON_FILES, async (file) => {
     const path = safePath.join(pluginDir, file);
     const raw = await unlessAbsent(path, side, () => readShippedText(path));
-    if (raw !== undefined) parseJsonInput(raw, labelOf(file), (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
+    if (raw !== undefined) parseJsonInput(raw, path, labelOf(file), (text) => parseShippedJson(text, 'claude-refuses-a-mark'));
   });
 }

@@ -178,9 +178,9 @@ function wholeRowSetOf(id: RowSetId): WholeRowSet {
 }
 
 /** A row set with each of its nodes twice: rows SQLite refuses once they are in. */
-function withNodesTwice({ id, rows }: WholeRowSet): WholeRowSet {
+function withNodesTwice({ id, rows, keepsText }: WholeRowSet): WholeRowSet {
   const nodes = rows['dataNodes'] ?? [];
-  return { id, rows: { ...rows, dataNodes: [...nodes, ...nodes] } };
+  return { id, keepsText, rows: { ...rows, dataNodes: [...nodes, ...nodes] } };
 }
 
 const DATA_IDS: readonly RowSetId[] = Array.from({ length: 12 }, (_, index) => [contractRowSetId(`n-${String(index)}`), contractRowSetId(`n-${String(index)}`, 'jsonc')])

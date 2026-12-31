@@ -60,7 +60,7 @@ import { appendAll, countWork, fsFaultOf, isVatError, mapWithConcurrency, safePa
 import { gitFindRoot, GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
 import { foldsCase as diskFoldsCase, realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
-import type { ContentKey, KeyedContent, ParserKind } from '../content-key.js';
+import type { ContentKey, FileDecision, KeyedContent } from '../content-key.js';
 import type { ParseDispatcher } from '../parse-dispatcher.js';
 import { DATA_OUTPUT_CAPS, isParseLimitError, isParseWorkerDiedError, resolveParseLimits, type ParseLimitName } from '../parse-limits.js';
 import type { RowSetJob, RowSetJobAnswer } from '../parse-pool.js';
@@ -71,17 +71,18 @@ import { TS_INSTANCE, type TsImportsRow, type TsRouteRow } from '../schemas/proj
 import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_UNREADABLE } from './blob-condition-codes.js';
 import { isSizeRefusal, readKeyedContent, type RunContentCache } from './content-cache.js';
 import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js';
+import type { FilePlace } from './crawl-source.js';
 import { declaredReadsOver, rowsOfFacts, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor, type RoutedPair, type RouteRow } from './declared-reads.js';
 import { allDerivedSpecs, DERIVED_TABLES } from './derived-table-registry.js';
 import { looksBinary } from './document-facts.js';
 import { compareRows, type RowComparator } from './export.js';
-import { type RootedExtents, rootsByExtent } from './extent-roots.js';
+import { type PlacedPath, type RootedExtents, rootsByExtent } from './extent-roots.js';
 import type { RunRoot } from './identity.js';
 import type { Position } from './line-index.js';
 import { type NoRowsCause, PAIR_FAILURE_WORDS, type PairFailureCode } from './pair-failure-codes.js';
 import { StoredRowsEvictedError, type QueryProjection } from './query-projection.js';
 import { recordReduceOutcomes } from './reduce-outcomes-dump.js';
-import { parserKindForMime } from './router.js';
+import { decideFile, isListedRealization, readsListedAs } from './router.js';
 import { compareRowSetIds, rowSetIdText, type RowSetId, type RowSetIdOf, type RowSetIdText, type RowSetInstanceId } from './row-set-id.js';
 import {
   descriptorDemanded,
@@ -383,7 +384,9 @@ export interface DataStageContent {
   /** A keyed realization's bytes, re-keyed under its parser kind, or null when the file is gone (`RunContentSource.read`). */
   read(entry: { readonly absolutePath: string; readonly contentKey: ContentKey }): Promise<KeyedContent | null>;
   /** A deferred realization's bytes, read and keyed now under its parser kind. */
-  readUnkeyed(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent>;
+  readUnkeyed(file: FileDecision): Promise<KeyedContent>;
+  /** Where a file really lies ({@link RunContentCache.placeOf}). */
+  placeOf(absolutePath: string, root: RunRoot | undefined): FilePlace;
 }
 
 /** The stage's content reader over a run's one read-and-key memo. */
@@ -391,7 +394,8 @@ export function dataStageContentOf(cache: RunContentCache): DataStageContent {
   const source = runContentSource(cache);
   return {
     read: (entry) => source.read(entry),
-    readUnkeyed: (absolutePath, parserKind) => readKeyedContent(absolutePath, parserKind, cache),
+    readUnkeyed: (file) => readKeyedContent(file, cache),
+    placeOf: (absolutePath, root) => cache.placeOf(absolutePath, root),
   };
 }
 
@@ -572,6 +576,7 @@ interface Route {
   readonly descriptor: RowSetInstanceDescriptor;
   readonly root: string;
   readonly path: string;
+  readonly placed: PlacedPath;
   readonly absolutePath: string;
   /** One of the descriptor's instance's variants, as its routing named it. */
   readonly variant: string;
@@ -894,14 +899,18 @@ function instanceRoutes(input: DataStageInput, descriptor: RowSetInstanceDescrip
   for (const realization of input.projection.resourceRealizations) {
     if (realization.contentState === 'none') continue;
     const root = rootOf(realization.extentId);
-    const variant = descriptor.variantOf({ root, path: realization.path }, input.routing);
+    const placed: PlacedPath = { root, path: realization.path };
+    const variant = descriptor.variantOf(placed, input.routing);
     if (variant === undefined) continue;
     if (descriptor.gitContentOnly && !isGitContent(root, realization.path)) continue;
+    const absolutePath = safePath.join(root.real, realization.path);
+    if (!readsListedAs(variant) && isListedRealization(realization, absolutePath, root, () => input.content.placeOf(absolutePath, root))) continue;
     routes.push({
       descriptor,
       root: root.id,
       path: realization.path,
-      absolutePath: safePath.join(root.real, realization.path),
+      placed,
+      absolutePath,
       variant,
       contentKey: realization.contentKey,
       contentState: realization.contentState,
@@ -933,7 +942,7 @@ async function resolveRoute(route: Route, content: DataStageContent): Promise<Re
 }
 
 /** What a realization says of its content, and where the file is. */
-type ContentOnDisk = Pick<Route, 'absolutePath' | 'contentKey' | 'contentState' | 'contentFaultClass' | 'mime'>;
+type ContentOnDisk = Pick<Route, 'placed' | 'absolutePath' | 'contentKey' | 'contentState' | 'contentFaultClass' | 'mime'>;
 
 /**
  * A routed file's content key, or why it has none, from its realization's content state. A deferred
@@ -948,7 +957,7 @@ export async function contentKeyOf(file: ContentOnDisk, content: DataStageConten
     return { failure: { state: 'defective', code: 'PARSE_LIMIT_EXCEEDED', detail: 'it is past the input cap (inputBytes)', cause: 'bytes-cap' } };
   }
   try {
-    return { key: (await content.readUnkeyed(file.absolutePath, parserKindForMime(file.mime))).key };
+    return { key: (await content.readUnkeyed(decideFile(file.absolutePath, file.mime, file.placed.root, content.placeOf(file.absolutePath, file.placed.root)))).key };
   } catch (error) {
     return { failure: failureOf(error) };
   }
@@ -1166,7 +1175,7 @@ class BatchedRowSetWriter implements RowHolder {
   ) {}
 
   async take({ id, descriptor }: RoutedRowSet, extracted: ExtractedRows): Promise<undefined> {
-    await this.write({ id, rows: wholeRowsOf(id, descriptor, extracted.tables) }, extracted.bytes);
+    await this.write({ id, rows: wholeRowsOf(id, descriptor, extracted.tables), keepsText: true }, extracted.bytes);
     return undefined;
   }
 

@@ -43,6 +43,7 @@ import * as WorkspaceLinks from '../../src/projection/workspace-links.js';
 import type * as WorkspacePackages from '../../src/projection/workspace-packages.js';
 import type { ProjectConfig } from '../../src/schemas/project-config.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../../src/schemas/projection-tsconfig.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
 import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
@@ -775,8 +776,9 @@ function relocated(input: Parameters<typeof runDataStage>[0], rootPath: string):
     ...input,
     projection: { ...input.projection, roots: input.projection.roots.map(({ id }) => rootAt(rootPath, { id })) },
     content: {
+      placeOf: () => 'look',
       read: (entry) => input.content.read({ ...entry, absolutePath: home(entry.absolutePath) }),
-      readUnkeyed: (absolutePath, parserKind) => input.content.readUnkeyed(home(absolutePath), parserKind),
+      readUnkeyed: (file) => input.content.readUnkeyed(testDecision(home(file.path), file.parserKind, file.filedAs)),
     },
   };
 }

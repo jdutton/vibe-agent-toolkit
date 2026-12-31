@@ -8,6 +8,7 @@
  * 4. user (`getClaudeUserPaths().userSettingsPath` — honours `CLAUDE_CONFIG_DIR`)
  */
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { CLAUDE_USER_STATE_UNREADABLE_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everyInOrder, isPathAbsentError, VatError } from '@vibe-agent-toolkit/utils';
 
@@ -53,7 +54,8 @@ async function tryReadJson(filePath: string, read: () => Promise<string>): Promi
   try {
     return JSON.parse(content) as unknown;
   } catch (err) {
-    throw new VatError(CLAUDE_USER_STATE_UNREADABLE_CODE, `Failed to parse settings file ${filePath}: ${String(err)}`, { cause: err });
+    const quotable = quotableParserError(err, filePath);
+    throw new VatError(CLAUDE_USER_STATE_UNREADABLE_CODE, `Failed to parse settings file ${filePath}: ${String(quotable)}`, { cause: quotable });
   }
 }
 

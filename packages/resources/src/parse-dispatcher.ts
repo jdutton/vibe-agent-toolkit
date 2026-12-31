@@ -25,12 +25,15 @@ import { countWork, deepFreeze, type FsSide, withFsFault } from '@vibe-agent-too
 import { readEnv } from '@vibe-agent-toolkit/utils/io';
 
 import {
+  type FileDecision,
   type KeyedContent,
-  NO_PARSER_KIND,
+  hasParser,
   type ParsableContent,
   isHeldForRun,
+  isWithheldKey,
   keyContent,
   type MeasuredContent,
+  type ParserDecision,
   type ParserKind,
   readContentWithKey,
 } from './content-key.js';
@@ -49,6 +52,7 @@ import {
   type RowSetJob,
   type RowSetJobAnswer,
 } from './parse-pool.js';
+import { LISTED_DOES_NOT_PARSE } from './parser-error.js';
 import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
@@ -277,7 +281,7 @@ export function tallyParsable<Target>(
   const count = (from: number, to: number, by: 1 | -1): void => {
     for (const item of items.slice(from, to)) {
       const kind = kindOf(item);
-      if (kind !== NO_PARSER_KIND) remainder[kind] += by;
+      if (hasParser(kind)) remainder[kind] += by;
     }
   };
   return (from) => {
@@ -362,11 +366,9 @@ function resolveKnob(fromPolicy: number | undefined, fromEnv: string | undefined
 /** A run's content reads: a file's content and key, the same whenever it is asked. */
 export interface ParseContentSource {
   /**
-   * @param absolutePath - The file
-   * @param parserKind - The parser its content will be handed to
    * @returns The content, its key and the parser it routes to
    */
-  read(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent>;
+  read(file: FileDecision): Promise<KeyedContent>;
 }
 
 export class ParseDispatcher {
@@ -566,11 +568,12 @@ export class ParseDispatcher {
    */
   parse(keyed: ParsableContent): Promise<ParseResult> {
     if (this.#parsed === undefined) return this.#job((pool) => this.#parseOnce(keyed, pool));
-    const held = this.#parsed.get(keyed.key);
+    const reading = `${keyed.parserKind} ${keyed.key}`;
+    const held = this.#parsed.get(reading);
     if (held !== undefined) return held;
     const parsed = this.#job((pool) => this.#parseOnce(keyed, pool).then(deepFreeze));
-    this.#parsed.set(keyed.key, parsed);
-    if (!isHeldForRun(keyed.key)) parsed.then(() => this.#parsed?.delete(keyed.key)).catch(() => undefined);
+    this.#parsed.set(reading, parsed);
+    if (!isHeldForRun(keyed.key)) parsed.then(() => this.#parsed?.delete(reading)).catch(() => undefined);
     return parsed;
   }
 
@@ -581,7 +584,10 @@ export class ParseDispatcher {
       countWork('parse.refused.inputCap.dispatch', 1);
       return Promise.reject(breach);
     }
-    return parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, pool, this.#transport);
+    const parsed = parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, pool, this.#transport);
+    // A contract document on the credentials list is parsed all the same, and what YAML says of its frontmatter quotes it.
+    if (!isWithheldKey(keyed.key)) return parsed;
+    return parsed.then((facts) => (facts.frontmatterError === undefined ? facts : { ...facts, frontmatterError: LISTED_DOES_NOT_PARSE }));
   }
 
   /**
@@ -851,16 +857,14 @@ function parseOnRoute(keyed: ParsableContent, route: ParseRoute): Promise<ParseR
  * pool, under its limits (ADR I8): there is no other route, and nothing parses
  * on the calling thread.
  *
- * ⚠ `parserKind` states which parser runs — it is **not** derived from the
- * path, because at least one shipped caller deliberately parses `.html`
- * documents as markdown. Pass the kind you actually parse with, or the entry
- * lands under a key another lane will read (see content-key.ts).
+ * ⚠ The decision states which parser runs — it is **not** derived from the
+ * path here, because at least one shipped caller deliberately parses `.html`
+ * documents as markdown (`decideMarkdown`) — and whether the parse is filed at
+ * all: a file on the credentials list is parsed for the run and filed nowhere.
  *
  * `sizeBytes` is the length of the bytes this call read: the byte count of what
  * was actually parsed, and the number the key covers.
  *
- * @param filePath - Absolute path to the document
- * @param parserKind - The parser to hand the content to
  * @param options - The {@link ParseRoute}, and `side`: which side of the calling
  *   verb the document is on — `source` (the default: an input the verb reads) or
  *   `destination` / `environment` when the caller re-reads VAT's own output or
@@ -874,13 +878,12 @@ function parseOnRoute(keyed: ParsableContent, route: ParseRoute): Promise<ParseR
  *   for a file too large to decode, as `readContentWithKey` does
  */
 export async function parseFileCached(
-  filePath: string,
-  parserKind: DocumentParserKind,
+  file: FileDecision<DocumentParserKind>,
   options: ParseRoute & { side?: FsSide },
 ): Promise<ParseResult> {
   const side = options.side ?? 'source';
-  const keyed = await withFsFault({ side, origin: 'content', action: `read ${filePath}`, path: filePath }, () =>
-    readContentForParse(filePath, parserKind, options),
+  const keyed = await withFsFault({ side, origin: 'content', action: `read ${file.path}`, path: file.path }, () =>
+    readContentForParse(file, options),
   );
   return parseOnRoute(keyed, options);
 }
@@ -892,23 +895,20 @@ export async function parseFileCached(
  * makes, so a file past the cap is the same `ParseLimitError` on each, never read and refused
  * later by the length of what was handed over.
  *
- * @param filePath - Absolute path to the document
- * @param parserKind - The parser its content will be handed to
  * @param route - The {@link ParseRoute} the parse will take; `{ dispatcher: undefined }` for the default one
  * @returns The content, its key, and the parser it routes to
  * @throws A `ParseLimitError` (`inputBytes`) for a file past the cap, and whatever
  *   `readContentWithKey` throws otherwise
  */
 export function readContentForParse<K extends DocumentParserKind>(
-  filePath: string,
-  parserKind: K,
+  file: FileDecision<K>,
   route: ParseRoute,
 ): Promise<KeyedContent<K>> {
   const content = route.dispatcher?.content;
   // The run's read of this file, when the route serves a run: `read` hands back
   // the kind it was asked for, as `readContentWithKey` does.
-  if (content !== undefined) return content.read(filePath, parserKind) as Promise<KeyedContent<K>>;
-  return readContentWithKey(filePath, parserKind, parseInputBytesOf(route));
+  if (content !== undefined) return content.read(file) as Promise<KeyedContent<K>>;
+  return readContentWithKey(file, parseInputBytesOf(route));
 }
 
 /**
@@ -943,7 +943,8 @@ export function parseInputRefusal(byteLength: number, route: ParseRoute): ParseL
  * their count.
  *
  * @param content - The document
- * @param parserKind - The parser to hand it to
+ * @param decided - The router's decision for where the text came from: `decisionOfText` for a cut of
+ *   a read, so a block cut from a file nothing may file is filed nowhere either
  * @param route - The run's dispatcher, or the cache a one-shot pool files into
  * @returns The parse result, from an entry or from the worker
  * @throws A `ParseLimitError` / `ParseWorkerDiedError` when the worker refuses
@@ -951,10 +952,10 @@ export function parseInputRefusal(byteLength: number, route: ParseRoute): ParseL
  */
 export function parseContentCached(
   content: string,
-  parserKind: DocumentParserKind,
+  decided: ParserDecision<DocumentParserKind>,
   route: ParseRoute,
 ): Promise<ParseResult> {
-  return parseOnRoute(keyContent(content, parserKind), route);
+  return parseOnRoute(keyContent(content, decided), route);
 }
 
 /**

@@ -298,7 +298,7 @@ export class ParseLimitError extends VatError {
  * The one input-size refusal: content of `byteLength` bytes — the bytes it was read or decoded
  * from, never its text re-measured — against the cap in force. Every lane holds content to the
  * cap through this (a file by its `fstat` size, before a byte is read; content in memory by its
- * UTF-8 length, `inMemoryContent`; a ZIP entry by its declared size), so the comparison and the
+ * UTF-8 length, `keyContent`; a ZIP entry by its declared size), so the comparison and the
  * refusal it gives are one, naming the cap alone.
  *
  * @param byteLength - The content's size, in bytes

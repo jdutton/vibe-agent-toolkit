@@ -9,8 +9,7 @@ import { writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import type { Command } from 'commander';
 
 import { inputFile } from '../compiler/markdown-compiler.js';
-import { toMarkdownResource } from '../compiler/markdown-parser.js';
-import { readMarkdownText } from '../compiler/markdown-text.js';
+import { readMarkdownResource } from '../compiler/markdown-text.js';
 import { generateMarkdownDeclarationFile, getDeclarationPath } from '../transformer/declaration-generator.js';
 
 import { exitWithResults, printOperationSummary } from './compile-utils.js';
@@ -41,8 +40,7 @@ function processMarkdownFile(
     }
 
     // Read and parse markdown
-    const content = readMarkdownText(filePath);
-    const resource = toMarkdownResource(content);
+    const { resource } = readMarkdownResource(filePath);
 
     // Generate declaration
     const declaration = generateMarkdownDeclarationFile(filePath, resource);

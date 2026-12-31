@@ -1,5 +1,6 @@
 import { detectorFrontmatter, type EvidenceRecord } from '@vibe-agent-toolkit/agent-skills';
-import { inMemoryContent, SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
+import { SKILL_TEXT_DECLARATION, skillTextFactsOf } from '@vibe-agent-toolkit/resources';
+import { testKeyed } from '@vibe-agent-toolkit/resources/testing';
 import { describe, expect, it } from 'vitest';
 
 import { scanFrontmatter } from '../../src/scanners/frontmatter-scanner.js';
@@ -7,7 +8,7 @@ import { TEST_LOCATION_ROOT } from '../test-helpers.js';
 
 /** Scan `content`, parsing its frontmatter once as the compatibility analyzer does. */
 async function scan(content: string, filePath: string): Promise<EvidenceRecord[]> {
-  return scanFrontmatter(skillTextFactsOf(content, SKILL_TEXT_DECLARATION), filePath, TEST_LOCATION_ROOT, await detectorFrontmatter(inMemoryContent(content), { dispatcher: undefined }));
+  return scanFrontmatter(skillTextFactsOf(content, SKILL_TEXT_DECLARATION), filePath, TEST_LOCATION_ROOT, await detectorFrontmatter(testKeyed(content, 'markdown'), { dispatcher: undefined }));
 }
 
 describe('scanFrontmatter', () => {

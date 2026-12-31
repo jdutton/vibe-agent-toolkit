@@ -11,8 +11,8 @@
  * ## The allowlist, never secrets
  *
  * An `.npmrc` routinely holds credentials (`_authToken`, `_auth`, `_password`,
- * `//<registry>/:...`). {@link NPMRC_ALLOWED_KEYS} is the reviewed list of the
- * only keys stored: adding one is a code change reviewed as one. Every other
+ * `//<registry>/:...`). {@link KEPT_KEYS} holds the reviewed list of the
+ * only keys stored. Every other
  * key, and everything from the first `[section]` header on (an allowlisted key
  * included), is dropped here before any row, condition or message is built. No
  * condition or message this module builds quotes a value or a line of the file:
@@ -58,16 +58,9 @@ import type { DataNodeType } from '../schemas/projection-data.js';
 import { encodeJsonPointerSegment } from '../utils.js';
 
 import type { DataExtraction, ExtractedDataCondition, ExtractedDataNode } from './data-extractor.js';
+import { KEPT_KEYS } from './data-kept-keys.js';
 import { loneSurrogateDefect, memberOrder, pushNodeConditions, settleRows } from './data-row-rules.js';
 import { lineStarts, positionOf } from './line-index.js';
-
-/**
- * The reviewed list of the only top-level `.npmrc` keys stored. Adding a key is
- * a code change reviewed as one: anything else in the file may be a credential.
- */
-export const NPMRC_ALLOWED_KEYS: readonly string[] = ['link-workspace-packages'];
-
-const ALLOWED: ReadonlySet<string> = new Set(NPMRC_ALLOWED_KEYS);
 
 /** The only document an `.npmrc` holds. */
 const DOC = 0;
@@ -151,7 +144,7 @@ function keptOccurrences(text: string, lines: readonly number[]): Kept[] {
     const [entry] = Object.entries(ini.decode(line));
     if (entry === undefined) continue;
     const [key, value] = entry;
-    if (!ALLOWED.has(key) || !isScalar(value)) continue;
+    if (!KEPT_KEYS.ini.has(key) || !isScalar(value)) continue;
     kept.push({ key, value, offset: start + line.length - line.trimStart().length });
   }
   return kept;

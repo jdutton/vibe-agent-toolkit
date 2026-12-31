@@ -49,6 +49,7 @@ import {
   BLOB_PARSE_LIMIT_EXCEEDED,
   BLOB_PARSE_WORKER_DIED,
   BLOB_REFUSAL_CONDITION_CODES,
+  BLOB_TEXT_WITHHELD,
   BLOB_UNREADABLE,
   BUILTIN_CHECKS,
   CLOSURE_DEPTH_EXCEEDED,
@@ -192,6 +193,7 @@ const REFUSAL_LABEL = 'A declared refusal label: a closure extent refused the pa
  */
 export const ABSENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   [BLOB_NOT_TEXT]: TRUE_EMPTY,
+  [BLOB_TEXT_WITHHELD]: 'A rule, not an absence: the file is on the credentials list, and every run withholds its text alike.',
   [CLOSURE_REFERENCE_UNRESOLVED]: `${TRUE_EMPTY} A broken link.`,
   [EXTENT_SYMLINK_TARGET_UNRESOLVED]: `${TRUE_EMPTY} A dangling link.`,
   [CLOSURE_ROOT_ABSENT]: TRUE_EMPTY,

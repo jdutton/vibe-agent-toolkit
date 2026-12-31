@@ -1,5 +1,6 @@
 /**
- * The `blob_conditions` codes the blob stage writes for a blob it did not derive facts for.
+ * The `blob_conditions` codes the blob stage writes itself: for a blob it did not derive
+ * facts for, and for one whose text it withheld.
  *
  * A leaf, importing nothing: the reader of the blob tier (`blob-resource-facts.ts`) and the
  * refusal log (`blob-refusals.ts`) both read these codes, and the blob stage
@@ -34,6 +35,12 @@ export const BLOB_PARSE_LIMIT_EXCEEDED = 'BLOB_PARSE_LIMIT_EXCEEDED';
  * message names the path and the cause, because the row describes this run.
  */
 export const BLOB_PARSE_WORKER_DIED = 'BLOB_PARSE_WORKER_DIED';
+
+/**
+ * The file is on the credentials list, so nothing of its text is stored. Said of a blob that HAS its
+ * row: a row to ask for, never a finding, and no run fails on it.
+ */
+export const BLOB_TEXT_WITHHELD = 'BLOB_TEXT_WITHHELD';
 
 /** The bytes are not text, so no text parser was run over them. */
 export const BLOB_NOT_TEXT = 'BLOB_NOT_TEXT';

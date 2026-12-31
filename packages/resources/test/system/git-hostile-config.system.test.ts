@@ -97,6 +97,7 @@ import { ProjectionBuilder, type Projection } from '../../src/projection/project
 import type { QueryPopulateResult } from '../../src/projection/query-projection.js';
 import { buildResourcePopulation, buildResourceProjection } from '../../src/projection/resource-population.js';
 import type { ResourceRealizationRow } from '../../src/schemas/projection-resources.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { populateBlobsOnOwnDispatcher } from '../blob-fixture-population.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { inOwnRun } from '../helpers/population-run.js';
@@ -794,7 +795,7 @@ describe.skipIf(!HOST_GATES.utf16.met)(gatedTitle('working-tree-encoding=UTF-16'
    * in existence is filed under a stale name.
    */
   it('decodes the document at the READ, and still keys the raw bytes', async () => {
-    const keyed = await readContentWithKey(safePath.join(fixture.repo, DOC_PATH), 'markdown', null);
+    const keyed = await readContentWithKey(testDecision(safePath.join(fixture.repo, DOC_PATH), 'markdown'), null);
 
     // The document, as authored. Not a BOM, not a NUL, not a replacement
     // character — the three symptoms the old decode produced, each named so a

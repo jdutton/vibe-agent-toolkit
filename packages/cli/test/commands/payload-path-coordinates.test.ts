@@ -87,6 +87,7 @@ function scanPayload(verbose: boolean, extentSource: 'git' | 'filesystem' = 'fil
     collections: {},
     verbose,
     notAdmitted: { count: 0, findings: [] },
+    withheld: [],
   });
   RESOURCES_SCAN_REPORT_SCHEMA.parse(report);
   return reportData(report);
@@ -123,6 +124,7 @@ describe('resources scan payload', () => {
       collections: {},
       verbose: false,
       notAdmitted: { count: 0, findings: [] },
+      withheld: [],
     });
 
     expect(report.examined).toBe(2);

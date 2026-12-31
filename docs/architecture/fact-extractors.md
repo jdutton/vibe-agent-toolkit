@@ -150,9 +150,8 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   each declaration, which a shared store would have to make and drop as maps come and go.
 - **Which failures are stored.** Those the file's text decides: the map threw, or its output passed a cap. A run's
   own time, memory or lost thread is never stored, nor is a file that could not be read or a module that could not
-  be used. A stored failure keeps the module's own words only when a file that may show them asked: for content
-  only credential files hold it records that they were withheld, and the first other file with that text is
-  mapped again and replaces the record. Built.
+  be used. A stored failure of a credential file records that the module's own words were withheld. The same text
+  under an ordinary name has another content key, so it is mapped by itself and keeps the words. Built.
 - **Per-map caching.** For each file, the run finds which demanded maps have no stored output for
   its key, parses once per kind, and runs only those maps on the one tree. Changing one map's code or
   parameters misses only that map's rows; no built-in or other map's rows move. Built
@@ -701,12 +700,15 @@ module: only it composes the MIME tables and defines the data and ts routing (`d
 `dataRouteFor`, `tsRoutingFor`, `tsRouteDecision`) (`dev-tools/test/parser-kind-router-boundary.test.ts`), and
 every lane that routes through it routes a re-typed fixture alike
 (`resources/test/projection-mime-routing-sites.test.ts`). A kind a contract fixes (a `SKILL.md`, a
-frontmatter block) is the router's `MARKDOWN_BY_CONTRACT`. The parser-kind decisions still made
+frontmatter block) is the router's `decideMarkdown`. Every decision is made by one function, `decided`, which
+asks whether a file is on the credentials list: by the path it was given, by the other spelling of
+its root, and by where its links lead. The answer is in the file's key, and the `data`, `ts` and map stages, which route
+by name, ask that key as well (`isListedRealization`), so a link a crawl took for a file is still refused. The parser-kind decisions still made
 outside the router, by extension or by a literal kind, are listed and recorded as a known defect
 ([parser-kind decisions outside the router](../contributing/known-defects.md#parser-kind-decisions-outside-the-router)).
 `dev-tools/test/parser-kind-decisions.test.ts` holds three counted lists both ways: the files holding
-a kind literal, the files using `MARKDOWN_BY_CONTRACT`, and the files holding a parser-routed
-extension literal; it refuses an aliased or re-bound `MARKDOWN_BY_CONTRACT`, so no use escapes the count.
+a kind literal, the callers that decide for themselves or hand over text, and the files holding a parser-routed
+extension literal; and it refuses a decision made by a cast outside the router.
 
 **I5. Pure producers.** Extract is a pure function of (bytes, options, declared inputs). Resolve is pure over its declared reads and sources. *Fails:*
 rows unlike their key, shared across trees. *Enforcer:* the conformance suite fails a set of impure

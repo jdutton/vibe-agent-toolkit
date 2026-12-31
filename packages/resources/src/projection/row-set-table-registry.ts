@@ -47,7 +47,7 @@ import {
   type TsImportRow,
 } from '../schemas/projection-ts.js';
 
-import { OTHER, projectionRowShape, type ColumnRoles } from './column-kinds.js';
+import { FILE_TEXT, OTHER, projectionRowShape, type ColumnRoles } from './column-kinds.js';
 import type { RowSetInstanceId, RowSetVariants } from './row-set-id.js';
 
 /** Each row-set table's row type, by the field its rows are carried under. */
@@ -113,10 +113,10 @@ export const ROW_SET_TABLES = {
   }),
   // `pointer` and `key` are positions inside one file's value, never a path in a tree.
   dataNodes: rowSetTable('dataNodes', 'data__nodes', DATA_INSTANCE, false, DataNodeRowSchema, ['blob', 'variant', 'doc', 'ordinal'], {
-    blob: OTHER, variant: OTHER, pointer: OTHER, key: OTHER, type: OTHER, lexeme: OTHER, tag: OTHER,
+    blob: OTHER, variant: OTHER, pointer: FILE_TEXT, key: FILE_TEXT, type: OTHER, lexeme: FILE_TEXT, tag: FILE_TEXT,
   }),
   dataConditions: rowSetTable('dataConditions', 'data__conditions', DATA_INSTANCE, false, DataConditionRowSchema, ['blob', 'variant', 'doc', 'seq'], {
-    blob: OTHER, variant: OTHER, code: OTHER, severity: OTHER, message: OTHER,
+    blob: OTHER, variant: OTHER, code: OTHER, severity: OTHER, message: FILE_TEXT,
   }),
   // Every `ts` text column is a name, a specifier or an enum member as the bytes state it: never a
   // path in a tree, since no stored fact depends on where the file is.
@@ -124,13 +124,13 @@ export const ROW_SET_TABLES = {
     blob: OTHER, variant: OTHER,
   }),
   tsImports: rowSetTable('tsImports', 'ts__imports', TS_INSTANCE, false, TsImportRowSchema, ['blob', 'variant', 'ordinal'], {
-    blob: OTHER, variant: OTHER, kind: OTHER, specifier: OTHER, specifierForm: OTHER, resolutionMode: OTHER, attributeType: OTHER, scope: OTHER,
+    blob: OTHER, variant: OTHER, kind: OTHER, specifier: FILE_TEXT, specifierForm: OTHER, resolutionMode: OTHER, attributeType: FILE_TEXT, scope: OTHER,
   }),
   tsImportNames: rowSetTable('tsImportNames', 'ts__import_names', TS_INSTANCE, false, TsImportNameRowSchema, ['blob', 'variant', 'import', 'seq'], {
-    blob: OTHER, variant: OTHER, imported: OTHER, local: OTHER,
+    blob: OTHER, variant: OTHER, imported: FILE_TEXT, local: FILE_TEXT,
   }),
   tsExports: rowSetTable('tsExports', 'ts__exports', TS_INSTANCE, false, TsExportRowSchema, ['blob', 'variant', 'seq'], {
-    blob: OTHER, variant: OTHER, name: OTHER, kind: OTHER, local: OTHER, imported: OTHER, space: OTHER,
+    blob: OTHER, variant: OTHER, name: FILE_TEXT, kind: OTHER, local: FILE_TEXT, imported: FILE_TEXT, space: OTHER,
   }),
 } as const satisfies { readonly [Name in RowSetTableName]: RowSetTableSpec<Name, RowSetRowTypes[Name]> };
 

@@ -9,6 +9,7 @@
  * Follows Postel's Law: reads with fallbacks (liberal), writes with structured data.
  */
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { CLAUDE_USER_STATE_UNREADABLE_CODE, PLUGIN_KEY_INVALID_CODE } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everywhere, type FsSide, isPathAbsentError, isSingleFsSegment, safePath, shownUrl, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { outside, requireConfirmedAbsent, type OwnershipVerdict } from '@vibe-agent-toolkit/utils/io';
@@ -155,7 +156,8 @@ function readRegistry(filePath: string, side: FsSide): RegistryRead {
   try {
     return { prior, parsed: JSON.parse(prior.toString('utf-8')) as unknown };
   } catch (error) {
-    throw new VatError(CLAUDE_USER_STATE_UNREADABLE_CODE, `${filePath} is not valid JSON: ${String(error)}`, { cause: error });
+    const quotable = quotableParserError(error, filePath);
+    throw new VatError(CLAUDE_USER_STATE_UNREADABLE_CODE, `${filePath} is not valid JSON: ${String(quotable)}`, { cause: quotable });
   }
 }
 

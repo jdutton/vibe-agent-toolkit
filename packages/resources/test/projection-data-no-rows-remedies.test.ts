@@ -10,9 +10,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { keyContent, type KeyedContent } from '../src/content-key.js';
+import { type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
 import type { RowSetDemand } from '../src/projection/row-set-instances.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { extractorOf, stage, staged, type Realized } from './helpers/data-stage-fixture.js';
 
@@ -54,7 +55,7 @@ describe('a root input of the workspace step with no rows', () => {
     ...(['heapMb', 'stackMb'] as const).map((limit): [string, Realized, RegExp, boolean] =>
       [`stopped by ${limit}`, { path: ROOT_PKG, text: `{"${limit}": 1}` }, /^make the file smaller or simpler/u, false]),
     ['a worker death', { path: ROOT_PKG, text: '{"died": 1}' }, /^run again$/u, true],
-    ['changed under the run', { path: ROOT_PKG, text: '{"is": 2}', recorded: keyContent('{"was": 1}', 'none').key }, /^run again, after stopping whatever is writing the file$/u, true],
+    ['changed under the run', { path: ROOT_PKG, text: '{"is": 2}', recorded: testKeyed('{"was": 1}', 'none').key }, /^run again, after stopping whatever is writing the file$/u, true],
     ['gone under the run', { path: ROOT_PKG, state: 'deferred' }, /^run again, after stopping whatever is writing the file$/u, true],
     ['permission refused', { path: ROOT_PKG, state: 'unreadable', faultClass: 'refused' }, /^grant read permission on the file$/u, false],
     ['busy', { path: ROOT_PKG, state: 'unreadable', faultClass: 'busy' }, /^wait for whatever holds the file/u, true],

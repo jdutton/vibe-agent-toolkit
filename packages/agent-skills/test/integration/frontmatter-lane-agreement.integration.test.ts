@@ -26,7 +26,8 @@
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { inMemoryContent, isPerRunParseRefusal, parseFileCached } from '@vibe-agent-toolkit/resources';
+import { isPerRunParseRefusal, parseFileCached } from '@vibe-agent-toolkit/resources';
+import { testDecision, testKeyed } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -59,7 +60,7 @@ function refusalCode(error: unknown): string {
 /** The crawl lane's verdict on one file. */
 async function crawlVerdict(file: string): Promise<Verdict> {
   try {
-    const crawled = await parseFileCached(file, 'markdown', ROUTE);
+    const crawled = await parseFileCached(testDecision(file, 'markdown'), ROUTE);
     return {
       notAMapping: crawled.frontmatterNotAMapping === true,
       keys: crawled.frontmatter === undefined ? null : Object.keys(crawled.frontmatter),
@@ -71,7 +72,7 @@ async function crawlVerdict(file: string): Promise<Verdict> {
 
 /** The skill lane's verdict on the same bytes. */
 async function skillVerdict(content: string): Promise<Verdict> {
-  const skill = await parseFrontmatter(inMemoryContent(content), ROUTE);
+  const skill = await parseFrontmatter(testKeyed(content, 'markdown'), ROUTE);
   if (skill.success) return { notAMapping: false, keys: Object.keys(skill.frontmatter) };
   if (skill.cause !== undefined) return { refused: refusalCode(skill.cause) };
   return { notAMapping: skill.error.includes('not a YAML mapping'), keys: null };

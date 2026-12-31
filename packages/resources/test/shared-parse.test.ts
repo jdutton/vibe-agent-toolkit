@@ -12,7 +12,6 @@ import type ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Parser } from 'yaml';
 
-import { keyContent } from '../src/content-key.js';
 import { DEFAULT_PARSE_LIMITS, resolveDataOutputCaps } from '../src/parse-limits.js';
 import type { RowSetJob } from '../src/parse-pool.js';
 import { DATA_CONSUMERS, extractDataRowSets } from '../src/projection/data-extractor.js';
@@ -21,6 +20,7 @@ import { ROW_SET_INSTANCES, type RowSetDemand } from '../src/projection/row-set-
 import type { FactStore } from '../src/projection/store.js';
 import { extractTsRowSets, TS_CONSUMERS } from '../src/projection/ts-extractor.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
@@ -173,7 +173,7 @@ describe('two instances that read one file by one parser, as one variant', () =>
   });
 
   it.each<[string, Realized, string]>([
-    ['is gone by its read', { path: 'package.json', recorded: keyContent(TEXT, 'none').key }, 'BLOB_UNREADABLE'],
+    ['is gone by its read', { path: 'package.json', recorded: testKeyed(TEXT, 'none').key }, 'BLOB_UNREADABLE'],
     ['does not parse', { path: 'package.json', text: '{"a":' }, 'DATA_PARSE_ERROR'],
   ])('each get the finding of a file that %s, and neither a row', async (_what, file, code) => {
     const { result, jobs } = await stagedTogether({ files: [file] });

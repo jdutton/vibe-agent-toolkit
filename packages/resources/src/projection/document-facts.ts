@@ -2,17 +2,18 @@
  * What a document is before, or instead of, a parse: the ONE rule both lanes route
  * every read through (the registry's `admitFacts` and the blob lane's `prepareBlob`).
  *
- * Three routes, decided in this order by {@link contentRoute}:
+ * Four routes, decided in this order by {@link contentRoute}:
  *
  * 1. **not text** - a NUL in the decoded head ({@link looksBinary}): no parser runs. The
  *    blob lane records `BLOB_NOT_TEXT` and stores no `blobs` row; the registry admits the
  *    file with {@link notTextFacts}. The fact reader rebuilds the same facts from the
  *    condition alone, so the two lanes agree by construction.
- * 2. **without a parser** - a kind nothing parses: {@link unparsedFacts}.
- * 3. **parse** - the narrowed content, for the caller's dispatcher.
+ * 2. **withheld** - a file on the credentials list: {@link withheldFacts}, its measures and no text.
+ * 3. **without a parser** - a kind nothing parses: {@link unparsedFacts}.
+ * 4. **parse** - the narrowed content, for the caller's dispatcher.
  */
 
-import { isParsableContent, type KeyedContent, type ParsableContent } from '../content-key.js';
+import { isParsableContent, type KeyedContent, type ParsableContent, WITHHELD_KIND } from '../content-key.js';
 import { estimateTokens } from '../link-classify.js';
 import type { ParseResult } from '../link-parser.js';
 import { type CodeContextRanges, findLexicalReferences } from '../reference-lexer.js';
@@ -175,12 +176,30 @@ const NO_CODE_CONTEXT: CodeContextRanges = { fences: [], codeSpans: [], excluded
 function unparsedFacts(keyed: KeyedContent): ParseResult {
   const lexicalReferences = findLexicalReferences(keyed.content, NO_CODE_CONTEXT);
   return {
-    links: [],
-    headings: [],
+    ...measuredFacts(keyed),
     // Omitted when empty, matching `parseMarkdownContent`: no own property of a
     // `ParseResult` is ever valued `undefined`, and the cache's JSON round trip
     // is exact under `toStrictEqual` only while that holds.
     ...(lexicalReferences.length > 0 && { lexicalReferences }),
+  };
+}
+
+/**
+ * The facts of a file whose text is withheld: how much of it there is, and nothing it says. Its
+ * size and token estimate stay, so a memory file importing one is still charged for it.
+ *
+ * @param keyed - The confirmed read
+ * @returns Parse facts with no link, heading, reference or skill text
+ */
+function withheldFacts(keyed: KeyedContent): ParseResult {
+  return measuredFacts(keyed);
+}
+
+/** What is counted of any text, and nothing found in it. */
+function measuredFacts(keyed: KeyedContent): ParseResult {
+  return {
+    links: [],
+    headings: [],
     // No fence ranges, because no AST said where any are — so every code unit
     // counts as prose. That is the only thing that can honestly be said, and it
     // keeps `proseCodeUnits + codeBlockCodeUnits === content.length` true.
@@ -230,11 +249,12 @@ function notTextFacts(keyed: KeyedContent): ParseResult {
 /** Where one read goes: see the module docblock. */
 type ContentRoute =
   | { readonly kind: 'not-text'; readonly facts: ParseResult }
+  | { readonly kind: 'withheld'; readonly facts: ParseResult }
   | { readonly kind: 'without-parser'; readonly facts: ParseResult }
   | { readonly kind: 'parse'; readonly content: ParsableContent };
 
 /**
- * Route one read: not text, no parser, or a parse. THE kind split for both lanes.
+ * Route one read: not text, withheld, no parser, or a parse. THE kind split for both lanes.
  *
  * `isParsableContent` is a type guard rather than a `parserKind !== 'none'` comparison
  * because narrowing a property does not narrow the object, and the parse path accepts
@@ -245,6 +265,7 @@ type ContentRoute =
  */
 export function contentRoute(keyed: KeyedContent): ContentRoute {
   if (looksBinary(keyed.content)) return { kind: 'not-text', facts: notTextFacts(keyed) };
+  if (keyed.parserKind === WITHHELD_KIND) return { kind: 'withheld', facts: withheldFacts(keyed) };
   if (!isParsableContent(keyed)) return { kind: 'without-parser', facts: unparsedFacts(keyed) };
   return { kind: 'parse', content: keyed };
 }

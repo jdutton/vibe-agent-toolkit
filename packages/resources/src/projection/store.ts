@@ -79,16 +79,18 @@ import type { ContentKey } from '../content-key.js';
 import { MapDeclarationSchema } from '../modules/declaration.js';
 import { schemaShapeSource } from '../schemas/parse-facts.js';
 import type { ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
+import { DATA_INSTANCE, type DataConditionRow, type DataNodeRow } from '../schemas/projection-data.js';
 import { StoredDataVerdictSchema } from '../schemas/stored-data-verdict.js';
 import { ResolveDocumentSchema, TsconfigDocumentSchema, type RootlessRows } from '../schemas/stored-reduce.js';
 
-import { projectionColumnTypes, type ProjectionColumnTypeSource } from './column-kinds.js';
+import { type ColumnRoles, projectionColumnTypes, type ProjectionColumnTypeSource } from './column-kinds.js';
+import { KEPT_KEYS } from './data-kept-keys.js';
 import { allDerivedSpecs, isProjectionTable, storedRelationSpecs, type DerivedTableSpec, type StoredRelationSpec } from './derived-table-registry.js';
 import type { HarnessId } from './harness/profile.js';
-import { type MapFailureRow, type MapRowSetTableEntry, storedRowSetSpecs } from './map-row-sets.js';
+import { MAP_ROW_SET_TABLES, type MapFailureRow, type MapRowSetTableEntry, storedRowSetSpecs } from './map-row-sets.js';
 import type { Projection } from './projection.js';
 import type { RowSetId, RowSetIdText, RowSetInstanceFields } from './row-set-id.js';
-import type { RowSetRowTypes, RowSetTableName } from './row-set-table-registry.js';
+import { ROW_SET_TABLES, type RowSetRowTypes, type RowSetTableName } from './row-set-table-registry.js';
 import {
   BLOB_BYTE_MEASURE,
   STORE_BOOKKEEPING_TABLES,
@@ -98,6 +100,7 @@ import {
   type StoredRowLayouts,
 } from './store-bookkeeping.js';
 import { type PROJECTION_TABLES, type ProjectionRow, type ProjectionTableName } from './table-registry.js';
+import { fileTextColumns, isOfWithheldFile, refuseFileText, refuseUnkeptConditions, refuseUnkeptNodes } from './withheld-rows.js';
 
 /** Hex digits kept from the shape digest. Short on purpose — it is a path component. */
 const SHAPE_DIGEST_LENGTH = 12;
@@ -246,28 +249,52 @@ export interface MapRowSetsRead {
 export interface WholeRowSet {
   readonly id: RowSetId;
   readonly rows: Readonly<Record<string, readonly object[]>>;
+  /** Whether a value of its rows may be text a file holds: of a map, what `keepsText` says of the tables it declares. */
+  readonly keepsText: boolean;
 }
+
+/** What a write asks of a row-set table. */
+type RowSetTableFacts = Readonly<{ key: string; name: string; head: boolean; columnRoles: ColumnRoles }> & ProjectionColumnTypeSource;
 
 /**
  * Refuse a row set a store must not file ({@link FactStore.writeRowSets}): one that would be stored
  * partially, or answer under an id its rows are not of.
  *
+ * A row set of a file on the credentials list keeps no text of it, but for what the `data` instance kept
+ * through an allowlist, which is held to that list here again ({@link KEPT_KEYS}). The rows of a map that declares no free text pass: their values are numbers, flags and
+ * words the map itself lists.
+ *
  * @param set - The row set a write names
  * @param tables - The tables the store holds of its instance
  * @throws TypeError When the store holds none, the row set's tables are not exactly those, it has other
  *   than one head row, or a row is of other bytes or another variant than its id's
+ * @throws Error When a row holds text of a file whose text is withheld
  */
-export function assertWholeRowSet({ id, rows }: WholeRowSet, tables: readonly { readonly key: string; readonly head: boolean }[]): void {
+export function assertWholeRowSet({ id, rows, keepsText }: WholeRowSet, tables: readonly RowSetTableFacts[]): void {
   const refuse = (fault: string): never => { throw new TypeError(`A row-set write names a "${id.instance}" row set ${fault}.`); };
   if (tables.length === 0) refuse('of an instance the store has no tables of');
   const foreign = Object.keys(rows).find((key) => !tables.some((table) => table.key === key));
   if (foreign !== undefined) refuse(`with a "${foreign}" table, which its instance does not declare`);
-  for (const { key, head } of tables) {
+  const isWithheld = isOfWithheldFile(id.contentKey);
+  for (const table of tables) {
+    const { key, head } = table;
     const own = rows[key];
     if (own === undefined) refuse(`with no "${key}" table`);
     if (head && own?.length !== 1) refuse(`with ${String(own?.length)} "${key}" rows, not its one head row`);
     if (own?.some((row) => !isRowOf(id, row)) === true) refuse(`with a "${key}" row of another row set`);
+    if (isWithheld) refuseTextRows({ id, rows, keepsText }, table, own ?? []);
   }
+}
+
+/** Refuse the rows of one table of a withheld file's row set that hold text of it. */
+function refuseTextRows({ id: { instance, variant, contentKey }, rows, keepsText }: WholeRowSet, table: RowSetTableFacts, own: readonly object[]): void {
+  if (table.key === MAP_ROW_SET_TABLES.mapRows.key && !keepsText) return;
+  const columns = fileTextColumns(table);
+  const kept = instance === DATA_INSTANCE && Object.hasOwn(KEPT_KEYS, variant) ? KEPT_KEYS[variant as keyof typeof KEPT_KEYS] : undefined;
+  const nodes = kept === undefined ? [] : rows[ROW_SET_TABLES.dataNodes.key] as readonly DataNodeRow[];
+  if (kept !== undefined && table.key === ROW_SET_TABLES.dataNodes.key) refuseUnkeptNodes(table.name, columns, nodes, kept, contentKey);
+  else if (kept !== undefined && table.key === ROW_SET_TABLES.dataConditions.key) refuseUnkeptConditions(table.name, columns, own as readonly DataConditionRow[], nodes, contentKey);
+  else for (const row of own) refuseFileText(table.name, columns, row as Readonly<Record<string, unknown>>, contentKey);
 }
 
 /** @returns Whether a row carries an id's own bytes and variant: all of an identity a row says */

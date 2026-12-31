@@ -23,7 +23,7 @@
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, countWork, issueLocation, mapWithConcurrency, VatError } from '@vibe-agent-toolkit/utils';
 
-import type { ContentKey } from './content-key.js';
+import { type ContentKey, isWithheldKey } from './content-key.js';
 import { type DataSchemaError, validateDataDocuments } from './data-schema-validator.js';
 import type { DataClaim } from './projection/data-claims.js';
 import { type DataDocumentValue, type ReassemblyNode, reassembleDocuments } from './projection/data-reassembly.js';
@@ -292,6 +292,8 @@ function routeOf(file: ClaimedFile, routing: DataRouting): { readonly variant: E
   const decision = dataRouteDecision({ root: file.root, path: file.relativePath }, routing);
   if ('variant' in decision) {
     if (decision.variant === 'ini' || decision.variant === 'yarnrc') return { reason: { kind: 'allowlist' } };
+    // A link to a listed file: its name routes it, and its key says what it is.
+    if (isWithheldKey(file.contentKey)) return { reason: { kind: 'credentials' } };
     return { variant: decision.variant };
   }
   switch (decision.unrouted) {

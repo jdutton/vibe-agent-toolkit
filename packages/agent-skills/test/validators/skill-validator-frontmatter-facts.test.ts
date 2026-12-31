@@ -10,7 +10,8 @@
 
 import { writeFileSync } from 'node:fs';
 
-import { inMemoryContent, parseContentCached, type StoredDocumentFacts } from '@vibe-agent-toolkit/resources';
+import { parseContentCached, type StoredDocumentFacts } from '@vibe-agent-toolkit/resources';
+import { testDecision, testKeyed } from '@vibe-agent-toolkit/resources/testing';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
@@ -57,7 +58,7 @@ function skillWith(text: string): string {
 
 /** A store serving `skillPath` with the facts of `text`'s whole-document markdown parse. */
 async function storeServing(skillPath: string, text: string): Promise<SkillTextRun['source']> {
-  const parsed = await parseContentCached(text, 'markdown', route);
+  const parsed = await parseContentCached(text, testDecision('in-memory', 'markdown'), route);
   const stored = {
     facts: {
       frontmatter: parsed.frontmatter,
@@ -68,7 +69,7 @@ async function storeServing(skillPath: string, text: string): Promise<SkillTextR
     },
     decoding: { encoding: 'utf-8', encodingSource: 'assumed' },
   } as unknown as StoredDocumentFacts;
-  return { storedDocument: (path) => Promise.resolve(path === skillPath ? stored : undefined), holdsStore: true };
+  return { storedDocument: ({ path }) => Promise.resolve(path === skillPath ? stored : undefined), holdsStore: true };
 }
 
 /** A run with no store: every file is read. */
@@ -84,7 +85,7 @@ const reads = (): number => readWorkCounters()['content.read'];
 describe('validateSkill: the frontmatter verdict from a SKILL.md\'s document facts', () => {
   it.each(REFUSED)('refuses %s in the frontmatter parser\'s words, served from the store with no read', async (_label, text) => {
     const skillPath = skillWith(text);
-    const parsed = await parseFrontmatter(inMemoryContent(text), route);
+    const parsed = await parseFrontmatter(testKeyed(text, 'markdown'), route);
     if (parsed.success) throw new Error('the fixture must be refused');
     const source = await storeServing(skillPath, text);
 
@@ -98,7 +99,7 @@ describe('validateSkill: the frontmatter verdict from a SKILL.md\'s document fac
 
   it.each(LONE_CR)('decodes %s alike served and read, as the frontmatter parser does', async (_label, text) => {
     const skillPath = skillWith(text);
-    const parsed = await parseFrontmatter(inMemoryContent(text), route);
+    const parsed = await parseFrontmatter(testKeyed(text, 'markdown'), route);
     if (!parsed.success) throw new Error(`the frontmatter parser refused the fixture: ${parsed.error}`);
 
     const warm = await validate(skillPath, await storeServing(skillPath, text));

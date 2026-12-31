@@ -8,7 +8,7 @@
 import { compareCodeUnits, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it, vi } from 'vitest';
 
-import { computeContentKey, keyContent, type ContentKey } from '../src/content-key.js';
+import { computeContentKey, type ContentKey } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError } from '../src/parse-limits.js';
 import { BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED } from '../src/projection/blob-condition-codes.js';
 import { harnessRowsFor } from '../src/projection/blob-facts.js';
@@ -24,6 +24,7 @@ import { emptyBlobRows } from '../src/projection/store-hydration.js';
 import type { HarnessPair } from '../src/projection/store.js';
 import { ExtentDeclarationSchema, type ReferenceDialect } from '../src/schemas/project-config.js';
 import type { JsonValue } from '../src/schemas/projection-shared.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { addFile, contentSourceOver, IN_PROCESS_HARNESS_FACTS, NO_STORED_HARNESS_ROWS } from './helpers/claude-context-fixture.js';
 
@@ -443,7 +444,7 @@ describe('runHarnessPass', () => {
   it('counts bytes that no longer key to the blob as unreadable, never deriving from them', async () => {
     const files = { 'CLAUDE.md': '# acme\n\n@a.md\n', 'a.md': '# a\n' };
     const builder = builderFor(files);
-    const rewritten: RunContentSource = { read: () => Promise.resolve(keyContent('# rewritten\n', 'markdown')) };
+    const rewritten: RunContentSource = { read: () => Promise.resolve(testKeyed('# rewritten\n', 'markdown')) };
     const derive = spiedDeriver();
 
     const result = await runHarnessPass(builder, [CLAUDE_CODE], rewritten, derive, NO_STORED_HARNESS_ROWS);
@@ -469,7 +470,7 @@ const TIER_FILES = {
 async function tierHolding(stored: readonly string[]): Promise<ReturnType<typeof storedHarnessRows>> {
   const rows = await Promise.all(stored.map(async (path) => {
     const text = TIER_FILES[path as keyof typeof TIER_FILES];
-    return harnessRowsFor(keyOf(text), CLAUDE_CODE.id, await IN_PROCESS_HARNESS_FACTS(CLAUDE_CODE.id, keyContent(text, 'markdown')));
+    return harnessRowsFor(keyOf(text), CLAUDE_CODE.id, await IN_PROCESS_HARNESS_FACTS(CLAUDE_CODE.id, testKeyed(text, 'markdown')));
   }));
   return storedHarnessRows({
     rows: { ...emptyBlobRows(), harnessBlobFacts: rows.map((row) => row.facts), harnessBlobImports: rows.flatMap((row) => row.imports) },
@@ -522,7 +523,7 @@ describe('runHarnessPass over a stored tier', () => {
 
   it('serves a pair\'s stored imports in the order the pass derives them, whatever order the store returns', async () => {
     const memory = '# m\n\n@docs/a.md\n@docs/b.md\n@docs/c.md\n';
-    const { facts, imports } = harnessRowsFor(keyOf(memory), CLAUDE_CODE.id, await IN_PROCESS_HARNESS_FACTS(CLAUDE_CODE.id, keyContent(memory, 'markdown')));
+    const { facts, imports } = harnessRowsFor(keyOf(memory), CLAUDE_CODE.id, await IN_PROCESS_HARNESS_FACTS(CLAUDE_CODE.id, testKeyed(memory, 'markdown')));
     expect(imports.map((row) => row.ordinal), 'the premise: three imports, derived in ordinal order').toEqual([0, 1, 2]);
 
     const stored = storedHarnessRows({

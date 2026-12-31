@@ -15,6 +15,7 @@
 
 import type { Stats } from 'node:fs';
 
+import { decidePath, isWithheld, wayOffCredentialsList } from '@vibe-agent-toolkit/resources';
 import { fsFaultRefusal } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, decodeTextContent, type FsFaultContext, type FsSide, isFsFaultError, refusedPathOf, safePath, type SideOfPath, type SourceOrigin } from '@vibe-agent-toolkit/utils';
 import { findProjectRoot, followedKindSync, isLinkChainRefusedError, outside, readTextContentSync, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
@@ -183,6 +184,19 @@ export function readOperatorFile(resolved: string, absent: AbsentInput): string 
   } catch (error) {
     throw classifyInputFault(resolved, error, absent);
   }
+}
+
+/**
+ * Refuse a file the operator named that is on the credentials list, by its path or by where its links lead, whatever it
+ * holds: what VAT says of a file it is given repeats names and values from it.
+ *
+ * @param resolved - The file
+ * @param what - What the invocation calls it, to open the sentence
+ * @throws {CommandRefusalError} `USAGE_INVALID`
+ */
+export function refuseListedOperatorFile(resolved: string, what: string): void {
+  if (!isWithheld(decidePath(resolved))) return;
+  throw new CommandRefusalError('USAGE_INVALID', `${what} ${resolved} is on the list of files that hold credentials, so VAT does not read it. ${wayOffCredentialsList(resolved)}, if it holds none.`);
 }
 
 /**

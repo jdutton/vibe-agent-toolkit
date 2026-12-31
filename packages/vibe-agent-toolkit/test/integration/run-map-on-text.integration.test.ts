@@ -4,11 +4,14 @@
  * Integration tier: it reads the build, starts parse threads and asks git what the repository holds.
  */
 
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { normalizedTmpdir, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type * as Testing from '../../src/testing.js';
 import { memberNames } from '../compile-modules.js';
@@ -266,6 +269,18 @@ describe.skipIf(!CAN_LINK)('runReduceOnRows', () => {
     ['raw_words', 'misspelled.yaml', 'modul', []],
   ])('fails when a run could not use the reduce: %s in %s', async (name, config, words, printed) => {
     expect(await reduce(WORDS, name, config)).toStrictEqual({ outcome: 'failed', code: 'CONFIG_INVALID', message: expect.stringContaining(words) as unknown, printed });
+  });
+
+  it('leaves nothing of what it was given in a cache of VAT\'s, as a map on a text does not', async () => {
+    const cache = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-on-rows-cache-'));
+    vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
+    try {
+      expect([(await run('a long -')).outcome, (await reduce(WORDS)).outcome]).toEqual(['rows', 'rows']);
+      expect(readdirSync(cache)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(cache, { recursive: true, force: true });
+    }
   });
 });
 

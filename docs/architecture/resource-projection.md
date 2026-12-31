@@ -70,7 +70,8 @@ bytes. It still qualifies the key text, so `CONTENT_KEY_PATTERN` stays the one p
 shares and a routing change still moves the key. What remains of the target: the parse cache and its
 `ParseFacts` tenant retire, and the store becomes the one persistent tier for per-file facts. The
 per-format tables are renamed per instance (`<instance>__<table>`), a `Breaking` query-surface change.
-Today the key is `<parserKind>.<keyKind>.<hex>`, as described above. `ResourceMetadata.contentKey` is
+Today the key is `<parserKind>.<keyKind>.<hex>`, as described above. The parser kind is `markdown`,
+`html`, `none`, or `withheld` for a file on the credentials list, so its text under another name is another blob. `ResourceMetadata.contentKey` is
 that key, and `getDuplicates` / `getResourcesByContentKey` group by the whole key text, so identical
 bytes under different parsers, or under two key kinds, are distinct. When the kind leaves the key text
 those two flip back to grouping by parser kind, which is a `Breaking` change the PR that lands the
@@ -457,7 +458,14 @@ move or restore clears leases.
   `ResourceLink` objects — `text`, `href`, `type`, `line`, `nodeType`; a raw href can be a relative
   corpus path or an external URL), heading text, heading slugs, anchors, and frontmatter YAML source
   — not document bodies. `resolvedPath`/`resolvedId` are not populated by the link parser, so no
-  absolute filesystem paths reach the cache via this route. Two carve-outs: frontmatter is stored as YAML
+  absolute filesystem paths reach the cache via this route. A file on the credentials list
+  (`data-credential-files.ts`) has none of this: its content key says `withheld`, the parse cache files
+  and serves no such key, and `storableBlobFacts` and `assertWholeRowSet` refuse such a file's row that
+  holds anything in a column of role `fileText`. Every new column declares its role. The tables of a tree
+  (`extent` scope) have columns of that role too, but no write of theirs is checked: they are filled from what was
+  read, and nothing is read of a listed file. `projection-column-roles.test.ts` names each such column.
+  Three carve-outs: a URL is stored as written, login and query included, because a link check asks
+  the real one (`vat cache clear` removes it); frontmatter is stored as YAML
   **source**, so any secret sitting in frontmatter is stored verbatim; and this narrowing is about the
   **parse cache only** — the projection's own `blobs.bytes` column, and any linked-content fetch
   cache, are separate tenants where the full-copy reasoning still applies.

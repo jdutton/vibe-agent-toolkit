@@ -97,6 +97,9 @@ export interface ReachedFacts {
   readonly imports: readonly TsImportsRow[];
 }
 
+/** A reached file on the credentials list: it is there and part of the program, and what it imports is not known. */
+export type ReachedWithheld = 'withheld';
+
 /** A document with the exact text it is stored under; every digest reads `text`, never a re-encoding of `document`. */
 export interface StoredDocument<Doc> {
   readonly document: Doc;
@@ -150,8 +153,8 @@ export interface ResolveHandle extends SubjectHandle<ResolveCall> {
   readonly config: TsconfigDocument;
   /** `ts.ModuleResolutionHost` over recorded calls. */
   readonly host: ResolveSubjectHost;
-  /** One breadth-first frontier's facts, decoded rows shared behind the handle, each file recorded. @param paths - Root-relative @returns Each reached path's facts; a path with none is absent */
-  facts(paths: readonly string[]): Promise<ReadonlyMap<string, ReachedFacts>>;
+  /** One breadth-first frontier's facts, decoded rows shared behind the handle, each file recorded. @param paths - Root-relative @returns Each reached path's facts, or that its text is withheld; a path with none is absent */
+  facts(paths: readonly string[]): Promise<ReadonlyMap<string, ReachedFacts | ReachedWithheld>>;
   /** @param path - A path TypeScript asked @returns Every config source that emits it, recorded */
   outputSources(path: string): readonly string[];
   /** @param path - A path @returns Whether it lies in an output place, recorded */

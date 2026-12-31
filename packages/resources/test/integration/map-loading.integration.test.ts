@@ -76,7 +76,7 @@ const searchOf = (match: string): MapConfig => ({ module: 'vat:text-search', inc
 async function loading(module: string, root = repo, configDir = safePath.join(root, 'project')): Promise<string> {
   const maps = { raw_sizes: { module, include: ['**'] } };
   const by = async (isCrawled: boolean): Promise<string> => {
-    const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, around: filesOfModules(() => ({ root: runRootOf(root), isCrawled })), runJob: jobsHere(), loading: unwatched, store: undefined });
+    const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, around: filesOfModules(() => ({ root: runRootOf(root), isCrawled }), () => 'look'), runJob: jobsHere(), loading: unwatched, store: undefined });
     return loaded[0]?.name ?? refused.get('raw_sizes')?.message ?? 'neither';
   };
   const answer = await by(true);
@@ -87,7 +87,7 @@ async function loading(module: string, root = repo, configDir = safePath.join(ro
 describe('git that gives no answer about the modules', () => {
   const thrownBy = (root: string, isCrawled: boolean): unknown => {
     try {
-      return filesOfModules(() => ({ root: runRootOf(root), isCrawled }))().files.read('tools/plain.ts');
+      return filesOfModules(() => ({ root: runRootOf(root), isCrawled }), () => 'look')().files.read('tools/plain.ts');
     } catch (error) {
       return { code: (error as { code?: unknown }).code, message: (error as Error).message };
     }
@@ -166,7 +166,7 @@ describe('a map\'s module', () => {
   it('is not looked for when it is the search VAT ships, so no file of the project is listed', async () => {
     const snapshots = (): number | undefined => readWorkCounters()['git.snapshots'];
     const before = snapshots();
-    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, around: filesOfModules(() => ({ root: runRootOf(repo), isCrawled: true })), runJob: jobsHere(), loading: unwatched, store: undefined });
+    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, around: filesOfModules(() => ({ root: runRootOf(repo), isCrawled: true }), () => 'look'), runJob: jobsHere(), loading: unwatched, store: undefined });
     expect([loaded.map(({ name }) => name), snapshots()]).toEqual([['repo_text'], before]);
   });
 
@@ -187,7 +187,7 @@ describe('a reduce', () => {
       ['sum_more', 'sum.ts', { ...SQL, neds: 'SELECT 1' }], ['sum_less', 'sum.ts', { neds: 'SELECT 1' }],
     ] as const).map(([name, file, rows]) => [name, { module: `../tools/${file}`, rows }]));
     const before = readWorkCounters()['reduce.modulesLoaded'];
-    const load = reduceLoader({ reduces, configDir: safePath.join(repo, 'project'), around: filesOfModules(() => ({ root: runRootOf(repo), isCrawled: true })), runJob: jobsHere() });
+    const load = reduceLoader({ reduces, configDir: safePath.join(repo, 'project'), around: filesOfModules(() => ({ root: runRootOf(repo), isCrawled: true }), () => 'look'), runJob: jobsHere() });
     const said = Object.fromEntries(await Promise.all(Object.keys(reduces).map(async (name) => {
       const answer = await load(name);
       return [name, answer.ok ? answer.reached.statements : answer.refusal.message] as const;
@@ -217,7 +217,7 @@ let store: FakeFactStore;
 /** Loads both maps as a run does. */
 function loadBoth(seen: (job: ModuleJob) => void, parameters: Record<string, number> = { limit: 1 }, runtimeDigest = 'one'): ReturnType<typeof loadMaps> {
   const maps = { raw_rule: { module: `./${RULE}`, include: ['**'], parameters }, raw_other: { module: './tools/other.ts', include: ['**'] } };
-  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => ({ root: runRootOf(edited), isCrawled: true })), runJob: jobsHere(seen), loading: unwatched, store: { reads: runStoredReads().of(store), runtimeDigest } });
+  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => ({ root: runRootOf(edited), isCrawled: true }), () => 'look'), runJob: jobsHere(seen), loading: unwatched, store: { reads: runStoredReads().of(store), runtimeDigest } });
 }
 /** A run of both maps: what identifies the rows of each, why one is refused, and how many modules it ran. */
 async function reached({ parameters = { limit: 1 }, runtimeDigest = 'one' }: { parameters?: Record<string, number>; runtimeDigest?: string } = {}): Promise<{ rule: RowSetDigests | undefined; other: RowSetDigests | undefined; refusal: string | undefined; ran: number }> {
@@ -301,7 +301,7 @@ describe('what identifies a map\'s rows, over a store that holds what its module
   it('is, for a search, what its patterns make it, and one of the same patterns shares them', async () => {
     let ran = 0;
     const search = async (maps: Record<string, MapConfig>): Promise<(RowSetDigests | undefined)[]> => {
-      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => ({ root: runRootOf(edited), isCrawled: true })), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), loading: unwatched, store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
+      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => ({ root: runRootOf(edited), isCrawled: true }), () => 'look'), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), loading: unwatched, store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
       return loaded.map(({ digests }) => digests);
     };
     const [first, same, other] = await search({ text_one: searchOf('a'), text_same: searchOf('a'), text_other: searchOf('b') });

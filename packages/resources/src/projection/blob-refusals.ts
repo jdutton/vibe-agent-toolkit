@@ -63,7 +63,7 @@
 
 import { safePath, TextTooLargeError } from '@vibe-agent-toolkit/utils';
 
-import { NO_PARSER_KIND } from '../content-key.js';
+import { hasParser, type ParserKind } from '../content-key.js';
 import { isTextMimeType } from '../mime-type.js';
 import { type NotAdmittedLog, parseRefusal } from '../not-admitted.js';
 import { ParseLimitError } from '../parse-limits.js';
@@ -73,7 +73,7 @@ import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_PARSE_FAILED, BLOB_PARSE_LIMI
 import { POPULATION_PARSE_LIMITS } from './content-cache.js';
 import { formatParseFailures, parseFailedEntry, parseFailureOf } from './parse-failure.js';
 import type { Projection } from './projection.js';
-import { parserKindForMime } from './router.js';
+import { decideFile } from './router.js';
 
 /** The three tables the line is a function of — every one of them stored. */
 export type BlobRefusalRows = Pick<Projection, 'blobs' | 'blobConditions' | 'resourceRealizations'>;
@@ -367,15 +367,16 @@ export function notAdmittedEntriesByBlob(conditions: readonly Projection['blobCo
  * The one rule: the not-admitted log reads it, and so does a warm registry admitting an `oversize`
  * member from the store (`stored-admission.ts`), so the two never word one refusal two ways.
  *
- * @param row - The realization's content state and type
+ * @param row - The realization's content state
+ * @param parserKind - The parser its file routes to
  * @returns Its entry, or `undefined` when the state is not a refusal (`none`, `deferred`)
  */
-export function unkeyedEntry(row: Pick<Projection['resourceRealizations'][number], 'contentState' | 'mime'>): NotAdmittedEntry | undefined {
+export function unkeyedEntry(row: Pick<Projection['resourceRealizations'][number], 'contentState'>, parserKind: ParserKind): NotAdmittedEntry | undefined {
   if (row.contentState === 'unreadable') {
     return { log: 'unreadable', entry: { reason: 'its bytes could not be read when the realization was keyed' } };
   }
   if (row.contentState !== 'oversize') return undefined;
-  if (parserKindForMime(row.mime) !== NO_PARSER_KIND) {
+  if (hasParser(parserKind)) {
     return { log: 'parseRefused', entry: parseRefusal(new ParseLimitError('inputBytes', POPULATION_PARSE_LIMITS.inputBytes)) };
   }
   return { log: 'unreadable', entry: { reason: 'too large to decode', code: TextTooLargeError.code } };
@@ -413,10 +414,10 @@ export function notAdmittedRealizations(
   const seen = new Set<string>();
   const log: { unreadable: UnreadableResource[]; parseRefused: ParseRefusedResource[] } = { unreadable: [], parseRefused: [] };
   for (const row of rows.resourceRealizations) {
-    const found = row.contentKey === null ? unkeyedEntry(row) : byBlob.get(row.contentKey);
+    const filePath = safePath.resolve(root, row.path);
+    const found = row.contentKey === null ? unkeyedEntry(row, decideFile(filePath, row.mime, undefined, 'look').parserKind) : byBlob.get(row.contentKey);
     if (found === undefined || seen.has(row.path)) continue;
     seen.add(row.path);
-    const filePath = safePath.resolve(root, row.path);
     if (found.log === 'parseRefused') log.parseRefused.push({ filePath, ...found.entry });
     else log.unreadable.push({ filePath, ...found.entry });
   }

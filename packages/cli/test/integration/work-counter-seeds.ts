@@ -34,7 +34,7 @@ import {
   type RunDatabase,
 } from '@vibe-agent-toolkit/projection-sqlite';
 import { NO_GIT_MEMBERS, ALL_BLOB_REQUEST, ALL_EXTENT_REQUEST, blobFactsReader, type CollectionConfig, type ProjectConfig, type BlobScopedRows, computeContentKey, createCollectionMimeResolver, type ExtentScopedRows, GitCrawlSource, IGNORE_HOME_SETTLEMENT, isProjectionTable, ParseCache, ParseDispatcher, parseContentCached, ProjectConfigSchema, parseRoutingFor, type ParsePoolPolicy, type PopulationCache, type Projection, readContentWithKey, ResourceRegistry, RunContentCache, StoreQuestionUnavailableError, storedRelationSpecs, withRunPopulation } from '@vibe-agent-toolkit/resources';
-import { testContentKey, uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
+import { testContentKey, uncoveredBlobWrite, testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { type GitObjectReaders, gitFindRoot, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
 import { PROJECTION_STORE_ENV, TEST_FAIL_REDUCE_WRITE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir , markVatCacheRoot } from '@vibe-agent-toolkit/utils/io';
@@ -384,7 +384,7 @@ function dispatcherOf(scope: SeedScope, policy: ParsePoolPolicy = {}, cacheDir =
  * on counters, and a refusal is the work some seeds exist to count.
  */
 async function parseOnce(content: string, dispatcher: ParseDispatcher): Promise<ActResult> {
-  await parseContentCached(content, 'markdown', { dispatcher }).catch(() => undefined);
+  await parseContentCached(content, testDecision('in-memory', 'markdown'), { dispatcher }).catch(() => undefined);
   return undefined;
 }
 
@@ -517,7 +517,7 @@ export const PARSE_SEEDS: Readonly<Record<ParseCounter, Seed>> = {
       const file = safePath.join(scope.dir(), 'over-cap.md');
       writeFileSync(file, '# over the cap\n', 'utf8');
       return async () => {
-        await readContentWithKey(file, 'markdown', 4).catch(() => undefined);
+        await readContentWithKey(testDecision(file, 'markdown'), 4).catch(() => undefined);
         return undefined;
       };
     },
@@ -554,7 +554,7 @@ export const PARSE_SEEDS: Readonly<Record<ParseCounter, Seed>> = {
         const file = safePath.join(scope.dir(), 'read.md');
         writeFileSync(file, content, 'utf8');
         return async () => {
-          await readContentWithKey(file, 'markdown', null);
+          await readContentWithKey(testDecision(file, 'markdown'), null);
           return undefined;
         };
       },
@@ -1662,7 +1662,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
         debug: false,
         cores: () => 2,
         childHomeKey: HOME_KEY,
-        routing: parseRoutingFor(undefined, ROOT),
+        routing: parseRoutingFor(undefined, ROOT, undefined),
         spawn: () => Promise.reject(new Error('the seed never spawns')),
       });
       gate.onHomeSettled(HOME_KEY, hit({ [`${ROOT}/a.md`]: keyedRealization(BLOB_KEY) }, () => Promise.resolve(blobFactsReader(oneBlobRow()))));
@@ -1696,7 +1696,7 @@ export const REGISTRY_SEEDS: Readonly<Record<RegistryCounter, Seed>> = {
       const resolver = createCollectionMimeResolver({
         prose: { include: ['docs'], mimeType: 'text/markdown' },
         data: { include: ['data'], mimeType: 'application/json' },
-      });
+      }, undefined);
       for (const name of ['a', 'b', 'c']) {
         expect(resolver.mimeFor(`${ROOT}/docs/${name}.md`, `docs/${name}.md`)).toBe('text/markdown');
       }
@@ -2141,8 +2141,8 @@ function skillTextOutsideRootSeed(): Seed {
         collectionsFor: () => Promise.resolve(undefined),
         onHomeSettled: IGNORE_HOME_SETTLEMENT,
       }, async (population) => {
-        await population.source.storedDocument(outside, 'markdown');
-        await population.source.storedDocument(outside, 'markdown');
+        await population.source.storedDocument(testDecision(outside, 'markdown'));
+        await population.source.storedDocument(testDecision(outside, 'markdown'));
         return undefined;
       });
     },
@@ -2174,8 +2174,8 @@ function skillTextStoreUnopenedSeed(): Seed {
         collectionsFor: () => Promise.resolve(undefined),
         onHomeSettled: IGNORE_HOME_SETTLEMENT,
       }, async (population) => {
-        await population.source.storedDocument(safePath.join(root, 'SKILL.md'), 'markdown');
-        await population.source.storedDocument(safePath.join(root, 'guide.md'), 'markdown');
+        await population.source.storedDocument(testDecision(safePath.join(root, 'SKILL.md'), 'markdown'));
+        await population.source.storedDocument(testDecision(safePath.join(root, 'guide.md'), 'markdown'));
         return undefined;
       });
     },
@@ -2214,6 +2214,8 @@ function skillTextScanSeed(holdsStore: boolean): Seed {
     },
     delta: {
       [holdsStore ? 'skillText.storeMiss' : 'skillText.noStore']: 1,
+      // Where the file really lies, asked once for both reads: whether it is on the credentials list.
+      'fs.lstat': 1,
       'parse.dispatched': 1,
       'parse.cache.written': 1,
       'content.read': 1,

@@ -27,6 +27,7 @@ const emptyRowSets = emptyRowSetRows;
 /** One stored row set: its id, and its rows by table. */
 interface StoredRowSet {
   readonly id: RowSetId;
+  readonly keepsText: boolean;
   readonly rows: ReturnType<typeof emptyRowSets>;
 }
 
@@ -44,7 +45,7 @@ function rowSetOf(key: ContentKey, nodes: number): StoredRowSet {
       shadowed: false, line: ordinal + 1, column: 1,
     } satisfies DataNodeRow);
   }
-  return { id, rows };
+  return { id, keepsText: true, rows };
 }
 
 /** What one port read was asked: the ids, as text, and the tables. */
@@ -106,7 +107,7 @@ class RowSetStore implements FactStore {
   readMapRowSets(): Promise<never> { return Promise.reject(this.failure); }
 
   writeRowSets(write: RowSetWrite): Promise<number> {
-    for (const { id, rows } of write.sets) this.held.set(rowSetIdText(id), { id, rows: { ...emptyRowSets(), ...rows } });
+    for (const { id, keepsText, rows } of write.sets) this.held.set(rowSetIdText(id), { id, keepsText, rows: { ...emptyRowSets(), ...rows } });
     return Promise.resolve(0);
   }
 

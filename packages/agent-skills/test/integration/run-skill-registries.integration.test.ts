@@ -19,6 +19,7 @@ import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable, withReaddirSyncRefused } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { PackagedOutput } from '../../src/post-build-checks.js';
 import { validateSkillForPackaging } from '../../src/validators/packaging-validator.js';
 import { type SkillRegistryRuling, withSkillRegistries } from '../../src/validators/run-skill-registries.js';
 
@@ -243,7 +244,7 @@ describe('a built skill validated against a view that predates the build', () =>
         '',
       ].join('\n'));
       write(root, 'out/demo/reference.md', '# Reference\n');
-      return validateSkillForPackaging(builtSkillPath, {}, undefined, 'built', {
+      return validateSkillForPackaging(builtSkillPath, {}, undefined, new PackagedOutput(safePath.join(root, 'out', 'demo'), registries.dispatcher, new Map()), {
         registries,
         unreadable: 'refuse',
         outputs: [safePath.join(root, 'out', 'demo')],

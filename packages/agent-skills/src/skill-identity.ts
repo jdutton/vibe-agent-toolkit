@@ -11,7 +11,7 @@
  * a path, so every lane answers the question the same way.
  */
 
-import { isPerRunParseRefusal, MARKDOWN_BY_CONTRACT, type MeasuredContent, type ParseRoute, readContentForParse } from '@vibe-agent-toolkit/resources';
+import { decideMarkdown, isPerRunParseRefusal, type ParsableContent, type ParseRoute, readContentForParse } from '@vibe-agent-toolkit/resources';
 import { isPathAbsentError } from '@vibe-agent-toolkit/utils';
 
 import { parseFrontmatter } from './parsers/frontmatter-parser.js';
@@ -34,9 +34,9 @@ import { parseFrontmatter } from './parsers/frontmatter-parser.js';
  * that holds the run's dispatcher states it, never drops it by omission.
  */
 export async function readDeclaredSkillName(skillMdPath: string, route: ParseRoute): Promise<string | undefined> {
-  let read: MeasuredContent;
+  let read: ParsableContent;
   try {
-    read = await readContentForParse(skillMdPath, MARKDOWN_BY_CONTRACT, route);
+    read = await readContentForParse(decideMarkdown(skillMdPath), route);
   } catch (error) {
     if (isPathAbsentError(error)) return undefined;
     throw error;
@@ -53,7 +53,7 @@ export async function readDeclaredSkillName(skillMdPath: string, route: ParseRou
  * second parse beside it: two spellings of "what name does this declare" is
  * exactly how one lane starts answering differently from another.
  */
-export async function declaredSkillNameIn(input: MeasuredContent, route: ParseRoute): Promise<string | undefined> {
+export async function declaredSkillNameIn(input: ParsableContent, route: ParseRoute): Promise<string | undefined> {
   const parsed = await parseFrontmatter(input, route);
   if (!parsed.success) {
     // Refused for this run is not "declares no name": thrown, never a fallback.

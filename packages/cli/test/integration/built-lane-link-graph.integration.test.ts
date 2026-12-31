@@ -78,7 +78,7 @@ afterEach(() => {
 describe('bundling skill fixture — the built lane cannot see what it bundled', () => {
   it('sees the bundled reference at SOURCE', async () => {
     const { skillPath } = makeProject('source');
-    const result = await validateForPackagingInRun(skillPath, {}, undefined, 'source');
+    const result = await validateForPackagingInRun(skillPath, {});
     expect(result.metadata.fileCount).toBe(2);
     expect(result.metadata.directFileCount).toBe(1);
     expect(result.metadata.maxLinkDepth).toBe(1);
@@ -128,7 +128,7 @@ describe('bundling skill fixture — the built lane cannot see what it bundled',
     const inside = await packageSkillInRun(skillPath, {
       outputPath: safePath.join(root, 'dist', 'skills', SKILL_NAME),
     });
-    const source = await validateForPackagingInRun(skillPath, {}, undefined, 'source');
+    const source = await validateForPackagingInRun(skillPath, {});
 
     expect(inside.postBuildValidation?.metadata.totalLines).toBeLessThan(source.metadata.totalLines);
   });

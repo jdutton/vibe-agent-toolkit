@@ -112,6 +112,7 @@ import type { TextProvenance } from '@vibe-agent-toolkit/utils/text';
 import {
   type ContentKey,
   contentKeyParts,
+  isWithheldKey,
   type KeyedContent,
   orderContentKeys,
   type ParsableContent,
@@ -123,11 +124,12 @@ import { isParseLimitError, isParserThrewError, isPerRunParseRefusal, type PerRu
 import type { BlobConditionRow } from '../schemas/projection-blobs.js';
 import type { ResourceRealizationRow } from '../schemas/projection-resources.js';
 
-import { BLOB_UNREADABLE, BLOB_CONTENT_CHANGED, BLOB_PARSE_FAILED, BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED, BLOB_NOT_TEXT } from './blob-condition-codes.js';
+import { BLOB_UNREADABLE, BLOB_CONTENT_CHANGED, BLOB_PARSE_FAILED, BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED, BLOB_NOT_TEXT, BLOB_TEXT_WITHHELD } from './blob-condition-codes.js';
 import { blobConditionsFor, blobRowFor, skillTextRowsFor } from './blob-facts.js';
 import { blobReferencesFor } from './blob-references.js';
 import { type BlobKeyRows, blobRowsByKey } from './blob-resource-facts.js';
 import { blobSectionsFor } from './blob-sections.js';
+import { isProjectionTable, storedRelationSpecs } from './derived-table-registry.js';
 import { contentRoute, NOT_TEXT_MESSAGE } from './document-facts.js';
 import { errorLabel } from './error-label.js';
 import { parseFailedMessage } from './parse-failure.js';
@@ -135,6 +137,7 @@ import type { ProjectionBase, ProjectionBuilder } from './projection.js';
 import type { RunContentSource } from './run-population.js';
 import type { StoredBlobTier } from './store-hydration.js';
 import type { BlobScopedRows } from './store.js';
+import { fileTextColumns, isOfWithheldFile, refuseFileText } from './withheld-rows.js';
 
 /**
  * What one run of {@link populateBlobs} did, and what it declined to do.
@@ -663,7 +666,7 @@ interface DerivedBlob {
   target: BlobTarget;
   keyed: KeyedContent;
   parsed: ParseResult;
-  /** A `none.` key — charges {@link BlobPopulationResult.blobsWithoutParser}. */
+  /** A `none.` or `withheld.` key — charges {@link BlobPopulationResult.blobsWithoutParser}. */
   withoutParser: boolean;
 }
 
@@ -706,13 +709,13 @@ async function prepareBlob(
   // over raw bytes refuses every UTF-16 document, and for why the test is on the
   // content rather than on the extension. Ahead of the kind split below, because
   // a `none`-routed binary is just as much a waste as a markdown-routed one.
-  // THE route, one rule for both lanes (`document-facts.ts`): not text, no
-  // parser, or a parse.
+  // THE route, one rule for both lanes (`document-facts.ts`): not text, withheld,
+  // no parser, or a parse.
   const route = contentRoute(keyed);
   if (route.kind === 'not-text') {
     return refused('blobsNotText', condition(target.contentKey, BLOB_NOT_TEXT, NOT_TEXT_MESSAGE));
   }
-  if (route.kind === 'without-parser') {
+  if (route.kind !== 'parse') {
     return { outcome: 'derived', target, keyed, parsed: route.facts, withoutParser: true };
   }
 
@@ -944,6 +947,9 @@ function emitBlobRows(
   for (const row of blobConditionsFor(contentKey, parsed)) {
     builder.addBlobCondition(row);
   }
+  if (isWithheldKey(contentKey)) {
+    builder.addBlobCondition({ ...condition(contentKey, BLOB_TEXT_WITHHELD, TEXT_WITHHELD_MESSAGE), severity: 'info' });
+  }
 
   for (const row of blobSectionsFor(contentKey, keyed.content, parsed.headings)) {
     builder.addBlobSection(row);
@@ -996,14 +1002,43 @@ function emitSkillTextRows(builder: ProjectionBuilder, contentKey: ContentKey, p
  * until the store was cleared. Dropped here, the key is held by nothing and the
  * next run re-derives it. The run's own answer still carries both rows.
  *
+ * ⛔ And no row of a withheld blob may hold text of its file: every lane that writes this tier
+ * passes here, so a lane that forgot the kind is VAT's defect, thrown before anything is filed.
+ *
  * @param blobs - What the run derived
  * @returns The same facts without the per-read observations
+ * @throws {Error} Naming the table, the column and the key when a withheld blob's row holds text
  */
 export function storableBlobFacts(blobs: BlobScopedRows): BlobScopedRows {
-  return {
-    ...blobs,
-    blobConditions: blobs.blobConditions.filter((row) => !READ_OBSERVATIONS.has(row.code)),
-  };
+  const storable = { ...blobs, blobConditions: blobs.blobConditions.filter((row) => !READ_OBSERVATIONS.has(row.code)) };
+  assertWithheldTextAbsent(storable);
+  return storable;
+}
+
+const TEXT_WITHHELD_MESSAGE =
+  'This file is on the list of files that hold credentials, so nothing of its text is stored: it has no references,'
+  + ' sections, anchors or frontmatter here because they are withheld, not because the file has none';
+
+/** The conditions a withheld blob may carry whose message VAT words, quoting nothing. */
+const WORDED_CONDITIONS: ReadonlySet<string> = new Set([BLOB_TEXT_WITHHELD, BLOB_NOT_TEXT]);
+
+/** The blob-scoped tables, each with its key column and the columns that hold a file's text (`ColumnRole`). */
+const TEXT_COLUMNS = storedRelationSpecs().filter(isProjectionTable).filter(({ scope }) => scope === 'blob').map((spec) => ({
+  key: spec.key as keyof BlobScopedRows,
+  name: spec.name,
+  blobColumn: spec.primaryKey[0] as string,
+  columns: fileTextColumns(spec),
+}));
+
+/** Refuse a withheld blob's row with something in a column that holds a file's text. */
+function assertWithheldTextAbsent(blobs: BlobScopedRows): void {
+  for (const { key, name, blobColumn, columns } of TEXT_COLUMNS) {
+    for (const row of blobs[key] as ReadonlyArray<Readonly<Record<string, unknown>>>) {
+      const blob = row[blobColumn];
+      if (!isOfWithheldFile(blob) || (key === 'blobConditions' && WORDED_CONDITIONS.has(String(row['code'])))) continue;
+      refuseFileText(name, columns, row, blob);
+    }
+  }
 }
 
 /**

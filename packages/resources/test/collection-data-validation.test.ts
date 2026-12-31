@@ -51,8 +51,11 @@ beforeAll(() => {
 });
 const CLAIM: DataClaim = { collection: 'cfg', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
 
+/** Listed files by their key: one whose name says nothing of it, a link to one, and the one kind `data` reads for its settings. */
+const WITHHELD_BY_KEY: ReadonlySet<string> = new Set(['config/linked.json', 'config/.npmrc']);
+
 function claimed(relativePath: string, claims: readonly DataClaim[] = [CLAIM]): ClaimedFile {
-  return { absolutePath: safePath.join(BASE_DIR, relativePath), root: rootAt(BASE_DIR), relativePath, contentKey: testContentKey('none', relativePath), claims };
+  return { absolutePath: safePath.join(BASE_DIR, relativePath), root: rootAt(BASE_DIR), relativePath, contentKey: testContentKey(WITHHELD_BY_KEY.has(relativePath) ? 'withheld' : 'none', relativePath), claims };
 }
 
 /** A fake extraction answering each path from a table, recording every call. */
@@ -159,6 +162,7 @@ interface Row {
 const ROUTED_AWAY: readonly Row[] = [
   { path: 'config/x.json', verdict: { kind: 'unvalidated', reason: { kind: 'excluded' } }, rendered: 'resources.extractors.data.exclude routes it away' },
   { path: 'config/credentials.json', verdict: { kind: 'unvalidated', reason: { kind: 'credentials' } }, rendered: 'it is a credentials file, whose values VAT never extracts' },
+  { path: 'config/linked.json', verdict: { kind: 'unvalidated', reason: { kind: 'credentials' } }, rendered: 'it is a credentials file, whose values VAT never extracts' },
   { path: 'config/.npmrc', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
   { path: 'config/.yarnrc.yml', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
 ];

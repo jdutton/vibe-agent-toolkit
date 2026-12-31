@@ -1774,7 +1774,7 @@ describe('a scalar value is stored in the class its type and lexeme name', () =>
     const [template] = base.rows.dataNodes;
     if (template === undefined) throw new Error('the contract row set holds no node');
     const dataNodes = SCALAR_NODES.map(([type, value, lexeme], ordinal) => ({ ...template, ordinal, type, value, lexeme }));
-    await store.writeRowSets(uncoveredRowSetWrite({ id, rows: { ...base.rows, dataNodes } }));
+    await store.writeRowSets(uncoveredRowSetWrite({ ...base, rows: { ...base.rows, dataNodes } }));
 
     const database = openStoreFile(directory);
     let stored: { storage: string; value: SqliteResultValue }[];

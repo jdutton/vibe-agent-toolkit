@@ -159,8 +159,9 @@ Filtering:
 Output Fields (the shared report envelope):
   status:     ok | findings | error. findings means a file was enumerated
               but not admitted (RESOURCE_UNREADABLE, RESOURCE_PARSE_LIMIT_EXCEEDED,
-              RESOURCE_PARSE_WORKER_DIED), or it scanned NOTHING
-              (RESOURCE_CHECK_BROKEN)
+              RESOURCE_PARSE_WORKER_DIED), a document was left unread for
+              being on the credentials list (DOCUMENT_WITHHELD, a warning),
+              or it scanned NOTHING (RESOURCE_CHECK_BROKEN)
   examined:   Files enumerated, admitted or not
   durationMs: Wall time of the run
   data.root:  The one absolute path every data.files[].path is relative to

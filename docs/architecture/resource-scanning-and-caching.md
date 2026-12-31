@@ -991,7 +991,7 @@ job's parser has loaded; a cold worker's load runs on a clock of its own, `loadM
 from. A file is refused by its size before it is read (`readContentWithKey`; a lane parsing for
 a route reads through `readContentForParse`, under its dispatcher's cap), and the read hands on a
 `MeasuredContent` carrying that size, so nothing downstream re-measures it; content never read is
-measured as its UTF-8 bytes (`inMemoryContent`), and a ZIP entry by its declared size
+measured as its UTF-8 bytes (`keyContent`), and a ZIP entry by its declared size
 (`parseInputRefusal`). `ParseDispatcher.parse` refuses in-memory content before the cache is
 consulted, and `parseFrontmatter` refuses the whole content before it cuts out the block, so no
 lane parses part of an oversize document. A cache hit is held to the dispatcher's own output caps.)

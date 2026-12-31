@@ -2,7 +2,8 @@
  * The projection router: the one module that answers "which parser reads this path".
  *
  * ADR I4 (one router): path -> mime (`mimeTypeForPath`, or a collection's
- * declared `mimeType`) -> parser kind (`parserKindForMimeType`) is composed here
+ * declared `mimeType`) -> parser kind (`parserKindForMimeType`, unless the file is on
+ * the credentials list, which is `withheld` whatever its type) is composed here
  * and nowhere else; no other shipping `src` file imports either table function
  * (enforced by `packages/dev-tools/test/parser-kind-router-boundary.test.ts`).
  * A directory is not routed here: callers that walk directories keep their own
@@ -11,29 +12,38 @@
  * A lane outside the projection (the registry's read and sizing tally, `vat
  * validate`'s checks overlap gate) routes through {@link parseRoutingFor} and
  * {@link parserKindForResolvedPath}, so it reaches the projection lane's verdict.
- * A kind a contract fixes is {@link MARKDOWN_BY_CONTRACT}. The parser-kind
- * decisions still spelled outside this module are a counted, reviewed list,
- * recorded as a known defect ("parser-kind decisions outside the router") and
- * held by `packages/dev-tools/test/parser-kind-decisions.test.ts`.
+ *
+ * It is also the only maker of a {@link FileDecision}, which every read, key and
+ * parse takes: a kind asked here tells a lane what a file is, and only a decision
+ * lets it read one. A kind a contract fixes is {@link decideMarkdown}. The
+ * extension tests still spelled outside this module are a counted, reviewed
+ * list, recorded as a known defect ("parser-kind decisions outside the router")
+ * and held by `packages/dev-tools/test/parser-kind-decisions.test.ts`.
  */
+
+import { basename } from 'node:path';
 
 import { createRegistryIssue, type IssueCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import type { DataKind, MapKind, TsKind } from '@vibe-agent-toolkit/schema/module-types';
+import { relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
 import picomatch from 'picomatch';
 
 import { type CollectionMatcher, compileCollectionMatcher } from '../collection-matcher.js';
-import { NO_PARSER_KIND, type ParserKind } from '../content-key.js';
+import { type ContentKey, contentKeyParts, type FileDecision, hasParser, isWithheldKey, type KeyedContent, NO_PARSER_KIND, type ParserDecision, type ParserKind, WITHHELD_KIND } from '../content-key.js';
 import { type DocumentParserKind, mimeTypeForPath, parserKindForMimeType, tableTypeOf } from '../mime-type.js';
 import type { CollectionConfig, ProjectConfig } from '../schemas/project-config.js';
 import type { DataVariant } from '../schemas/projection-data.js';
 import type { ResourceRealizationRow } from '../schemas/projection-resources.js';
 import type { TsVariant } from '../schemas/projection-ts.js';
 
+import type { FilePlace } from './crawl-source.js';
 import { dataClaimsFor, type DataClaims } from './data-claims.js';
-import { credentialFileOf } from './data-credential-files.js';
+import { credentialFileNamed, credentialFileOf, credentialsListDigest, rootNamesListedFolder } from './data-credential-files.js';
 import { DATA_VARIANT_BY_EXTENSION, DEFAULT_DATA_ROUTE_GLOBS, dataExtensionOf } from './data-default-routes.js';
+import { KEPT_KEYS } from './data-kept-keys.js';
 import { canonicalJson } from './digest.js';
 import { type PlacedPath, type RootedExtents, rootsByExtent } from './extent-roots.js';
+import { realPlaceOf, type RunRoot } from './identity.js';
 import { relativize } from './root-relative-path.js';
 import type { RowSetInstanceId } from './row-set-id.js';
 import { tsVariantOf } from './ts-variant.js';
@@ -51,27 +61,59 @@ export function mimeFor(
 }
 
 /**
- * The parser kind for a type, with `none` for a type no parser reads.
+ * The parser kind for a type alone, with `none` for a type no parser reads.
  *
- * Non-nullable so the sites that start from a stored or resolved type compare
- * against {@link NO_PARSER_KIND} rather than each spelling a null test. The
- * `ParserKind` return type binds the two modules' kind sets: a kind added in
- * `mime-type.ts` and not to `content-key.ts`'s `PARSER_KINDS` fails to compile.
+ * Private: a type cannot say that a file's text is withheld, so no caller is
+ * given a kind by one. The `ParserKind` return type binds the two modules' kind
+ * sets: a kind added in `mime-type.ts` and not to `content-key.ts`'s
+ * `PARSER_KINDS` fails to compile.
  */
-export function parserKindForMime(mime: string | null): ParserKind {
+function parserKindForMime(mime: string | null): ParserKind {
   return parserKindForMimeType(mime) ?? NO_PARSER_KIND;
 }
 
 /**
- * The parser kind of a document a CONTRACT makes markdown, whatever its path
- * says: a `SKILL.md`, a Claude Code skill, agent or command file, an OKF
- * document, or a frontmatter block cut out of one. Only the sites a contract
- * decides may use it, a counted list held both ways by
- * `packages/dev-tools/test/parser-kind-decisions.test.ts`, so a decision the
- * path makes cannot be relabelled a contract. A document whose PATH decides
- * takes {@link parserKindForPath} or {@link parserKindForResolvedPath}.
+ * Every path that names a file: as it is asked for, under the other spelling of its root, and where it really lies, which
+ * is looked up unless `place` says it of this very path. Asked in turn, the free ones first.
  */
-export const MARKDOWN_BY_CONTRACT = 'markdown' satisfies DocumentParserKind;
+function* namesOf(absolutePath: string, root: RunRoot | undefined, place: FilePlace): Generator<string> {
+  yield absolutePath;
+  for (const [from, to] of root === undefined || root.real === root.typed ? [] : [[root.real, root.typed], [root.typed, root.real]] as const) {
+    const path = safePath.relative(from, absolutePath);
+    if (!relativeEscapesRoot(path)) yield safePath.join(to, path);
+  }
+  const real = (place === 'look' ? undefined : place.realPlaceOf(absolutePath, root)) ?? realPlaceOf(absolutePath, root);
+  if (real !== absolutePath) yield real;
+}
+
+function isListed(absolutePath: string, root: RunRoot | undefined, place: FilePlace): boolean {
+  for (const name of namesOf(absolutePath, root, place)) {
+    if (credentialFileNamed(name) !== undefined) return true;
+  }
+  return false;
+}
+
+/**
+ * What a decision stands on. A `path` is judged against the credentials list where the decision is made, whoever asks:
+ * a listed file is `withheld`, whatever its type. So is a `contract`'s, which has it parsed for the run all the same.
+ * A `record` is a decision already taken, of a source, of a key or of nothing known, and is carried on.
+ */
+type Basis = { readonly by: 'path' | 'contract'; readonly root: RunRoot | undefined; readonly place: FilePlace } | { readonly by: 'record'; readonly filedAs: ParserKind };
+
+/** The one place a {@link FileDecision} is made, and the one that says whether a file is on the credentials list. */
+function decided<K extends ParserKind>(path: string, kind: K, basis: Basis): FileDecision<K> {
+  if (basis.by === 'record') return { path, parserKind: kind, filedAs: basis.filedAs } as FileDecision<K>;
+  const filedAs = isListed(path, basis.root, basis.place) ? WITHHELD_KIND : kind;
+  return { path, parserKind: basis.by === 'contract' ? kind : filedAs, filedAs } as FileDecision<K>;
+}
+
+/**
+ * Whether a type alone routes to a kind: what a reader holding a stored row's type and a kind
+ * already decided asks. Never true of `withheld`, which no type decides.
+ */
+export function mimeRoutesTo(mime: string | null, kind: string): boolean {
+  return parserKindForMime(mime) === kind;
+}
 
 /**
  * Which parser handles a document, judged by its path alone.
@@ -82,10 +124,68 @@ export const MARKDOWN_BY_CONTRACT = 'markdown' satisfies DocumentParserKind;
  * a `.ts` file a collection types `text/markdown` while the projection and
  * registry lanes answer `markdown`. That divergence is recorded, not fixed here;
  * whether they should take the run's resolver is a follow-up. A lane that has
- * the resolver uses {@link mimeFor} and {@link parserKindForMime} instead.
+ * the resolver uses {@link decideResolvedPath} instead.
  */
 export function parserKindForPath(filePath: string): ParserKind {
-  return parserKindForMime(mimeTypeForPath(filePath));
+  return decidePath(filePath).parserKind;
+}
+
+export function decideFile(absolutePath: string, mime: string | null, root: RunRoot | undefined, place: FilePlace): FileDecision {
+  return decided(absolutePath, parserKindForMime(mime), { by: 'path', root, place });
+}
+
+/** What takes a listed file off the list, for a fix: a new name, another folder, or both when both list it. */
+export function wayOffCredentialsList(absolutePath: string): string {
+  const names = [...namesOf(absolutePath, undefined, 'look')];
+  const isListedAs = (rename: (name: string) => string): boolean => names.some((name) => credentialFileNamed(rename(name)) !== undefined);
+  if (!isListedAs((name) => safePath.join(name, '../any-name'))) return 'Rename the file so that its name is not on that list';
+  const move = 'Move the file out of the folder that puts it on that list';
+  return isListedAs((name) => basename(name)) ? `${move}, and rename it so that its name is not` : move;
+}
+
+/** The decision of a file whose path alone routes it, for a lane with no root: {@link parserKindForPath}, as a decision. */
+export function decidePath(absolutePath: string): FileDecision {
+  return decideFile(absolutePath, mimeTypeForPath(absolutePath), undefined, 'look');
+}
+
+/**
+ * The decision of a file read as markdown whatever its path says: a document a CONTRACT makes
+ * markdown (a `SKILL.md`, an agent or command file, an OKF document), or one a skill links. One on the
+ * credentials list is still parsed, for the run alone: its key says `withheld`, so nothing files it. A
+ * lane the document is no contract of asks {@link isWithheld} first, and leaves it unread.
+ */
+export function decideMarkdown(absolutePath: string): FileDecision<'markdown'> {
+  return decideDocument(absolutePath, 'markdown');
+}
+
+/** {@link decideMarkdown}, for a lane that reads a document by either parser. */
+export function decideDocument<K extends DocumentParserKind>(absolutePath: string, parserKind: K): FileDecision<K> {
+  return decided(absolutePath, parserKind, { by: 'contract', root: undefined, place: 'look' });
+}
+
+/** The decision of a document whose origin nobody recorded, such as a copy in a finished build: parsed for the run, filed nowhere. */
+export function decideUnrecorded<K extends DocumentParserKind>(absolutePath: string, parserKind: K): FileDecision<K> {
+  return decided(absolutePath, parserKind, { by: 'record', filedAs: WITHHELD_KIND });
+}
+
+export function isWithheld({ filedAs }: ParserDecision): boolean {
+  return filedAs === WITHHELD_KIND;
+}
+
+/** The decision a content key already carries, to read again the file it was made of. */
+export function decideKeyed(absolutePath: string, key: ContentKey): FileDecision {
+  const kind = contentKeyParts(key).parserKind;
+  return decided(absolutePath, kind, { by: 'record', filedAs: kind });
+}
+
+/** The decision of a copy VAT wrote of a file: the source's, since the copy's own name says nothing of what it holds. */
+export function decideCopy<K extends ParserKind>(copyPath: string, source: FileDecision<K>): FileDecision<K> {
+  return decided(copyPath, source.parserKind, { by: 'record', filedAs: source.filedAs });
+}
+
+/** The decision of a text cut out of a read one, such as its frontmatter block: the one that text was read by. */
+export function decisionOfText<K extends ParserKind>({ key, parserKind }: Pick<KeyedContent<K>, 'key' | 'parserKind'>): ParserDecision<K> {
+  return decided('', parserKind, { by: 'record', filedAs: contentKeyParts(key).parserKind });
 }
 
 /**
@@ -107,6 +207,8 @@ export interface CollectionMimeConflict {
  * outlives a single `collectRealization` call and reports each file once.
  */
 export interface CollectionMimeResolver {
+  /** The root the run's files are under, or `undefined` for a caller with none: what a file's place is judged by. */
+  readonly root: RunRoot | undefined;
   /** Type one path, recording a conflict rather than throwing on one. */
   mimeFor(absolutePath: string, relativePath: string): string | null;
   /** Every conflict seen so far, one per path, in first-encounter order. Read it after the population. */
@@ -114,12 +216,15 @@ export interface CollectionMimeResolver {
   /**
    * A digest of the routing rules, folded into the store key by `storeKeyFor`
    * (merge.ts, which says why). Declaration ORDER is part of it and must not be
-   * sorted away: the first match is the one a conflict row names.
+   * sorted away: the first match is the one a conflict row names. The credentials
+   * list is in it, so what was stored under another list is not served. So is a root
+   * typed through a listed folder (`.ssh`): its files are withheld, and the same
+   * tree typed another way holds them under other keys.
    */
   readonly fingerprint: string;
 }
 
-/** The fingerprint of a routing no collection contributes to: a legible literal, as nearly every run carries it. */
+/** What a fingerprint says of a routing no collection contributes to: a legible literal, as nearly every run carries it. */
 export const NO_DECLARED_MIME_TYPES = 'mime:none-declared';
 
 /** A collection that actually declares a type, the only kind that participates. */
@@ -145,6 +250,7 @@ interface DeclaringCollection {
  */
 export function createCollectionMimeResolver(
   collections: Readonly<Record<string, CollectionConfig>> | undefined,
+  root: RunRoot | undefined,
 ): CollectionMimeResolver {
   const declaring: DeclaringCollection[] = Object.entries(collections ?? {})
     .flatMap(([name, config]) => (
@@ -156,7 +262,7 @@ export function createCollectionMimeResolver(
   // Keyed on the path: one file is one authoring mistake however many extents realize it.
   const reported = new Set<string>();
   // Off the same `declaring` array the matcher uses, in declaration order.
-  const fingerprint = declaring.length === 0
+  const declared = declaring.length === 0
     ? NO_DECLARED_MIME_TYPES
     : canonicalJson(declaring.map((candidate) => ({
       name: candidate.name,
@@ -165,9 +271,12 @@ export function createCollectionMimeResolver(
       exclude: candidate.config.exclude ?? null,
     })));
 
+  const listedAs = root !== undefined && root.typed !== root.real && rootNamesListedFolder(root.typed) ? root.typed : undefined;
+
   return {
+    root,
     conflicts,
-    fingerprint,
+    fingerprint: canonicalJson({ declared, credentialsList: credentialsListDigest(), ...(listedAs !== undefined && { typedRoot: listedAs }) }),
     mimeFor(absolutePath: string, relativePath: string): string | null {
       const matched = declaring.filter((candidate) => candidate.matches(absolutePath));
       const winner = matched[0];
@@ -193,14 +302,28 @@ export function createCollectionMimeResolver(
 
 /**
  * The parser kind a resolved path goes to through a run's collection MIME resolver,
- * so a declared `mimeType` overrides the extension table.
+ * so a declared `mimeType` overrides the extension table, and the credentials list overrides both.
  */
 export function parserKindForResolvedPath(
   absolutePath: string,
   resolver: CollectionMimeResolver,
   baseDir: string | undefined,
+  place: FilePlace,
 ): ParserKind {
-  return parserKindForMime(mimeFor(resolver, absolutePath, baseDir === undefined ? absolutePath : relativize(absolutePath, baseDir)));
+  return decideResolvedPath(absolutePath, resolver, baseDir, place).parserKind;
+}
+
+/** Whether a file, were it on no list, is a document a parser reads: what a run leaves unread by withholding it. */
+export function isDocumentByType(absolutePath: string, resolver: CollectionMimeResolver, baseDir: string | undefined): boolean {
+  return hasParser(parserKindForMime(typeOf(absolutePath, resolver, baseDir)));
+}
+
+function typeOf(absolutePath: string, resolver: CollectionMimeResolver, baseDir: string | undefined): string | null {
+  return mimeFor(resolver, absolutePath, baseDir === undefined ? absolutePath : relativize(absolutePath, baseDir));
+}
+
+export function decideResolvedPath(absolutePath: string, resolver: CollectionMimeResolver, baseDir: string | undefined, place: FilePlace): FileDecision {
+  return decideFile(absolutePath, typeOf(absolutePath, resolver, baseDir), resolver.root, place);
 }
 
 /**
@@ -217,8 +340,8 @@ export interface ParseRouting<Base extends string | undefined> {
  * `vat validate`'s checks overlap gate, and a caller judging what the gate decides all build theirs
  * here, never a resolver of their own.
  */
-export function parseRoutingFor<Base extends string | undefined>(config: ProjectConfig | undefined, baseDir: Base): ParseRouting<Base> {
-  return { resolver: createCollectionMimeResolver(config?.resources?.collections), baseDir };
+export function parseRoutingFor<Base extends string | undefined>(config: ProjectConfig | undefined, baseDir: Base, root: RunRoot | undefined): ParseRouting<Base> {
+  return { resolver: createCollectionMimeResolver(config?.resources?.collections, root), baseDir };
 }
 
 /** One compiled glob list: whether a root-relative path matches any of its patterns. */
@@ -384,16 +507,19 @@ interface DeclaredRouting {
   readonly allowEmpty: boolean;
 }
 
+/** What names a listed file each instance would have routed. */
+const CREDENTIAL_FILE_NOT_ROUTED = { data: 'DATA_CREDENTIAL_FILE_NOT_ROUTED', ts: 'TS_CREDENTIAL_FILE_NOT_ROUTED' } as const satisfies Record<RowSetInstanceId, IssueCode>;
+
 /**
  * Why an instance's routing is a config error over one run's extent, or undefined when it is not: a
  * declared instance that routed no path, so every `<instance>__*` relation would answer from nothing.
  * `allowEmpty: true` excuses it. For `data`, an `include` glob that matches nothing while the block
  * routes other files is not a refusal: it is the {@link dataIncludeGlobInertFindings} warning. Pure.
  */
-export function routingEmptiness(instance: RowSetInstanceId, routedCount: number, routing: DeclaredRouting, refusedCredentialFiles = 0): string | undefined {
+export function routingEmptiness(instance: RowSetInstanceId, routedCount: number, routing: DeclaredRouting, refusedCredentialFiles: number): string | undefined {
   if (!routing.declared || routing.allowEmpty || routedCount > 0) return undefined;
   const why = refusedCredentialFiles === 0 ? ''
-    : ` The built-in credentials rule refused ${String(refusedCredentialFiles)} file(s) its globs matched (DATA_CREDENTIAL_FILE_NOT_ROUTED), and a credentials file is never routed.`;
+    : ` The built-in credentials rule refused ${String(refusedCredentialFiles)} file(s) it would have routed (${CREDENTIAL_FILE_NOT_ROUTED[instance]}), and a credentials file is never routed.`;
   return `resources.extractors.${instance} is declared, but it routed no file in this run's extent.${why} Fix its globs,`
     + ' or set allowEmpty: true when an empty instance is expected.';
 }
@@ -453,28 +579,65 @@ export function tsRoutingFor(config: ProjectConfig | undefined): TsRouting {
  */
 type TsRouteDecision =
   | { readonly variant: TsVariant }
-  /** `node-modules`: under `**\/node_modules/**`. `excluded`: an `exclude` glob matches it. `extension`: not a routed extension. */
-  | { readonly unrouted: 'node-modules' | 'excluded' | 'extension' };
+  /**
+   * `node-modules`: under `**\/node_modules/**`. `excluded`: an `exclude` glob matches it. `extension`: not a routed extension.
+   * `credentials`: a routed extension, and the credentials rule refuses the file.
+   */
+  | { readonly unrouted: 'node-modules' | 'excluded' | 'extension' | 'credentials' };
 
 /**
  * The `ts` instance's routing decision for one path. `**\/node_modules/**` is never routed; else
- * `exclude` removes the path, whatever its variant; else {@link tsVariantOf} names the variant. No
- * TypeScript is loaded. Pure: a function of the path and the routing alone.
+ * `exclude` removes the path, whatever its variant; else {@link tsVariantOf} names the variant, unless
+ * the file is on the credentials list (`.env.js`), whose text no instance stores. No TypeScript is
+ * loaded. Pure: a function of the placed path and the routing alone.
  */
-export function tsRouteDecision(relativePath: string, routing: TsRouting): TsRouteDecision {
-  if (IN_NODE_MODULES(relativePath)) return { unrouted: 'node-modules' };
-  if (routing.exclude(relativePath)) return { unrouted: 'excluded' };
-  const variant = tsVariantOf(relativePath);
-  return variant === undefined ? { unrouted: 'extension' } : { variant };
+export function tsRouteDecision(file: PlacedPath, routing: TsRouting): TsRouteDecision {
+  if (IN_NODE_MODULES(file.path)) return { unrouted: 'node-modules' };
+  if (routing.exclude(file.path)) return { unrouted: 'excluded' };
+  const variant = tsVariantOf(file.path);
+  if (variant === undefined) return { unrouted: 'extension' };
+  return credentialFileOf(file) === undefined ? { variant } : { unrouted: 'credentials' };
 }
 
 /** A run's files, with what says which root each is under. */
 export interface RealizedExtents extends RootedExtents {
-  readonly resourceRealizations: readonly Pick<ResourceRealizationRow, 'extentId' | 'path' | 'contentState'>[];
+  readonly resourceRealizations: readonly Pick<ResourceRealizationRow, 'extentId' | 'path' | 'contentState' | 'contentKey' | 'mime'>[];
 }
 
-/** What {@link dataCredentialFileFindings} emits. */
-const DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE = 'DATA_CREDENTIAL_FILE_NOT_ROUTED' satisfies IssueCode;
+/**
+ * Whether a realized file is on the credentials list: its key says it, which the population made having followed its links.
+ * One not keyed yet is decided now, as the read that keys it will decide it.
+ */
+export function isListedRealization({ contentKey, mime }: Pick<ResourceRealizationRow, 'contentKey' | 'mime'>, absolutePath: string, root: RunRoot, place: () => FilePlace): boolean {
+  return contentKey === null ? isWithheld(decideFile(absolutePath, mime, root, place())) : isWithheldKey(contentKey);
+}
+
+/**
+ * Whether an instance may read a listed file as `variant`: only as one that keeps an allowlist of its keys. A name decides
+ * the variant, and a name can be a link to a listed file, so the stage asks this of the file's own key.
+ */
+export function readsListedAs(variant: string): boolean {
+  return Object.hasOwn(KEPT_KEYS, variant);
+}
+
+/** Each realized file the credentials rule refuses an instance, once, in the order met, with what such a file holds. */
+function refusedFiles({ resourceRealizations, ...extents }: RealizedExtents, decide: (file: PlacedPath) => DataRouteDecision | TsRouteDecision): readonly (readonly [path: string, what: string])[] {
+  const rootOf = rootsByExtent(extents);
+  return [...new Map(resourceRealizations.flatMap((realization) => {
+    const { extentId, path, contentState, contentKey } = realization;
+    if (contentState === 'none') return [];
+    const file = { root: rootOf(extentId), path };
+    const named = credentialFileOf(file)?.what;
+    // A file its name and key both clear is not put to the routing (and its claims). One without a key is, before it is looked up.
+    const isCleared = named === undefined && contentKey !== null && !isWithheldKey(contentKey);
+    if (isCleared || !isForCredentials(decide(file))) return [];
+    if (named === undefined && !isListedRealization(realization, safePath.join(file.root.real, path), file.root, () => 'look')) return [];
+    return [[path, named ?? 'a link to one'] as const];
+  }))];
+}
+
+/** Whether a listed file's routing comes to its refusal: by its name, or as a variant no listed file is read as. */
+const isForCredentials = (decision: DataRouteDecision | TsRouteDecision): boolean => ('unrouted' in decision ? decision.unrouted === 'credentials' : !readsListedAs(decision.variant));
 
 /**
  * One `DATA_CREDENTIAL_FILE_NOT_ROUTED` finding per realized credentials file a glob or a
@@ -487,14 +650,9 @@ export function dataCredentialFileFindings(
   projection: RealizedExtents,
   routing: DataRouting,
 ): readonly ValidationIssue[] {
-  const rootOf = rootsByExtent(projection);
-  const refused = new Map(projection.resourceRealizations.flatMap(({ extentId, path, contentState }) => {
-    const what = contentState === 'none' ? undefined : refusedCredentialOf({ root: rootOf(extentId), path }, routing);
-    return what === undefined ? [] : [[path, what] as const];
-  }));
-  return [...refused].map(([path, what]) =>
+  return refusedFiles(projection, (file) => dataRouteDecision(file, routing)).map(([path, what]) =>
     createRegistryIssue(
-      DATA_CREDENTIAL_FILE_NOT_ROUTED_CODE,
+      CREDENTIAL_FILE_NOT_ROUTED.data,
       `"${path}" is a credentials file (${what}), so the data instance never stores it, whatever`
         + ' resources.extractors.data glob or collection dataSchema claim matches it: its rows would be kept in the projection store under the cache root,'
         + ' which CI caches. The rule is built in, and a data__* statement about this file answers zero rows. Read the'
@@ -504,13 +662,47 @@ export function dataCredentialFileFindings(
     ));
 }
 
+/** The `DOCUMENT_WITHHELD` warning of one document, for every lane that would have read it. */
+export function documentWithheldIssue(absolutePath: string, location: string): ValidationIssue {
+  return createRegistryIssue(
+    'DOCUMENT_WITHHELD',
+    'This document is on the list of files that hold credentials, so nothing in it was read or checked: not its links, its frontmatter or its markup. '
+      + `${wayOffCredentialsList(absolutePath)}, if it holds none.`,
+    { location },
+  );
+}
+
 /**
- * What a file holds that a glob or a claim would route and the built-in credentials rule refuses, else undefined. The
- * credentials list is asked first: only a file it names is put to the routing (and its claims).
+ * One {@link documentWithheldIssue} per realized document that is listed ({@link isListedRealization}), so a check over what
+ * documents say passes over none without a word, and a run served from the store names the same. A
+ * listed file no parser reads (a `.env`) is named by none.
  */
-function refusedCredentialOf(file: PlacedPath, routing: DataRouting): string | undefined {
-  const credential = credentialFileOf(file);
-  if (credential === undefined) return undefined;
-  const decision = dataRouteDecision(file, routing);
-  return 'unrouted' in decision && decision.unrouted === 'credentials' ? credential.what : undefined;
+export function withheldDocumentFindings({ resourceRealizations, ...extents }: RealizedExtents): readonly ValidationIssue[] {
+  const rootOf = rootsByExtent(extents);
+  const found = new Map<string, string>();
+  for (const realization of resourceRealizations) {
+    const { extentId, path, mime, contentState } = realization;
+    if (contentState === 'none' || !hasParser(parserKindForMime(mime))) continue;
+    const root = rootOf(extentId);
+    const absolutePath = safePath.join(root.real, path);
+    if (isListedRealization(realization, absolutePath, root, () => 'look')) found.set(path, absolutePath);
+  }
+  return [...found].map(([path, absolutePath]) => documentWithheldIssue(absolutePath, path));
+}
+
+/**
+ * {@link dataCredentialFileFindings} for the `ts` instance: one `TS_CREDENTIAL_FILE_NOT_ROUTED` finding per listed script
+ * (`.env.js`) its extension would have routed. A check that bans an import passes over such a file, and its author must
+ * learn it was not read. Pure.
+ */
+export function tsCredentialFileFindings(projection: RealizedExtents, routing: TsRouting): readonly ValidationIssue[] {
+  return refusedFiles(projection, (file) => tsRouteDecision(file, routing)).map(([path, what]) =>
+    createRegistryIssue(
+      CREDENTIAL_FILE_NOT_ROUTED.ts,
+      `"${path}" is a credentials file (${what}), so the ts instance never reads it: a ts__* or ts_imports statement answers`
+        + ' zero rows about it, and an import it makes is not followed. The rule is built in. Rename the script if it holds no'
+        + ' secret, or route it away with resources.extractors.ts.exclude, or waive this one path under'
+        + ' resources.validation.allow.TS_CREDENTIAL_FILE_NOT_ROUTED to silence this warning.',
+      { field: 'resources.extractors.ts', location: path },
+    ));
 }

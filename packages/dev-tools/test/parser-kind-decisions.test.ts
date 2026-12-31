@@ -13,13 +13,12 @@
  *    `ParserKind` declaration, an annotation, a `satisfies` type) decides
  *    nothing at run time and is not counted. Every file holding one is in
  *    {@link KIND_LITERAL_SITES} at its exact count.
- * 2. **The contract constant.** `MARKDOWN_BY_CONTRACT` is for a document a
- *    contract makes markdown (a `SKILL.md`, a Claude Code skill, agent or command
- *    file, an OKF document, a frontmatter block). Every file using it is in
- *    {@link CONTRACT_SITES} at its exact count, so a decision the path makes
- *    cannot be relabelled a contract. It is never aliased or re-bound
- *    (`import { MARKDOWN_BY_CONTRACT as M }`, `const K = MARKDOWN_BY_CONTRACT`):
- *    a use through another name would escape the count, so either form fails.
+ * 2. **A decision the caller makes.** {@link CALLER_DECIDES} are the ways past the path's own answer: a
+ *    document a contract makes markdown (a `SKILL.md`, an OKF document), one whose parser the caller
+ *    names, a copy judged by its source, and text handed over in memory, whose origin only the caller
+ *    knows. Every file calling one is in {@link CALLER_DECIDED_SITES} at its exact count, so a new one is
+ *    read by a person: whether the kind is right, and whether the path handed over is the text's own. An
+ *    import under another name would escape the count, so it is a find of its own.
  * 3. **An extension literal.** A string literal naming an extension the router
  *    hands to a document parser (`'.md'`, `'.HTML'`), its dotless spelling
  *    (`ext === 'md'`), a template part that is one (`` `${stem}.md` ``), or a
@@ -28,6 +27,14 @@
  *    dotless spelling that is also a kind (`'html'`, `'markdown'`) is counted
  *    once, as a kind literal. Every file holding one is in
  *    {@link EXTENSION_SITES} at its exact count.
+ *
+ * 4. **A text taken from a file.** {@link TEXT_READERS} give a lane text without any decision, or under the one it hands
+ *    over: of what `@vibe-agent-toolkit/utils/io` exports, everything not in {@link IO_CONTENTLESS}. Every file using one, called or
+ *    handed on, is in {@link TEXT_READ_SITES} at its exact count: a person has asked what becomes of the
+ *    text when the file is on the credentials list. Left out: `packages/utils/src/io/`, which defines and wraps them, and
+ *    a call on `outside`, which states a purpose of its own. A read by another function of a module that wraps one is not seen.
+ *
+ * A decision is made by the router alone: its type is branded, and a cast to it anywhere else fails here.
  *
  * Every list is asserted both ways: a file found and not listed (or at another
  * count) fails, and a listed file holding none fails. Sites whose reason is
@@ -39,13 +46,15 @@
  */
 
 import { type DocumentParserKind, parserKindForPath } from '@vibe-agent-toolkit/resources';
+import { toForwardSlash } from '@vibe-agent-toolkit/utils';
+import * as io from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { packageSources } from '../src/package-sources.js';
 import { nodesOf, sourceOf } from '../src/typescript-ast.cjs';
 
-import { shippingImporters } from './shipping-importers.js';
+import { disagreements, type ReviewedSite, shippingFinds } from './reviewed-sites.js';
 
 /** The document parser kinds, bound to the type: a kind added there and not here fails to compile. */
 const KIND_SET = { markdown: true, html: true } as const satisfies Record<DocumentParserKind, true>;
@@ -57,26 +66,52 @@ const ROUTER = 'packages/resources/src/projection/router.ts';
 /** The table the router composes: it owns the kind and extension spellings. */
 const MIME_TABLE = 'packages/resources/src/mime-type.ts';
 
-/** The constant a contract-fixed kind is spelled with. */
-const CONTRACT_CONSTANT = 'MARKDOWN_BY_CONTRACT';
+/** The functions by which a caller, not the path alone, decides what a text is or whose it is. */
+const CALLER_DECIDES: ReadonlySet<string> = new Set([
+  'decideMarkdown', 'markdownFile', 'decideDocument', 'decideUnrecorded', 'decideCopy', 'decisionOfText', 'keyContent', 'keyedFromBytes', 'parseContentCached',
+]);
+
+/** What `@vibe-agent-toolkit/utils/io` exports that gives the text or the bytes of a file, or a handle that does. */
+const IO_CONTENT: ReadonlySet<string> = new Set([
+  'openForReading', 'openForReadingSync', 'readDecodableBytes', 'readFile', 'readFileForText', 'readFileSync', 'readRegularFile', 'readTextContent',
+  'readTextContentSync',
+]);
+
+/** Every other function and object it exports: none gives what a file holds, but `outside`, whose reads each state a purpose. */
+const IO_CONTENTLESS: ReadonlySet<string> = new Set(`
+  CopyLinkEscapesSourceError DirectorySpellingIndex DirectoryWalkRevisitedError FollowedWalk FsLookupCache TreeRollbackIncompleteError applyTreePlan
+  applyTreePlanOrLeftover assertLocalChain assumeProjectRoot canonicalPath changeDirectory chmod contentAnswer copyRegularFile copyTree createSymlink
+  createSymlinkAsync currentDirectory direntKindFollowing direntKindFollowingSync disposeTempDir disposeTempDirAfterFailure disposeTempDirSync
+  dynamicImportPath ensureTimingDirectory entryIdentities entryPresentAs entryPresentIn envSnapshot exceedsDecodableLength existsSync fileContentHash
+  fillPathSpellings fillRealpaths findConfigFile findNodeWorkspaceRoot findProjectRoot foldsCase followedKind followedKindSync followedRealpath
+  followedRealpathSync followedStat followedStatSync fsBoundary homeDirectory isInsideByIdentity isLinkChainRefusedError isParkedTreeEntry
+  isTreeChangeResidue isUnderRoot isWithinUnder libraryCall lstat lstatSync makeDirectoryUnder markVatCacheRoot mkdir mkdirSync mkdirSyncReal
+  mkdirSyncRealAs mkdtemp modelCacheDirectory normalizePath normalizeTimingDirectory normalizedTmpdir openOnceSync opendirNamesSync
+  operatorEnvironment operatorUserName outside pathPresent pathSpellingFrom planTreeChanges proveTreeReadable readEnv readOperatorEnv
+  readTimingProcess readdir readdirSync readlink readlinkSync realpath realpathNative realpathNativeSync realpathRowFrom realpathSync
+  recogniseVatCacheRoot refuseEscapingLinks refuseSharedTempState rename renameFileAtomic renameFileAtomicAs replaceFile requireConfirmedAbsent
+  requireFollowedStat requireFollowedStatSync requireTestScratch resetProjectRootCaches resolveAssetReference resolveFromImportMeta resolvePackage rm
+  rmSync rmdir sameEntry setEnv spellingWalkRoot stat statSync statWalkedTo symlink symlinkCapability symlinkSync tempDirectoryName
+  transientRefusalClause treeChain treeContainment unlink unlinkSync untrustedLinkRefusal untrustedTextRefusal vatCacheRoot vatLinkCacheDirectory
+  walkedPlaceSync win32FoldedName withPlaceKindSnapshot withTempDir withWalkPlaceKindSnapshot withoutPlaceKindSnapshot writeFile writeFileSync
+  writeFileUnder writeTimingDump ENV_NAMES NON_ABSOLUTE_ANY_PLATFORM_RE NON_BARE_SPECIFIER_RE
+`.trim().split(/\s+/));
+
+/** The functions that give the text or the bytes of a file, and the one that decodes bytes. */
+const TEXT_READERS: ReadonlySet<string> = new Set([
+  ...IO_CONTENT, 'readTextContentSyncOutside', 'decodeTextContent', 'readShippedText', 'readContentWithKey', 'readWithBytes', 'createReadStream', 'readSync',
+]);
+
+/** Where {@link TEXT_READERS} are defined and wrapped. */
+const IO_MODULE = 'packages/utils/src/io/';
 
 /** The reason every pre-existing hand-written decision carries. */
 const PRE_EXISTING = 'pre-existing extension decision; moving it onto the router changes behaviour, see known-defects';
 
-/** A reviewed file: how many of the detector's finds it holds, and why each is allowed. */
-interface ReviewedSite {
-  readonly count: number;
-  readonly reason: string;
-}
-
 /** Reviewed files whose kind literals are allowed, at their exact count. */
 const KIND_LITERAL_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
-  ['packages/agent-skills/src/post-build-checks.ts', { count: 1, reason: PRE_EXISTING }],
-  ['packages/agent-skills/src/skill-text-lane.ts', { count: 1, reason: PRE_EXISTING }],
-  ['packages/agent-skills/src/validators/packaging-validator.ts', { count: 1, reason: PRE_EXISTING }],
-  ['packages/agent-skills/src/validators/referenced-path-missing.ts', { count: 1, reason: PRE_EXISTING }],
+  ['packages/agent-skills/src/post-build-checks.ts', { count: 3, reason: PRE_EXISTING }],
   ['packages/agent-skills/src/walk-link-graph.ts', { count: 1, reason: 'compares the router answer it was given' }],
-  ['packages/claude-marketplace/src/compatibility-analyzer.ts', { count: 1, reason: PRE_EXISTING }],
   ['packages/claude-marketplace/src/scanners/python-stdlib-modules.generated.ts', { count: 1, reason: 'the Python html module name, not a parser kind' }],
   ['packages/discovery/src/detectors/format-detector.ts', { count: 1, reason: 'discovery file-format label, not a parse' }],
   ['packages/resources/src/content-key.ts', { count: 2, reason: 'the parser-kind vocabulary a content key carries' }],
@@ -98,27 +133,84 @@ const KIND_LITERAL_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
   ['packages/resources/src/types/resources.ts', { count: 1, reason: 'the ResourceType enum label, not a parse' }],
 ]);
 
-/** The files a contract makes markdown in, allowed {@link CONTRACT_CONSTANT}, at their exact count. */
-const CONTRACT_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
-  ['packages/agent-skills/src/parsers/frontmatter-parser.ts', { count: 1, reason: 'a frontmatter block cut out of a document' }],
+/** Reviewed files that decide for themselves ({@link CALLER_DECIDES}), at their exact count. */
+const CALLER_DECIDED_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
+  ['packages/agent-skills/src/parsers/frontmatter-parser.ts', { count: 2, reason: 'a frontmatter block cut out of a document, under the decision of the text it was cut from' }],
+  ['packages/agent-skills/src/post-build-checks.ts', { count: 4, reason: 'a packaged file, judged by its source' }],
   ['packages/agent-skills/src/skill-identity.ts', { count: 1, reason: 'a SKILL.md' }],
   ['packages/agent-skills/src/skill-packager.ts', { count: 1, reason: 'a SKILL.md' }],
-  ['packages/agent-skills/src/skill-text-lane.ts', { count: 4, reason: 'a SKILL.md; the raw UTF-8 text the linked-file and implicit-reference scans run over' }],
+  ['packages/agent-skills/src/skill-text-lane.ts', { count: 4, reason: 'a SKILL.md, and the documents its links and mentions reach' }],
+  ['packages/agent-skills/src/validators/packaging-validator.ts', { count: 1, reason: 'a document a skill bundles' }],
+  ['packages/agent-skills/src/validators/referenced-path-missing.ts', { count: 1, reason: 'a document of an installed plugin' }],
+  ['packages/claude-marketplace/src/compatibility-analyzer.ts', { count: 1, reason: 'a markdown file of a plugin' }],
   ['packages/claude-marketplace/src/inventory/extract-skill.ts', { count: 1, reason: 'a SKILL.md' }],
   ['packages/claude-marketplace/src/settings/settings-compat-checker.ts', { count: 1, reason: 'a SKILL.md' }],
+  ['packages/cli/src/commands/claude/org/skills.ts', { count: 2, reason: 'hands over the text of an archive entry, under the path the entry has in the skill' }],
+  ['packages/cli/src/commands/inventory.ts', { count: 1, reason: 'hands over the SKILL.md text it was given, under the file the pool asks for' }],
   ['packages/cli/src/commands/skills/skill-discovery.ts', { count: 1, reason: 'a SKILL.md' }],
+  ['packages/resources/src/content-key.ts', { count: 1, reason: 'the read of a file, which keys the bytes it read' }],
+  ['packages/resources/src/modules/inside-context.ts', { count: 1, reason: 'a function of its own by that name: the object a map of Markdown is given' }],
   ['packages/resources/src/okf/validate.ts', { count: 1, reason: 'an OKF document, markdown by the format spec' }],
+  ['packages/resources/src/parse-dispatcher.ts', { count: 1, reason: 'the in-memory parse, under the decision its caller took' }],
+  ['packages/resources/src/projection/content-cache.ts', { count: 4, reason: 'the run reader: a contract document, a copy by its source, asked again of itself, and git bytes under the file asked for' }],
+  ['packages/resources/src/resource-registry.ts', { count: 1, reason: 'a packaged copy, by its source' }],
+  ['packages/resources/src/testing/test-content-key.ts', { count: 1, reason: 'keys a test text' }],
 ]);
+
+/** Reviewed files that take a text from a file ({@link TEXT_READERS}), at their exact count. */
+const TEXT_READ_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
+  ['packages/agent-skills/src/bundle-copy.ts', { count: 1, reason: 'opens a file to prove it readable, and reads nothing' }],
+  ['packages/agent-skills/src/post-build-checks.ts', { count: 2, reason: 'a packaged document, read by the decision of its source; past the parse cap its text goes to the link check alone' }],
+  ['packages/agent-skills/src/skill-source/content-hash.ts', { count: 1, reason: 'bytes, hashed' }],
+  ['packages/agent-skills/src/skill-source/sources/url-source.ts', { count: 1, reason: 'the bytes of an archive the operator names, unpacked and never said' }],
+  ['packages/agent-skills/src/skill-test/eval-grader.ts', { count: 1, reason: "the grader's own answer" }],
+  ['packages/agent-skills/src/skill-test/run-harness.ts', { count: 6, reason: "what a test run reads: its `evals.json`, its reports, and the staged skill, searched for the run's own names" }],
+  ['packages/agent-skills/src/skill-text-lane.ts', { count: 1, reason: 'the run reader, asked with a decision' }],
+  ['packages/agent-skills/src/validators/manifest-text.ts', { count: 1, reason: 'a manifest a command works on, what the parser says of it through the helper' }],
+  ['packages/agent-skills/src/validators/packaging-validator.ts', { count: 1, reason: 'a document outside a run, asked first whether it is listed' }],
+  ['packages/claude-marketplace/src/compatibility-analyzer.ts', { count: 3, reason: 'a script and a config of a plugin, whose caller leaves a listed file out, and its manifest, what the parser says of it through the helper' }],
+  ['packages/claude-marketplace/src/validators/plugin-validator.ts', { count: 1, reason: 'the manifest of a plugin, what the parser says of it through the helper' }],
+  ['packages/cli/src/commands/claude/marketplace/publish-tree.ts', { count: 1, reason: 'a `marketplace.json` VAT built' }],
+  ['packages/cli/src/commands/claude/org/skills.ts', { count: 2, reason: 'a SKILL.md of an archive, read for its name, under its decision, and the bytes of a file to upload' }],
+  ['packages/cli/src/commands/claude/plugin/helpers.ts', { count: 1, reason: 'a `package.json`, what the parser says of it through the helper' }],
+  ['packages/cli/src/commands/claude/plugin/plugin-validators.ts', { count: 2, reason: "a plugin's own JSON files, what the parser says of them through the helper" }],
+  ['packages/cli/src/commands/doctor.ts', { count: 1, reason: "this repository's own `package.json`" }],
+  ['packages/cli/src/pipeline-oracles/parse-fact-snapshot.ts', { count: 1, reason: 'the keyed read, asked with a decision' }],
+  ['packages/cli/src/qa-snapshot/store.ts', { count: 2, reason: 'a snapshot VAT wrote' }],
+  ['packages/cli/src/utils/package-json.ts', { count: 1, reason: 'a `package.json`, what the parser says of it through the helper' }],
+  ['packages/cli/src/utils/project-root-policy.ts', { count: 2, reason: 'a file the operator names on the command line, for the command that asked' }],
+  ['packages/cli/src/utils/projection-store.ts', { count: 1, reason: 'a hash a test wrote' }],
+  ['packages/cli/src/utils/shipped-text.ts', { count: 1, reason: '`readShippedText`, whose callers this test looks at' }],
+  ['packages/rag/src/embedding-providers/onnx-utils.ts', { count: 1, reason: 'the word list of a model' }],
+  ['packages/rag/src/embedding-providers/openai-request.ts', { count: 1, reason: 'the answer of a service' }],
+  ['packages/resource-compiler/src/compiler/markdown-text.ts', { count: 1, reason: 'a document to compile, stored nowhere, what the parser says of it through the helper' }],
+  ['packages/resources/src/config-parser.ts', { count: 2, reason: "the project's config, what the parser says of it through the helper" }],
+  ['packages/resources/src/content-key.ts', { count: 2, reason: 'the keyed read itself' }],
+  ['packages/resources/src/external-link-cache.ts', { count: 2, reason: "VAT's own cache file, by its own method" }],
+  ['packages/resources/src/modules/files.ts', { count: 1, reason: 'a module of a map; a listed file is refused before' }],
+  ['packages/resources/src/modules/program.ts', { count: 1, reason: 'a program VAT stored' }],
+  ['packages/resources/src/parse-dispatcher.ts', { count: 1, reason: 'the keyed read, asked with a decision' }],
+  ['packages/resources/src/projection/content-cache.ts', { count: 5, reason: 'the run reader, asked with a decision, and the read past the parse cap, whose text its caller stores nowhere' }],
+  ['packages/resources/src/projection/crawl-source.ts', { count: 2, reason: 'a `.git` pointer, and the git index' }],
+  ['packages/resources/src/resource-registry.ts', { count: 1, reason: 'the keyed read, asked with a decision' }],
+  ['packages/resources/src/schema-loader.ts', { count: 1, reason: 'a schema; a listed file is refused before' }],
+  ['packages/resources/src/vendored-typescript.ts', { count: 1, reason: 'the TypeScript this package ships' }],
+  ['packages/utils/src/testing/archive-fixtures.ts', { count: 1, reason: 'an archive a test made' }],
+  ['packages/utils/src/testing/tree-snapshot.ts', { count: 2, reason: 'bytes a test hashes' }],
+]);
+
+/** The types only a decision has. */
+const DECISION_TYPE = /\b(?:File|Parser)Decision\b/;
 
 /** Reviewed files whose routed-extension literals are allowed, at their exact count. */
 const EXTENSION_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
   ['packages/agent-skills/src/content-type-routing.ts', { count: 1, reason: 'bundle subdirectory a packaged file lands in, not its parser' }],
   ['packages/agent-skills/src/post-build-checks.ts', { count: 7, reason: PRE_EXISTING }],
-  ['packages/agent-skills/src/skill-packager.ts', { count: 4, reason: `${PRE_EXISTING}; one strips .md from a SKILL file name` }],
+  ['packages/agent-skills/src/skill-packager.ts', { count: 3, reason: `${PRE_EXISTING}; one strips .md from a SKILL file name` }],
   ['packages/agent-skills/src/skill-text-lane.ts', { count: 1, reason: 'strips .md from a SKILL file name' }],
   ['packages/agent-skills/src/validators/packaging-validator.ts', { count: 2, reason: PRE_EXISTING }],
   ['packages/agent-skills/src/validators/skill-validator.ts', { count: 1, reason: PRE_EXISTING }],
-  ['packages/claude-marketplace/src/compatibility-analyzer.ts', { count: 1, reason: PRE_EXISTING }],
+  ['packages/claude-marketplace/src/compatibility-analyzer.ts', { count: 2, reason: `${PRE_EXISTING}; one is the documents Claude Code reads as markdown` }],
   ['packages/claude-marketplace/src/inventory/extract-plugin.ts', { count: 1, reason: 'the Claude Code agent and command file set' }],
   ['packages/cli/src/commands/claude/org/skills.ts', { count: 2, reason: 'the skill documents of an uploaded skill archive, markdown by contract' }],
   ['packages/cli/src/commands/skill/review.ts', { count: 1, reason: 'refuses a non-SKILL argument to vat skill review' }],
@@ -148,9 +240,9 @@ const EXTENSION_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
 const MAY_SPELL_KIND = /['"`](?:markdown|html)['"`]/;
 const MAY_SPELL_ROUTED_EXTENSION = /['"`}]\.?(?:md|markdown|html?|txt)['"`$]|\\\.[^\n]*(?:md|markdown|htm|txt)/i;
 
-/** Whether `text` is an extension the router hands to a document parser. */
+/** Whether `text` is an extension the router hands to a document parser: a `.env` file, whose text is withheld, goes to none. */
 function isRoutedExtension(text: string): boolean {
-  return /^\.[a-z0-9]+$/i.test(text) && parserKindForPath(`x${text}`) !== 'none';
+  return /^\.[a-z0-9]+$/i.test(text) && KINDS.includes(parserKindForPath(`x${text}`));
 }
 
 /**
@@ -190,50 +282,43 @@ function kindLiterals(body: string): string[] {
     .filter((text) => KINDS.includes(text));
 }
 
-/** The uses of {@link CONTRACT_CONSTANT} in `body`: every reference, never an import or export specifier. */
-function contractUses(body: string): string[] {
-  if (!body.includes(CONTRACT_CONSTANT)) return [];
-  const nodes = nodesOf(sourceOf(body));
-  const specifierNames = new Set<ts.Node>(
-    nodes
-      .filter((node): node is ts.ImportSpecifier | ts.ExportSpecifier => ts.isImportSpecifier(node) || ts.isExportSpecifier(node))
-      .flatMap((node) => [node.name, ...(node.propertyName === undefined ? [] : [node.propertyName])]),
-  );
-  return nodes
-    .filter((node): node is ts.Identifier => ts.isIdentifier(node) && node.text === CONTRACT_CONSTANT && !specifierNames.has(node))
-    .map((node) => node.text);
+/** Whether an identifier only names something: an import or export of it, its definition, a key, or a part of a type. */
+function isNamingOnly(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || ts.isTypeQueryNode(parent) || ts.isTypeNode(parent)) return true;
+  if (ts.isBindingElement(parent)) return parent.propertyName !== undefined && parent.name === node;
+  const isDefinition = ts.isFunctionDeclaration(parent) || ts.isMethodDeclaration(parent) || ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent)
+    || ts.isPropertySignature(parent) || ts.isMethodSignature(parent) || ts.isPropertyDeclaration(parent) || ts.isParameter(parent);
+  return isDefinition && parent.name === node;
 }
 
-/**
- * The ways `body` reaches {@link CONTRACT_CONSTANT} under another name: an
- * aliased import or export, a destructured alias, or a binding or assignment
- * whose value is the bare constant. Each would let a use escape {@link contractUses}.
- */
-function contractRebindings(body: string): string[] {
-  if (!body.includes(CONTRACT_CONSTANT)) return [];
-  const source = sourceOf(body);
-  return nodesOf(source).flatMap((node) => {
-    if ((ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isBindingElement(node)) && node.propertyName !== undefined) {
-      const from = node.propertyName.getText(source);
-      const to = node.name.getText(source);
-      return from === CONTRACT_CONSTANT && to !== CONTRACT_CONSTANT ? [`${from} as ${to}`] : [];
+/** Whether a name is a member of `outside`, whose every read states a purpose of its own. */
+const isOutside = ({ parent }: ts.Node): boolean => ts.isPropertyAccessExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === 'outside';
+
+/** Every use of `names` in `body`, called or handed on, but on `outside`, and each import of one under another name. */
+function usesOf(names: ReadonlySet<string>, body: string): string[] {
+  if (![...names].some((name) => body.includes(name))) return [];
+  // With parents: what a name is there for is asked of the node around it.
+  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+    if (ts.isImportSpecifier(node)) {
+      const from = node.propertyName?.text;
+      return from !== undefined && names.has(from) ? [`${from} as ${node.name.text}`] : [];
     }
-    return namesContractConstant(boundValueOf(node)) ? [node.getText(source)] : [];
+    if (ts.isStringLiteralLike(node)) return ts.isElementAccessExpression(node.parent) && names.has(node.text) ? [node.text] : [];
+    return ts.isIdentifier(node) && names.has(node.text) && !isNamingOnly(node) && !isOutside(node) ? [node.text] : [];
   });
 }
 
-/** The value a declaration binds or an assignment stores; `undefined` for any other node. */
-function boundValueOf(node: ts.Node): ts.Expression | undefined {
-  if (ts.isVariableDeclaration(node)) return node.initializer;
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) return node.right;
-  return undefined;
-}
+const callerDecisions = (body: string): string[] => usesOf(CALLER_DECIDES, body);
+const textReads = (body: string): string[] => usesOf(TEXT_READERS, body);
 
-/** Whether `value` is the bare constant, by its own name or as a namespace member. */
-function namesContractConstant(value: ts.Expression | undefined): boolean {
-  if (value === undefined) return false;
-  if (ts.isIdentifier(value)) return value.text === CONTRACT_CONSTANT;
-  return ts.isPropertyAccessExpression(value) && value.name.text === CONTRACT_CONSTANT;
+/** The casts to a decision's type in `body`. */
+function decisionCasts(body: string): string[] {
+  if (!DECISION_TYPE.test(body)) return [];
+  const source = sourceOf(body);
+  return nodesOf(source)
+    .filter((node) => (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && DECISION_TYPE.test(node.type.getText(source)))
+    .map((node) => node.getText(source));
 }
 
 /** Whether `text` is a routed extension spelled without its dot (`'md'`), and not a kind, which the kind list counts. */
@@ -258,38 +343,28 @@ function extensionLiterals(body: string): string[] {
   });
 }
 
-/**
- * The files where what was found and what was reviewed disagree, both ways: a
- * found file not listed or at another count, and a listed file holding none.
- *
- * @param found - Each file a detector found something in, with what it found
- * @param reviewed - The reviewed list
- * @returns One line per disagreement; empty when the two agree
- */
-function disagreements(found: ReadonlyMap<string, string[]>, reviewed: ReadonlyMap<string, ReviewedSite>): string[] {
-  const unreviewed = [...found]
-    .filter(([file, hits]) => reviewed.get(file)?.count !== hits.length)
-    .map(([file, hits]) => `${file} (${hits.length}, reviewed ${reviewed.get(file)?.count ?? 0}) -> ${hits.join(', ')}`);
-  const stale = [...reviewed.keys()].filter((file) => !found.has(file)).map((file) => `${file} is listed but holds none`);
-  return [...unreviewed, ...stale];
-}
-
-/** A detector's finds across the shipping tree, the owning modules excluded. */
-function shippingFinds(detect: (body: string) => string[], owners: readonly string[]): Map<string, string[]> {
-  return new Map([...shippingImporters(detect).importers].filter(([file]) => !owners.includes(file)));
-}
-
 describe('only the router decides a parser kind', () => {
   it('every kind literal outside the router is a reviewed site, at its reviewed count, and every reviewed site holds one', () => {
     expect(disagreements(shippingFinds(kindLiterals, [ROUTER, MIME_TABLE]), KIND_LITERAL_SITES)).toEqual([]);
   });
 
-  it('MARKDOWN_BY_CONTRACT is used only at the reviewed contract sites, at their counts, and each still uses it', () => {
-    expect(disagreements(shippingFinds(contractUses, [ROUTER]), CONTRACT_SITES)).toEqual([]);
+  it('every caller that decides for itself or hands over text is a reviewed site, at its reviewed count, and every reviewed site is one', () => {
+    expect(disagreements(shippingFinds(callerDecisions, [ROUTER]), CALLER_DECIDED_SITES)).toEqual([]);
   });
 
-  it('MARKDOWN_BY_CONTRACT is never aliased or re-bound, so every use is counted under its own name', () => {
-    expect(Object.fromEntries(shippingFinds(contractRebindings, [ROUTER]))).toEqual({});
+  it('every caller that takes the text of a file is a reviewed site, at its reviewed count, and every reviewed site is one', () => {
+    const found = [...shippingFinds(textReads, [])].filter(([file]) => !toForwardSlash(file).startsWith(IO_MODULE));
+    expect(disagreements(new Map(found), TEXT_READ_SITES)).toEqual([]);
+  });
+
+  it('every function and object of the io entry is said to give what a file holds or not to', () => {
+    const exported = Object.entries(io).filter(([, value]) => typeof value === 'function' || typeof value === 'object').map(([name]) => name);
+    expect(exported.filter((name) => IO_CONTENT.has(name) === IO_CONTENTLESS.has(name)), 'in neither set, or in both').toEqual([]);
+    expect([...IO_CONTENT, ...IO_CONTENTLESS].filter((name) => !exported.includes(name)), 'exported no more').toEqual([]);
+  });
+
+  it('a decision is made by the router alone, and by the one test helper', () => {
+    expect([...shippingFinds(decisionCasts, []).keys()].sort((a, b) => (a < b ? -1 : 1))).toEqual([ROUTER, 'packages/resources/src/testing/test-content-key.ts'].sort((a, b) => (a < b ? -1 : 1)));
   });
 
   it('every routed-extension literal outside the router is a reviewed site, at its reviewed count, and every reviewed site holds one', () => {
@@ -308,43 +383,42 @@ describe('the parser-decision detectors', () => {
       "type Kind = 'markdown' | 'html';",
       "let v: 'markdown' = x;",
       "const c = 'markdown' satisfies 'markdown' | 'html';",
-      'await parseFileCached(p, MARKDOWN_BY_CONTRACT, route);',
+      'await parseFileCached(decideMarkdown(p), route);',
       "// parseFileCached(p, 'markdown')",
     ].join('\n');
     expect(kindLiterals(body)).toEqual(['markdown', 'html', 'html', 'markdown', 'markdown', 'html', 'markdown']);
   });
 
-  it('see every use of the contract constant, and not its import or export', () => {
+  it('see every use by which a caller decides, called, handed on or as a member, and an import under another name', () => {
     const body = [
-      "import { MARKDOWN_BY_CONTRACT } from '@vibe-agent-toolkit/resources';",
-      "export { MARKDOWN_BY_CONTRACT as M } from './router.js';",
-      'await read(p, MARKDOWN_BY_CONTRACT);',
-      'const k = MARKDOWN_BY_CONTRACT;',
+      "import { decideMarkdown, keyContent as k } from '@vibe-agent-toolkit/resources';",
+      'await read(decideMarkdown(p)); await read(content.markdownFile(p));',
+      'export { decideMarkdown }; const other = decidePath(p); paths.map(decideMarkdown);',
+      '// decideCopy(p, source)',
     ].join('\n');
-    expect(contractUses(body)).toEqual([CONTRACT_CONSTANT, CONTRACT_CONSTANT]);
+    expect(callerDecisions(body)).toEqual(['keyContent as k', 'decideMarkdown', 'markdownFile', 'decideMarkdown']);
   });
 
-  it('see every alias and re-binding of the contract constant, and not a plain import, re-export or use', () => {
-    const body = [
-      "import { MARKDOWN_BY_CONTRACT as M } from '@vibe-agent-toolkit/resources';",
-      "export { MARKDOWN_BY_CONTRACT as N } from './router.js';",
-      'const K = MARKDOWN_BY_CONTRACT;',
-      'const R = resources.MARKDOWN_BY_CONTRACT;',
-      'const { MARKDOWN_BY_CONTRACT: D } = resources;',
-      'k = MARKDOWN_BY_CONTRACT;',
-      "import { MARKDOWN_BY_CONTRACT } from '@vibe-agent-toolkit/resources';",
-      "export { MARKDOWN_BY_CONTRACT } from './router.js';",
-      'await read(p, MARKDOWN_BY_CONTRACT);',
-      'const o = { kind: MARKDOWN_BY_CONTRACT };',
-    ].join('\n');
-    expect(contractRebindings(body)).toEqual([
-      'MARKDOWN_BY_CONTRACT as M',
-      'MARKDOWN_BY_CONTRACT as N',
-      'K = MARKDOWN_BY_CONTRACT',
-      'R = resources.MARKDOWN_BY_CONTRACT',
-      'MARKDOWN_BY_CONTRACT as D',
-      'k = MARKDOWN_BY_CONTRACT',
-    ]);
+  it('see every call that takes a text, by name or as a member, and none that states its purpose', () => {
+    const body = "import { readFile as r } from 'x'; readTextContent(p); fs.readFileSync(p); await cache.readWithBytes(d); outside.readFileSync('vatAsset', p); // readFile(p)";
+    expect(textReads(body)).toEqual(['readFile as r', 'readTextContent', 'readFileSync', 'readWithBytes']);
+  });
+
+  it.each([
+    ['a handle opened', '(await openForReading(p)).readAll();', ['openForReading']],
+    ['the bytes of a regular file', 'readRegularFile(p); readDecodableBytes(p);', ['readRegularFile', 'readDecodableBytes']],
+    ['a reader handed on', 'paths.map(readTextContentSync); const read = readFile;', ['readTextContentSync', 'readFile']],
+    ['a reader in an object', 'const io = { read: readFile, readFileSync };', ['readFile', 'readFileSync']],
+    ['a member by its text', "io['readFile'](p);", ['readFile']],
+    ['one taken out of the module', "const { readFile: r, openForReadingSync } = await import('x');", ['readFile', 'openForReadingSync']],
+    ['a name alone', "import { readFile } from 'x'; export { readFile }; type R = typeof readFile; interface F { readFile(): void } const o = { readFile: 1 };", []],
+  ])('see %s', (_what, body, found) => {
+    expect(textReads(body)).toEqual(found);
+  });
+
+  it('see a cast to a decision in either form, and not an annotation', () => {
+    const body = 'const a = { path } as FileDecision<K>; const b = <ParserDecision>c; const d: FileDecision = decidePath(p); const e = f as unknown as r.FileDecision;';
+    expect(decisionCasts(body)).toEqual(['{ path } as FileDecision<K>', '<ParserDecision>c', 'f as unknown as r.FileDecision']);
   });
 
   it('see extension literals of any case and regex literals, and no unrouted one', () => {

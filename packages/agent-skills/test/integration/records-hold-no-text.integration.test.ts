@@ -53,8 +53,8 @@ describe('a record cut from a text, once the text is dropped', () => {
   it.each([
     [
       'a reference row of a file no parser reads',
-      "import { blobReferencesFor, contentRoute, keyContent } from '@vibe-agent-toolkit/resources';",
-      "(text) => { const keyed = keyContent(text, 'none'); return blobReferencesFor(keyed.key, contentRoute(keyed).facts); }",
+      "import { blobReferencesFor, contentRoute, decidePath, keyContent } from '@vibe-agent-toolkit/resources';",
+      "(text) => { const keyed = keyContent(text, decidePath('/a.ts')); return blobReferencesFor(keyed.key, contentRoute(keyed).facts); }",
       [FOLDER],
     ],
     [
@@ -72,7 +72,7 @@ describe('a record cut from a text, once the text is dropped', () => {
     [
       'a file named in a skill\'s text without a link',
       "import { extractImplicitReferences } from './dist/validators/skill-validator.js';",
-      "(text) => extractImplicitReferences('.', ['a-long-folder-name'], new Set(['a.md']), { readWithBytes: () => Promise.resolve({ keyed: { content: text }, bytes: null }) })",
+      "(text) => extractImplicitReferences('.', ['a-long-folder-name'], new Set(['a.md']), { markdownFile: (path) => ({ path }), readWithBytes: () => Promise.resolve({ keyed: { content: text }, bytes: null }) })",
       [FOLDER],
     ],
   ])('%s holds none of it', (_what, imports, make, cut) => {
