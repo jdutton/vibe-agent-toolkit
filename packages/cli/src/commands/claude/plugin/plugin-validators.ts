@@ -118,7 +118,7 @@ export function readAuthorPluginJson(
   projectRoot: string,
 ): (Record<string, unknown> & { version?: string }) | undefined {
   const path = safePath.join(pluginSourceDir, '.claude-plugin', 'plugin.json');
-  const content = unlessAbsentSync(path, () => readTextContentSync(shippedFile(path, projectRoot)));
+  const content = unlessAbsentSync(path, () => readTextContentSync(shippedFile({ path, projectRoot, namedBy: 'fixed' })));
   return content === undefined
     ? undefined
     : parseJsonInput(content.text, path, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;

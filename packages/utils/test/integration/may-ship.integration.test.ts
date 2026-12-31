@@ -1,16 +1,17 @@
 /** Whether a file's bytes may go into something shipped, in a real repository with a submodule and links. */
 
-import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mkdirSyncReal } from '../../src/io/fs/path-io.js';
+import { mkdirSyncReal, normalizePath } from '../../src/io/fs/path-io.js';
 import { resetProjectRootCaches } from '../../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../../src/io/fs/symlink.js';
 import * as gitRun from '../../src/io/git/git-run.js';
 import { GitTracker } from '../../src/io/git/git-tracker.js';
-import { shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherShips } from '../../src/io/git/may-ship.js';
+import { shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherEachShips, whetherShips } from '../../src/io/git/may-ship.js';
 import { safePath } from '../../src/path-core.js';
 import { installFaultFs } from '../../src/testing/fault-fs.js';
 import { setupSyncTempDirSuite } from '../../src/testing/temp-dir.js';
@@ -28,6 +29,7 @@ const LINKED: Readonly<Record<string, string>> = {
   'to-submodule-tracked.txt': 'vend/pub.txt',
   'to-nothing.txt': 'gone.txt',
   folder: 'shared',
+  'to-loose': 'loose',
   'folder-ignored': 'hidden',
   'folder-outside': '../outside',
   // Itself ignored, and what it leads to is not.
@@ -49,12 +51,21 @@ const LINKED: Readonly<Record<string, string>> = {
   'node_modules/bar': '../hidden',
   'lib/secret.txt': '../hidden/t.txt',
   'lib/away.txt': '../../outside/c.txt',
+  'node_modules/@acme/api': '../../packages/api',
+  'packages/api/keys': '../../hidden',
+  'node_modules/self': '..',
+  'node_modules/z': '../hidden/node_modules/z.key',
+  'node_modules/k': '../hidden/k',
+  // What a build makes.
+  local: 'hidden',
+  'dist/config.txt': '../secrets/key.key',
+  'dist/latest': 'v2',
 };
 
 const SHIPS = 'ships';
 type Answer = ShippingRefusal['why'] | typeof SHIPS;
 
-/** What each path answers named by a document, and spelled by the config where that differs. */
+/** What each path answers named by a document, and by the config where that differs. */
 const ANSWERS: Readonly<Record<string, readonly [Answer, Answer?]>> = {
   'shared/s.txt': [SHIPS],
   'untracked.txt': [SHIPS],
@@ -63,16 +74,14 @@ const ANSWERS: Readonly<Record<string, readonly [Answer, Answer?]>> = {
   'to-tracked.txt': [SHIPS],
   'to-untracked.txt': [SHIPS],
   'folder/s.txt': [SHIPS],
-  folder: [SHIPS],
   'to-ignored.txt': ['ignored'],
   'to-a-link.txt': ['ignored'],
   'folder-ignored/t.txt': ['ignored'],
-  'folder-ignored': ['ignored'],
   'to-outside.txt': ['outside'],
   'folder-outside/c.txt': ['outside'],
   // Read as the system reads it: past `inner`, `..` is the folder above `shared/in`. Windows drops both names first.
   'climbs.txt': [process.platform === 'win32' ? SHIPS : 'ignored'],
-  // A plain path the config spells ships as it is; one a document names is judged by the repository that holds it.
+  // A path with no link ships when the config names it; one a document names is judged by the repository that holds it.
   'hidden/t.txt': ['ignored', SHIPS],
   'vend/pub.txt': [SHIPS],
   'vend/deep/d.txt': [SHIPS],
@@ -89,34 +98,39 @@ const ANSWERS: Readonly<Record<string, readonly [Answer, Answer?]>> = {
   'to-deep.txt': ['repository'],
   'to-clone.txt': ['repository'],
   'to-clone-tracked.txt': ['repository'],
-  // An ignored link: a document names what others do not have, and what one the config spells leads to is judged.
-  'hidden/back.txt': ['ignored', SHIPS],
+  // An ignored link: a document names what others do not have, and what the config names through one is judged by its end.
+  'hidden/back.txt': ['ignored-link', SHIPS],
   'hidden/away.txt': ['outside'],
-  // Both ends in the ignored folder that the config spells.
-  'hidden/again.txt': ['ignored', SHIPS],
-  // A workspace a package manager linked: its files ship, built ones too, and no link in it is followed to another.
-  'node_modules/lib/ok.txt': ['ignored', SHIPS],
-  'node_modules/lib/dist/cli.txt': ['ignored', SHIPS],
+  'hidden/again.txt': ['ignored'],
+  'node_modules/lib/ok.txt': ['ignored-link', SHIPS],
+  'node_modules/lib/dist/cli.txt': ['ignored'],
   'node_modules/lib/secret.txt': ['ignored'],
   'node_modules/lib/away.txt': ['outside'],
-  // A package in a store.
-  'node_modules/foo/x.txt': ['ignored', SHIPS],
-  // Not a workspace: git tracks no manifest of it.
+  'node_modules/foo/x.txt': ['ignored'],
   'node_modules/bar/t.txt': ['ignored'],
+  // The only file of an ignored folder, through each kind of link.
+  'node_modules/@acme/api/conf/c.txt': ['ignored'],
+  'node_modules/@acme/api/keys/t.txt': ['ignored'],
+  'node_modules/self/conf/c.txt': ['ignored'],
+  'node_modules/z': ['ignored'],
+  'node_modules/k/k.txt': ['ignored'],
+  'local/t.txt': ['ignored'],
+  'dist/config.txt': ['ignored'],
+  'dist/latest/a.txt': ['ignored'],
   // Tracked before it was ignored: the project holds it.
   'forced.key': [SHIPS],
   'to-forced.txt': [SHIPS],
   // Nothing git keeps to itself is content, whoever names it, and git does not call it ignored.
   '.git/config.txt': ['git'],
   'to-git.txt': ['git'],
+  'node_modules/self/.git/config.txt': ['git'],
 };
 
-type Namer = 'document' | 'config';
-const questionOf = (path: string, projectRoot: string, namer: Namer, gitTracker?: GitTracker): ShippingQuestion => ({ projectRoot, namedBy: namer === 'document' ? namer : { spelled: path }, gitTracker });
+type Namer = ShippingQuestion['namedBy'];
 
 /** The one word for what `path` answers. */
 function answerOf(path: string, projectRoot: string, namer: Namer = 'document', gitTracker?: GitTracker): Answer {
-  const answer = whetherShips(path, questionOf(path, projectRoot, namer, gitTracker));
+  const answer = whetherShips(path, { projectRoot, namedBy: namer, gitTracker });
   return 'why' in answer ? answer.why : SHIPS;
 }
 
@@ -140,14 +154,17 @@ describe.skipIf(LINKS === null)('whetherShips', () => {
     suite.beforeEach();
     if (LINKS === null) return;
     project = safePath.join(suite.getTempDir(), 'project');
-    for (const path of ['shared/s.txt', 'hidden/t.txt', 'untracked.txt', 'vend/pub.txt', 'vend/private.txt', 'nested/file.txt', '../outside/c.txt', 'lib/ok.txt', 'lib/package.json', 'lib/dist/cli.txt', 'node_modules/.store/foo/x.txt', 'hidden/t2.txt', 'shared/in/i.txt', 'vend/deep/d.txt', 'forced.key', 'by-name.key', 'clone/r.txt']) write(path);
-    for (const [at, target] of Object.entries(LINKED)) createSymlink(LINKS, target, safePath.join(project, at), target.endsWith('.txt') ? 'file' : 'dir');
+    for (const path of ['shared/s.txt', 'hidden/t.txt', 'untracked.txt', 'vend/pub.txt', 'vend/private.txt', 'nested/file.txt', '../outside/c.txt', 'lib/ok.txt', 'lib/package.json', 'lib/dist/cli.txt', 'node_modules/.store/foo/x.txt', 'hidden/t2.txt', 'shared/in/i.txt', 'vend/deep/d.txt', 'forced.key', 'by-name.key', 'clone/r.txt', 'packages/api/ok.txt', 'packages/api/conf/c.txt', 'conf/c.txt', 'hidden/node_modules/z.key', 'hidden/k/k.txt', 'secrets/key.key', 'dist/v2/a.txt', 'loose/l.txt']) write(path);
+    for (const [at, target] of Object.entries(LINKED)) {
+      mkdirSyncReal(safePath.join(project, at, '..'), { recursive: true });
+      createSymlink(LINKS, target, safePath.join(project, at), /\.(?:txt|key)$/.test(target) ? 'file' : 'dir');
+    }
     repository('vend/deep', '', ['d.txt']);
     repository('vend', 'private.*\n', ['pub.txt', 'deep']);
     // A repository its own ignore rules say nothing of, in a folder the one around it ignores.
     repository('nested', '', []);
     repository('clone', '', ['r.txt']);
-    repository('.', 'hidden/\nnested/\nnode_modules/\ndist/\n*.key\n', ['shared', 'lib/ok.txt', 'lib/package.json', 'lib/secret.txt', 'lib/away.txt', 'forced.key', 'vend', ...Object.keys(LINKED).filter((path) => !/^(?:hidden|lib|node_modules)\//.test(path))]);
+    repository('.', 'hidden/\nnested/\nnode_modules/\ndist/\nconf/\nlocal\n*.key\n', ['shared', 'packages/api/ok.txt', 'packages/api/keys', 'lib/ok.txt', 'lib/package.json', 'lib/secret.txt', 'lib/away.txt', 'forced.key', 'vend', ...Object.keys(LINKED).filter((path) => !/^(?:hidden|lib|node_modules|packages|dist)\/|^local$/.test(path))]);
     for (const path of ['.git/config.txt', 'clone/prod.key', 'vend/prod.key']) write(path);
   });
   beforeEach(() => { resetProjectRootCaches(); });
@@ -164,14 +181,22 @@ describe.skipIf(LINKS === null)('whetherShips', () => {
       .toEqual(Object.entries(ANSWERS).map(([path, [document, config = document]]) => `${path}: ${document}, ${config}`));
   });
 
-  it('asks git for its two listings of a repository, and nothing more about what they hold', () => {
+  it('asks git for one listing of a repository, and once about every path that is in none', () => {
     const git = vi.spyOn(gitRun, 'runGit');
-    const ask = (paths: readonly string[]): number => {
-      for (const path of paths) answerOf(safePath.join(project, path), project);
-      return git.mock.calls.length;
-    };
-    expect([ask(['to-tracked.txt', 'folder/s.txt', 'lib/ok.txt']), ask(['untracked.txt', 'to-untracked.txt']), ask(['to-ignored.txt', 'hidden/t.txt', 'hidden/t2.txt', 'by-name.key'])]).toEqual([2, 2, 2]);
-    git.mockRestore();
+    const ends = Array.from({ length: 150 }, (_, nth) => `hidden/many/${String(nth)}.txt`);
+    try {
+      for (const path of ends) write(path);
+      for (const path of ['to-tracked.txt', 'folder/s.txt', 'lib/ok.txt', 'untracked.txt', 'to-untracked.txt']) answerOf(safePath.join(project, path), project);
+      expect(git.mock.calls).toHaveLength(1);
+      const question: ShippingQuestion = { projectRoot: project, namedBy: 'pattern' };
+      const each = (): unknown[] => whetherEachShips(ends.map((path) => safePath.join(project, path.replace('hidden', 'folder-ignored'))), question).map((answer) => ('why' in answer ? answer.why : SHIPS));
+      expect(new Set(each())).toEqual(new Set(['ignored']));
+      expect(each()).toHaveLength(150);
+      expect(git.mock.calls.map(([args]) => args[0])).toEqual(['ls-files', 'check-ignore']);
+    } finally {
+      git.mockRestore();
+      rmSync(safePath.join(project, 'hidden/many'), { recursive: true });
+    }
   });
 
   it('asks about a file made since the listing, and does not call it ignored', async () => {
@@ -185,35 +210,60 @@ describe.skipIf(LINKS === null)('whetherShips', () => {
     for (const path of ['made-since.txt', 'made-since.key']) rmSync(safePath.join(project, path));
   });
 
-  it('says where a link leads in the project, and not where one leads outside it', () => {
-    const said = (path: string, namer: Namer): string => {
-      const at = safePath.join(project, path);
-      const answer = whetherShips(at, questionOf(at, project, namer));
-      return 'why' in answer ? shippingRefusalText(answer, project) : SHIPS;
-    };
-    expect([said('to-ignored.txt', 'document'), said('folder-outside/c.txt', 'config'), said('to-git.txt', 'config'), said('hidden/t.txt', 'document')]).toEqual([
-      'is reached by a symbolic link that leads to hidden/t.txt, which is a file git ignores, so it does not ship. If it is meant to ship, name the file itself under `files:`. Otherwise remove the link.',
-      'is reached by a symbolic link that leads outside the project, so it does not ship. Copy the file into the project, or remove the link.',
-      "is reached by a symbolic link that leads to .git/config.txt, which is one of git's own files, so it does not ship. Those never ship.",
-      'is a file git ignores, so it does not ship. If it is meant to ship, name the file itself under `files:`. Otherwise remove the link.',
-    ]);
+  it('calls an ignored file ignored where the index still holds a folder of its name', ({ skip }) => {
+    const links = LINKS ?? skip();
+    const root = safePath.join(suite.getTempDir(), 'replaced');
+    mkdirSyncReal(safePath.join(root, 'swapped'), { recursive: true });
+    writeFileSync(safePath.join(root, 'swapped/x.txt'), 'x\n');
+    createSymlink(links, 'swapped', safePath.join(root, 'link.txt'), 'file');
+    repository('replaced', '/swapped\n', ['swapped/x.txt', 'link.txt'], suite.getTempDir());
+    rmSync(safePath.join(root, 'swapped'), { recursive: true });
+    writeFileSync(safePath.join(root, 'swapped'), 'x\n');
+    expect(['swapped', 'link.txt'].map((path) => answerOf(safePath.join(root, path), root))).toEqual(['ignored', 'ignored']);
   });
 
-  it('says of an ignored link that it is what git ignores, not the tracked file it leads to', () => {
-    const at = safePath.join(project, 'hidden/back.txt');
-    expect(whetherShips(at, questionOf(at, project, 'document'))).toEqual({ why: 'ignored', byLink: false });
+  /** What each refusal says after the path, by who named it. */
+  const SAID: readonly (readonly [string, Namer, string])[] = [
+    ['to-ignored.txt', 'config', 'is reached by a symbolic link that leads to hidden/t.txt, a file git ignores, so it does not ship. Name `hidden/t.txt` itself. If that path changes between installs or builds, have your build copy the file into the project and name the copy.'],
+    ['to-clone.txt', 'config', 'is reached by a symbolic link that leads to clone/prod.key, in or through another repository, so it does not ship. Name `clone/prod.key` itself. If that path changes between installs or builds, have your build copy the file into the project and name the copy.'],
+    ['to-ignored.txt', 'document', 'is reached by a symbolic link that leads to hidden/t.txt, a file git ignores, so it does not ship. Remove the link. If the file is meant to ship, add `hidden/t.txt` under `files:`; a document then links to its `dest:`.'],
+    ['to-ignored.txt', 'plugin', 'is reached by a symbolic link that leads to hidden/t.txt, a file git ignores, so it does not ship. Remove the link. If the file is meant to ship, add `hidden/t.txt` under `files:`; a document then links to its `dest:`.'],
+    ['to-ignored.txt', 'pattern', 'is reached by a symbolic link that leads to hidden/t.txt, a file git ignores, so it does not ship. Have your build put the file itself where the link is, or narrow the pattern so it does not match the link.'],
+    ['to-outside.txt', 'pattern', 'is reached by a symbolic link that leads outside the project, so it does not ship. Have your build put the file itself where the link is, or narrow the pattern so it does not match the link.'],
+    ['to-outside.txt', 'config', 'is reached by a symbolic link that leads outside the project, so it does not ship. Have your build copy the file into the project, and name the copy instead of the link.'],
+    ['to-outside.txt', 'document', 'is reached by a symbolic link that leads outside the project, so it does not ship. Remove the link. If the file is meant to ship, have your build copy it into the project and add the copy under `files:`; a document then links to its `dest:`.'],
+    ['to-outside.txt', 'fixed', 'is reached by a symbolic link that leads outside the project, so it does not ship. Put the file itself where the link is.'],
+    ['to-ignored.txt', 'fixed', 'is reached by a symbolic link that leads to hidden/t.txt, a file git ignores, so it does not ship. Put the file itself where the link is.'],
+    ['folder-ignored', 'source', 'is reached by a symbolic link that leads to hidden, a folder git tracks no file in, so it does not ship. Point `source:` at a folder whose files are committed.'],
+    ['hidden/t.txt', 'document', 'is a file git ignores, so it does not ship. Add it under `files:` and link to its `dest:`, or remove the link.'],
+    ['vend/prod.key', 'document', "is a file that is not in git, nor among this project's own, so it does not ship. Add it to git in `vend`."],
+    ['hidden/back.txt', 'document', 'is reached by a symbolic link that git ignores, which nobody else has, so it does not ship. Link to `shared/s.txt` itself.'],
+    ['to-git.txt', 'config', "is reached by a symbolic link that leads to .git/config.txt, one of git's own files, so it does not ship. Git's own files never ship. Remove it."],
+  ];
+  it('says where a link leads in the project, not where one leads outside it, and what to do', () => {
+    expect(SAID.map(([path, namedBy]) => {
+      const answer = whetherShips(safePath.join(project, path), { projectRoot: project, namedBy });
+      return [path, namedBy, 'why' in answer ? shippingRefusalText(answer, project) : SHIPS];
+    })).toEqual(SAID);
+  });
+
+  it("ships a plugin's linked folder when git tracks a file in it", () => {
+    const ask = (path: string): Answer => answerOf(safePath.join(project, path), project, 'source');
+    expect(['folder', 'folder-ignored', 'folder-outside', 'node_modules/lib', 'hidden', 'to-loose'].map(ask)).toEqual([SHIPS, 'ignored', 'outside', SHIPS, SHIPS, 'untracked']);
   });
 
   it('gives the file to read: where the links lead, or the path itself with none', () => {
-    const from = (path: string): unknown => whetherShips(safePath.join(project, path), questionOf(path, project, 'document'));
+    const from = (path: string): unknown => whetherShips(safePath.join(project, path), { projectRoot: project, namedBy: 'document' });
     expect([from('folder/s.txt'), from('shared/s.txt'), from('gone.txt')]).toEqual(['shared/s.txt', 'shared/s.txt', 'gone.txt'].map((path) => ({ from: safePath.join(project, path) })));
   });
 
-  it("has no answer from a submodule's folder without its repository", () => {
+  it("has no answer about a submodule's folder without its repository, and has one about every other path asked with it", () => {
     const kept = safePath.join(suite.getTempDir(), 'vend-git');
     renameSync(safePath.join(project, 'vend/.git'), kept);
     try {
-      expect(answerOf(safePath.join(project, 'to-submodule-tracked.txt'), project, 'config')).toBe('no-answer');
+      const answers = whetherEachShips(['to-ignored.txt', 'to-submodule-tracked.txt', 'hidden/t.txt'].map((path) => safePath.join(project, path)), { projectRoot: project, namedBy: 'document' });
+      expect(answers.map((answer) => ('why' in answer ? answer.why : SHIPS))).toEqual(['ignored', 'no-answer', 'ignored']);
+      expect(answers.map((answer) => ('why' in answer ? shippingRefusalText(answer, project) : ''))[1]).toContain('Make `git status` work in `vend`.');
     } finally {
       renameSync(kept, safePath.join(project, 'vend/.git'));
     }
@@ -312,7 +362,7 @@ describe('whetherShips, with no link', () => {
   /** A committed repository of these files. */
   const committed = (name: string, files: readonly string[]): string => {
     const root = safePath.join(suite.getTempDir(), name);
-    mkdirSyncReal(root);
+    mkdirSyncReal(root, { recursive: true });
     createGitRepo(root);
     for (const path of files) {
       mkdirSyncReal(safePath.join(root, path, '..'), { recursive: true });
@@ -347,10 +397,83 @@ describe('whetherShips, with no link', () => {
     expect([ask(safePath.join(suite.getTempDir(), 'shallow'), 'in/a.txt'), ask(origin, 'in/a.txt')]).toEqual([SHIPS, SHIPS]);
   });
 
-  it.each([['written apart', 'e\u0301.txt', '\u00e9.txt'], ['in another case', 'Read.txt', 'read.txt']])('ships a tracked file by the name the disk takes for it: %s', (_, made, asked) => {
-    const root = committed('names', [made]);
-    // A disk that keeps the two names apart has no such file.
-    if (existsSync(safePath.join(root, asked))) expect(ask(root, asked)).toBe(SHIPS);
+  /** What is asked by a name the disk takes for another, as [made, tracked, asked]. */
+  const E_APART = `e${String.fromCodePoint(0x301)}`;
+  const E_ONE = String.fromCodePoint(0xe9);
+  it.each([['written apart', `${E_APART}.key`, `${E_ONE}.key`], ['in another case', 'Read.key', 'read.key']])('ships a tracked file by the name the disk takes for it: %s', (_, made, asked) => {
+    const root = committed('names', ['first.txt']);
+    writeFileSync(safePath.join(root, '.gitignore'), `*.key\nhidden/\n${E_ONE}/\n`);
+    writeFileSync(safePath.join(root, made), 'x\n');
+    git(root, 'add', '-f', made);
+    git(root, 'commit', '-q', '-m', 'x');
     expect(ask(root, made)).toBe(SHIPS);
+    // A disk that keeps the two names apart has no such file.
+    if (!existsSync(safePath.join(root, asked))) return;
+    expect(ask(root, asked)).toBe(SHIPS);
+    // Renamed on disk alone, git still lists it by its first name.
+    renameSync(safePath.join(root, made), safePath.join(root, asked));
+    resetProjectRootCaches();
+    expect([ask(root, asked), ask(root, made)]).toEqual([SHIPS, SHIPS]);
+  });
+
+  it('refuses an ignored file by any name the disk takes for it, the folders above the project included', () => {
+    const root = committed('Names', ['first.txt']);
+    writeFileSync(safePath.join(root, '.gitignore'), `hidden/\n${E_ONE}/\n`);
+    for (const folder of ['hidden', E_APART]) {
+      mkdirSyncReal(safePath.join(root, folder));
+      writeFileSync(safePath.join(root, folder, 'T.txt'), 'x\n');
+    }
+    const above = safePath.join(suite.getTempDir(), 'nAMES');
+    const spelled = [[root, 'hidden/T.txt'], [root, `${E_APART}/T.txt`], [root, 'HIDDEN/t.TXT'], [root, `${E_ONE}/t.txt`], [above, 'hidden/T.txt']] as const;
+    const there = spelled.filter(([folder, path]) => existsSync(safePath.join(folder, path)));
+    expect(there.map(([folder, path]) => answerOf(safePath.join(folder, path), root))).toEqual(there.map(() => 'ignored'));
+  });
+
+  it('judges a link between plain folders and repositories by where each end is', ({ skip }) => {
+    const links = LINKS ?? skip();
+    const base = suite.getTempDir();
+    committed('plain/a', ['a.txt']);
+    committed('plain/b', ['b.txt']);
+    const plain = safePath.join(base, 'plain');
+    writeFileSync(safePath.join(plain, 'a/.git/info/exclude'), 'secret.txt\n');
+    for (const path of ['plain/a/secret.txt', 'plain/own.txt', 'plain/skills/s.txt', 'away.txt']) {
+      mkdirSyncReal(safePath.join(base, path, '..'), { recursive: true });
+      writeFileSync(safePath.join(base, path), 'x\n');
+    }
+    for (const [at, target, type] of [['b/l.txt', '../a/a.txt', 'file'], ['p.txt', 'a/secret.txt', 'file'], ['in.txt', 'own.txt', 'file'], ['out.txt', '../away.txt', 'file'], ['source', 'skills', 'dir'], ['beyond', '..', 'dir']] as const) {
+      createSymlink(links, target, safePath.join(plain, at), type);
+    }
+    expect(['b/l.txt', 'p.txt', 'in.txt', 'out.txt'].map((path) => ask(plain, path, 'config'))).toEqual(['repository', 'repository', SHIPS, 'outside']);
+    expect(['source', 'beyond'].map((path) => ask(plain, path, 'source'))).toEqual([SHIPS, 'outside']);
+  });
+
+  it.runIf(process.platform === 'win32')('judges a junction as a link, and a file by another drive case and a short name of a folder above it', ({ skip }) => {
+    const links = LINKS ?? skip();
+    // eslint-disable-next-line local/no-os-tmpdir -- the short name it is often given by, as `RUNNER~1`, is a case of this test
+    const base = mkdtempSync(safePath.join(tmpdir(), 'may-ship-'));
+    try {
+      const root = safePath.join(base, 'project');
+      createGitRepo(root);
+      writeFileSync(safePath.join(root, '.gitignore'), 'hidden/\nlinked\n');
+      mkdirSyncReal(safePath.join(root, 'hidden'));
+      for (const path of ['a.txt', 'hidden/t.txt']) writeFileSync(safePath.join(root, path), 'x\n');
+      git(root, 'add', '.');
+      createSymlink(links, safePath.join(root, 'hidden'), safePath.join(root, 'linked'), 'junction');
+      expect(['a.txt', 'hidden/t.txt', 'linked/t.txt'].map((path) => ask(root, path, 'config'))).toEqual([SHIPS, SHIPS, 'ignored']);
+      const spelled = [root, normalizePath(root, { within: root }), root.replace(/^[a-z]/i, (drive) => (drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase()))];
+      for (const project of spelled) {
+        expect(spelled.flatMap((folder) => ['a.txt', 'hidden/t.txt'].map((path) => answerOf(safePath.join(folder, path), project)))).toEqual(spelled.flatMap(() => [SHIPS, 'ignored']));
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('knows nothing of what a link leads to where git cannot be started', ({ skip }) => {
+    const links = LINKS ?? skip();
+    const root = committed('no-git-link', ['a.txt']);
+    createSymlink(links, 'a.txt', safePath.join(root, 'l.txt'), 'file');
+    vi.stubEnv('PATH', safePath.join(suite.getTempDir(), 'no-programs'));
+    expect([ask(root, 'a.txt', 'config'), ask(root, 'l.txt', 'config')]).toEqual([SHIPS, 'no-answer']);
   });
 });

@@ -3,7 +3,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, rmSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
@@ -16,9 +16,10 @@ import { commitTestFixture } from '../test-helpers.js';
 import { cleanupTestTempDir, createTestTempDir, writeFileTree } from './test-common.js';
 
 const LINKS = symlinkCapability();
-const REPOSITORY = 'in another repository';
+const REPOSITORY = 'in or through another repository';
 const GITS = "one of git's own files";
-const UNTRACKED = 'not tracked';
+const UNTRACKED = 'a file that is not in git';
+const BY_IGNORED_LINK = 'reached by a symbolic link that git ignores';
 
 interface Case {
   /** What the skill's text links to, or (`entry`) what its `files:` names, relative to the skill. */
@@ -46,6 +47,8 @@ const CASES: Readonly<Record<string, Case>> = {
   'submodule-ignored': { to: '../../vend/private.md', answer: IGNORED },
   'submodule-tracked': { to: '../../vend/pub.md', answer: 'ships' },
   'link-into-submodule': { to: 'a.txt', links: { 'a.txt': '../../vend/private.txt' }, answer: OUTSIDE, called: REPOSITORY, leadsTo: 'vend/private.txt' },
+  // Whoever clones the project has no such link.
+  'ignored-link-text': { to: 'local.txt', links: { 'local.txt': '../../shared/s.txt' }, answer: IGNORED, called: BY_IGNORED_LINK },
   // The skill itself is the link.
   itself: { to: '', links: { 'SKILL.md': '../../hidden/SKILL.md' }, answer: IGNORED, leadsTo: 'hidden/SKILL.md' },
   'entry-ignored': { to: 'a.txt', links: { 'a.txt': '../../hidden/t.txt' }, entry: true, answer: IGNORED, leadsTo: 'hidden/t.txt' },
@@ -74,6 +77,10 @@ const CASES: Readonly<Record<string, Case>> = {
   'workspace-outside': { to: '../../node_modules/@x/lib/away/o.txt', entry: true, answer: OUTSIDE },
   'workspace-file': { to: '../../node_modules/@x/lib/ok.txt', entry: true, answer: 'ships' },
   'ignored-link-entry': { to: 'local.txt', links: { 'local.txt': '../../../outside/c.txt' }, entry: true, answer: OUTSIDE },
+  // One ignored file in a workspace's folder, by a link to the workspace, to the project, and by one the workspace commits.
+  'workspace-ignored': { to: '../../node_modules/@x/lib/conf/*', entry: true, answer: IGNORED, leadsTo: 'packages/lib/conf/k.key' },
+  'project-by-itself': { to: '../../node_modules/self/conf/*', entry: true, answer: IGNORED, leadsTo: 'conf/k.key' },
+  'workspace-folder-link': { to: '../../node_modules/@x/lib/keys/*', entry: true, answer: IGNORED, leadsTo: 'hidden/keys/k.txt' },
   // A match is judged as a path a person spelled: at the links on its way, and for git's own files.
   'ignored-link-pattern': { to: '../../mixed/*.txt', entry: true, answer: OUTSIDE },
   'ignored-file-pattern': { to: '../../assets/**/*', entry: true, answer: 'ships' },
@@ -83,9 +90,10 @@ const CASES: Readonly<Record<string, Case>> = {
   // The index holds `swapped/x.txt`; on disk `swapped` is now an ignored file.
   'swapped-text': { to: '../../swapped', answer: IGNORED },
   'swapped-link': { to: 'a.txt', links: { 'a.txt': '../../swapped' }, answer: IGNORED, leadsTo: 'swapped' },
-  // Ignored output that the config itself spells: its links ship as the files beside them do, and no other's.
-  'output-pattern': { to: '../../out/v2/*', entry: true, answer: 'ships' },
-  'output-latest': { to: '../../out/latest/cli.txt', entry: true, answer: 'ships' },
+  // Ignored output ships by its own name, and by no link.
+  'output-itself': { to: '../../out/v2/cli.txt', entry: true, answer: 'ships' },
+  'output-pattern': { to: '../../out/v2/*', entry: true, answer: IGNORED, leadsTo: 'out/v2/cli.txt' },
+  'output-latest': { to: '../../out/latest/cli.txt', entry: true, answer: IGNORED, leadsTo: 'out/v2/cli.txt' },
   'output-not-spelled': { to: '../../wide/**/*.txt', entry: true, answer: IGNORED, leadsTo: 'wide/hid/s.key' },
 };
 const isRefused = ({ answer }: Case): boolean => answer !== 'ships';
@@ -143,7 +151,10 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
       'hidden/t.txt': `${SECRET}\n`,
       'hidden/h.md': `# H\n\n${SECRET}\n`,
       'hidden/d.json': `{"a":"${SECRET}"}`,
-      'hidden/SKILL.md': skillText('itself', SECRET),
+      'hidden/SKILL.md': skillText('itself', SECRET).replace('description: Use', `description: ${SECRET} Use`),
+      'hidden/keys/k.txt': `${SECRET}\n`,
+      'conf/k.key': `${SECRET}\n`,
+      'packages/lib/conf/k.key': `${SECRET}\n`,
       'gen/out.txt': `${OPEN}\n`,
       'shared/s.txt': `${OPEN}\n`,
       'packages/lib/ok.txt': `${OPEN}\n`,
@@ -165,7 +176,9 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
       'docs/s.txt': '../shared/s.txt',
       'packages/lib/prompts/h.md': '../../../hidden/h.md',
       'packages/lib/away/o.txt': '../../../../outside/c.txt',
+      'packages/lib/keys': '../../hidden/keys',
       'node_modules/@x/lib': '../../packages/lib',
+      'node_modules/self': '..',
       'mixed/local.txt': '../../outside/c.txt',
       local: 'config',
       'out/v2/bin.txt': 'cli.txt',
@@ -199,7 +212,7 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     });
   });
 
-  it.each(named((one) => isRefused(one) && one.links !== undefined))('says a link is why, and where it leads: %s', async (name) => {
+  it.each(named((one) => isRefused(one) && one.links !== undefined && one.called !== BY_IGNORED_LINK))('says a link is why, and where it leads: %s', async (name) => {
     const { leadsTo } = CASES[name] as Case;
     const { findings } = await once('skills validate', Object.keys(CASES));
     const where = leadsTo === undefined ? 'outside the project' : `to ${leadsTo}`;
@@ -218,7 +231,7 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
   });
 
   it('ships none of what git does not list where nothing else stops the build', async () => {
-    const { status, shipped } = await once('skills build', named((one) => isRefused(one)).filter((name) => /^(?:git|clone|workspace|swapped|output)-|^submodule-untracked|^ignored-link/.test(name)));
+    const { status, shipped } = await once('skills build', named((one) => isRefused(one)).filter((name) => /^(?:git|clone|workspace|swapped|output)-|^submodule-untracked|^ignored-link|^project-by/.test(name)));
     expect(Object.entries(shipped).filter(([, mark]) => mark === SECRET)).toEqual([]);
     expect(status).toBe(1);
   });
@@ -234,6 +247,19 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     expect(status, said).toBe(1);
     expect(findings.filter(({ severity }) => severity === 'error').map(({ code }) => code)).toEqual([CASES[name]?.answer]);
     expect(shipped).toEqual({});
+    // No package.json, manifest or archive made of what the file says of itself.
+    expect(existsSync(safePath.join(temp, 'packaged', name))).toBe(false);
+    expect(said).not.toContain(SECRET);
+  });
+
+  it.each(['severity', 'allow'])('stays out when its finding is silenced: %s', async (how) => {
+    const codes = [IGNORED, OUTSIDE];
+    const silenced = how === 'severity' ? { severity: Object.fromEntries(codes.map((code) => [code, 'ignore'])) } : { allow: Object.fromEntries(codes.map((code) => [code, [{ paths: ['**/*'], reason: 'made up' }]])) };
+    const skills = ['ignored-text', 'ignored-markdown', 'outside-relative', 'folder-ignored'];
+    writeFileTree(project, { 'vibe-agent-toolkit.config.yaml': JSON.stringify({ skills: { include: skills.map((name) => `skills/${name}/SKILL.md`), defaults: { validation: silenced } } }) });
+    rmSync(safePath.join(project, 'dist'), { recursive: true, force: true });
+    const { said, shipped } = await vat(['skills', 'build']);
+    expect(Object.values(shipped), said).not.toContain(SECRET);
     expect(said).not.toContain(SECRET);
   });
 

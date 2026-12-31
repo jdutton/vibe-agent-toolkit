@@ -1968,10 +1968,10 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    *
    * ⚠️ **The judge loop is fully synchronous: it contains no `await`, so it
    * never yields to the event loop.** On a large corpus it is one
-   * un-interruptible block, and it is not free — whenever `this.gitTracker` is
-   * undefined and `skipGitIgnoreCheck` is false, every *existing* local target
-   * still reaches `gitIgnoreSafetyIssue` → `whetherShips`, a `spawnSync` of
-   * `git check-ignore`. That is the one column pass 1 does not materialise
+   * un-interruptible block, and it is not free — unless
+   * `skipGitIgnoreCheck` is set, every *existing* local target reaches
+   * `gitIgnoreSafetyIssue` → `whetherShips`, which can run git. That is the one
+   * column pass 1 does not materialise
    * (ledger entry D9); the listing and realpath columns both are.
    *
    * Both passes walk `entries` in the same order the single-pass version

@@ -18,7 +18,6 @@ import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import { copyFileIntoMarketplace } from '../../../utils/marketplace-io.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
-import { shippedFile } from '../../../utils/shipped-input.js';
 
 
 /** A `files[].dest` the config may not declare. */
@@ -102,7 +101,7 @@ export async function applyPluginFiles(args: ApplyPluginFilesArgs): Promise<void
     }
 
     await copyFileIntoMarketplace(
-      shippedFile(sourceAbs, projectRoot),
+      { path: sourceAbs, projectRoot, namedBy: 'config' },
       { root: pluginOutputDir, relative: dest },
       `plugin files[].source ${issueLocation(sourceAbs, projectRoot) || '.'}`,
       `plugin files[].dest ${toForwardSlashAnyPlatform(entry.dest)}`,

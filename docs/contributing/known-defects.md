@@ -362,14 +362,40 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 ### The resource compiler compiles a private file that a symbolic link leads to
 
 - **Severity:** Critical (exposes data) · **Effort:** M · **User-visible:** yes, as a refused document
-- **Mechanism:** `compile`, `generate-types`, the transformer and `copyResources` read each markdown file through its links and
-  ask nothing about where they lead. An ignored file's text, or one outside the project, goes into the compiled output.
+- **Mechanism:** `compile`, `generate-types` and the transformer read each markdown file through its links and ask nothing
+  about where they lead. An ignored file's text, or one outside the project, goes into the compiled output.
 - **Reproduce:** in a repository that ignores `hidden/` and has a file `hidden/h.md`,
   `ln -s ../../hidden/h.md proj/in/l.md`, then `vat-compile-resources compile proj/in proj/out2`: `proj/out2/l.js` holds
   the text of `h.md`.
 - **Where:** [`packages/resource-compiler/src/`](../../packages/resource-compiler/src/)
 - **Fix:** ask `whetherShips` (`@vibe-agent-toolkit/utils/git`) of each document and read the file it answers with, as
   [the skill builds do](../architecture/skill-packaging.md#what-a-bundle-may-hold).
+
+### `copyResources` copies an excluded file that a symbolic link leads to
+
+- **Severity:** Major (exposes data the caller excluded) · **Effort:** S · **User-visible:** yes
+- **Mechanism:** `exclude` is matched against each entry's own path. A link of another name to an excluded file is followed and
+  copied. A link that leaves the source folder is refused.
+- **Reproduce:** a folder with `private.md` and `ln -s private.md open.md`, copied with `exclude: ['private.md']`: the target's
+  `open.md` holds the private text.
+- **Where:** [`copy-resources.ts`](../../packages/resource-compiler/src/utils/copy-resources.ts)
+- **Fix:** match `exclude` against where a link leads as well.
+
+### `vat claude org skills` uploads a file git ignores
+
+- **Severity:** Major (exposes data) · **Effort:** S · **User-visible:** yes
+- **Mechanism:** an upload of a skill folder sends what the folder holds and asks git nothing, so a `.env` beside `SKILL.md`
+  goes with it.
+- **Where:** [`skills.ts`](../../packages/cli/src/commands/claude/org/skills.ts)
+- **Fix:** ask `whetherEachShips` of each file, as [the skill builds do](../architecture/skill-packaging.md#what-a-bundle-may-hold),
+  and refuse an ignored one that nothing names. Until then, upload a built skill from `dist/skills`.
+
+### `vat validate` and `vat audit` do not see a link inside a plugin's folder that its build refuses
+
+- **Severity:** Minor (loud: the build stops) · **Effort:** M · **User-visible:** yes, late
+- **Mechanism:** both judge the files the config names and each plugin's `source:` folder, and do not list the folder.
+- **Where:** [`plugin-inputs.ts`](../../packages/cli/src/commands/claude/plugin/plugin-inputs.ts)
+- **Fix:** plan each plugin's copy there, as the build does.
 
 ### `resource-compiler` imports `typescript` and does not declare it
 

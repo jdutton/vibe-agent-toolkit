@@ -82,10 +82,16 @@ skills:
 An entry may name an ignored file, such as a build's output. **A pattern ships every ignored file it matches too**: a `.env`
 under `assets/**/*` goes into the bundle, so keep patterns narrow.
 
-An entry, or a pattern's match, that goes through a symbolic link is judged by the file the link leads to. It ships if it is
-in the same repository as the link and not ignored, or in a package installed under `node_modules`. Otherwise the build and
-`vat skills validate` fail with `LINK_TO_GITIGNORED_FILE`, `LINK_OUTSIDE_PROJECT` or `LINK_TARGET_UNREADABLE`, and the message
-says why. Name the file itself instead, or copy it into the project. Nothing under `.git` ships. The whole rule:
+An entry, or a pattern's match, that goes through a symbolic link is judged by the file the link leads to. It ships if git does
+not ignore it and it is in the same repository as the link. Otherwise the build and `vat skills validate` fail with
+`LINK_TO_GITIGNORED_FILE`, `LINK_OUTSIDE_PROJECT` or `LINK_TARGET_UNREADABLE`, and the message says what to do. In short:
+
+- name the file itself in place of the link;
+- where its path changes between installs or builds, as under pnpm or a `dist/latest` link, have your build copy it into the
+  project, and name the copy;
+- for a file outside the project, copy it in and name the copy.
+
+`validation.allow` does not make a refused file ship. Nothing under `.git` ships. The whole rule:
 [what a bundle may hold](../architecture/skill-packaging.md#what-a-bundle-may-hold).
 
 ### Merge Behavior

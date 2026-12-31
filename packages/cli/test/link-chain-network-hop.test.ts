@@ -16,10 +16,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MarketplaceValidateReport } from '../src/commands/claude/marketplace/validate-schema.js';
 import { runMarketplaceValidatePhase } from '../src/commands/claude/marketplace/validate.js';
-import { treeCopyPlugin } from '../src/commands/claude/plugin/tree-copy.js';
 import { toEnumerationRow } from '../src/pipeline-oracles/aliases.js';
 
 import { publishedPhase } from './helpers/published-phase.js';
+import { treeCopyPlugin } from './helpers/tree-copy.js';
 import { createTempDirTracker } from './system/test-common.js';
 
 // utils is inlined by vitest, so its own link-chain module is the seam the host flavor is bound at.

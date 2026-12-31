@@ -76,8 +76,7 @@ interface FrontmatterLinkEntry {
  * paths from costing repeated `readdir`s and `realpath`s across those per-file
  * fills — the project root in particular is canonicalized once for the whole run
  * rather than once per file — but the fills themselves are not batched, and the
- * judge still carries the per-link `git check-ignore` cost documented on
- * `judgeLink`.
+ * judge still asks `whetherShips` per link.
  *
  * Issue order and `externalUrls` order both follow capture order, exactly as the
  * single-pass version did.

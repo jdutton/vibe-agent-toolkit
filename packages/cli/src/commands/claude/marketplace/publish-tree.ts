@@ -9,11 +9,12 @@
 
 import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { parseShippedJson, safePath, sideWithin, withFsFault } from '@vibe-agent-toolkit/utils';
-import { copyTree, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
+import { copyTree } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
-import { classifyInputFault, configNamedFileAbsent, readInputFile, requireInputPath } from '../../../utils/project-root-policy.js';
-import { shippedFile } from '../../../utils/shipped-input.js';
+import { writeComposed } from '../../../utils/marketplace-io.js';
+import { classifyInputFault, configNamedFileAbsent, requireInputPath } from '../../../utils/project-root-policy.js';
+import { readShippedInput, refuseForAll, type ShippedInput, shippingRefusals } from '../../../utils/shipped-input.js';
 import { readShippedText } from '../../../utils/shipped-text.js';
 
 import {
@@ -188,13 +189,12 @@ function isMarketplaceManifest(value: unknown): value is { plugins?: PublishedPl
 /**
  * Write one file VAT composes into the publish tree it stages in the temp directory: a fault is the
  * `environment`'s. The tree was copied from the build with its links kept, so the write never goes
- * over or through a link there (`writeFileUnder`); a regular file of that name the build shipped is
+ * over or through a link there; a regular file of that name the build shipped is
  * replaced — the composed one is the published one.
  */
 function writeStaged(outputDir: string, name: string, content: string): Promise<void> {
-  const target = safePath.join(outputDir, name);
-  return withFsFault({ side: 'environment', action: `write ${name} into the publish tree`, path: target }, () =>
-    writeFileUnder(outputDir, name, content, { existing: 'replace', writing: `${name} of the publish tree` }));
+  return writeComposed({ root: outputDir, relative: name }, content, `${name} of the publish tree`,
+    { side: 'environment', action: `write ${name} into the publish tree`, path: safePath.join(outputDir, name) });
 }
 
 /**
@@ -215,10 +215,16 @@ export async function composePublishTree(options: ComposeOptions): Promise<Compo
     message: `Marketplace build output not found at dist/.claude/plugins/marketplaces/${marketplaceName}. Run "vat build" first.`,
   }, sideWithin(safePath.join(configDir, 'dist'), 'source', 'destination')); // publish reads the whole build tree, `dist/`, as its input
 
+  // Before the copy, all of them at once: each is judged again where it is read.
+  const named = [options.changelog?.sourcePath, options.readme?.sourcePath, options.license?.type === 'file' ? options.license.filePath : undefined];
+  refuseForAll(shippingRefusals(named.flatMap((path): ShippedInput[] =>
+    path === undefined ? [] : [{ path: safePath.resolve(configDir, path), projectRoot: configDir, namedBy: 'config' }])).values());
+
   // 2. Copy marketplace artifacts to output. The build output is this command's INPUT (`source`
   // reads, links kept as links); the copy lands in VAT's own staging (an `environment` write).
   await withFsFault(
     { side: 'environment', action: `copy the marketplace build into ${outputDir}` },
+    // eslint-disable-next-line ship/judged-copies-only -- the marketplace this project's build made, judged then
     () => copyTree(buildDir, outputDir, '', { links: 'preserve', side: 'source', onto: 'fresh' }),
   );
   files.push('.claude-plugin/marketplace.json', 'plugins/');
@@ -247,8 +253,8 @@ export async function composePublishTree(options: ComposeOptions): Promise<Compo
 
   // 4. Process readme
   if (options.readme) {
-    const readmePath = safePath.resolve(configDir, options.readme.sourcePath);
-    const readmeContent = readInputFile(shippedFile(readmePath, configDir), configNamedFileAbsent('publish.readme', options.readme.sourcePath));
+    const readme: ShippedInput = { path: safePath.resolve(configDir, options.readme.sourcePath), projectRoot: configDir, namedBy: 'config' };
+    const readmeContent = readShippedInput(readme, configNamedFileAbsent('publish.readme', options.readme.sourcePath));
     await writeStaged(outputDir, 'README.md', readmeContent);
     files.push('README.md');
   }

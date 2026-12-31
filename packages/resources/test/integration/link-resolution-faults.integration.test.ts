@@ -20,7 +20,7 @@ import { chmodSync, writeFileSync } from 'node:fs';
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, FsLookupCache, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { installFaultFs, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
+import { CANNOT_DENY_READS, installFaultFs, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import { fillLinkFacts, fragmentIndex, judgeLink, judgeOptionsFrom, resolveLinkEntries } from '../../src/link-validator.js';
@@ -207,7 +207,7 @@ describe('link validation over a batch of targets, one of which the OS refuses t
     expect(issues.get('./secret.md')).toMatchObject({ code: 'LINK_TO_GITIGNORED' });
   });
 
-  it.skipIf(CAPABILITY === null || process.platform === 'win32' || process.getuid?.() === 0)('reports an ignored link that leads into a folder the OS will not enter as the leak itself', async () => {
+  it.skipIf(CAPABILITY === null || CANNOT_DENY_READS)('reports an ignored link that leads into a folder the OS will not enter as the leak itself', async () => {
     const root = safePath.join(scratch.tempDir('vat-link-faults-locked-'), 'corpus');
     mkdirSyncReal(safePath.join(root, 'docs'), { recursive: true });
     const locked = mkdirSyncReal(safePath.join(root, 'locked'));

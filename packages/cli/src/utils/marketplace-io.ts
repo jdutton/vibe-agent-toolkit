@@ -10,8 +10,10 @@
  * staged tree (see `buildMarketplace`): nothing here touches the built marketplace.
  */
 
-import { type FsSide, withFsFault } from '@vibe-agent-toolkit/utils';
-import { copyRegularFile, copyTree, proveTreeReadable } from '@vibe-agent-toolkit/utils/io';
+import { type FsFaultContext, type FsSide, withFsFault } from '@vibe-agent-toolkit/utils';
+import { copyRegularFile, copyTree, proveTreeReadable, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
+
+import { shippedFile, type ShippedInput } from './shipped-input.js';
 
 /**
  * One write into the marketplace tree this build owns (`dist/.claude/plugins/…`, staged): a
@@ -26,6 +28,18 @@ export function writingMarketplace<T>(what: string, write: () => Promise<T>): Pr
 }
 
 /**
+ * Write text this run composed: a manifest VAT generates, or what it read of a file that ships. A regular file of the
+ * name is replaced, and nothing is written over or through a link the tree holds.
+ *
+ * @param target - As {@link copyFileIntoMarketplace}'s
+ * @param writing - What a refusal of the tree's layout says was being written
+ * @param fault - What a fault of the write is
+ */
+export function writeComposed(target: { readonly root: string; readonly relative: string }, text: string, writing: string, fault: FsFaultContext): Promise<void> {
+  return withFsFault(fault, () => writeFileUnder(target.root, target.relative, text, { existing: 'replace', writing }));
+}
+
+/**
  * Copy one file of the build's INPUT into the marketplace tree: the read is the
  * source's (opened without blocking — a named pipe is refused, never waited on),
  * the write the destination's.
@@ -37,19 +51,21 @@ export function writingMarketplace<T>(what: string, write: () => Promise<T>): Pr
  * tree-copied one); a link or a directory there — or a link where a directory goes — refuses
  * the copy, as the input's layout, naming it.
  *
- * @param source - Absolute path the build reads
+ * @param source - The author's file, judged here
  * @param target - Where it goes: `relative` (forward slashes) under `root`, a directory of the marketplace tree the build made
  * @param sourceLabel - What a read refusal says the build was reading
  * @param targetLabel - What a write refusal says the build was writing
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE` for a file that may not ship
  */
 export async function copyFileIntoMarketplace(
-  source: string,
+  source: ShippedInput,
   target: { readonly root: string; readonly relative: string },
   sourceLabel: string,
   targetLabel: string,
 ): Promise<void> {
+  const from = shippedFile(source);
   await writingMarketplace(`write ${targetLabel}`, () =>
-    copyRegularFile(source, target.root, target.relative, { side: 'source', reading: sourceLabel, existing: 'replace', writing: targetLabel }));
+    copyRegularFile(from, target.root, target.relative, { side: 'source', reading: sourceLabel, existing: 'replace', writing: targetLabel }));
 }
 
 /**

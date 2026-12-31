@@ -54,7 +54,7 @@ import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssue
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { isHtml, type PackagedOutput } from '../post-build-checks.js';
-import { judgeSkillFile, refusedFilesToIssues } from '../refused-files.js';
+import { skillFileIssues, skillFileOf } from '../refused-files.js';
 import { isLeftUnread, leftUnreadIssues, readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
@@ -652,8 +652,7 @@ function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' |
 
 /** Why the SKILL.md may not ship. Not asked of a built one: that is VAT's own output, in a folder git may ignore. */
 function sourceRefusals(context: SkillPhase, skillPath: string, registries: RunSkillRegistries, locationRoot: string): ValidationIssue[] {
-  const judged = context === 'source' ? judgeSkillFile(skillPath, registries) : undefined;
-  return judged !== undefined && 'refusal' in judged ? refusedFilesToIssues([judged], locationRoot) : [];
+  return context === 'source' ? skillFileIssues(skillFileOf(skillPath, registries), locationRoot) : [];
 }
 
 /**

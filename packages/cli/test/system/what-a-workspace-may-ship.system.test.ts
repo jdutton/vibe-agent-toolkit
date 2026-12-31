@@ -24,14 +24,16 @@ const REFUSED: Readonly<Record<string, readonly [source: string, code: string]>>
   'file-link': ['../shared/l.txt', IGNORED],
   // Made since the last commit, and beside the project, not in it.
   'file-link-new': ['../shared/n.txt', OUTSIDE],
+  // A package store's own layout is links to files git ignores.
+  'store-package': ['node_modules/foo/x.txt', IGNORED],
+  'store-pattern': ['node_modules/foo/*.txt', IGNORED],
+  'workspace-built': ['../../node_modules/@x/lib/built/b.txt', IGNORED],
 };
-/** Files a package manager put under `node_modules`, and one beside the project: what a config names there ships. */
+/** What a config names and gets: a tracked file through a workspace's link, a package that is a real folder, a file beside the project. */
 const INSTALLED: Readonly<Record<string, string>> = {
-  'pnpm-package': 'node_modules/foo/x.txt',
-  'pnpm-pattern': 'node_modules/foo/*.txt',
+  package: '../../node_modules/bar/x.txt',
   'pnpm-workspace': 'node_modules/@x/lib/ok.txt',
   'npm-workspace': '../../node_modules/@x/lib/ok.txt',
-  'workspace-built': '../../node_modules/@x/lib/built/b.txt',
   beside: '../lib/ok.txt',
 };
 /** Links to what the same repository holds elsewhere. */
@@ -67,8 +69,9 @@ describe.skipIf(LINKS === null)('what a project below the top of its repository 
       'top/shared-skills/file/SKILL.md': skillText('shared-skill-file', OPEN),
       'top/packages/lib/package.json': '{"name":"@x/lib","version":"1.0.0"}',
       'top/packages/lib/ok.txt': `${OPEN}\n`,
-      'top/packages/lib/built/b.txt': `${OPEN}\n`,
-      'top/node_modules/.pnpm/foo@1.0.0/node_modules/foo/x.txt': `${OPEN}\n`,
+      'top/packages/lib/built/b.txt': `${SECRET}\n`,
+      'top/node_modules/.pnpm/foo@1.0.0/node_modules/foo/x.txt': `${SECRET}\n`,
+      'top/node_modules/bar/x.txt': `${OPEN}\n`,
       'top/packages/tool/package.json': '{"name":"tool","version":"1.0.0"}',
       'top/packages/tool/plug/commands/c.md': '---\ndescription: d\n---\nHi\n',
       'top/packages/tool/skills/shared-document/SKILL.md': skillText('shared-document', '[it](ref.md)'),
@@ -126,7 +129,7 @@ describe.skipIf(LINKS === null)('what a project below the top of its repository 
     expect(said).not.toContain(SECRET);
   });
 
-  it.each(['skills validate', 'audit skills', 'build'])('takes every link to what the repository holds, and what is installed: %s', async (command) => {
+  it.each(['skills validate', 'audit skills', 'build'])('takes every link to what the repository holds, and an installed file: %s', async (command) => {
     const skills = [...SHARED, ...Object.keys(INSTALLED)];
     const name = `shared-${command.replace(' ', '-')}`;
     const { project: at } = plant(name, Object.keys(INSTALLED));
@@ -152,20 +155,12 @@ describe.skipIf(LINKS === null)('what a project below the top of its repository 
     expect(said).not.toContain(SECRET);
   });
 
-  it('takes what is installed, by a package manager that links and one that does not', async () => {
-    const { project: at } = plant('installed', Object.keys(INSTALLED));
-    configure(at, configOf(Object.keys(INSTALLED), INSTALLED));
-    const { status, said, shipped } = await vat('installed', ['skills', 'build']);
-    expect(status, said).toBe(0);
-    expect(marksBySkill(shipped)).toEqual(openFor(Object.keys(INSTALLED)));
-  });
-
-  it('takes what is installed where the repository was not copied along, as in a container, but no workspace: nothing says it is one', async () => {
+  it('takes a named file where the repository was not copied along, as in a container, but none by a link that leaves the project', async () => {
     const { top, project: at } = plant('no-repository', Object.keys(INSTALLED));
     rmSync(safePath.join(top, '.git'), { recursive: true });
     configure(at, configOf(Object.keys(INSTALLED), INSTALLED));
     const { status, findings, said } = await vat('no-repository', ['skills', 'build']);
-    const workspaces = ['pnpm-workspace', 'npm-workspace', 'workspace-built'];
+    const workspaces = ['pnpm-workspace', 'npm-workspace'];
     expect(status, said).toBe(1);
     expect(findings.filter(({ severity }) => severity === 'error').map(({ code, message }) => [code, workspaces.find((name) => message.includes(`'${String(INSTALLED[name])}'`))])).toEqual(workspaces.map((name) => [OUTSIDE, name]));
 

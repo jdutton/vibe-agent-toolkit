@@ -220,6 +220,21 @@ describe('validateLink - git-ignore safety', () => {
     expect(result).toBeNull();
   });
 
+  it('judges a file by what its links lead to, and a folder by the path as written', async ({ skip }) => {
+    const links = symlinkCapability() ?? skip();
+    const { projectRoot, sourceFile } = await setupGitProject(suite.tempDir);
+    createSymlink(links, '../ignored/secret.md', safePath.join(projectRoot, 'docs/alias.md'), 'file');
+    createSymlink(links, '../docs/public.md', safePath.join(projectRoot, 'ignored/back.md'), 'file');
+    createSymlink(links, '../ignored', safePath.join(projectRoot, 'docs/folder'), 'dir');
+
+    const codes: Record<string, string | undefined> = {};
+    for (const href of ['./alias.md', '../ignored/back.md', './folder', '../ignored', './folder/secret.md']) {
+      codes[href] = (await validateWithGitIgnoreCheck(sourceFile, href, projectRoot))?.code;
+    }
+
+    expect(codes).toEqual({ './alias.md': 'LINK_TO_GITIGNORED', '../ignored/back.md': 'LINK_TO_GITIGNORED', './folder': undefined, '../ignored': 'LINK_TO_GITIGNORED', './folder/secret.md': 'LINK_TO_GITIGNORED' });
+  });
+
   it('should handle files matching gitignore patterns', async () => {
     const { projectRoot, sourceFile } = await setupGitProject(suite.tempDir);
 

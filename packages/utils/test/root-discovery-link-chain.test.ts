@@ -134,8 +134,8 @@ describe('root discovery never hands the kernel a planted link to a network path
   it('a link asked about for a bundle is outside the project, and is not followed', ({ skip }) => {
     const link = toForwardSlash(plant(scanned, 'planted', skip));
     kernel = spyOnTheKernel();
-    const answers = (['document', { spelled: link }] as const).map((namedBy) => whetherShips(link, { projectRoot: scanned, namedBy }));
-    expect(answers).toEqual([{ why: 'outside', byLink: true }, { why: 'outside', byLink: true }]);
+    const answers = (['document', 'config'] as const).map((namedBy) => whetherShips(link, { projectRoot: scanned, namedBy }));
+    expect(answers).toEqual([{ why: 'outside', namedBy: 'document', byLink: true }, { why: 'outside', namedBy: 'config', byLink: true }]);
     expect(kernel.asked().filter((path) => toForwardSlash(path).startsWith(link))).toEqual([]);
   });
 

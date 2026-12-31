@@ -59,10 +59,10 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
-import { type GitTracker, shippingRefusalText, whetherShips } from '@vibe-agent-toolkit/utils/git';
-import { pathPresent, applyTreePlan, type Ownership, followedKindSync, lstatSync, mkdir, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, findProjectRoot, readdirSync, writeFile } from '@vibe-agent-toolkit/utils/io';
+import type { GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { pathPresent, applyTreePlan, type Ownership, followedKindSync, lstatSync, mkdir, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, findProjectRoot, readdirSync } from '@vibe-agent-toolkit/utils/io';
 
-import { copyIntoBundle } from './bundle-copy.js';
+import { copyIntoBundle, fileThatShips, type NamedFile, writeComposed } from './bundle-copy.js';
 import { getResourceSubdirForFile, type PackagingTarget } from './content-type-routing.js';
 import {
   applyFilesConfig,
@@ -76,7 +76,7 @@ import {
 import { packagingInputError, SKILL_NAME_NOT_A_SEGMENT_CODE, SkillPackageChecksFailedError } from './packaging-errors.js';
 import { refusedAmong, SKILL_REACHED_REFUSAL_CONSEQUENCE } from './parse-refusal-issues.js';
 import { checkMissingReferencedPaths, checkPackagedLinks, checkUnreferencedFiles, PackagedOutput } from './post-build-checks.js';
-import { judgeSkillFile, refusedFilesToIssues } from './refused-files.js';
+import { refusedFilesToIssues, skillFileIssues, skillFileOf } from './refused-files.js';
 import { leftUnreadIssues } from './skill-text-lane.js';
 import {
   checkPackagedTestInput,
@@ -749,9 +749,10 @@ async function preparePackage(
   const outputPath = options.outputPath ??
     getDefaultSkillOutputPath(skillPath, skillMetadata.name);
   // With no file to leave out, there is no bundle to make, whatever severity the config gives the finding.
-  const skillFile = judgeSkillFile(skillPath, options.registries);
-  if ('refusal' in skillFile) {
-    throw new SkillPackageChecksFailedError({ outputPath, skill: skillMetadata, files: { root: 'SKILL.md', dependencies: [] }, residue: [], postBuildIssues: refusedFilesToIssues([skillFile], projectRoot), hasErrors: true });
+  const skillFile = skillFileOf(skillPath, options.registries);
+  const skillFileRefused = skillFileIssues(skillFile, projectRoot);
+  if (skillFileRefused.length > 0) {
+    throw new SkillPackageChecksFailedError({ outputPath, skill: skillMetadata, files: { root: 'SKILL.md', dependencies: [] }, residue: [], postBuildIssues: skillFileRefused, hasErrors: true });
   }
   // What this run writes: the package's output, and whatever the caller's run writes besides —
   // the previous output beside a staged tree included. A crawl fault on, in or above one is the
@@ -962,7 +963,7 @@ async function preparePackage(
       collectionSchemas,
       projectRoot,
       content: options.registries.content,
-      skillFile: skillFile.from,
+      skillFile,
       gitTracker: options.gitTracker,
       leftUnread,
       warn: (message) => process.stderr.write(`warning: ${message}\n`),
@@ -2340,8 +2341,8 @@ interface CopyRewriteContext {
    * links were parsed from, so it is read once per run and never a second way.
    */
   content: RunContentCache;
-  /** The file judged for the skill's own `SKILL.md`. */
-  skillFile: string;
+  /** The skill's own `SKILL.md`, and the project it is judged in. */
+  skillFile: NamedFile;
   /** A listing already made of the repository. */
   gitTracker: GitTracker | undefined;
   /** Collects each document left unread for being on the credentials list. */
@@ -2509,13 +2510,6 @@ function decideToRewrite(sourcePath: string, from: string, resource: ResourceMet
   return undefined;
 }
 
-/** The file to read for one the walk found may ship: asked again here, so that what is judged is what is read. */
-function judgedFile(subject: string, sourcePath: string, { projectRoot, gitTracker }: CopyRewriteContext): string {
-  const answer = whetherShips(sourcePath, { projectRoot, namedBy: 'document', gitTracker });
-  if ('from' in answer) return answer.from;
-  throw packagingInputError(`${subject} ${shippingRefusalText(answer, projectRoot)}`);
-}
-
 async function copyAndRewriteFile(
   sourcePath: string,
   targetPath: string,
@@ -2530,10 +2524,11 @@ async function copyAndRewriteFile(
   const subject = `${role} ${issueLocation(sourcePath, ctx.projectRoot) || '.'}`;
 
   const resource = ctx.fromRegistry.getResource(safePath.resolve(sourcePath));
-  const from = role === 'entry file' ? ctx.skillFile : judgedFile(subject, sourcePath, ctx);
-  const file = decideToRewrite(sourcePath, from, resource, ctx);
+  const named: NamedFile = role === 'entry file' ? ctx.skillFile : { path: sourcePath, projectRoot: ctx.projectRoot, namedBy: 'document', gitTracker: ctx.gitTracker };
+  // Asked again though the walk asked: what is judged is what is read.
+  const file = decideToRewrite(sourcePath, fileThatShips(subject, named), resource, ctx);
   if (file === undefined) {
-    await copyIntoBundle(subject, from, ctx.outputPath, targetPath);
+    await copyIntoBundle(subject, named, ctx.outputPath, targetPath);
     return;
   }
 
@@ -2568,15 +2563,8 @@ async function copyAndRewriteFile(
     );
   }
   const { content } = keyed;
-  // Never "copy": the bytes are rewritten first. The bundle's layout is the skill's own,
-  // so a shape fault on the write is the skill's (`shapeFromSource`); a full disk is not.
-  const writeIntoBundle = (text: string): Promise<void> => withFsFault(
-    { side: 'destination', shapeFromSource: true, action: `write ${subject} into the bundle` },
-    async () => {
-      await mkdir(dirname(targetPath), { recursive: true });
-      await writeFile(targetPath, text);
-    },
-  );
+  // Never "copy": the bytes are rewritten first.
+  const writeIntoBundle = (text: string): Promise<void> => writeComposed(`write ${subject} into the bundle`, targetPath, text);
 
   if (!resource) {
     // Resource not in registry — write content as-is, links unrewritten.
@@ -3016,6 +3004,7 @@ async function createZipArchive(sourceDir: string, projectRoot: string): Promise
   // wrote, so a refusal is the output's.
   return withFsFaultSync(
     { side: 'destination', action: `read back the package ${issueLocation(sourceDir, projectRoot) || '.'} to archive it` },
+    // eslint-disable-next-line ship/judged-copies-only -- the package this run wrote, each file judged as it was copied
     () => zipOfDirectory(sourceDir),
   );
 }
@@ -3045,10 +3034,7 @@ async function createNpmPackage(
 
   const packageJsonPath = safePath.join(outputPath, PACKAGE_JSON_FILENAME);
   // A write the OS refuses (a full disk, an unwritable directory) is the run not finishing.
-  await withFsFault(
-    { side: 'destination', action: `write npm package manifest ${issueLocation(packageJsonPath, projectRoot)}` },
-    () => writeFile(packageJsonPath, JSON.stringify(packageJson, null, 2)),
-  );
+  await writeComposed(`write npm package manifest ${issueLocation(packageJsonPath, projectRoot)}`, packageJsonPath, JSON.stringify(packageJson, null, 2));
 }
 
 /**

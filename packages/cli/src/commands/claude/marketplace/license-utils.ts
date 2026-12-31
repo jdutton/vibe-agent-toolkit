@@ -13,8 +13,8 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
-import { configNamedFileAbsent, readInputFile } from '../../../utils/project-root-policy.js';
-import { shippedFile } from '../../../utils/shipped-input.js';
+import { configNamedFileAbsent } from '../../../utils/project-root-policy.js';
+import { readShippedInput } from '../../../utils/shipped-input.js';
 
 /** Build a lowercase-keyed lookup from canonical SPDX identifiers. */
 function byLowercaseId(canonicalIds: readonly string[]): ReadonlyMap<string, string> {
@@ -160,8 +160,7 @@ export function assertRenderableLicense(value: string): void {
  * Read a license file from disk.
  */
 export function readLicenseFile(filePath: string, baseDir: string): string {
-  const resolved = safePath.resolve(baseDir, filePath);
-  return readInputFile(shippedFile(resolved, baseDir), configNamedFileAbsent('publish.license', filePath));
+  return readShippedInput({ path: safePath.resolve(baseDir, filePath), projectRoot: baseDir, namedBy: 'config' }, configNamedFileAbsent('publish.license', filePath));
 }
 
 /**

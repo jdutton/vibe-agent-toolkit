@@ -26,7 +26,7 @@ describe('copyIntoBundle', () => {
   });
 
   const copied = (subject: string, source: string, target: string): Promise<unknown> =>
-    copyIntoBundle(subject, source, tempDir, target).then(() => undefined, (error: unknown) => error);
+    copyIntoBundle(subject, { path: source, projectRoot: tempDir, namedBy: 'config' }, tempDir, target).then(() => undefined, (error: unknown) => error);
 
   /** Refuse the open-for-write of exactly `target` with `errno`; the returned restore lifts it. */
   const refuseWrite = (target: string, errno: 'ENOENT' | 'ENOSPC'): (() => void) => {
@@ -89,7 +89,7 @@ describe('copyIntoBundle', () => {
     await fs.mkdir(safePath.join(tempDir, 'outr'));
     await fs.writeFile(safePath.join(tempDir, 'outr', 'r.md'), 'earlier');
 
-    await copyIntoBundle("files: entry 'r.md'", source, tempDir, safePath.join(tempDir, 'outr', 'r.md'));
+    await copyIntoBundle("files: entry 'r.md'", { path: source, projectRoot: tempDir, namedBy: 'config' }, tempDir, safePath.join(tempDir, 'outr', 'r.md'));
 
     expect(await fs.readFile(safePath.join(tempDir, 'outr', 'r.md'), 'utf-8')).toBe('later');
   });
@@ -136,7 +136,7 @@ describe('copyIntoBundle', () => {
     const source = safePath.join(tempDir, 'c.md');
     await fs.writeFile(source, '# c');
 
-    await copyIntoBundle("files: entry 'c.md'", source, tempDir, safePath.join(tempDir, 'out4', 'deep', 'c.md'));
+    await copyIntoBundle("files: entry 'c.md'", { path: source, projectRoot: tempDir, namedBy: 'config' }, tempDir, safePath.join(tempDir, 'out4', 'deep', 'c.md'));
 
     expect(await fs.readFile(safePath.join(tempDir, 'out4', 'deep', 'c.md'), 'utf-8')).toBe('# c');
   });

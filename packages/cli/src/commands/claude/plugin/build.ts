@@ -7,12 +7,12 @@
  * imports pool skills (from dist/skills/) via the `skills:` selector.
  */
 
-import { conventionalSuiteProbe, getMarketplaceOutputDir, getPluginSourceDir, isSkillPackagingInputError, listPluginSourceSkillDirs, listUntrackedPluginSkillDirs, materializeIssue, packageSkillInto, packagingConfigToPackageOptions, pluginDirInMarketplace, skillNameToFsPath, stagedPathMapper, type ConventionalSuiteProbe, type DeclaredEvalSuite, type PackageSkillResult, type RunSkillRegistries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
+import { conventionalSuiteProbe, getMarketplaceOutputDir, getPluginSourceDir, isSkillPackagingInputError, listUntrackedPluginSkillDirs, materializeIssue, packageSkillInto, packagingConfigToPackageOptions, pluginDirInMarketplace, skillNameToFsPath, stagedPathMapper, type ConventionalSuiteProbe, type DeclaredEvalSuite, type PackageSkillResult, type RunSkillRegistries, type SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import { type ClaudeMarketplaceConfig, type ClaudeMarketplacePluginEntry, type ExternalPluginSource, type ProjectConfig, type SkillsConfig } from '@vibe-agent-toolkit/resources';
 import { buildReport, toFindings, type Finding, type Gate, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, compareCodeUnits, everyInOrder, foldedSegment, forEachInOrder, type FsSide, isSingleFsSegment, issueLocation, mapInOrder, safePath, shownName, type SideOfPath, sideWithin, toForwardSlash, VatError, withFsFault, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
-import { planTreeChanges, pathPresent, isTreeChangeResidue, writeFileUnder, applyTreePlan, direntKindFollowing, mkdir, readdir } from '@vibe-agent-toolkit/utils/io';
+import { planTreeChanges, pathPresent, isTreeChangeResidue, applyTreePlan, direntKindFollowing, mkdir, readdir } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../../utils/command-refusal.js';
@@ -26,11 +26,10 @@ import {
   issuesToRenderAtVerbosity,
 } from '../../../utils/issue-rendering.js';
 import { createLogger } from '../../../utils/logger.js';
-import { copyFileIntoMarketplace, copyTreeIntoMarketplace, writingMarketplace } from '../../../utils/marketplace-io.js';
+import { copyFileIntoMarketplace, copyTreeIntoMarketplace, writeComposed, writingMarketplace } from '../../../utils/marketplace-io.js';
 import { readPackageJsonOrAbsent } from '../../../utils/package-json.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
 import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
-import { shippedFile } from '../../../utils/shipped-input.js';
 import { collectDeclaredEvalSuites, mergeSkillPackagingConfig, pluginLocalSkillConfigEntry } from '../../../utils/skill-packaging-config.js';
 import { runSkillRegistries } from '../../../utils/skill-registries.js';
 import { isWithin } from '../../audit/distributed-tree.js';
@@ -43,7 +42,7 @@ import type { PluginBuildData } from './build-schema.js';
 import { buildMarketplaceJson, type MarketplaceJsonPluginEntry } from './marketplace-json.js';
 import { resolvePluginChangelogPath } from './plugin-changelog.js';
 import { applyPluginFiles, pluginFilesDest } from './plugin-files.js';
-import { assertMarketplacesMayShip } from './plugin-inputs.js';
+import { type PlannedPlugin, planPlugins } from './plugin-inputs.js';
 import { mergePluginJson, resolveVersion } from './plugin-json-merge.js';
 import {
   listPluginDirs,
@@ -52,7 +51,7 @@ import {
   verifyNoCaseCollidingPluginNames,
   verifyPluginDirCaseMatch,
 } from './plugin-validators.js';
-import { treeCopyPlugin, type TreeCopyResult } from './tree-copy.js';
+import { copyPlannedPlugin } from './tree-copy.js';
 
 export interface PluginBuildCommandOptions {
   marketplace?: string;
@@ -427,7 +426,9 @@ async function buildMarketplacesInRun(
   }
   verifyNoCaseCollidingPluginNames(allPluginNames);
 
-  assertMarketplacesMayShip(configDir, Object.entries(marketplaces).filter(([name]) => !options.marketplace || options.marketplace === name).map(([, config]) => config));
+  // Before any marketplace is written, so one refusal names what is wrong in all of them.
+  const chosen = Object.entries(marketplaces).filter(([name]) => !options.marketplace || options.marketplace === name).map(([, config]) => config);
+  const plannedPlugins = await planPlugins(configDir, chosen, (message) => logger.info(`warning: ${message}`));
 
   // In order, stopping at the first gated marketplace: each writes its own tree
   // and the log reads marketplace by marketplace.
@@ -451,6 +452,7 @@ async function buildMarketplacesInRun(
       projectSkills,
       suiteProbe,
       pluginDirNames,
+      plannedPlugins,
       outputs,
       logger,
       verbose,
@@ -633,7 +635,7 @@ async function copyDistributionFiles(
     // Absent is skipped once the project root's listing agrees (a wrong absent silently ships less); a file the OS will not let the build examine refuses.
     // The file is an input; the directories above it, and the root listed to confirm it absent, are the project the build writes into.
     if (pathPresent(srcPath, { follow: configDir }, sideWithin(srcPath, 'source', 'destination'), 'confirmed')) {
-      await copyFileIntoMarketplace(shippedFile(srcPath, configDir), { root: marketplaceDir, relative: file }, issueLocation(srcPath, configDir), issueLocation(safePath.join(marketplaceDir, file), configDir));
+      await copyFileIntoMarketplace({ path: srcPath, projectRoot: configDir, namedBy: file === 'LICENSE' ? 'fixed' : 'config' }, { root: marketplaceDir, relative: file }, issueLocation(srcPath, configDir), issueLocation(safePath.join(marketplaceDir, file), configDir));
       if (override) {
         logger.info(`   ${file} (from publish.${file === 'README.md' ? 'readme' : 'changelog'}: ${override})`);
       } else {
@@ -663,6 +665,8 @@ interface BuildMarketplaceInput {
   /** The run's conventional-suite probe, created once beside `projectSkills`. */
   suiteProbe: ConventionalSuiteProbe;
   pluginDirNames: PluginDirNames;
+  /** What each plugin's folder ships, by plugin name (see `planPlugins`). */
+  plannedPlugins: ReadonlyMap<string, PlannedPlugin>;
   /** What the run writes — its one declaration (see `buildClaudePluginMarketplaces`). */
   outputs: readonly string[];
   logger: ReturnType<typeof createLogger>;
@@ -739,7 +743,7 @@ function landedMarketplace(built: MarketplaceBuildResult, landedPath: (value: st
 
 /** The whole marketplace build, into `marketplaceDir`: its plan's staged tree. */
 async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir: string): Promise<MarketplaceBuildResult> {
-  const { name, config, availableSkills, configDir, skillsConfig, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } = input;
+  const { name, config, availableSkills, configDir, skillsConfig, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, plannedPlugins, outputs, logger, verbose } = input;
   const plugins: PluginBuildResult[] = [];
   const externalPlugins: ExternalPluginBuildResult[] = [];
 
@@ -767,8 +771,11 @@ async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir
       return true;
     }
 
+    const planned = plannedPlugins.get(pluginDef.name);
+    if (planned === undefined) throw new TypeError(`plugin build: plugin ${pluginDef.name} was not planned`);
     const outcome = await buildPlugin({
       marketplaceDir,
+      planned,
       pluginDef,
       marketplaceAvailable,
       configDir,
@@ -820,9 +827,7 @@ async function buildMarketplaceInto(input: BuildMarketplaceInput, marketplaceDir
     ],
   });
 
-  const marketplaceJsonPath = safePath.join(marketplaceDir, CLAUDE_PLUGIN_DIRNAME, 'marketplace.json');
-  await writingMarketplace(`write ${marketplaceJsonPath}`, () =>
-    writeFileUnder(marketplaceDir, `${CLAUDE_PLUGIN_DIRNAME}/marketplace.json`, JSON.stringify(marketplaceJson, null, 2), { existing: 'replace', writing: 'the marketplace manifest' }));
+  await writeManifest(marketplaceDir, 'marketplace.json', marketplaceJson, 'the marketplace manifest');
   logger.info(`   .claude-plugin/marketplace.json`);
 
   await copyDistributionFiles(marketplaceDir, configDir, config, logger);
@@ -904,6 +909,12 @@ function matchesSelector(skillName: string, selector: string): boolean {
   return true;
 }
 
+/** Write a manifest VAT generates into `.claude-plugin/` of `root`. */
+function writeManifest(root: string, name: string, manifest: object, writing: string): Promise<void> {
+  const relative = `${CLAUDE_PLUGIN_DIRNAME}/${name}`;
+  return writeComposed({ root, relative }, JSON.stringify(manifest, null, 2), writing, { side: 'destination', action: `write ${safePath.join(root, relative)}` });
+}
+
 async function writeMergedPluginJson(
   pluginDef: ClaudeMarketplacePluginEntry,
   authorJson: Record<string, unknown> | undefined,
@@ -922,9 +933,7 @@ async function writeMergedPluginJson(
     authorJson,
   });
   for (const w of warnings) logger.info(`warning: ${w}`);
-  const pluginJsonPath = safePath.join(pluginDir, CLAUDE_PLUGIN_DIRNAME, 'plugin.json');
-  await writingMarketplace(`write ${pluginJsonPath}`, () =>
-    writeFileUnder(pluginDir, `${CLAUDE_PLUGIN_DIRNAME}/plugin.json`, JSON.stringify(merged, null, 2), { existing: 'replace', writing: 'the merged plugin.json' }));
+  await writeManifest(pluginDir, 'plugin.json', merged, 'the merged plugin.json');
   logger.info(`         .claude-plugin/plugin.json`);
   return author;
 }
@@ -993,6 +1002,7 @@ async function copyPoolSkills(
     const destPath = safePath.join(pluginDir, 'skills', fsPath);
     // A file in dist/skills the OS will not read is on dist/skills' side of the run (`distSkillsSide`):
     // an input another build wrote (INPUT_UNREADABLE, fixed by rebuilding it), or this run's own output.
+    // eslint-disable-next-line ship/judged-copies-only -- a skill this project's build packaged, judged then
     await copyTreeIntoMarketplace(
       { path: skillDistPath, side: distSkillsSide(skillDistPath, outputs) },
       // From the plugin's own directory down: an earlier pool copy may have left a link on the way.
@@ -1020,12 +1030,12 @@ interface PluginLocalSkill {
 /**
  * Discover the plugin's own skills ONCE, resolving each one's declared name.
  *
- * Every later phase — the collision referee, the packager, and the tree-copy's
- * exclusion list — reads this one list, so "which directories under `skills/` are
+ * The directories are the ones the tree-copy was planned to leave out (`planPlugins`), and every
+ * later phase — the collision referee, the packager — reads this one list, so "which directories under `skills/` are
  * skills" has exactly one answer per build. Two independent listings is the shape
  * that lets a directory be excluded by one phase and skipped by the other.
  *
- * {@link listPluginSourceSkillDirs} supplies the directories: recursive (a nested
+ * `listPluginSourceSkillDirs` supplies the directories: recursive (a nested
  * `skills/<group>/<skill>/SKILL.md` is a skill Claude Code loads, so VAT packages
  * it) and filtered to the same git-visible file set the tree-copy sees (a
  * gitignored/untracked skill dir must not be published by one producer when the
@@ -1033,6 +1043,7 @@ interface PluginLocalSkill {
  */
 function discoverPluginLocalSkills(
   pluginSourceDir: string,
+  skillDirs: readonly string[],
   untrackedSkillDirs: readonly string[],
   run: SkillTextRun,
   logger: ReturnType<typeof createLogger>,
@@ -1050,7 +1061,7 @@ function discoverPluginLocalSkills(
   }
   // In order: a SKILL.md that will not read must be the first one named, deterministically.
   // The run's store serves, or its dispatcher parses, the plugin's SKILL.md reads: no pool beside the run's.
-  return mapInOrder(listPluginSourceSkillDirs(pluginSourceDir), async (skillDirPath) => {
+  return mapInOrder(skillDirs, async (skillDirPath) => {
     const skillSourceDir = safePath.join(pluginSourceDir, 'skills', skillDirPath);
     // Resolved through the SAME reader `vat skills build` and `vat verify` use — per-skill
     // config is keyed by name, so two answers would mean two effective configs.
@@ -1076,11 +1087,6 @@ function discoverPluginLocalSkills(
  * `input.skills` is the already-refereed set: pool-sourced collisions have been
  * filtered out by {@link resolveCollidingSkills} and are copied in by Phase 3
  * instead. Returns each packaged skill's result for error reporting.
- *
- * The returned list is also the ONLY definition of "which dirs under `skills/` did
- * the packager produce": the tree-copy exclusion list is derived from it (see
- * Phase 2b in {@link buildPlugin}), so a directory absent from it is a directory
- * the tree-copy still ships.
  */
 export async function packagePluginLocalSkills(input: {
   skills: readonly PluginLocalSkill[];
@@ -1384,6 +1390,7 @@ function warnOfUntrackedFiles(
 interface BuildPluginInput {
   /** The marketplace tree the plugin is built into: its plan's staged tree. */
   marketplaceDir: string;
+  planned: PlannedPlugin;
   pluginDef: ClaudeMarketplacePluginEntry;
   marketplaceAvailable: string[];
   configDir: string;
@@ -1410,7 +1417,7 @@ type PluginBuildOutcome =
   | { kind: 'gated'; failure: PluginGateFailure };
 
 async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome> {
-  const { marketplaceDir, pluginDef, marketplaceAvailable, configDir, skillsConfig, owner, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } =
+  const { marketplaceDir, planned, pluginDef, marketplaceAvailable, configDir, skillsConfig, owner, rootVersion, registries, projectSkills, suiteProbe, pluginDirNames, outputs, logger, verbose } =
     input;
   const pluginDir = pluginDirInMarketplace(marketplaceDir, pluginDef.name);
   const pluginSourceDir = getPluginSourceDir(configDir, pluginDef);
@@ -1448,7 +1455,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   // resolving each declared name. Every phase below reads this list.
   const untrackedSkillDirs = listUntrackedPluginSkillDirs(pluginSourceDir);
   const localSkills = pluginSourceExists
-    ? await discoverPluginLocalSkills(pluginSourceDir, untrackedSkillDirs, registries, logger)
+    ? await discoverPluginLocalSkills(pluginSourceDir, planned.skillDirs, untrackedSkillDirs, registries, logger)
     : [];
 
   // Phase 1.5: collision referee. Resolve the plugin's pool selector BEFORE the
@@ -1492,8 +1499,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
 
   // Phase 2a: PACKAGE each non-colliding plugin-local skill with the same packager
   // that produces pool skills — one production path for skills (see
-  // packagePluginLocalSkills); the packager owns files: semantics. Runs BEFORE
-  // the tree-copy so its exclusion list derives from what this produced.
+  // packagePluginLocalSkills); the packager owns files: semantics.
   const packagedLocalSkills = await packagePluginLocalSkills({
     skills: packageable,
     pluginDir,
@@ -1523,48 +1529,15 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   // hooks, agents, .mcp.json, root files), skipping .claude-plugin/ and respecting
   // .gitignore.
   //
-  // The exclusion list is the set of `skills/<dir>` entries some OTHER phase
-  // produces: the ones the packager just wrote (Phase 2a) plus the pool-sourced
-  // collisions Phase 3 copies in. Both halves come from the SAME Phase 1.4
-  // discovery, partitioned — never from a second listing of `skills/` — which is
-  // what makes "excluded here" and "produced elsewhere" the same set by
-  // construction. Two independent filters over the same directory would let a dir
-  // be excluded by one and skipped by the other, and it would then ship NOWHERE,
-  // with no diagnostic.
+  // The plan leaves out each directory of `planned.skillDirs`: the packager just wrote
+  // it (Phase 2a), or Phase 3 copies the pool's. Both read that one list, so none is
+  // left out here and produced nowhere.
   //
   // What remains for the tree-copy is everything under `skills/` that is NOT a
   // skill: a `shared/` helper dir, `_templates/`, or the bare PARENT segment of a
   // nested skill (`skills/group/` when the skill is `skills/group/nested/`). A
   // directory holding a SKILL.md is never copied verbatim at any depth.
-  const producedSkillDirs = [
-    ...packagedLocalSkills.map(({ skillDirPath }) => skillDirPath),
-    ...collidingSkills.map(({ skillDirPath }) => skillDirPath),
-  ];
-  // Typed as the tree-copy's own result so the no-source literal must carry
-  // EVERY field the copy returns: an untyped literal made `treeResult` a union
-  // that compiled while the reads below silently skipped a field only one arm had.
-  const treeResult: TreeCopyResult = pluginSourceExists
-    ? await treeCopyPlugin({
-        sourceDir: pluginSourceDir,
-        destDir: pluginDir,
-        excludeSkillDirs: producedSkillDirs,
-        ...(pluginDef.exclude ? { exclude: pluginDef.exclude } : {}),
-        warn: (m) => logger.info(`warning: ${m}`),
-      })
-    : {
-        commandsCopied: 0,
-        hooksCopied: 0,
-        agentsCopied: 0,
-        mcpCopied: 0,
-        filesCopied: 0,
-        // No source dir means the tree-copy never ran, so EVERY declared pattern
-        // matched nothing. Reporting `[]` here would make the one configuration
-        // in which `exclude:` is unambiguously dead the one configuration that
-        // says nothing about it.
-        unusedExcludePatterns: pluginDef.exclude ?? [],
-        symlinksCopied: [],
-        untrackedLeftOut: [],
-      };
+  const treeResult = await copyPlannedPlugin(planned.copy, pluginDir);
   for (const link of treeResult.symlinksCopied) {
     logger.info(`         ${link} (symlink, copied by content)`);
   }
@@ -1634,7 +1607,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   if (changelogPath) {
     const target = { root: pluginDir, relative: 'CHANGELOG.md' };
     await copyFileIntoMarketplace(
-      shippedFile(changelogPath, configDir),
+      { path: changelogPath, projectRoot: configDir, namedBy: 'config' },
       target,
       issueLocation(changelogPath, configDir),
       issueLocation(safePath.join(target.root, target.relative), configDir),

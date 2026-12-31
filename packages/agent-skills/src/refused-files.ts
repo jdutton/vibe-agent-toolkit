@@ -4,9 +4,10 @@ import { dirname } from 'node:path';
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { shippingRefusalText, type ShippingRefusal, whetherShips } from '@vibe-agent-toolkit/utils/git';
+import { shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
+import type { NamedFile } from './bundle-copy.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
 import type { RunSkillRegistries } from './validators/run-skill-registries.js';
 import { refusedCode } from './validators/walker-to-issues.js';
@@ -20,13 +21,12 @@ export interface RefusedFile {
 }
 
 /**
- * The file to read for one the config names, or why it may not ship.
+ * Which of the files the skill's config names may not ship, in their order.
  *
- * @param spelled - What the config spells of the path: all of it, or a pattern's fixed folder
+ * @param absFiles - Absolute, as named
  */
-export function judgeNamed(source: string | undefined, absFile: string, projectRoot: string, spelled: string = absFile): { readonly from: string } | RefusedFile {
-  const answer = whetherShips(absFile, { projectRoot, namedBy: { spelled } });
-  return 'from' in answer ? answer : { source, absFile: toForwardSlash(absFile), refusal: answer };
+export function refusedAmong(source: string | undefined, absFiles: readonly string[], question: ShippingQuestion): RefusedFile[] {
+  return whetherEachShips(absFiles, question).flatMap((answer, at) => ('why' in answer ? [{ source, absFile: toForwardSlash(absFiles[at] ?? ''), refusal: answer }] : []));
 }
 
 /** Turn refused files into findings, anchored at the path as named. A pattern that takes in git's own folder gets one, not one a file. */
@@ -41,13 +41,17 @@ export function refusedFilesToIssues(refused: readonly RefusedFile[], locationRo
 }
 
 /**
- * The file to read for a skill's `SKILL.md`, or why it may not ship.
- *
- * It is judged in the run's project where it lies in that, never in one found through the link that is judged.
+ * A skill's `SKILL.md`, as the file it is judged by: in the run's project where it lies in that, never in one found
+ * through the link that is judged.
  */
-export function judgeSkillFile(skillPath: string, registries: RunSkillRegistries): { readonly from: string } | RefusedFile {
+export function skillFileOf(skillPath: string, registries: RunSkillRegistries): NamedFile {
   const skillDir = dirname(skillPath);
   const runRoot = registries.registry.baseDir;
   const projectRoot = runRoot !== undefined && !relativeEscapesRoot(safePath.relative(runRoot, skillPath)) ? runRoot : findProjectRoot(skillDir) ?? skillDir;
-  return judgeNamed(undefined, skillPath, projectRoot);
+  return { path: skillPath, projectRoot, namedBy: 'fixed' };
+}
+
+/** The finding for a `SKILL.md` that may not ship; none for one that may. */
+export function skillFileIssues({ path, ...question }: NamedFile, locationRoot: string): ValidationIssue[] {
+  return refusedFilesToIssues(refusedAmong(undefined, [path], question), locationRoot);
 }

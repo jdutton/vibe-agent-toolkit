@@ -12,12 +12,13 @@ import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, type FsFaultError, isFsFaultError, isUnresolvableLinkError, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import type { ShippingQuestion } from '@vibe-agent-toolkit/utils/git';
 import { followedStatSync, followedKind, fileContentHash, lstat } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { copyIntoBundle } from './bundle-copy.js';
 import { isMachineFault, packagingInputError } from './packaging-errors.js';
-import { judgeNamed, refusedFilesToIssues, type RefusedFile } from './refused-files.js';
+import { refusedAmong, refusedFilesToIssues, type RefusedFile } from './refused-files.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
 import { isNeverPackagedBasename } from './validators/validation-rules.js';
 
@@ -165,9 +166,14 @@ function entrySubject(entry: SkillFileEntry, absPath: string, projectRoot: strin
   return `files: source '${entry.source}' resolved to ${anchoredPath(absPath, projectRoot)}`;
 }
 
-/** Copy one file a `files:` entry names into the bundle, each side's refusal coded as that side's. `from` is the file that was judged. */
-function copyEntryFile(entry: SkillFileEntry, { absSource, from }: { absSource: string; from: string }, bundle: { root: string; dest: string }, projectRoot: string): Promise<void> {
-  return copyIntoBundle(entrySubject(entry, absSource, projectRoot), from, bundle.root, bundle.dest);
+/** How a file the entry names is judged. */
+function namedIn(entry: SkillFileEntry, projectRoot: string): ShippingQuestion {
+  return { projectRoot, namedBy: isGlob(entry.source) ? 'pattern' : 'config' };
+}
+
+/** Copy one file a `files:` entry names into the bundle, each side's refusal coded as that side's. */
+function copyEntryFile(entry: SkillFileEntry, absSource: string, bundle: { root: string; dest: string }, projectRoot: string): Promise<void> {
+  return copyIntoBundle(entrySubject(entry, absSource, projectRoot), { path: absSource, ...namedIn(entry, projectRoot) }, bundle.root, bundle.dest);
 }
 
 /** One file a GLOB `files:` entry matched and the never-package list refused. */
@@ -637,12 +643,12 @@ async function copyNonGlobEntry(
       );
     }
   });
-  const judged = judgeNamed(entry.source, absoluteSource, projectRoot);
-  if ('refusal' in judged) return judged;
+  const [refused] = refusedAmong(entry.source, [absoluteSource], namedIn(entry, projectRoot));
+  if (refused !== undefined) return refused;
   // joinUnderRoot rejects a dest that escapes the skill output dir (absolute /
   // drive-letter / '..'), defense-in-depth beyond the schema refine.
   const absoluteDest = safePath.joinUnderRoot(skillOutputDir, entry.dest);
-  await copyEntryFile(entry, { absSource: absoluteSource, from: judged.from }, { root: skillOutputDir, dest: absoluteDest }, projectRoot);
+  await copyEntryFile(entry, absoluteSource, { root: skillOutputDir, dest: absoluteDest }, projectRoot);
   return { relDest: normalizeRelPath(entry.dest), absSource: absoluteSource, absDest: absoluteDest };
 }
 
@@ -654,8 +660,6 @@ interface GlobExpansion {
   allMatches: string[];
   /** Matches that may be packaged, base-relative (the copy's work list). */
   kept: string[];
-  /** The file each of `kept` was judged by, to be read for it. */
-  from: ReadonlyMap<string, string>;
   /**
    * Matches the never-package list refused, BASE-relative — the coordinate the
    * author wrote the glob in. Used only by the copy's error message, which is
@@ -742,14 +746,10 @@ async function expandGlobEntry(
   // decides what POLICY refuses to ship, this decides what the OS can copy at all.
   const { regular, nonRegular } = await partitionRegularFiles(allMatches, absoluteBase, unreadable);
   const { kept: packageable, dropped } = partitionNeverPackaged(regular);
-  const from = new Map<string, string>();
-  const refused: RefusedFile[] = [];
-  for (const rel of packageable) {
-    const judged = judgeNamed(entry.source, safePath.joinUnderRoot(absoluteBase, rel), projectRoot, absoluteBase);
-    if ('refusal' in judged) refused.push(judged);
-    else from.set(rel, judged.from);
-  }
-  const kept = [...from.keys()];
+  const absFileOf = (rel: string): string => toForwardSlash(safePath.joinUnderRoot(absoluteBase, rel));
+  const refused = refusedAmong(entry.source, packageable.map(absFileOf), namedIn(entry, projectRoot));
+  const refusedFiles = new Set(refused.map(({ absFile }) => absFile));
+  const kept = packageable.filter((rel) => !refusedFiles.has(absFileOf(rel)));
 
   const asMatchRecord = (rel: string): DroppedGlobMatch => ({
     source: entry.source,
@@ -757,7 +757,7 @@ async function expandGlobEntry(
     // relative to is known for certain, rather than re-derived by each
     // consumer from `dest` — a dest cannot be inverted back to a source once
     // the entry has rebased it.
-    absFile: toForwardSlash(safePath.joinUnderRoot(absoluteBase, rel)),
+    absFile: absFileOf(rel),
     dest: normalizeRelPath(safePath.join(entry.dest, rel)),
   });
 
@@ -770,7 +770,6 @@ async function expandGlobEntry(
     nonRegularRel: nonRegular,
     nonRegular: nonRegular.map(asMatchRecord),
     refused,
-    from,
   };
 }
 
@@ -805,7 +804,7 @@ async function copyGlobEntry(
   refused: RefusedFile[];
 }> {
   const {
-    absoluteBase, allMatches, kept: matches, droppedRel, dropped, nonRegularRel, nonRegular, refused, from,
+    absoluteBase, allMatches, kept: matches, droppedRel, dropped, nonRegularRel, nonRegular, refused,
   } = await expandGlobEntry(entry, projectRoot, (fault) => {
     throw fault;
   });
@@ -888,7 +887,7 @@ async function copyGlobEntry(
     // the author DECLARED and expects in the bundle, so shipping silently without
     // it would change the artifact behind their back. A non-regular match can
     // never be packaged at all, which is why that one degrades instead.
-    await copyEntryFile(entry, { absSource, from: from.get(rel) ?? absSource }, { root: skillOutputDir, dest: absDest }, projectRoot);
+    await copyEntryFile(entry, absSource, { root: skillOutputDir, dest: absDest }, projectRoot);
 
     copied.push(relDest);
     pairs.push({ absSource, absDest });
@@ -1042,8 +1041,8 @@ export async function collectPreBuildGlobFindings(
   await forEachInOrder(filesConfig, async (entry) => {
     if (!isGlob(entry.source)) {
       // A source that cannot be resolved is `validateFilesConfig`'s to report.
-      const judged = judgeNamed(entry.source, safePath.resolve(safePath.join(projectRoot, entry.source)), projectRoot);
-      if ('refusal' in judged && judged.refusal.why !== 'unreadable') refused.push(judged);
+      const judged = refusedAmong(entry.source, [safePath.resolve(safePath.join(projectRoot, entry.source))], namedIn(entry, projectRoot));
+      appendAll(refused, judged.filter(({ refusal }) => refusal.why !== 'unreadable'));
       return;
     }
     // A '..' segment in the magic remainder is a malformed pattern that

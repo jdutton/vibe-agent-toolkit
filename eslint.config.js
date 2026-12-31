@@ -14,6 +14,7 @@ import { gitignorePatterns, IGNORE_FILES, missingDeclaredTypes, programTaskRefus
 import { IO_FILES, SHIPPING_SCRIPTS } from './packages/dev-tools/src/io-boundary/io-set.cjs';
 import { rule as onlyInIoFiles } from './packages/dev-tools/src/io-boundary/only-in-io-files.cjs';
 import { REDUCE_SUBJECTS } from './packages/dev-tools/src/io-boundary/reduce-subjects.cjs';
+import { rule as judgedCopiesOnly, SHIPPING_FILES, SHIPPING_FUNCTIONS } from './packages/dev-tools/src/shipping/judged-copies-only.cjs';
 import localRules from './packages/utils/eslint/index.cjs';
 
 /**
@@ -1115,6 +1116,14 @@ export default [
       'eslint-comments/no-restricted-disable': ['error', 'io/only-in-io-files'],
     },
   },
+  // What VAT ships is copied by a function that asks whether it may, in the folders that build, package or publish. The
+  // four copies of VAT's own output each carry a described exemption where they are.
+  {
+    ...SHIPPING_FILES,
+    plugins: { ship: { rules: { 'judged-copies-only': judgedCopiesOnly } } },
+    rules: { 'ship/judged-copies-only': ['error', { functions: [] }] },
+  },
+  ...Object.entries(SHIPPING_FUNCTIONS).map(([file, functions]) => ({ files: [file], rules: { 'ship/judged-copies-only': ['error', { functions }] } })),
   // The git-silence classifier: the one file that may spell its two sentences (see GIT_NO_ANSWER_PROSE).
   {
     files: [GIT_NO_ANSWER_CLASSIFIER_FILE],

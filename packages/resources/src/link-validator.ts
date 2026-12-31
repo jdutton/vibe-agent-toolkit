@@ -30,10 +30,8 @@
  * is.** One fact judgement needs remains unfilled, and it is read at judgement
  * time through a direct import rather than through anything the judge is handed:
  *
- * - `whetherShips` — a `spawnSync` of `git check-ignore`, reached from
- *   {@link gitIgnoreSafetyIssue} for every existing local target whenever
- *   `skipGitIgnoreCheck !== true` and no {@link GitTracker} was supplied (a real
- *   configuration: the registry makes its tracker conditional).
+ * - `whetherShips` — asked by {@link gitIgnoreSafetyIssue} of every existing local
+ *   target unless `skipGitIgnoreCheck` is set. It states what it costs.
  *
  * That is the next column the fill should grow (ledger entry D9), and it is
  * explicitly not part of the realpath change. Until it is filled, judging a
@@ -47,7 +45,7 @@
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, issueLocation, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
 import { type GitTracker, isGitIgnored, shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherShips } from '@vibe-agent-toolkit/utils/git';
-import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
+import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DeferredArtifacts } from './deferred-artifacts.js';
 import type { NotAdmittedLog } from './not-admitted.js';
@@ -268,9 +266,8 @@ export interface LinkFactTables {
  *
  * ⚠️ **Withholding the handle does not make the judge I/O-free, and this type
  * must not be read as claiming it does.** The judge's own module imports
- * `whetherShips` directly, so {@link gitIgnoreSafetyIssue} still reaches
- * `spawnSync('git check-ignore')` without asking this bag for anything. See the
- * module docblock.
+ * `whetherShips` directly, so {@link gitIgnoreSafetyIssue} can still run git
+ * without asking this bag for anything. See the module docblock.
  */
 export interface JudgeLinkOptions extends LinkFactTables {
   /** Project root directory (for git-ignore checking) */
@@ -567,11 +564,8 @@ export function judgeOptionsFrom(
  *
  * ⚠️ **It is still not I/O-free.** With `skipGitIgnoreCheck` unset and a
  * `projectRoot` set, every *existing* local target reaches
- * {@link gitIgnoreSafetyIssue}, which calls `whetherShips` — a `spawnSync` of
- * `git check-ignore` — whenever no {@link GitTracker} was supplied. Judging a
- * large corpus therefore still interleaves that one spawn per existing target;
- * it is the last unfilled column (ledger entry D9), and it is not addressed
- * here.
+ * {@link gitIgnoreSafetyIssue}, which asks `whetherShips`: the last unfilled
+ * column (ledger entry D9), and it is not addressed here.
  *
  * @param entry - The link, its source file, and its one resolution
  * @param fragmentsByFile - Fragment index: file path → set of valid fragments (markdown slugs + HTML id/name)
@@ -969,8 +963,7 @@ export function deferredArtifactIssue(
  * is false this returns before touching `options.realpaths`, and the table it
  * would have read is legitimately empty.
  *
- * ⚠️ **It can still spawn.** With no {@link GitTracker} threaded in,
- * `whetherShips` runs `git check-ignore` per call — the one remaining unfilled
+ * ⚠️ **It can still spawn**, through `whetherShips` — the one remaining unfilled
  * column (ledger entry D9).
  */
 export function gitIgnoreSafetyIssue(
@@ -997,13 +990,40 @@ export function gitIgnoreSafetyIssue(
 
   // An ignored source can leak nothing, whatever its target is.
   const source = whetherShips(sourceFilePath, question);
-  if ('why' in source && source.why === 'ignored') return null;
+  if ('why' in source && isIgnored(source)) return null;
+
+  // Nothing ships from here, so a link to a folder is asked of the path as written alone.
+  if (refusal !== undefined && refusal.why !== 'unreadable' && fault === null && followedKindSync(resolvedTarget, options.projectRoot) === 'directory') {
+    return isIgnoredFolder(resolvedTarget, options) ? leakIssue(undefined, link, sourceFilePath, resolvedTarget, options) : null;
+  }
 
   // FAIL-CLOSED: a target git ignores is the leak itself (`LINK_TO_GITIGNORED`), whatever the OS says of where it leads,
   // so an adopter who downgrades `LINK_TARGET_UNREADABLE` silences only a target nobody can answer for.
   // Reported against this one link — never a reason to stop the run.
-  const isLeak = refusal?.why === 'ignored' || (refusal?.why === 'unreadable' && isGitIgnored(resolvedTarget, options.projectRoot));
-  if (!isLeak) return uncheckedTargetIssue(fault, refusal, link, sourceFilePath, resolvedTarget, options.projectRoot);
+  const isLeak = (refusal !== undefined && isIgnored(refusal)) || (refusal?.why === 'unreadable' && isGitIgnored(resolvedTarget, options.projectRoot));
+  return isLeak
+    ? leakIssue(refusal, link, sourceFilePath, resolvedTarget, options)
+    : uncheckedTargetIssue(fault, refusal, link, sourceFilePath, resolvedTarget, options.projectRoot);
+}
+
+/** Whether git ignores a folder, by the path as written. */
+function isIgnoredFolder(path: string, { gitTracker, projectRoot }: GitIgnoreCheckOptions & { projectRoot: string }): boolean {
+  return gitTracker === undefined ? isGitIgnored(path, projectRoot) : gitTracker.isIgnoredByActiveSet(path);
+}
+
+/** Whether git ignores the file, or a link on the way that nobody else then has. */
+function isIgnored({ why }: ShippingRefusal): boolean {
+  return why === 'ignored' || why === 'ignored-link';
+}
+
+/** The issue for a link to what git ignores: a leak, or the expected output of a declared build. */
+function leakIssue(
+  refusal: ShippingRefusal | undefined,
+  link: JudgedLink,
+  sourceFilePath: string,
+  resolvedTarget: string,
+  options: LinkPolicyOptions & { projectRoot: string },
+): ValidationIssue {
 
   // A files:-declared DEST that already exists on disk and is gitignored is
   // the expected post-build state of a materialized build artifact (gitignored
@@ -1043,9 +1063,8 @@ export function gitIgnoreSafetyIssue(
  * on), the existence/spelling fact out of `options.spellings`, and the
  * containment fact out of `options.realpaths`.
  *
- * It can still reach the filesystem, through {@link gitIgnoreSafetyIssue} —
- * `spawnSync('git check-ignore')` when no {@link GitTracker} was supplied. That
- * fact is not filled yet (ledger entry D9); do not describe this function as
+ * It can still reach the filesystem and git, through {@link gitIgnoreSafetyIssue}.
+ * That fact is not filled yet (ledger entry D9); do not describe this function as
  * free of I/O until it is.
  */
 function validateLocalFileLink(

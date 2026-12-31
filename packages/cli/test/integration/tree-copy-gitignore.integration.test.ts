@@ -6,7 +6,7 @@ import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
-import { treeCopyPlugin } from '../../src/commands/claude/plugin/tree-copy.js';
+import { treeCopyPlugin } from '../helpers/tree-copy.js';
 import { createTempDirTracker } from '../system/test-common.js';
 
 interface FixturePaths {

@@ -337,15 +337,10 @@ interface ExcludeMatcher {
  * snapshot); the third is pure path math.
  *
  * `gitignored` is neither, so it is read through {@link readShipping} at the
- * point the cascade reaches it. The oracle behind it is a `git check-ignore`
- * **subprocess** whenever no {@link GitTracker} was plumbed through (which is
- * the case for `extract-skill`'s lane), and the cascade reaches it only for
- * targets that survive all seven earlier discriminators. Filling it for every
- * row would spawn a process per directory target, per README, per
- * pattern-excluded path — paths asked about today only because they were never
- * asked about at all. Demand-reading keeps the *set of paths asked* identical
- * to the shipped behaviour, which is what lets this refactor claim
- * byte-identical output.
+ * point the cascade reaches it. The oracle behind it can run git
+ * (`whetherShips`), and the cascade reaches it only for targets that survive all
+ * seven earlier discriminators: a directory, a README or a pattern-excluded path
+ * is never asked about.
  *
  * ## Built per ask, not memoized — on purpose
  *
@@ -507,6 +502,7 @@ const UNREADABLE = 'unreadable-target';
 /** What a target that may not ship is excluded as, and so the code its finding has: the same for a file the config names. */
 export const REFUSED_AS: Readonly<Record<ShippingRefusal['why'], NonNullable<LinkResolution['excludeReason']>>> = {
   ignored: 'gitignored',
+  'ignored-link': 'gitignored',
   outside: OUTSIDE,
   git: OUTSIDE,
   repository: OUTSIDE,

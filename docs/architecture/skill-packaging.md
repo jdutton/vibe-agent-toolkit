@@ -94,40 +94,43 @@ That discovery — `listPluginSourceSkillDirs` in `packages/agent-skills/src/plu
 
 ### What a bundle may hold
 
-`whetherShips` (`@vibe-agent-toolkit/utils/git`) decides whether a file may go into something VAT builds. `validate`,
-`build`, `package`, `audit`, the plugin and marketplace builds and `publish` all ask it, and copy the file it answers with.
-(not enforced: a new copy has to ask it)
+`whetherEachShips` (`@vibe-agent-toolkit/utils/git`) decides whether a file may go into something VAT builds, and what to do
+where it may not. The two functions that copy such a file, `copyIntoBundle` and `copyFileIntoMarketplace`, ask it and copy
+the file it answers with, and so does what reads a text to ship it rewritten. The caller must say which project it is and who
+named the file. (enforced by: `ship/judged-copies-only`, for a write, a copy or an archive in the folders that build, package
+or publish; a new such folder has to be added to it)
 
-- **Git's own files never ship**, whoever names them: any path with a part named `.git`.
-- **A plain path that the config spells ships**, ignored or not: a build's output, a generated license. So does each file a
-  pattern matches with no link on the way.
-- **A symbolic link is judged by two facts:** which repository holds the link, and which holds what it leads to. They must be
-  the same one, for every link on the way. Then the file ships if git tracks it, or if it is untracked, not ignored and inside
-  the config's folder.
-- **What a document links to** is judged by the repository that holds the target: tracked, or untracked, not ignored and
-  inside the config's folder. A document may not go through an ignored link, which nobody else has.
-- **With no repository**, the link and what it leads to must both be inside the project's folder.
+It is asked about files. The first that applies decides:
 
-An ignored file behind a link ships in two cases, and only where the config names it:
+| Case | Answer |
+|---|---|
+| The path, or where a link on it leads, is in git's own folder | refused |
+| No link on the way, and the config or the plugin's folder names it | ships, ignored or not |
+| Git or the system gives no answer | refused |
+| The links and the file are not all in one repository | refused |
+| No repository: every link and the file are in the project's folder | ships, else refused |
+| The file is ignored | refused |
+| It is untracked, and outside the config's folder | refused |
+| A document names it through a link that is itself ignored | refused: nobody else has that link |
+| Otherwise | ships |
 
-- **An installed package.** The one link on the way stands under a `node_modules`, and leads to another place under a
-  `node_modules`, or into a folder whose `package.json` git tracks (a workspace package, its build output too).
-- **A build's own output.** The config spells a path in an ignored folder, and the link and the file are both in that folder.
+So an ignored file ships only where the config or a plugin's own folder holds it by a path with no link on it. What made the
+link does not matter: a package manager's, a workspace's and a build's own link are judged as any other. Links above the
+project's folder are not judged: the user opened the project through them. A Windows junction is a link. Letter case, the
+Unicode form and Windows short names give the answer of the name on disk.
 
-If git gives no answer, a linked path or a document's target is refused, and the finding says so. Links above the project's
-own folder are not judged: the user opened it through them.
+- **A plugin's `source:` that is a link** must lead to a folder of the same repository that git tracks a file in. Each file in
+  it is then judged by itself. A link that leaves the plugin's folder is refused whatever it leads to.
+- **All at once:** a marketplace's named files and its plugins' folders are judged before either is written, and the files a
+  publish adds before it copies the build.
+- **A refused build leaves the output of the one before it.**
+- `validation.severity` and `validation.allow` silence the finding. The file still does not ship.
 
-Limits:
+What this does not see: a hard link, a folder swapped between the question and the copy, a git folder kept under another name
+(`git init --separate-git-dir`), and an ignored file where no repository says so. `validate` and `audit` do not look inside a
+plugin's folder; its build does. The resource compiler does not ask yet: [known defects](../contributing/known-defects.md).
 
-- Letter case: a path spelled in another case than git records is asked about as written.
-- A submodule is asked as the repository it is. A link from the parent into it is refused.
-- A package outside the repository is refused, as `npm link` and a pnpm store outside the project make.
-- An ignored file in a folder that holds only ignored files makes git list the folder as ignored. A new file there is called
-  ignored until git lists again.
-- The resource compiler does not ask yet: [known defects](../contributing/known-defects.md).
-
-The plugin tree copy lists tracked files and follows a link only to a file it already ships. Skill sources from npm, a URL or
-a workspace refuse every link, and a published tree keeps links as links.
+Skill sources from npm, a URL or a workspace refuse every link, and a published tree keeps links as links.
 
 ### The collision referee
 

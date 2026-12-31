@@ -249,7 +249,7 @@ function createGitignoredDestFixture(): { tmpDir: string; destRel: string } {
   return { tmpDir, destRel };
 }
 
-const IGNORED: ShippingRefusal = { why: 'ignored', byLink: false };
+const IGNORED: ShippingRefusal = { why: 'ignored', namedBy: 'document', byLink: false };
 
 /** Only this file is ignored. */
 function ignoreOnly(ignored: string): void {
@@ -1223,12 +1223,13 @@ describe('walkLinkGraph', () => {
     it.each([
       ['outside', 'outside-project', 'LINK_OUTSIDE_PROJECT'],
       ['ignored', 'gitignored', 'LINK_TO_GITIGNORED_FILE'],
+      ['ignored-link', 'gitignored', 'LINK_TO_GITIGNORED_FILE'],
       ['no-answer', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
       ['unreadable', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
       ...(['git', 'repository', 'untracked'] as const).map((why) => [why, 'outside-project', 'LINK_OUTSIDE_PROJECT'] as const),
     ] as const)('does not bundle a target that may not ship, and says why: %s', (why, reason, code) => {
       const { root, skillPath, registry } = createOnDiskChain();
-      vi.mocked(whetherShips).mockReturnValue({ why, byLink: true });
+      vi.mocked(whetherShips).mockReturnValue({ why, namedBy: 'document', byLink: true });
 
       const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({ projectRoot: root, skillRootPath: skillPath }));
 
@@ -1236,7 +1237,7 @@ describe('walkLinkGraph', () => {
       expect(result.excludedReferences.map((r) => r.excludeReason)).toEqual([reason]);
       const [issue] = walkerExclusionsToIssues(result.excludedReferences, root);
       expect(issue?.code).toBe(code);
-      expect(issue?.message).toContain(shippingRefusalText({ why, byLink: true }, root));
+      expect(issue?.message).toContain(shippingRefusalText({ why, namedBy: 'document', byLink: true }, root));
     });
 
     // ------------------------------------------------------------------

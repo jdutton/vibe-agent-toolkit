@@ -107,7 +107,7 @@ function argumentPath(path: string): FsFaultContext {
  * What an absent input means at its call site: who named it — the refusal table decides
  * the code from that — and the sentence naming the remedy.
  */
-interface AbsentInput {
+export interface AbsentInput {
   readonly origin: SourceOrigin;
   readonly message: string;
 }

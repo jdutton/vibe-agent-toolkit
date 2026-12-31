@@ -30,12 +30,17 @@ const REFUSED: Readonly<Record<string, readonly [target: string, why: string]>> 
   'plug/CHANGELOG.md': ['../hidden/h.md', 'to hidden/h.md'],
   'plug/.claude-plugin/plugin.json': ['../../hidden/d.json', 'to hidden/d.json'],
   linked: ['../outside', 'outside the project'],
+  // Built output, by a link beside it.
+  'out/latest.txt': ['named.txt', 'to out/named.txt'],
   LICENSE: ['hidden/t.txt', 'to hidden/t.txt'],
   'legal.txt': ['hidden/t.txt', 'to hidden/t.txt'],
   'readme.md': ['hidden/h.md', 'to hidden/h.md'],
   // An ignored link, found by its default name.
   'CHANGELOG.md': ['../outside/c.txt', 'outside the project'],
 };
+/** A folder git holds and a link has since replaced: a file of it leads where no document or config says. */
+const SWAPPED = 'plug/assets/a.txt is reached by a symbolic link that leads to hidden/assets/a.txt';
+const LEAVES = "'commands/away.txt' points outside the plugin source";
 const manifest = (mark: string): string => JSON.stringify({ name: 'plug', description: mark });
 const configOf = (publish: object, plugins: readonly object[]): string => JSON.stringify({ claude: { marketplaces: { m: { owner: { name: 'o' }, publish, plugins } } } });
 const entries = (...sources: string[]): object[] => sources.map((source, at) => ({ source, dest: `x${String(at)}.txt` }));
@@ -65,13 +70,16 @@ describe.skipIf(LINKS === null)('what a plugin may hold', () => {
     return { at, vat: (args) => runVat(args, { cwd: at, out: safePath.join(at, 'dist'), cache: safePath.join(temp, 'cache') }) };
   }
 
-  it('names every refused file at once, in validate as in build', async () => {
-    const { vat } = plant('refused', {
+  it('names every refused file at once, in validate as in build, and a build those in a plugin too', async () => {
+    const { at, vat } = plant('refused', {
       'vibe-agent-toolkit.config.yaml': configOf({ readme: 'readme.md', license: './legal.txt' }, [
-        { name: 'plug', source: 'plug', skills: [], exclude: ['CHANGELOG.md'], files: entries('named.txt', 'away.txt', 'git.txt') },
+        { name: 'plug', source: 'plug', skills: [], exclude: ['CHANGELOG.md'], files: entries('named.txt', 'away.txt', 'git.txt', 'out/latest.txt') },
         { name: 'other', source: 'linked', skills: [] },
       ]),
-    }, Object.fromEntries(Object.entries(REFUSED).map(([path, [target]]) => [path, target])));
+      'out/named.txt': SECRET, 'hidden/assets/a.txt': SECRET, 'plug/assets/a.txt': OPEN,
+    }, { ...Object.fromEntries(Object.entries(REFUSED).map(([path, [target]]) => [path, target])), 'plug/commands/away.txt': '../../../outside/c.txt' });
+    rmSync(safePath.join(at, 'plug/assets'), { recursive: true });
+    if (LINKS !== null) makeLinks(LINKS, at, { 'plug/assets': '../hidden/assets' });
     for (const command of [['validate'], ['build'], ['claude', 'plugin', 'build']]) {
       const { status, said, shipped } = await vat(command);
       expect(Object.values(shipped), said).not.toContain(SECRET);
@@ -80,10 +88,12 @@ describe.skipIf(LINKS === null)('what a plugin may hold', () => {
       expect(said).not.toContain(SECRET);
       const flat = said.replaceAll(/\s+/g, ' ');
       expect(Object.entries(REFUSED).filter(([path, [, why]]) => !flat.includes(`${path} is reached by a symbolic link that leads ${why}`)).map(([path]) => path)).toEqual([]);
+      const isBuild = command[0] !== 'validate';
+      expect([flat.includes(SWAPPED), flat.includes(LEAVES)], said).toEqual([isBuild, isBuild]);
     }
   });
 
-  it('refuses a license, readme or changelog that became such a link after the build: publish', async () => {
+  it('names a license, readme and changelog that became such links after the build: publish', async () => {
     const { at, vat } = plant('published', {
       'legal.txt': OPEN, 'notes.md': `## [Unreleased]\n\n- ${OPEN}\n`, 'readme.md': OPEN,
       'vibe-agent-toolkit.config.yaml': configOf({ license: './legal.txt', changelog: 'notes.md', readme: 'readme.md' }, [{ name: 'plug', source: 'plug', skills: [] }]),
@@ -95,14 +105,25 @@ describe.skipIf(LINKS === null)('what a plugin may hold', () => {
     expect(built.status, built.said).toBe(0);
     const before = await vat(PUBLISH);
     expect(before.status, before.said).toBe(0);
-    for (const [path, target] of Object.entries({ 'legal.txt': 'hidden/t.txt', 'notes.md': 'hidden/notes.md', 'readme.md': 'hidden/h.md' })) {
-      rmSync(safePath.join(at, path));
-      if (LINKS !== null) makeLinks(LINKS, at, { [path]: target });
-      const { status, said } = await vat(PUBLISH);
+    const turned = { 'legal.txt': 'hidden/t.txt', 'notes.md': 'hidden/notes.md', 'readme.md': 'hidden/h.md' };
+    for (const path of Object.keys(turned)) rmSync(safePath.join(at, path));
+    if (LINKS !== null) makeLinks(LINKS, at, turned);
+    const { status, said } = await vat(PUBLISH);
+    expect(status, said).toBe(2);
+    expect(said).not.toContain(SECRET);
+    const flat = said.replaceAll(/\s+/g, ' ');
+    expect(Object.entries(turned).filter(([path, target]) => !flat.includes(`${path} is reached by a symbolic link that leads to ${target}`))).toEqual([]);
+  });
+
+  it('refuses a link from a plugin to a file nobody committed, with a repository and without', async () => {
+    const { at, vat } = plant('stray', { 'vibe-agent-toolkit.config.yaml': configOf({}, [{ name: 'plug', source: 'plug', skills: [] }]) }, { 'plug/commands/note.txt': '../../loose.txt' });
+    writeFileTree(at, { 'loose.txt': SECRET });
+    for (const hasRepository of [true, false]) {
+      if (!hasRepository) rmSync(safePath.join(at, '.git'), { recursive: true });
+      const { status, said, shipped } = await vat(['build']);
       expect(status, said).toBe(2);
-      expect(said.replaceAll(/\s+/g, ' ')).toContain(`${path} is reached by a symbolic link that leads to ${target}`);
-      rmSync(safePath.join(at, path));
-      writeFileTree(at, { [path]: `## [Unreleased]\n\n- ${OPEN}\n` });
+      expect(shipped).toEqual({});
+      expect(said).toContain("'commands/note.txt' points outside the plugin source");
     }
   });
 
@@ -122,13 +143,13 @@ describe.skipIf(LINKS === null)('what a plugin may hold', () => {
       'out/named.txt': OPEN, 'README.md': OPEN, 'plug/CHANGELOG.md': OPEN, 'plug/.claude-plugin/plugin.json': manifest(OPEN),
       'folder/open.txt': OPEN, 'folder/.env': SECRET, 'folder/commands/c.md': '---\ndescription: d\n---\nHi\n',
       'vibe-agent-toolkit.config.yaml': configOf({ license: './open.txt' }, [
-        { name: 'plug', source: 'plug', skills: [], files: [{ source: 'by-link.txt', dest: 'link.txt' }, { source: 'out/named.txt', dest: 'named.txt' }, { source: 'out/latest.txt', dest: 'latest.txt' }] },
+        { name: 'plug', source: 'plug', skills: [], files: [{ source: 'by-link.txt', dest: 'link.txt' }, { source: 'out/named.txt', dest: 'named.txt' }] },
         { name: 'other', source: 'linked', skills: [] },
       ]),
-    }, { 'by-link.txt': 'open.txt', LICENSE: 'open.txt', linked: 'folder', 'out/latest.txt': 'named.txt' });
+    }, { 'by-link.txt': 'open.txt', LICENSE: 'open.txt', linked: 'folder' });
     const { status, said, shipped } = await vat(['build']);
     expect(status, said).toBe(0);
     expect(Object.values(shipped)).not.toContain(SECRET);
-    expect(new Set(Object.keys(shipped).map((path) => basename(path)))).toEqual(new Set(['CHANGELOG.md', 'LICENSE', 'README.md', 'latest.txt', 'link.txt', 'named.txt', 'open.txt', 'plugin.json']));
+    expect(new Set(Object.keys(shipped).map((path) => basename(path)))).toEqual(new Set(['CHANGELOG.md', 'LICENSE', 'README.md', 'link.txt', 'named.txt', 'open.txt', 'plugin.json']));
   });
 });

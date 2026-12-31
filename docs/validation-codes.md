@@ -29,9 +29,9 @@ skills:
         severity:
           LINK_DROPPED_BY_DEPTH: error
         allow:
-          LINK_TO_GITIGNORED_FILE:
-            - paths: ["internal/*.json"]
-              reason: "generated at install time, deliberately untracked"
+          LINK_DROPPED_BY_DEPTH:
+            - paths: ["references/history.md"]
+              reason: "deep background, left out on purpose"
               expires: "2026-09-30"
           SKILL_LENGTH_EXCEEDS_RECOMMENDED:
             - reason: "whole-skill concern; paths defaults to ['**/*']"
@@ -106,7 +106,7 @@ once in each code's section below (linked from the `Code` cell).
 | [`LINK_TO_UNBUNDLED_DIRECTORY`](#link_to_unbundled_directory) | warning | Markdown link targets a directory; directories are never bundled, so the target did not ship and the packaged link points at nothing. | Link the specific file inside the directory that the prose means — a directory cannot be packaged, and VAT does not resolve one to an index file. Set severity.LINK_TO_UNBUNDLED_DIRECTORY to ignore if the link is meant for a reader browsing the repository rather than for the packaged bundle. |
 | [`LINK_TO_NAVIGATION_FILE`](#link_to_navigation_file) | warning | Markdown link targets a navigation file (README.md, index.md, etc.) which was excluded from the bundle. | Link to the specific content instead of the navigation file, or set severity.LINK_TO_NAVIGATION_FILE to ignore if this is intentional. |
 | [`LINK_TO_AGENT_INSTRUCTION_FILE`](#link_to_agent_instruction_file) | error | Markdown link targets a repo-internal agent-instruction file (CLAUDE.md, AGENTS.md, GEMINI.md) that no explicit files: entry declares; it is not bundled and the link is stripped from the packaged content. | Link the specific content the file describes; point the link at the file's canonical home as an absolute URL; or extract the shared part into a document intended for distribution. To ship the file deliberately, name it in an explicit (non-glob) skills.config.<name>.files entry — the file is then bundled and this link is rewritten to the declared dest. |
-| [`LINK_TO_GITIGNORED_FILE`](#link_to_gitignored_file) | error | Markdown link targets a gitignored file; risks leaking ignored data into the bundle. | Link to a file git does not ignore, or remove the link. If the file is meant to ship, a build artifact say, name the file itself under skills.config.<name>.files. Allow the specific path via validation.allow if the risk has been reviewed. |
+| [`LINK_TO_GITIGNORED_FILE`](#link_to_gitignored_file) | error | Markdown link targets a gitignored file; risks leaking ignored data into the bundle. | Link to a file git does not ignore, or remove the link. If the file is meant to ship, a build artifact say, name the file itself under skills.config.<name>.files. validation.allow silences the finding; the file still does not ship. |
 | [`LINK_MISSING_TARGET`](#link_missing_target) | error | Markdown link target does not exist on disk and is not a declared build artifact. | Fix the link path, create the file, or declare it under skills.config.<name>.files as a build artifact. |
 | [`LINK_TARGET_UNREADABLE`](#link_target_unreadable) | error | Markdown link target could not be checked: a read failure along its path left its existence, spelling, and anchor all unverified, and — when packaging — the target was not bundled either. Usually permissions; sometimes a transient errno (EMFILE/ENFILE/EAGAIN/EBUSY/ETXTBSY — re-run before investigating), a change racing the walk, or a target that is not a regular file (a named pipe, socket or device), refused unread. | Re-run first if the errno looks transient (EMFILE/ENFILE/EAGAIN/EBUSY/ETXTBSY) — the target may check out clean on a second pass. Otherwise fix the permissions on the path, link a regular file in place of a named pipe, socket or device, or investigate what changed mid-walk, then re-run. Set severity.LINK_TARGET_UNREADABLE to warning if a corpus is expected to contain entries the walk cannot read. What a downgrade costs: a target git ignores as written is still LINK_TO_GITIGNORED when its resolution fails (the leak check fails closed), but the gitignore check of a tracked path whose link hops the OS would not resolve is skipped with only this finding to show for it. |
 | [`LINK_DEFERRED_ARTIFACT`](#link_deferred_artifact) | info | Link targets a deferred build artifact declared in the skill files: config; it will exist after the build materializes it. | No action needed if the files: entry is correct. To silence, set validation.severity.LINK_DEFERRED_ARTIFACT: ignore. |
@@ -226,8 +226,8 @@ Static-analysis codes that fire anywhere markdown is analyzed — `vat resources
 - **Default:** `error`
 - **What:** Markdown link targets a gitignored file; risks leaking ignored data into the bundle. Exempt when the target is declared under `skills.config.<name>.files` — a materialized, gitignored build artifact (e.g. a `dist/` output copied by a `files:` entry) is the expected post-build state, not a leak, and is downgraded to [`LINK_DEFERRED_ARTIFACT`](#link_deferred_artifact) instead.
 - **Why it matters:** Gitignored files are typically excluded for a reason — generated artifacts, secrets, or local-only state. Bundling them could expose sensitive data or break portability for anyone cloning the repo. Building the project must not turn a passing `vat skills validate` run red on artifacts whose gitignored-ness is by design.
-- **Through a symbolic link:** a link that leads to an ignored file is this finding, and so is a `files:` entry or a `SKILL.md` that is one: [what a bundle may hold](architecture/skill-packaging.md#what-a-bundle-may-hold).
-- **Fix:** Link to a file git does not ignore, or remove the link. If the file is meant to ship, a build artifact say, name the file itself under `skills.config.<name>.files`. Allow the specific path via `validation.allow` if the risk has been reviewed.
+- **Through a symbolic link:** a link that leads to an ignored file is this finding, and so is a `files:` entry or a `SKILL.md` that is one, and a document's link through a symbolic link that is itself ignored: [what a bundle may hold](architecture/skill-packaging.md#what-a-bundle-may-hold).
+- **Fix:** Link to a file git does not ignore, or remove the link. If the file is meant to ship, a build artifact say, name the file itself under `skills.config.<name>.files`. `validation.allow` silences the finding; the file still does not ship.
 
 ### `LINK_MISSING_TARGET`
 

@@ -63,7 +63,7 @@ function makeOptions(overrides: Partial<GitIgnoreCheckOptions> = {}): GitIgnoreC
 
 /** One file may not ship. */
 function refuseOnly(refused: string, why: ShippingRefusal['why'], byLink = false): void {
-  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, byLink } : { from: path }));
+  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, namedBy: 'document', byLink } : { from: path }));
 }
 
 /** A DeferredArtifacts model whose only entry's `dest` is `relPath` (project-root-relative). */

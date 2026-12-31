@@ -323,6 +323,7 @@ const GIT_EXPORTS = [
   'runGitBytes',
   'runGitOrThrow',
   'shippingRefusalText',
+  'whetherEachShips',
   'whetherShips',
   'withGitSnapshotCache',
 ];
@@ -609,6 +610,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'NonInteractiveGitOverrides',
     'ParsedGitUrl',
     'ShippingAnswer',
+    'ShippingNamer',
     'ShippingQuestion',
     'ShippingRefusal',
   ],
