@@ -3,12 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { composePublishTree, type ComposeOptions } from '../../../../src/commands/claude/marketplace/publish-tree.js';
 import { refusalCodeOf } from '../../../../src/utils/command-refusal.js';
 import { ENCODINGS_REFUSED_AS_SHIPPED } from '../../../helpers/encoded-json.js';
+import { commitTestFixture } from '../../../test-helpers.js';
 
 function makeTempDir(tempDirs: string[]): string {
   const dir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-publish-tree-'));
@@ -60,10 +61,32 @@ async function deriveVersionFor(
   });
 }
 
+const LINKS = symlinkCapability();
+/** Each file a publish takes by the name its config gives. */
+const NAMED: [string, Partial<ComposeOptions>][] = [
+  ['readme', { readme: { sourcePath: 'NAMED.md' } }],
+  ['changelog', { changelog: { sourcePath: 'NAMED.md' } }],
+  ['license', { license: { type: 'file', filePath: 'NAMED.md' } }],
+];
+const PUBLISHED = ['README.md', 'CHANGELOG.md', 'LICENSE'];
+
+/** Publishing a file by a name that is a link: to one git keeps to itself, or to one it tracks. */
+function publishThroughLink(tempDirs: string[], named: Partial<ComposeOptions>, target: '.git/own.md' | 'tracked.md'): { outputDir: string; compose: () => Promise<unknown> } {
+  const configDir = makeTempDir(tempDirs);
+  const outputDir = makeTempDir(tempDirs);
+  const marketplaceName = seedMarketplaceBuild(configDir);
+  writeFileSync(safePath.join(configDir, 'tracked.md'), '## [Unreleased]\n- Feature\n');
+  commitTestFixture(configDir);
+  writeFileSync(safePath.join(configDir, '.git/own.md'), '## [Unreleased]\n- made-up-secret\n');
+  if (LINKS !== null) createSymlink(LINKS, target, safePath.join(configDir, 'NAMED.md'), 'file');
+  return { outputDir, compose: () => composePublishTree({ marketplaceName, configDir, outputDir, ...named }) };
+}
+
 describe('publish-tree', () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     for (const dir of tempDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -103,6 +126,37 @@ describe('publish-tree', () => {
     // Release notes still flow to the commit body via changelogDelta.
     expect(result.changelogDelta).toContain('### Added');
     expect(result.changelogDelta).toContain('- Feature');
+  });
+
+  it.skipIf(LINKS === null).each(NAMED)('publishes no %s that is a link out of the project', async (_what, named) => {
+    if (LINKS === null) return;
+    const base = makeTempDir(tempDirs);
+    const outputDir = makeTempDir(tempDirs);
+    const configDir = safePath.join(base, 'project');
+    const marketplaceName = seedMarketplaceBuild(configDir);
+    writeFileSync(safePath.join(base, 'away.md'), '## [Unreleased]\n- made-up-secret\n');
+    createSymlink(LINKS, '../away.md', safePath.join(configDir, 'NAMED.md'), 'file');
+
+    await expect(composePublishTree({ marketplaceName, configDir, outputDir, ...named })).rejects.toThrow('NAMED.md is reached by a symbolic link that leads outside the project');
+    expect(PUBLISHED.filter((name) => existsSync(safePath.join(outputDir, name)))).toEqual([]);
+  });
+
+  it.skipIf(LINKS === null).each(NAMED)("publishes no %s that is a link to git's own folder", async (_what, named) => {
+    const { outputDir, compose } = publishThroughLink(tempDirs, named, '.git/own.md');
+    await expect(compose()).rejects.toThrow('NAMED.md is reached by a symbolic link that leads to .git/own.md');
+    expect(PUBLISHED.filter((name) => existsSync(safePath.join(outputDir, name)))).toEqual([]);
+  });
+
+  it.skipIf(LINKS === null).each(NAMED)('publishes no %s that is a link where there is no git to ask', async (_what, named) => {
+    const { outputDir, compose } = publishThroughLink(tempDirs, named, 'tracked.md');
+    vi.stubEnv('PATH', safePath.join(outputDir, 'no-programs'));
+    await expect(compose()).rejects.toThrow('git gave no answer');
+    expect(PUBLISHED.filter((name) => existsSync(safePath.join(outputDir, name)))).toEqual([]);
+  });
+
+  it.skipIf(LINKS === null).each(NAMED)('publishes a %s that is a link to a tracked file', async (_what, named) => {
+    const { compose } = publishThroughLink(tempDirs, named, 'tracked.md');
+    await expect(compose()).resolves.toBeDefined();
   });
 
   it('should fail when build output does not exist', async () => {

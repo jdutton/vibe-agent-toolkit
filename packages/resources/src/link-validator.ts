@@ -30,7 +30,7 @@
  * is.** One fact judgement needs remains unfilled, and it is read at judgement
  * time through a direct import rather than through anything the judge is handed:
  *
- * - `isGitIgnored` — a `spawnSync` of `git check-ignore`, reached from
+ * - `whetherShips` — a `spawnSync` of `git check-ignore`, reached from
  *   {@link gitIgnoreSafetyIssue} for every existing local target whenever
  *   `skipGitIgnoreCheck !== true` and no {@link GitTracker} was supplied (a real
  *   configuration: the registry makes its tracker conditional).
@@ -46,10 +46,7 @@
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, issueLocation, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
-import {
-  isGitIgnored,
-  type GitTracker,
-} from '@vibe-agent-toolkit/utils/git';
+import { type GitTracker, isGitIgnored, shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherShips } from '@vibe-agent-toolkit/utils/git';
 import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 
 import type { DeferredArtifacts } from './deferred-artifacts.js';
@@ -271,7 +268,7 @@ export interface LinkFactTables {
  *
  * ⚠️ **Withholding the handle does not make the judge I/O-free, and this type
  * must not be read as claiming it does.** The judge's own module imports
- * `isGitIgnored` directly, so {@link gitIgnoreSafetyIssue} still reaches
+ * `whetherShips` directly, so {@link gitIgnoreSafetyIssue} still reaches
  * `spawnSync('git check-ignore')` without asking this bag for anything. See the
  * module docblock.
  */
@@ -570,7 +567,7 @@ export function judgeOptionsFrom(
  *
  * ⚠️ **It is still not I/O-free.** With `skipGitIgnoreCheck` unset and a
  * `projectRoot` set, every *existing* local target reaches
- * {@link gitIgnoreSafetyIssue}, which calls `isGitIgnored` — a `spawnSync` of
+ * {@link gitIgnoreSafetyIssue}, which calls `whetherShips` — a `spawnSync` of
  * `git check-ignore` — whenever no {@link GitTracker} was supplied. Judging a
  * large corpus therefore still interleaves that one spawn per existing target;
  * it is the last unfilled column (ledger entry D9), and it is not addressed
@@ -973,7 +970,7 @@ export function deferredArtifactIssue(
  * would have read is legitimately empty.
  *
  * ⚠️ **It can still spawn.** With no {@link GitTracker} threaded in,
- * `isGitIgnored` runs `git check-ignore` per call — the one remaining unfilled
+ * `whetherShips` runs `git check-ignore` per call — the one remaining unfilled
  * column (ledger entry D9).
  */
 export function gitIgnoreSafetyIssue(
@@ -992,50 +989,21 @@ export function gitIgnoreSafetyIssue(
     return null;
   }
 
-  // Prefer the O(1) active-set lookup on the shared GitTracker (no spawn) — the
-  // in-repo path, and the only cheap one.
-  //
-  // ⚠️ **The out-of-root path is not cheap, and this comment used to claim it
-  // was** ("safe for the rare out-of-project case", unmeasured). Measured
-  // on the D9 parity fixture: an out-of-root path costs **185–427 ms**
-  // against **12–28 ms** for every in-repo path — an order of magnitude, per
-  // path. `isIgnoredByActiveSet` delegates to `isIgnored` outside the project
-  // root, and `isIgnored`'s exit-128 recovery walk spawns `git check-ignore`
-  // once per ancestor up to `/`. The cost lives on that function's own docstring
-  // in `@vibe-agent-toolkit/utils` (`git-tracker.ts`); do not restate the
-  // mechanism here, and do not assert cheapness — asserting it is how the next
-  // reader skips the measurement.
-  //
-  // Correct either way, and mostly off the expensive path AT THIS SITE: the
-  // `isWithinProjectFrom` guard above already returned for an out-of-project
-  // `resolvedTarget`. `sourceFilePath` carries no such guard, so the first call
-  // below can still take it. Any lane feeding out-of-root paths in bulk keeps
-  // the per-path spawn.
-  //
-  // When no tracker is threaded in, fall back to isGitIgnored (one-off spawn).
-  const isIgnored = (path: string): boolean => options.gitTracker
-    ? options.gitTracker.isIgnoredByActiveSet(path)
-    : isGitIgnored(path, options.projectRoot);
-
-  // An ignored source can leak nothing, whatever its target is — asked before the
-  // target's resolution, so a refused target never draws a "check could not run"
-  // for a check whose answer was already "no leak".
-  if (isIgnored(sourceFilePath)) return null;
-
-  // Inside by its ancestor, but the OS declined (or failed) to resolve the
-  // target itself: where it really leads is unknown. FAIL-CLOSED: the lexical
-  // path is still asked, and a target git ignores AS WRITTEN is the leak itself
-  // (`LINK_TO_GITIGNORED`), never the overridable "not checked" finding — so an
-  // adopter who downgrades `LINK_TARGET_UNREADABLE` silences only the case no
-  // answer exists for (the written path is tracked, where a hop leads is not).
-  // Reported against this one link — never a reason to stop the run.
-  const targetIsIgnored = isIgnored(resolvedTarget);
+  const question: ShippingQuestion = { projectRoot: options.projectRoot, namedBy: 'document', gitTracker: options.gitTracker };
+  const answer = whetherShips(resolvedTarget, question);
+  const refusal = 'why' in answer ? answer : undefined;
   const { fault } = realpathRowFrom(options.realpaths, resolvedTarget);
-  if (fault !== null && !targetIsIgnored) {
-    return unresolvedTargetIssue(fault, link, sourceFilePath, resolvedTarget, options.projectRoot);
-  }
+  if (refusal === undefined && fault === null) return null;
 
-  if (!targetIsIgnored) return null;
+  // An ignored source can leak nothing, whatever its target is.
+  const source = whetherShips(sourceFilePath, question);
+  if ('why' in source && source.why === 'ignored') return null;
+
+  // FAIL-CLOSED: a target git ignores is the leak itself (`LINK_TO_GITIGNORED`), whatever the OS says of where it leads,
+  // so an adopter who downgrades `LINK_TARGET_UNREADABLE` silences only a target nobody can answer for.
+  // Reported against this one link — never a reason to stop the run.
+  const isLeak = refusal?.why === 'ignored' || (refusal?.why === 'unreadable' && isGitIgnored(resolvedTarget, options.projectRoot));
+  if (!isLeak) return uncheckedTargetIssue(fault, refusal, link, sourceFilePath, resolvedTarget, options.projectRoot);
 
   // A files:-declared DEST that already exists on disk and is gitignored is
   // the expected post-build state of a materialized build artifact (gitignored
@@ -1059,9 +1027,10 @@ export function gitIgnoreSafetyIssue(
     );
   }
 
+  const reached = refusal?.byLink === true ? `, which ${shippingRefusalText(refusal, options.projectRoot)}` : '.';
   return createRegistryIssue(
     'LINK_TO_GITIGNORED',
-    `Non-ignored file links to gitignored file: ${resolvedTarget}. Gitignored files are local-only and will not exist in the repository. Remove this link or unignore the target file.`,
+    `Non-ignored file links to gitignored file: ${resolvedTarget}${reached} Gitignored files are local-only and will not exist in the repository. Remove this link, or link a file git tracks.`,
     linkExtras(link, sourceFilePath, options.projectRoot),
   );
 }
@@ -1195,22 +1164,33 @@ function unreadableTargetIssue(
 }
 
 /**
- * The issue for a link target the walk found but the OS would not RESOLVE
- * (`EACCES`/`EPERM` on a hop of a link chain, a device fault): its errno and
- * class named, so the remedy can be aimed.
+ * The issue for a link target the walk found and that nobody can answer for: the OS would not
+ * RESOLVE it (`EACCES`/`EPERM` on a hop of a link chain, a device fault), its errno and class named so
+ * the remedy can be aimed, or git gave no answer about it. None for one that may not ship for another
+ * reason: this check is of ignored files, and packaging says the rest.
  *
  * 🔑 `LINK_TARGET_UNREADABLE`, the registry's word for "this target was not
  * checked", for the same reason {@link unreadableTargetIssue} uses it — the
  * realpath column's refusal is that same fact reached through a different
  * syscall, and a second code would be a second vocabulary for it.
  */
-function unresolvedTargetIssue(
-  fault: RealpathFault,
+function uncheckedTargetIssue(
+  fault: RealpathFault | null,
+  refusal: ShippingRefusal | undefined,
   link: JudgedLink,
   sourceFilePath: string,
   resolvedTarget: string,
   projectRoot: string,
-): ValidationIssue {
+): ValidationIssue | null {
+  if (fault === null) {
+    // Nothing is shipped here: git's silence matters only for what a link leads to.
+    if (refusal?.why !== 'unreadable' && !(refusal?.why === 'no-answer' && refusal.byLink)) return null;
+    return createRegistryIssue(
+      'LINK_TARGET_UNREADABLE',
+      `Link target ${messagePath(resolvedTarget, projectRoot)} ${shippingRefusalText(refusal, projectRoot)}`,
+      linkExtras(link, sourceFilePath, projectRoot),
+    );
+  }
   return createRegistryIssue(
     'LINK_TARGET_UNREADABLE',
     `Link target ${messagePath(resolvedTarget, projectRoot)} was NOT checked for a gitignore leak: resolving where it really leads failed (${fault.errno}, ${fault.faultClass}). The file is there; where a link on its path points is unknown, so treat this as a gap in the run rather than as a clean result. Fix the permission or the device on that path, then validate again.`,

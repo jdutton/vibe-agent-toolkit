@@ -24,6 +24,7 @@ import { statSync } from '../src/io/fs/primitives.js';
 import { assumeProjectRoot, findConfigFile, findNodeWorkspaceRoot, findProjectRoot, resetProjectRootCaches } from '../src/io/fs/project-utils.js';
 import { createSymlink, symlinkCapability } from '../src/io/fs/symlink.js';
 import { gitFindRoot, gitFolderOf, gitPathIn } from '../src/io/git/git-root.js';
+import { whetherShips } from '../src/io/git/may-ship.js';
 import { safePath, toForwardSlash } from '../src/path-core.js';
 import { setupSyncTempDirSuite } from '../src/testing/temp-dir.js';
 
@@ -128,6 +129,14 @@ describe('root discovery never hands the kernel a planted link to a network path
     } finally {
       share.mockRestore();
     }
+  });
+
+  it('a link asked about for a bundle is outside the project, and is not followed', ({ skip }) => {
+    const link = toForwardSlash(plant(scanned, 'planted', skip));
+    kernel = spyOnTheKernel();
+    const answers = (['document', { spelled: link }] as const).map((namedBy) => whetherShips(link, { projectRoot: scanned, namedBy }));
+    expect(answers).toEqual([{ why: 'outside', byLink: true }, { why: 'outside', byLink: true }]);
+    expect(kernel.asked().filter((path) => toForwardSlash(path).startsWith(link))).toEqual([]);
   });
 
   it('findProjectRoot answers the directory a caller settled on after the refusal, until the memo is cleared', ({ skip }) => {

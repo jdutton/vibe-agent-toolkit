@@ -52,27 +52,9 @@ const failingCrawlRoots = vi.hoisted(() => [] as string[]);
 const CRAWL_FAILURE_MESSAGE = vi.hoisted(() => 'simulated corpus crawl failure');
 
 /**
- * Every path the link walk asked `git check-ignore` about, in order.
+ * Every link target the walk judged with no `GitTracker`, in order: each costs a git command.
  *
- * `walkLinkGraph`'s `readGitignored` calls `isGitIgnored` — one subprocess per
- * distinct link target — whenever it holds no `GitTracker`. Only consumers that
- * import the `@vibe-agent-toolkit/utils/git` MODULE ID are intercepted here; a
- * mock is keyed on the specifier, not on the package.
- *
- * ⚠️ **Read what that does and does not buy you, because the obvious reading is
- * wrong.** `GitTracker` reaches `isGitIgnored` through a relative intra-package
- * import, so this mock **cannot see** the tracker's own fallback. That makes the
- * counter BLIND to those spawns — it is not evidence they did not happen, and an
- * earlier version of this comment claimed exactly that.
- *
- * A zero here is still sound, but for a stronger reason that has nothing to do
- * with the mock's reach: **the tracker's two spawning fallbacks are both
- * unreachable from this lane.** `classifyGitignored` (`walk-link-graph.ts`) is
- * gated on `facts.exists`, so the `!existsSync` fallback never fires; and
- * `classifyExclusion` returns `outside-project` before the gitignore branch, so
- * the outside-root fallback never fires either. In-project ⊆ in-repo, because
- * the tracker's root is `gitFindRoot(projectRoot)`, always an ancestor of
- * `projectRoot`. State the guarantee, not the mock's coverage.
+ * With one, a target its listing holds costs none: `may-ship.integration.test.ts` in `utils` counts that.
  */
 const gitIgnoreQueries = vi.hoisted(() => [] as string[]);
 
@@ -102,9 +84,9 @@ vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
   const actual = await importOriginal<typeof UtilsGitModule>();
   return {
     ...actual,
-    isGitIgnored: (filePath: string, cwd?: string) => {
-      gitIgnoreQueries.push(filePath);
-      return cwd === undefined ? actual.isGitIgnored(filePath) : actual.isGitIgnored(filePath, cwd);
+    whetherShips: (path: string, question: UtilsGitModule.ShippingQuestion) => {
+      if (question.gitTracker === undefined) gitIgnoreQueries.push(path);
+      return actual.whetherShips(path, question);
     },
   };
 });
@@ -445,14 +427,12 @@ describe('shared link registry — one corpus crawl per invocation', () => {
  *
  * Both CLI lanes therefore hand the extractors `gitTrackerForProjectRoot`, and all three
  * call sites are pinned below. They need a REAL repository to be pinnable at all:
- * `isGitIgnored` settles "is there a repository here?" from the filesystem and returns
- * `false` with zero spawns outside one, so the `mkdtemp` fixtures above cannot tell a wired
+ * outside one nobody builds a tracker, so the `mkdtemp` fixtures above cannot tell a wired
  * lane from an unwired one — which is what the control case exists to demonstrate.
  *
  * Two-sided on purpose. Zero queries alone would also be satisfied by a tracker that called
- * everything ignored — a live failure mode, since a path inside the project root but absent
- * from the active set reads as ignored — and that would silently empty `files.linked`. So
- * every case asserts the links are still found.
+ * everything ignored, and that would silently empty `files.linked`. So every case asserts the
+ * links are still found.
  */
 describe('git tracker source — the link walk stops spawning `git check-ignore` per target', () => {
   let gitRoot: string;

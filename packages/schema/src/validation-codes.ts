@@ -176,7 +176,7 @@ export const CODE_REGISTRY = {
     'finding',
     'error',
     'Markdown link targets a gitignored file; risks leaking ignored data into the bundle.',
-    'Link to a non-ignored file or adjust .gitignore. Allow the specific path via validation.allow if the risk has been reviewed. If the target is a build artifact, declare it under skills.config.<name>.files instead.',
+    'Link to a file git does not ignore, or remove the link. If the file is meant to ship, a build artifact say, name the file itself under skills.config.<name>.files. Allow the specific path via validation.allow if the risk has been reviewed.',
     'link_to_gitignored_file',
   ),
   LINK_MISSING_TARGET: entry(
@@ -829,7 +829,7 @@ export const CODE_REGISTRY = {
     'finding',
     'error',
     'A tracked file links to a gitignored file.',
-    'Link a tracked target or un-ignore it. If the target is a build artifact, declare it under skills.config.<name>.files instead.',
+    'Link a tracked target, or remove the link. If the target is a build artifact, declare it under skills.config.<name>.files instead.',
     'link_to_gitignored',
   ),
   LINK_UNRESOLVED_REFERENCE: entry(

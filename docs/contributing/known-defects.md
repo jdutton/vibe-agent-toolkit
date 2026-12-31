@@ -359,6 +359,18 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   phase a path relative to the folder it runs in, which has no link in it.
 - **Fix:** resolve the nearest parent that is there.
 
+### The resource compiler compiles a private file that a symbolic link leads to
+
+- **Severity:** Critical (exposes data) · **Effort:** M · **User-visible:** yes, as a refused document
+- **Mechanism:** `compile`, `generate-types`, the transformer and `copyResources` read each markdown file through its links and
+  ask nothing about where they lead. An ignored file's text, or one outside the project, goes into the compiled output.
+- **Reproduce:** in a repository that ignores `hidden/` and has a file `hidden/h.md`,
+  `ln -s ../../hidden/h.md proj/in/l.md`, then `vat-compile-resources compile proj/in proj/out2`: `proj/out2/l.js` holds
+  the text of `h.md`.
+- **Where:** [`packages/resource-compiler/src/`](../../packages/resource-compiler/src/)
+- **Fix:** ask `whetherShips` (`@vibe-agent-toolkit/utils/git`) of each document and read the file it answers with, as
+  [the skill builds do](../architecture/skill-packaging.md#what-a-bundle-may-hold).
+
 ### `resource-compiler` imports `typescript` and does not declare it
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a failed install in a strict layout

@@ -4,7 +4,7 @@
  */
 
 import { isVatError, VatError } from '../errors/vat-error.js';
-import { foldedSegment } from '../name-fold.js';
+import { foldedSegment, namesGitFolder } from '../name-fold.js';
 import { hasParentTraversalSegment, toForwardSlashAnyPlatform } from '../path-core.js';
 
 /** The archive formats VAT reads: a ZIP, or a tar stream (gzipped or plain). */
@@ -170,18 +170,6 @@ function windowsSegmentReason(segment: string): string | undefined {
   return WINDOWS_DEVICE_NAME.test(segment) ? 'is a Windows device name' : undefined;
 }
 
-/**
- * The folds of the names a filesystem resolves to `.git` — `.git` itself and its 8.3 short name
- * `GIT~1` — through the one fold ({@link foldedSegment}), so the case, Unicode spellings, ignored
- * code points and trailing dots or spaces of those two names are caught (other NTFS short names
- * alias only a `.git` that already exists, and every extraction lands in a fresh directory).
- * Extracted, such an entry would make the folder it lands in a git repository: a planted `config`
- * (`core.fsmonitor`) or a `gitdir:` file that root discovery and git then act on. This judges the
- * name only: a bare-repository layout (`HEAD`, `objects/`, `refs/`, `config`) under another name
- * is not refused here.
- */
-const GIT_DIRECTORY_FOLDS: ReadonlySet<string> = new Set(['.git', 'git~1'].map((name) => foldedSegment(name)));
-
 /** What a name that lands outside the extraction directory, or in no place every host can write, leads to. */
 const NO_PLACE = 'so it names no place inside the archive that every host can write';
 
@@ -203,7 +191,9 @@ function unsafeNameReason(name: string): string | undefined {
   const outside = outsideReason(name);
   if (outside !== undefined) return `${outside}, ${NO_PLACE}`;
   for (const segment of placeOf(name)) {
-    if (GIT_DIRECTORY_FOLDS.has(foldedSegment(segment))) return 'names a `.git`, which VAT never installs, extracts or sends';
+    // Extracted, it would make the folder it lands in a repository: a planted `config` or `gitdir:` file that git then acts on.
+    // A bare repository under another name is not refused here.
+    if (namesGitFolder(segment)) return 'names a `.git`, which VAT never installs, extracts or sends';
     const reason = windowsSegmentReason(segment);
     if (reason !== undefined) return `${reason}, ${NO_PLACE}`;
   }

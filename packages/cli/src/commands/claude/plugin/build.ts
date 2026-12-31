@@ -30,6 +30,7 @@ import { copyFileIntoMarketplace, copyTreeIntoMarketplace, writingMarketplace } 
 import { readPackageJsonOrAbsent } from '../../../utils/package-json.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
 import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 import { collectDeclaredEvalSuites, mergeSkillPackagingConfig, pluginLocalSkillConfigEntry } from '../../../utils/skill-packaging-config.js';
 import { runSkillRegistries } from '../../../utils/skill-registries.js';
 import { isWithin } from '../../audit/distributed-tree.js';
@@ -42,6 +43,7 @@ import type { PluginBuildData } from './build-schema.js';
 import { buildMarketplaceJson, type MarketplaceJsonPluginEntry } from './marketplace-json.js';
 import { resolvePluginChangelogPath } from './plugin-changelog.js';
 import { applyPluginFiles, pluginFilesDest } from './plugin-files.js';
+import { assertMarketplacesMayShip } from './plugin-inputs.js';
 import { mergePluginJson, resolveVersion } from './plugin-json-merge.js';
 import {
   listPluginDirs,
@@ -425,6 +427,8 @@ async function buildMarketplacesInRun(
   }
   verifyNoCaseCollidingPluginNames(allPluginNames);
 
+  assertMarketplacesMayShip(configDir, Object.entries(marketplaces).filter(([name]) => !options.marketplace || options.marketplace === name).map(([, config]) => config));
+
   // In order, stopping at the first gated marketplace: each writes its own tree
   // and the log reads marketplace by marketplace.
   await everyInOrder(Object.keys(marketplaces), async (name) => {
@@ -629,7 +633,7 @@ async function copyDistributionFiles(
     // Absent is skipped once the project root's listing agrees (a wrong absent silently ships less); a file the OS will not let the build examine refuses.
     // The file is an input; the directories above it, and the root listed to confirm it absent, are the project the build writes into.
     if (pathPresent(srcPath, { follow: configDir }, sideWithin(srcPath, 'source', 'destination'), 'confirmed')) {
-      await copyFileIntoMarketplace(srcPath, { root: marketplaceDir, relative: file }, issueLocation(srcPath, configDir), issueLocation(safePath.join(marketplaceDir, file), configDir));
+      await copyFileIntoMarketplace(shippedFile(srcPath, configDir), { root: marketplaceDir, relative: file }, issueLocation(srcPath, configDir), issueLocation(safePath.join(marketplaceDir, file), configDir));
       if (override) {
         logger.info(`   ${file} (from publish.${file === 'README.md' ? 'readme' : 'changelog'}: ${override})`);
       } else {
@@ -1605,7 +1609,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   // Phase 5: plugin.json merge-write (always last, always wins).
   // Read author plugin.json once, resolve version once — single source of
   // truth that flows into both the merged plugin.json and marketplace.json.
-  const authorJson = readAuthorPluginJson(pluginSourceDir);
+  const authorJson = readAuthorPluginJson(pluginSourceDir, configDir);
   const pluginVersion = resolveVersion(
     pluginDef,
     authorJson,
@@ -1630,7 +1634,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   if (changelogPath) {
     const target = { root: pluginDir, relative: 'CHANGELOG.md' };
     await copyFileIntoMarketplace(
-      changelogPath,
+      shippedFile(changelogPath, configDir),
       target,
       issueLocation(changelogPath, configDir),
       issueLocation(safePath.join(target.root, target.relative), configDir),

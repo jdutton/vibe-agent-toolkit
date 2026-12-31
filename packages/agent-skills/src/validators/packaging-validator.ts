@@ -54,6 +54,7 @@ import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssue
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { isHtml, type PackagedOutput } from '../post-build-checks.js';
+import { judgeSkillFile, refusedFilesToIssues } from '../refused-files.js';
 import { isLeftUnread, leftUnreadIssues, readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
@@ -649,6 +650,12 @@ function unreadableGlobPathsOf(shared: SkillValidationSharedContext): 'refuse' |
   return shared.unreadable === 'refuse' ? 'refuse' : 'report';
 }
 
+/** Why the SKILL.md may not ship. Not asked of a built one: that is VAT's own output, in a folder git may ignore. */
+function sourceRefusals(context: SkillPhase, skillPath: string, registries: RunSkillRegistries, locationRoot: string): ValidationIssue[] {
+  const judged = context === 'source' ? judgeSkillFile(skillPath, registries) : undefined;
+  return judged !== undefined && 'refusal' in judged ? refusedFilesToIssues([judged], locationRoot) : [];
+}
+
 /**
  * Validate a skill for packaging
  *
@@ -676,7 +683,7 @@ export async function validateSkillForPackaging(
   context: SkillPhase,
   shared: SkillValidationSharedContext,
 ): Promise<PackagingValidationResult> {
-  const run: SkillTextRun = shared.registries;
+  const run = shared.registries;
   const rawIssues: ValidationIssue[] = [];
 
   // Validation-POLICY boundary (config root -> git root -> skill dir): what is
@@ -697,6 +704,7 @@ export async function validateSkillForPackaging(
   const parsed = await parseSkillMarkdown(skillPath, side, locationRoot, run);
   const notAdmitted: NotAdmittedPolicy = { resourcesValidation, roots: { locationRoot, projectRoot } };
   if ('limit' in parsed) return parseLimitResult(skillPath, parsed.limit, packagingConfig, shared, notAdmitted);
+  appendAll(rawIssues, sourceRefusals(context, skillPath, run, locationRoot));
   // The SKILL.md as the store holds it, or as its parse decoded it: every
   // detector below reads its skill-text record, never the file again.
   const { document } = parsed;

@@ -292,6 +292,16 @@ export class GitTracker {
   }
 
   /**
+   * Whether the listing holds this file. `false` says nothing of a path: it can be ignored, in another repository, or
+   * made since.
+   *
+   * @param realPath - Absolute, by the spelling git lists it under
+   */
+  lists(realPath: string): boolean {
+    return this.activeSetPopulated && this.activeSet.has(realPath);
+  }
+
+  /**
    * Walk up from each active-set file's directory and record every ancestor up to projectRoot.
    *
    * `activeSet` keys are forward-slash (via `safePath.resolve`) but `node:path.dirname`

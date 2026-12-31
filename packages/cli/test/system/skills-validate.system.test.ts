@@ -114,7 +114,7 @@ const makeSkillMd = (name: string, bodySuffix = 'This is a test skill.') =>
 /**
  * Initialize a git repo in dir and stage the given files so that
  * `crawlDirectory` (which uses git ls-files) can discover them, and
- * `isGitIgnored` (which uses git check-ignore) can report ignored targets.
+ * `whetherShips` (which uses git check-ignore) can report ignored targets.
  */
 function initGitRepo(dir: string, filesToAdd: string[]): void {
   spawnSync(gitExecutable(), ['init'], { cwd: dir, stdio: 'pipe' });
@@ -134,7 +134,7 @@ function initGitRepo(dir: string, filesToAdd: string[]): void {
  * reports LINK_TO_GITIGNORED_FILE (default severity=error → exits 1).
  *
  * Requires an initialized git repo: crawlDirectory uses git ls-files to
- * enumerate tracked files, and isGitIgnored uses git check-ignore.
+ * enumerate tracked files, and whetherShips uses git check-ignore.
  */
 function setupProjectWithGitignoreLink(tempDir: string, skillName: string): string {
   const projectDir = safePath.join(tempDir, 'gitignore-link');
@@ -162,7 +162,7 @@ function setupProjectWithGitignoreLink(tempDir: string, skillName: string): stri
   writeTestFile(safePath.join(projectDir, VAT_CONFIG_FILENAME), configContent);
 
   // Initialize git repo and stage SKILL.md (not secret.md — it is gitignored)
-  // This makes crawlDirectory (git ls-files) discover SKILL.md, and isGitIgnored
+  // This makes crawlDirectory (git ls-files) discover SKILL.md, and whetherShips
   // (git check-ignore) correctly report secret.md as gitignored.
   initGitRepo(projectDir, [SKILL_MD_RELATIVE, GITIGNORE_FILENAME, VAT_CONFIG_FILENAME]);
 

@@ -1,0 +1,134 @@
+/**
+ * What a marketplace ships beside its skills: `files:` entries, a manifest, changelogs, a license, a readme and a source
+ * folder. Each is one way to a file the project does not hold. Every token is made up.
+ */
+
+import { appendFileSync, rmSync } from 'node:fs';
+import { basename } from 'node:path';
+
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { makeLinks, OPEN, type Run, runVat, SECRET, skillText } from '../helpers/shipped-bytes.js';
+import { commitTestFixture } from '../test-helpers.js';
+
+import { writeFileTree } from './test-common.js';
+
+const LINKS = symlinkCapability();
+const scratch = tempDirTracker('vat-what-a-plugin-may-hold-');
+const UNREADABLE = 'code: INPUT_UNREADABLE';
+const PUBLISH = ['claude', 'marketplace', 'publish', '--dry-run'];
+
+/** Each link, and what the refusal says of where it leads. */
+const REFUSED: Readonly<Record<string, readonly [target: string, why: string]>> = {
+  'named.txt': ['hidden/t.txt', 'to hidden/t.txt'],
+  'away.txt': ['../outside/c.txt', 'outside the project'],
+  'git.txt': ['.git/config', 'to .git/config'],
+  'plug/CHANGELOG.md': ['../hidden/h.md', 'to hidden/h.md'],
+  'plug/.claude-plugin/plugin.json': ['../../hidden/d.json', 'to hidden/d.json'],
+  linked: ['../outside', 'outside the project'],
+  LICENSE: ['hidden/t.txt', 'to hidden/t.txt'],
+  'legal.txt': ['hidden/t.txt', 'to hidden/t.txt'],
+  'readme.md': ['hidden/h.md', 'to hidden/h.md'],
+  // An ignored link, found by its default name.
+  'CHANGELOG.md': ['../outside/c.txt', 'outside the project'],
+};
+const manifest = (mark: string): string => JSON.stringify({ name: 'plug', description: mark });
+const configOf = (publish: object, plugins: readonly object[]): string => JSON.stringify({ claude: { marketplaces: { m: { owner: { name: 'o' }, publish, plugins } } } });
+const entries = (...sources: string[]): object[] => sources.map((source, at) => ({ source, dest: `x${String(at)}.txt` }));
+
+describe.skipIf(LINKS === null)('what a plugin may hold', () => {
+  let temp = '';
+  beforeAll(() => { temp = scratch.create(); });
+  afterAll(() => { scratch.cleanupAll(); });
+
+  /** A project named `name`, committed, and the CLI in it. */
+  function plant(name: string, files: Readonly<Record<string, string>>, links: Readonly<Record<string, string>>): { at: string; vat: (args: string[]) => Promise<Run> } {
+    const at = safePath.join(temp, name, 'project');
+    writeFileTree(at, {
+      '../outside/c.txt': `${SECRET}\n`,
+      '.gitignore': 'hidden/\ndist/\nnode_modules/\n/CHANGELOG.md\nout/\n.env\n',
+      'package.json': '{"name":"x","version":"1.0.0"}',
+      'hidden/t.txt': SECRET,
+      'hidden/h.md': `# H\n\n${SECRET}\n`,
+      'hidden/d.json': manifest(SECRET),
+      'open.txt': `${OPEN}\n`,
+      'plug/commands/c.md': '---\ndescription: d\n---\nHi\n',
+      ...files,
+    });
+    if (LINKS !== null) makeLinks(LINKS, at, links);
+    commitTestFixture(at);
+    appendFileSync(safePath.join(at, '.git/config'), `# ${SECRET}\n`);
+    return { at, vat: (args) => runVat(args, { cwd: at, out: safePath.join(at, 'dist'), cache: safePath.join(temp, 'cache') }) };
+  }
+
+  it('names every refused file at once, in validate as in build', async () => {
+    const { vat } = plant('refused', {
+      'vibe-agent-toolkit.config.yaml': configOf({ readme: 'readme.md', license: './legal.txt' }, [
+        { name: 'plug', source: 'plug', skills: [], exclude: ['CHANGELOG.md'], files: entries('named.txt', 'away.txt', 'git.txt') },
+        { name: 'other', source: 'linked', skills: [] },
+      ]),
+    }, Object.fromEntries(Object.entries(REFUSED).map(([path, [target]]) => [path, target])));
+    for (const command of [['validate'], ['build'], ['claude', 'plugin', 'build']]) {
+      const { status, said, shipped } = await vat(command);
+      expect(Object.values(shipped), said).not.toContain(SECRET);
+      expect(status, said).toBe(2);
+      expect(said).toContain(UNREADABLE);
+      expect(said).not.toContain(SECRET);
+      const flat = said.replaceAll(/\s+/g, ' ');
+      expect(Object.entries(REFUSED).filter(([path, [, why]]) => !flat.includes(`${path} is reached by a symbolic link that leads ${why}`)).map(([path]) => path)).toEqual([]);
+    }
+  });
+
+  it('refuses a license, readme or changelog that became such a link after the build: publish', async () => {
+    const { at, vat } = plant('published', {
+      'legal.txt': OPEN, 'notes.md': `## [Unreleased]\n\n- ${OPEN}\n`, 'readme.md': OPEN,
+      'vibe-agent-toolkit.config.yaml': configOf({ license: './legal.txt', changelog: 'notes.md', readme: 'readme.md' }, [{ name: 'plug', source: 'plug', skills: [] }]),
+      'hidden/notes.md': `## [Unreleased]\n\n- ${SECRET}\n`,
+    }, {});
+    const remote = safePath.join(temp, 'published/remote');
+    for (const args of [['init', '--bare', remote], ['remote', 'add', 'origin', remote]]) expect(runGit(args, { cwd: at }).ok).toBe(true);
+    const built = await vat(['build']);
+    expect(built.status, built.said).toBe(0);
+    const before = await vat(PUBLISH);
+    expect(before.status, before.said).toBe(0);
+    for (const [path, target] of Object.entries({ 'legal.txt': 'hidden/t.txt', 'notes.md': 'hidden/notes.md', 'readme.md': 'hidden/h.md' })) {
+      rmSync(safePath.join(at, path));
+      if (LINKS !== null) makeLinks(LINKS, at, { [path]: target });
+      const { status, said } = await vat(PUBLISH);
+      expect(status, said).toBe(2);
+      expect(said.replaceAll(/\s+/g, ' ')).toContain(`${path} is reached by a symbolic link that leads to ${target}`);
+      rmSync(safePath.join(at, path));
+      writeFileTree(at, { [path]: `## [Unreleased]\n\n- ${OPEN}\n` });
+    }
+  });
+
+  it('refuses a link in the skill a plugin holds', async () => {
+    const { vat } = plant('own-skill', {
+      'plug/skills/own/SKILL.md': skillText('own', '[r](ref.md)'),
+      'vibe-agent-toolkit.config.yaml': configOf({}, [{ name: 'plug', source: 'plug', skills: [] }]),
+    }, { 'plug/skills/own/ref.md': '../../../hidden/h.md' });
+    const { status, said, shipped } = await vat(['build']);
+    expect(Object.values(shipped), said).not.toContain(SECRET);
+    expect(status, said).toBe(1);
+    expect(said.replaceAll(/\s+/g, ' ')).toContain('symbolic link that leads to hidden/h.md');
+  });
+
+  it('ships what the project holds by a link, an ignored file by its own name, and what a linked source folder tracks', async () => {
+    const { vat } = plant('ships', {
+      'out/named.txt': OPEN, 'README.md': OPEN, 'plug/CHANGELOG.md': OPEN, 'plug/.claude-plugin/plugin.json': manifest(OPEN),
+      'folder/open.txt': OPEN, 'folder/.env': SECRET, 'folder/commands/c.md': '---\ndescription: d\n---\nHi\n',
+      'vibe-agent-toolkit.config.yaml': configOf({ license: './open.txt' }, [
+        { name: 'plug', source: 'plug', skills: [], files: [{ source: 'by-link.txt', dest: 'link.txt' }, { source: 'out/named.txt', dest: 'named.txt' }, { source: 'out/latest.txt', dest: 'latest.txt' }] },
+        { name: 'other', source: 'linked', skills: [] },
+      ]),
+    }, { 'by-link.txt': 'open.txt', LICENSE: 'open.txt', linked: 'folder', 'out/latest.txt': 'named.txt' });
+    const { status, said, shipped } = await vat(['build']);
+    expect(status, said).toBe(0);
+    expect(Object.values(shipped)).not.toContain(SECRET);
+    expect(new Set(Object.keys(shipped).map((path) => basename(path)))).toEqual(new Set(['CHANGELOG.md', 'LICENSE', 'README.md', 'latest.txt', 'link.txt', 'named.txt', 'open.txt', 'plugin.json']));
+  });
+});

@@ -114,7 +114,7 @@ describe('plugin-validators', () => {
     const root = createTempDir();
     mkdirSyncReal(safePath.join(root, '.claude-plugin'), { recursive: true });
     await writeFile(safePath.join(root, '.claude-plugin', 'plugin.json'), encode('{"name":"d\u00e9j\u00e0"}'));
-    expect(readAuthorPluginJson(root)).toStrictEqual({ name: 'd\u00e9j\u00e0' });
+    expect(readAuthorPluginJson(root, root)).toStrictEqual({ name: 'd\u00e9j\u00e0' });
   });
 
   // These ship byte for byte, and Claude refuses to load them.
@@ -135,7 +135,7 @@ describe('plugin-validators', () => {
       mkdirSyncReal(safePath.join(root, '.mcp.json'), { recursive: true });
       mkdirSyncReal(safePath.join(root, '.claude-plugin', 'plugin.json'), { recursive: true });
       expect(refusalCodeOf(await refusedWith(() => undefined, () => parsePluginJsonFiles(root, 'source', String)))).toBe('INPUT_UNREADABLE');
-      expect(refusalCodeOf(await refusedWith(() => undefined, async () => readAuthorPluginJson(root)))).toBe('INPUT_UNREADABLE');
+      expect(refusalCodeOf(await refusedWith(() => undefined, async () => readAuthorPluginJson(root, root)))).toBe('INPUT_UNREADABLE');
     });
   });
 
@@ -166,16 +166,16 @@ describe('plugin-validators', () => {
 
     it('readAuthorPluginJson: absent is undefined, refused and not-JSON are INPUT_UNREADABLE', async () => {
       const root = createTempDir();
-      expect(readAuthorPluginJson(root)).toBeUndefined();
+      expect(readAuthorPluginJson(root, root)).toBeUndefined();
 
       mkdirSyncReal(safePath.join(root, '.claude-plugin'), { recursive: true });
       const manifest = safePath.join(root, '.claude-plugin', 'plugin.json');
       await writeFile(manifest, '{ not json');
-      expect(refusalCodeOf(await refusedWith(() => undefined, async () => readAuthorPluginJson(root)))).toBe('INPUT_UNREADABLE');
+      expect(refusalCodeOf(await refusedWith(() => undefined, async () => readAuthorPluginJson(root, root)))).toBe('INPUT_UNREADABLE');
 
       await writeFile(manifest, '{"name":"p"}');
-      expect(readAuthorPluginJson(root)).toStrictEqual({ name: 'p' });
-      const error = await refusedWith(refuseSyncFs('openSync', manifest, 'EACCES'), async () => readAuthorPluginJson(root));
+      expect(readAuthorPluginJson(root, root)).toStrictEqual({ name: 'p' });
+      const error = await refusedWith(refuseSyncFs('openSync', manifest, 'EACCES'), async () => readAuthorPluginJson(root, root));
       expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
     });
   });

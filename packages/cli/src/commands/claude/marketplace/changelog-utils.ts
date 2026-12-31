@@ -11,6 +11,7 @@
 import { safePath } from '@vibe-agent-toolkit/utils';
 
 import { configNamedFileAbsent, readInputFile } from '../../../utils/project-root-policy.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 
 /**
  * Regex to match the [Unreleased] heading (case-insensitive).
@@ -83,5 +84,5 @@ export function parseVersionSection(changelog: string, version: string): string 
  */
 export function readChangelog(filePath: string, baseDir: string): string {
   const resolved = safePath.resolve(baseDir, filePath);
-  return readInputFile(resolved, configNamedFileAbsent('publish.changelog', filePath));
+  return readInputFile(shippedFile(resolved, baseDir), configNamedFileAbsent('publish.changelog', filePath));
 }

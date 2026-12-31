@@ -167,11 +167,11 @@ const DEMO = 'skills/demo';
 /** Every listed document of the project: what a command that reads them all names. */
 const PROJECT = Object.keys(FILES).filter((path) => /(?:^|\/)(?:\.env\.|\.ssh\/).*(?:md|html)$/.test(path));
 const HELD_BY_DEMO = PROJECT.filter((path) => toForwardSlash(path).startsWith(`${DEMO}/`));
-const LINKED_BY_DEMO = [...HELD_BY_DEMO, ...(LINKS === null ? [] : [`${DEMO}/linked.md`])];
-/** What a validation says of the document behind a linked folder. */
+/** The document behind the linked folder. Git tracks it, so a validation and a build both reach it. */
+const HOST = LINKS === null ? [] : [`${DEMO}/docs/host.md`];
+const LINKED_BY_DEMO = [...HELD_BY_DEMO, ...(LINKS === null ? [] : [`${DEMO}/linked.md`]), ...HOST];
+/** What is said of a skill that links the file git ignores. */
 const IGNORED = LINKS === null ? undefined : ['LINK_TO_GITIGNORED_FILE'];
-/** A validation reports one behind a linked folder as `LINK_TO_GITIGNORED_FILE`, whatever its name; only a packager reaches it. */
-const PACKAGED_BY_DEMO = [...LINKED_BY_DEMO, ...(LINKS === null ? [] : [`${DEMO}/docs/host.md`])];
 const SKIPPED = LINKS === null ? [] : ['apart/skips/skipped.md'];
 const KEPT = 'keep/.ssh/kept/SKILL.md';
 
@@ -189,7 +189,7 @@ const MODULES_SAY = [
 /** Every command that parses a document, each in a project and with a cache of its own: a build leaves copies the next would meet. */
 const SWEPT: readonly (readonly [command: string, run: Swept])[] = [
   // Every skill and the plugin of the project: a skill no config declares, one in a listed folder, and what each links.
-  ['audit', { args: ['.', '--compat'], exits: IGNORED === undefined ? 0 : 1, names: [...HELD_BY_DEMO, 'loose/tool/.env.md', 'plugin/.ssh/notes.md', ...SKIPPED], says: IGNORED }],
+  ['audit', { args: ['.', '--compat'], exits: 0, names: [...HELD_BY_DEMO, ...HOST, 'loose/tool/.env.md', 'plugin/.ssh/notes.md', ...SKIPPED] }],
   ['inventory', { args: [KEPT], exits: 0, names: { none: 'reads the SKILL.md it is given, and lists what that links' }, prints: [`${LISTED}SkillTold`],
     then: ['inventory', { args: [`${DEMO}/SKILL.md`], exits: 0, names: { none: 'the same' } }] }],
   ['resources scan', { args: [], exits: 0, names: PROJECT }],
@@ -200,11 +200,11 @@ const SWEPT: readonly (readonly [command: string, run: Swept])[] = [
   ['skills list', { args: [], exits: 0, names: { none: 'reads each SKILL.md, and nothing it links' } }],
   // Its own SKILL.md is the listed document: read, with what it links left unread.
   ['skill review', { args: [KEPT], exits: 0, names: [KEPT] }],
-  ['build', { args: [], exits: 0, names: PACKAGED_BY_DEMO, says: ['marketplacesBuilt: 1'],
+  ['build', { args: [], exits: 0, names: LINKED_BY_DEMO, says: ['marketplacesBuilt: 1'],
     // What it says is wrong with the marketplace shows that it found the one the build made.
     then: ['verify', { args: [], exits: 1, names: [...PROJECT, ...LINKED_BY_DEMO, 'plugins/lanes/skills/demo/resources/.env.md'], says: ['MARKETPLACE_MISSING_LICENSE'], stores: [`${LISTED}Ssh`, ...(LINKS === null ? [] : [`${LISTED}Host`])] }] }],
   // Its phases name what they left unread apart: the documents, the checks over them, and the skills.
-  ['validate', { args: [], exits: 1, resources: SCHEMAS, names: [...PROJECT, ...PROJECT, ...LINKED_BY_DEMO], says: ['VAT reads no schema from it', ...(IGNORED ?? [])] }],
+  ['validate', { args: [], exits: 1, resources: SCHEMAS, names: [...PROJECT, ...PROJECT, ...LINKED_BY_DEMO], says: ['VAT reads no schema from it'] }],
   ['skills install', { args: ['loose/tool', '--target', 'claude', '--scope', 'user'], exits: 0, names: ['loose/tool/.env.md'],
     then: ['claude plugin install', { args: ['keep/.ssh/kept'], exits: 0, names: { none: 'reads the SKILL.md it installs, and nothing it links' } }] }],
   ['okf validate', { args: [], exits: 1, names: { none: 'reads every document of a bundle, as the format demands' }, says: ['OKF_TYPE_MISSING'] }],

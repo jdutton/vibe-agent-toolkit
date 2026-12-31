@@ -21,7 +21,8 @@
  * would couple `vat validate` to a prior `vat build` and overlap `vat verify`.
  * Keeping it build-free lets it run in CI before a build; time it on your tree
  * before putting it in a pre-commit hook — the checks phase builds a projection
- * of the whole tracked tree. If a single "validate the whole shippable thing" command is later
+ * of the whole tracked tree. Of a marketplace it asks one thing, as the build does: that no file its
+ * config names is one that may not ship (`assertMarketplacesMayShip`). If a single "validate the whole shippable thing" command is later
  * wanted, fold the marketplace phase in here (mirror verify.ts).
  */
 
@@ -39,6 +40,7 @@ import { requireProjectRoot } from '../utils/project-root-policy.js';
 import { withRunContext, type RunContext } from '../utils/resource-loader.js';
 
 import type { GateDecision } from './checks-overlap-gate.js';
+import { assertMarketplacesMayShip } from './claude/plugin/plugin-inputs.js';
 import {
   addRetiredOnlyOption,
   applyPhaseSelection,
@@ -176,7 +178,9 @@ Exit Codes:
       that could not be started, refused (before its population — its config,
       say — or after it), or was killed, died or exited against its report
       before its population completed, or a checks supervisor that could not
-      watch its child — a path argument or the retired '--only'
+      watch its child — a file a configured marketplace would ship that a link
+      leads to and that may not ship (INPUT_UNREADABLE, as 'vat build' gives;
+      the finished surfaces still in data.phases) — a path argument or the retired '--only'
       (USAGE_INVALID), no project root. One exit 2 publishes NO document: a
       signal on Windows, or one that cannot kill this process (PID 1) — see
       the signal paragraph below
@@ -394,6 +398,8 @@ async function validateTopLevelCommand(
       // A header, not a verdict: no ✅ before anything has run.
       logger.info(`🔍 vat validate (surfaces: ${phases.map((p) => p.name).join(' → ')})`);
       await overlap.runPhases(() => runPhasesInOrder(phases, logger, results));
+      // Last, so what the surfaces found stays in the report.
+      assertMarketplacesMayShip(projectRoot, Object.values(config?.claude?.marketplaces ?? {}));
     });
   });
   endWithReport('validate', report, ORCHESTRATOR_FORMAT);

@@ -59,7 +59,7 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, everywhere, forEachInOrder, type FsFaultContext, isGlob, isSingleFsSegment, issueLocation, mapInOrder, safePath, toForwardSlash, toForwardSlashAnyPlatform, VatError, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
-import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
+import { type GitTracker, shippingRefusalText, whetherShips } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent, applyTreePlan, type Ownership, followedKindSync, lstatSync, mkdir, type TreeChangeWarning, type TreeChange, type OwnershipVerdict, planTreeChanges, findProjectRoot, readdirSync, writeFile } from '@vibe-agent-toolkit/utils/io';
 
 import { copyIntoBundle } from './bundle-copy.js';
@@ -76,6 +76,7 @@ import {
 import { packagingInputError, SKILL_NAME_NOT_A_SEGMENT_CODE, SkillPackageChecksFailedError } from './packaging-errors.js';
 import { refusedAmong, SKILL_REACHED_REFUSAL_CONSEQUENCE } from './parse-refusal-issues.js';
 import { checkMissingReferencedPaths, checkPackagedLinks, checkUnreferencedFiles, PackagedOutput } from './post-build-checks.js';
+import { judgeSkillFile, refusedFilesToIssues } from './refused-files.js';
 import { leftUnreadIssues } from './skill-text-lane.js';
 import {
   checkPackagedTestInput,
@@ -747,6 +748,11 @@ async function preparePackage(
   // 2b. Determine output path (decided before any crawl: it is what the run writes).
   const outputPath = options.outputPath ??
     getDefaultSkillOutputPath(skillPath, skillMetadata.name);
+  // With no file to leave out, there is no bundle to make, whatever severity the config gives the finding.
+  const skillFile = judgeSkillFile(skillPath, options.registries);
+  if ('refusal' in skillFile) {
+    throw new SkillPackageChecksFailedError({ outputPath, skill: skillMetadata, files: { root: 'SKILL.md', dependencies: [] }, residue: [], postBuildIssues: refusedFilesToIssues([skillFile], projectRoot), hasErrors: true });
+  }
   // What this run writes: the package's output, and whatever the caller's run writes besides —
   // the previous output beside a staged tree included. A crawl fault on, in or above one is the
   // destination's.
@@ -956,6 +962,8 @@ async function preparePackage(
       collectionSchemas,
       projectRoot,
       content: options.registries.content,
+      skillFile: skillFile.from,
+      gitTracker: options.gitTracker,
       leftUnread,
       warn: (message) => process.stderr.write(`warning: ${message}\n`),
     });
@@ -1038,6 +1046,7 @@ async function preparePackage(
       // The same receipt, for matches that are not copyable files at all. Anchored
       // identically and for the identical reason.
       ...skippedGlobMatchesToIssues(appliedFiles.skipped, projectRoot),
+      ...refusedFilesToIssues(appliedFiles.refused, projectRoot),
       // Presence-side backstop for agent-instruction files. The walker excludes
       // them from link-following, but a `files:` glob can still copy one in, and
       // a file that arrives without a link is invisible to the link lane.
@@ -2331,6 +2340,10 @@ interface CopyRewriteContext {
    * links were parsed from, so it is read once per run and never a second way.
    */
   content: RunContentCache;
+  /** The file judged for the skill's own `SKILL.md`. */
+  skillFile: string;
+  /** A listing already made of the repository. */
+  gitTracker: GitTracker | undefined;
   /** Collects each document left unread for being on the credentials list. */
   leftUnread: string[];
   /** Sink for non-fatal copy/rewrite diagnostics (verbatim copies, un-appliable rewrites). */
@@ -2488,12 +2501,19 @@ function withoutSpan(link: ResourceLink): ResourceLink {
  * from, or as its path routes when the registry holds no record of it. `undefined` for one that is not
  * rewritten, such as one on the credentials list: neither its body nor its frontmatter is read, so it ships as it is.
  */
-function decideToRewrite(sourcePath: string, resource: ResourceMetadata | undefined, ctx: CopyRewriteContext): FileDecision | undefined {
+function decideToRewrite(sourcePath: string, from: string, resource: ResourceMetadata | undefined, ctx: CopyRewriteContext): FileDecision | undefined {
   if (!ctx.rewriteLinks || !/\.(?:md|html?)$/i.test(sourcePath)) return undefined;
-  const file = resource === undefined ? decidePath(sourcePath) : decideKeyed(sourcePath, resource.contentKey);
+  const file = resource === undefined ? decidePath(from) : decideKeyed(from, resource.contentKey);
   if (!isWithheld(file)) return file;
   ctx.leftUnread.push(sourcePath);
   return undefined;
+}
+
+/** The file to read for one the walk found may ship: asked again here, so that what is judged is what is read. */
+function judgedFile(subject: string, sourcePath: string, { projectRoot, gitTracker }: CopyRewriteContext): string {
+  const answer = whetherShips(sourcePath, { projectRoot, namedBy: 'document', gitTracker });
+  if ('from' in answer) return answer.from;
+  throw packagingInputError(`${subject} ${shippingRefusalText(answer, projectRoot)}`);
 }
 
 async function copyAndRewriteFile(
@@ -2510,9 +2530,10 @@ async function copyAndRewriteFile(
   const subject = `${role} ${issueLocation(sourcePath, ctx.projectRoot) || '.'}`;
 
   const resource = ctx.fromRegistry.getResource(safePath.resolve(sourcePath));
-  const file = decideToRewrite(sourcePath, resource, ctx);
+  const from = role === 'entry file' ? ctx.skillFile : judgedFile(subject, sourcePath, ctx);
+  const file = decideToRewrite(sourcePath, from, resource, ctx);
   if (file === undefined) {
-    await copyIntoBundle(subject, sourcePath, ctx.outputPath, targetPath);
+    await copyIntoBundle(subject, from, ctx.outputPath, targetPath);
     return;
   }
 

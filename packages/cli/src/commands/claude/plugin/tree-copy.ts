@@ -381,7 +381,7 @@ async function sweepSymlinks(
 }
 
 /**
- * Judge one symlink: the one shape that ships (`'file'`, in-tree, copied by
+ * Judge one symlink: the one shape that ships (in-tree, copied by
  * content) or the refusal that stops the copy.
  *
  * `shipped` is the set of root-relative REGULAR files this copy will land —
@@ -400,7 +400,7 @@ async function classifySymlink(
   sourceDir: string,
   realSource: string,
   shipped: ReadonlySet<string>,
-): Promise<RefusedSymlink | 'file'> {
+): Promise<RefusedSymlink | { readonly from: string }> {
   let real: string;
   try {
     // The chain is read beneath the plugin source first: a link to a network path is refused (a
@@ -422,7 +422,7 @@ async function classifySymlink(
   const targetStat = await withFsFault({ side: 'source', origin: 'content', action: 'examine the symbolic link target', path: real }, () => requireFollowedStat(real, realSource));
   if (targetStat.isDirectory()) return { path: link.rel, reason: 'directory' };
   const target = toForwardSlash(safePath.relative(realSource, real));
-  return shipped.has(target) ? 'file' : { path: link.rel, reason: 'target-excluded', target };
+  return shipped.has(target) ? { from: real } : { path: link.rel, reason: 'target-excluded', target };
 }
 
 /**
@@ -435,6 +435,7 @@ async function judgeSymlinks(
   links: readonly SourceEntry[],
   shipped: ReadonlySet<string>,
 ): Promise<{ copyable: SourceEntry[]; refused: RefusedSymlink[] }> {
+  // Each by the file it was judged by: that one is read, under the link's name.
   const copyable: SourceEntry[] = [];
   const refused: RefusedSymlink[] = [];
   if (links.length === 0) return { copyable, refused };
@@ -443,11 +444,9 @@ async function judgeSymlinks(
   const verdicts = await mapConcurrentFailingInOrder(sorted, (link) => classifySymlink(link, sourceDir, realSource, shipped));
   for (const [index, link] of sorted.entries()) {
     const verdict = verdicts[index];
-    if (verdict === 'file') {
-      copyable.push(link);
-    } else if (verdict !== undefined) {
-      refused.push(verdict);
-    }
+    if (verdict === undefined) continue;
+    if ('from' in verdict) copyable.push({ abs: verdict.from, rel: link.rel });
+    else refused.push(verdict);
   }
   return { copyable, refused };
 }
@@ -550,8 +549,8 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
 
   // In order: bundle writes, where the first failed copy is the one reported.
   await forEachInOrder([...shippedRegular, ...copyable], async (entry) => {
-    // `copyFile` follows a symlink, which is the point for the in-tree file
-    // links that reach here: the bundle carries the target's bytes. The plugin
+    // An in-tree file link that reaches here is read by the file it was judged
+    // by, and the bundle carries that file's bytes under the link's name. The plugin
     // file is read first (INPUT_UNREADABLE), then the bundle written (RUN_INCOMPLETE).
     await copyFileIntoMarketplace(entry.abs, { root: destDir, relative: entry.rel }, `plugin file ${entry.rel}`, `${entry.rel} into the plugin bundle`);
     result.filesCopied += 1;

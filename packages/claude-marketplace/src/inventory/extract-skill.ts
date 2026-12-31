@@ -91,25 +91,13 @@ export type SharedRegistrySource =
  *
  * That is also why the source is REQUIRED rather than defaulted: the obligation
  * belongs to the caller that owns the cache, and having the extractor build its
- * own tracker would both reverse this decision and walk straight into the
- * staleness hazard below. See {@link NO_GIT_TRACKER} for choosing the
- * tracker-less walk on purpose.
+ * own tracker would reverse this decision. See {@link NO_GIT_TRACKER} for
+ * choosing the tracker-less walk on purpose.
  *
- * ## Staleness bound — safe for read-only lanes only
+ * ## A file made after the tracker listed the repository
  *
- * A tracker snapshots `git ls-files` at `initialize()`. A file created AFTER
- * that snapshot exists on disk but is absent from the active set, so
- * `isIgnoredByActiveSet` reports it **ignored**. That is safe for inventory and
- * audit, which only read; it is NOT safe for a lane that writes between walks
- * (`packageSkill` writes `dist/` per skill), which must build a fresh tracker or
- * pass {@link NO_GIT_TRACKER}.
- *
- * ⚠️ "Safe" here means the read-only lane cannot corrupt anything — NOT that the
- * two oracles agree. They demonstrably do not: a post-snapshot file is `ignored`
- * to the active set and not ignored to `git check-ignore`, so the same skill's
- * `files.linked` differs by that file depending on which oracle answered. The
- * divergence suite in `test/inventory/extract-skill.test.ts` pins exactly that
- * pair of answers, and is the only thing in this package's tests that can.
+ * The walk asks git about any path the listing does not hold, so a tracker changes what a walk costs and never
+ * which files it links.
  */
 export type GitTrackerSource = (projectRoot: string) => Promise<GitTracker | undefined>;
 
@@ -142,11 +130,9 @@ export interface ClaudeSkillInventoryOptions {
 	 * `gitTrackerFor` deliberately swallows a source that throws (a failing
 	 * source is a missing optimization, not a defect in the skill). What it buys
 	 * is that the state is now CHOSEN rather than defaulted into — and, in
-	 * particular, that a test cannot land in it by omission. That omission is how
-	 * the divergence this parameter governs stayed hidden: a projection's
+	 * particular, that a test cannot land in it by omission: a projection's
 	 * `gitignored` column is filled only from a tracker that was handed in, while
-	 * the incumbent walker falls back to `git check-ignore` per link target, so a
-	 * no-tracker fixture produced walker=3 against closure=5 linked files.
+	 * the walk asks git per link target without one.
 	 */
 	gitTrackerSource: GitTrackerSource;
 	/** Optional pre-crawled registry (or a way to get one) — see {@link SharedRegistrySource}. */

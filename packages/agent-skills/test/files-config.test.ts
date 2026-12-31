@@ -432,7 +432,7 @@ describe('collectPreBuildGlobFindings', () => {
       projectRoot,
       'refuse',
     );
-    expect(findings).toEqual({ dropped: [], allRefused: [], unmatched: [], skipped: [], unreadable: [] });
+    expect(findings).toEqual({ dropped: [], refused: [], allRefused: [], unmatched: [], skipped: [], unreadable: [] });
   });
 
   // --- THREE reported populations (of FOUR verdicts) ------------------------
@@ -824,6 +824,24 @@ describe('applyFilesConfig', () => {
     }
     expect(session.calls.filter(c => c.op === 'stat' && c.path === toForwardSlash(link))).toEqual([]);
     expect(existsSync(safePath.join(skillOutputDir, 'x.json'))).toBe(false);
+  });
+
+  it('copies what may ship and gives back the links that lead outside: a file named, a pattern, a pattern of only such links', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    const { projectRoot, skillOutputDir } = makeApplySandbox();
+    writeFileSync(safePath.join(projectRoot, '../away.json'), DATA_BYTES);
+    const links = ['dist/gen/away.json', 'only/away.json'].map((path) => safePath.join(projectRoot, path));
+    mkdirSyncReal(safePath.join(projectRoot, 'only'));
+    for (const link of links) createSymlink(cap, safePath.join(projectRoot, '../away.json'), link, 'file');
+    const filesConfig: SkillFileEntry[] = [{ source: 'dist/gen/*.json', dest: 'some' }, { source: 'only/*.json', dest: 'none' }, { source: 'only/away.json', dest: 'named.json' }];
+
+    const applied = await applyFilesConfig({ filesConfig, projectRoot, skillOutputDir });
+    expect(applied.dests).toEqual([`some/${DATA_FILE}`]);
+    expect(applied.refused.map(({ absFile, refusal }) => [absFile, refusal.why])).toEqual([...links, ...links.slice(1)].map((link) => [toForwardSlash(link), 'outside']));
+    expect(['some/away.json', 'none/away.json', 'named.json'].filter((path) => existsSync(safePath.join(skillOutputDir, path)))).toEqual([]);
+    const predicted = await collectPreBuildGlobFindings(filesConfig, projectRoot, 'refuse');
+    expect(predicted.refused).toEqual(applied.refused);
+    expect([predicted.unmatched, predicted.allRefused]).toEqual([[], []]);
   });
 
   it('throws a helpful error when non-glob source is a directory', async () => {

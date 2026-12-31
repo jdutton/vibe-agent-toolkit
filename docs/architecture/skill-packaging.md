@@ -92,6 +92,43 @@ That discovery — `listPluginSourceSkillDirs` in `packages/agent-skills/src/plu
 - **Discovery is recursive, and yields PATHS.** Claude Code loads `skills/<group>/<skill>/SKILL.md`, so VAT packages it, at the same depth it was authored. A skill nested inside another skill yields only the outermost — the inner directory is part of the outer skill's own tree.
 - **Discovery honors the same git visibility as the tree-copy** (tracked files only, inside a git repo). Both producers of a plugin's `skills/` tree must agree on which files exist at all; otherwise a gitignored or untracked skill directory — content the author kept out of the repo, and which `vat skills build` never discovers — gets published by one producer while the other would never have shipped it. A skill directory that exists on disk but is neither tracked nor gitignored is almost always one the author has not `git add`ed yet, so the build **warns** for it rather than dropping it silently; a deliberately gitignored one is silent, because ignoring it is the instruction.
 
+### What a bundle may hold
+
+`whetherShips` (`@vibe-agent-toolkit/utils/git`) decides whether a file may go into something VAT builds. `validate`,
+`build`, `package`, `audit`, the plugin and marketplace builds and `publish` all ask it, and copy the file it answers with.
+(not enforced: a new copy has to ask it)
+
+- **Git's own files never ship**, whoever names them: any path with a part named `.git`.
+- **A plain path that the config spells ships**, ignored or not: a build's output, a generated license. So does each file a
+  pattern matches with no link on the way.
+- **A symbolic link is judged by two facts:** which repository holds the link, and which holds what it leads to. They must be
+  the same one, for every link on the way. Then the file ships if git tracks it, or if it is untracked, not ignored and inside
+  the config's folder.
+- **What a document links to** is judged by the repository that holds the target: tracked, or untracked, not ignored and
+  inside the config's folder. A document may not go through an ignored link, which nobody else has.
+- **With no repository**, the link and what it leads to must both be inside the project's folder.
+
+An ignored file behind a link ships in two cases, and only where the config names it:
+
+- **An installed package.** The one link on the way stands under a `node_modules`, and leads to another place under a
+  `node_modules`, or into a folder whose `package.json` git tracks (a workspace package, its build output too).
+- **A build's own output.** The config spells a path in an ignored folder, and the link and the file are both in that folder.
+
+If git gives no answer, a linked path or a document's target is refused, and the finding says so. Links above the project's
+own folder are not judged: the user opened it through them.
+
+Limits:
+
+- Letter case: a path spelled in another case than git records is asked about as written.
+- A submodule is asked as the repository it is. A link from the parent into it is refused.
+- A package outside the repository is refused, as `npm link` and a pnpm store outside the project make.
+- An ignored file in a folder that holds only ignored files makes git list the folder as ignored. A new file there is called
+  ignored until git lists again.
+- The resource compiler does not ask yet: [known defects](../contributing/known-defects.md).
+
+The plugin tree copy lists tracked files and follows a link only to a file it already ships. Skill sources from npm, a URL or
+a workspace refuse every link, and a published tree keeps links as links.
+
 ### The collision referee
 
 One collision case remains, orthogonal to the package/tree-copy split above: a skill can be BOTH selected from the pool (via a plugin's `skills:` selector) AND present in the plugin's own `skills/` source tree. `resolveCollidingSkills` resolves this before either mechanism runs — the pool-packaged copy (already built by `vat skills build`) wins, and the plugin-local copy is neither packaged nor tree-copied. The winning copy lands at the **plugin-local skill's own authored path** (`skills/group/foo/` for a nested skill), not the default `skills/<fsName>`, so `DistributedSkillLocation.skillOutputDir` — and therefore `vat skill test` and `vat verify` — describes where the build really wrote it, referee or no referee.

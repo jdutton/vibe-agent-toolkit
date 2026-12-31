@@ -153,6 +153,14 @@ export function gitProjectFolder(startDir: string): string | null {
   return repository === null ? null : entryTo(spelled, repository.real) ?? null;
 }
 
+/** What is known of a repository elsewhere, dropped with its root. */
+const dependents: { clear(): void }[] = [];
+
+/** Have {@link resetGitRoots} clear these too: what a caller read of the repositories the roots here name. */
+export function clearedWithGitRoots(...known: readonly { clear(): void }[]): void {
+  for (const each of known) dependents.push(each);
+}
+
 /**
  * Drop every memoized git root. Exported for `resetProjectRootCaches()` alone, and from no subpath:
  * a second public reset is one callers forget to call.
@@ -162,4 +170,5 @@ export function resetGitRoots(): void {
   realFolders.clear();
   passedFolders.clear();
   repositories.clear();
+  for (const known of dependents) known.clear();
 }

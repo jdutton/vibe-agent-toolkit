@@ -1970,7 +1970,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * never yields to the event loop.** On a large corpus it is one
    * un-interruptible block, and it is not free — whenever `this.gitTracker` is
    * undefined and `skipGitIgnoreCheck` is false, every *existing* local target
-   * still reaches `gitIgnoreSafetyIssue` → `isGitIgnored`, a `spawnSync` of
+   * still reaches `gitIgnoreSafetyIssue` → `whetherShips`, a `spawnSync` of
    * `git check-ignore`. That is the one column pass 1 does not materialise
    * (ledger entry D9); the listing and realpath columns both are.
    *

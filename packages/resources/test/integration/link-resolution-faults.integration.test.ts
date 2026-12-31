@@ -16,7 +16,7 @@
  * `realpathSync.native`, the callback `realpath` and a named import alike).
  */
 
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, FsLookupCache, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
@@ -205,6 +205,28 @@ describe('link validation over a batch of targets, one of which the OS refuses t
     const { issues } = await judged(errno);
 
     expect(issues.get('./secret.md')).toMatchObject({ code: 'LINK_TO_GITIGNORED' });
+  });
+
+  it.skipIf(CAPABILITY === null || process.platform === 'win32' || process.getuid?.() === 0)('reports an ignored link that leads into a folder the OS will not enter as the leak itself', async () => {
+    const root = safePath.join(scratch.tempDir('vat-link-faults-locked-'), 'corpus');
+    mkdirSyncReal(safePath.join(root, 'docs'), { recursive: true });
+    const locked = mkdirSyncReal(safePath.join(root, 'locked'));
+    createGitRepo(root);
+    const source = safePath.join(root, 'docs', 'a.md');
+    writeFileSync(source, '# a\n');
+    writeFileSync(safePath.join(locked, 'x.md'), '# x\n');
+    writeFileSync(safePath.join(root, '.gitignore'), 'docs/l.md\nlocked/\n');
+    if (CAPABILITY !== null) createSymlink(CAPABILITY, safePath.join(locked, 'x.md'), safePath.join(root, 'docs', 'l.md'), 'file');
+    chmodSync(locked, 0o000);
+    try {
+      const resolved = resolveLinkEntries([{ link: createLink('local_file', './l.md'), sourceFilePath: source }], root);
+      const options = { projectRoot: root, skipGitIgnoreCheck: false, fsCache: new FsLookupCache(root) };
+      const judge = judgeOptionsFrom(options, await fillLinkFacts(resolved, options.fsCache, options));
+
+      expect(resolved.map((entry) => judgeLink(entry, fragmentIndex(), judge)?.code)).toEqual(['LINK_TO_GITIGNORED']);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
   });
 
   // An ignored source leaks nothing whatever its target is, so a refused target is no gap in that check.

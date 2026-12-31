@@ -13,6 +13,7 @@ import { copyTree, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
 import { classifyInputFault, configNamedFileAbsent, readInputFile, requireInputPath } from '../../../utils/project-root-policy.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 import { readShippedText } from '../../../utils/shipped-text.js';
 
 import {
@@ -247,7 +248,7 @@ export async function composePublishTree(options: ComposeOptions): Promise<Compo
   // 4. Process readme
   if (options.readme) {
     const readmePath = safePath.resolve(configDir, options.readme.sourcePath);
-    const readmeContent = readInputFile(readmePath, configNamedFileAbsent('publish.readme', options.readme.sourcePath));
+    const readmeContent = readInputFile(shippedFile(readmePath, configDir), configNamedFileAbsent('publish.readme', options.readme.sourcePath));
     await writeStaged(outputDir, 'README.md', readmeContent);
     files.push('README.md');
   }
