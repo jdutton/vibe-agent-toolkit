@@ -123,7 +123,8 @@ function shownWrongly(program: ts.Program, { path, dir }: Block): { readonly at:
     const found = exported.find((each) => each.name === name);
     // A block of types alone documents the package's; beside code, a type may be the reader's own.
     if (found === undefined) return statements.every(isType) ? [{ at, says: `no entry point exports a type '${name}'` }] : [];
-    const real = checker.getDeclaredTypeOfSymbol(found.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(found) : found);
+    const isAlias = (found.flags & ts.SymbolFlags.Alias) !== 0;
+    const real = checker.getDeclaredTypeOfSymbol(isAlias ? checker.getAliasedSymbol(found) : found);
     const shown = checker.getTypeAtLocation(statement);
     const gone = (shown.isUnion() ? [] : shown.getProperties()).filter((property) => real.getProperty(property.name) === undefined).map((property) => ({ at, says: `'${name}' has no '${property.name}'` }));
     // The parameters of two generic types are two types, so only the names of their members are held.
