@@ -42,7 +42,7 @@ export async function runMapOnText(options: MapOnText): Promise<RunResult> {
   if (!inConfig.ok) return unusable(inConfig.message);
   const { configs: maps, configDir } = inConfig;
   return withParseDispatcher(async (dispatcher) => {
-    const { loaded: [found], refused } = await loadMaps({ names: [name], maps, configDir, around: filesOfModules(() => runRootOf(configDir)), runJob: dispatcher.moduleJob, store: undefined, loading: unwatched });
+    const { loaded: [found], refused } = await loadMaps({ names: [name], maps, configDir, around: filesOfModules(() => ({ root: runRootOf(configDir), isCrawled: false })), runJob: dispatcher.moduleJob, store: undefined, loading: unwatched });
     const answer = await found?.load();
     if (answer?.ok === true) return mapText(answer.map, options, name, dispatcher);
     const refusal = answer?.refusal ?? refused.get(name);

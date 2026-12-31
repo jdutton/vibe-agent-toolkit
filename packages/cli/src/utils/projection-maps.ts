@@ -94,9 +94,9 @@ export function idleRelationsIn(root: string, held: readonly string[]): readonly
   return [...idle(maps).flatMap((map) => [`${map}__routes`, `${map}__<table>`]), ...idle(reduces).map((reduce) => `${reduce}__<table>`)];
 }
 
-/** The root the modules of the project at `root` are found from: that of a config given from outside, when one was. */
-export const modulesRootOf = (root: string, populationRun: PopulationRun): ReturnType<typeof runRootOf> =>
-  (givenConfigFor(root) === undefined ? populationRun.content.rootOf(root) : runRootOf(mapModulesDirFor(root)));
+/** Where the modules of the project at `root` are found from: the root of a config given from outside, when one was, which the run does not crawl. */
+export const placeOfModules = (root: string, populationRun: PopulationRun): ReturnType<Parameters<typeof filesOfModules>[0]> =>
+  (givenConfigFor(root) === undefined ? { root: populationRun.content.rootOf(root), isCrawled: true } : { root: runRootOf(mapModulesDirFor(root)), isCrawled: false });
 
 /**
  * Refuses the run over a map or reduce whose module file is not there, whether a statement reaches it or not.

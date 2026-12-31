@@ -163,8 +163,10 @@ afterEach(async () => {
   writeFileSync(workerLog, '');
 });
 
+/** With enough calls to nest past the cap, though none does, so that TypeScript's scanner is asked. */
+const MANY_CALLS = { path: 'many-calls.ts', text: 'f();\n'.repeat(DEFAULT_PARSE_LIMITS.outputDepth + 1) };
 /** The corpus as the in-memory stage fixture holds it: every committed file, every one git content. */
-const CORPUS: readonly Realized[] = Object.entries(TS_RESOLVE_WORKSPACE).map(([path, text]) => ({ path, text }));
+const CORPUS: readonly Realized[] = [...Object.entries(TS_RESOLVE_WORKSPACE).map(([path, text]) => ({ path, text })), MANY_CALLS];
 const GIT_CONTENT = CORPUS.map((file) => ({ root: 'root-1', repository: '', path: file.path }));
 
 /** The relation names a producer fills. */

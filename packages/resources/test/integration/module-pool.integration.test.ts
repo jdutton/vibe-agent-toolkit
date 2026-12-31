@@ -4,6 +4,7 @@
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { Worker } from 'node:worker_threads';
 
 import type { MapKind } from '@vibe-agent-toolkit/schema/module-types';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -15,7 +16,7 @@ import type { RunModuleJob } from '../../src/modules/jobs.js';
 import { loadMap, type LoadedMap, type MapLoad, reads } from '../../src/modules/load-map.js';
 import { mapFile, type MapOutcome } from '../../src/modules/map-file.js';
 import { textSearchModule } from '../../src/modules/text-search.js';
-import type { ParsePool } from '../../src/parse-pool.js';
+import { createParsePool, type ParsePool } from '../../src/parse-pool.js';
 import { answering, dataAnswering, ENTRY, factsOf as facts, filesOf } from '../helpers/map-modules.js';
 import { limitedPools, sharedPool } from '../parse-limit-fixtures.js';
 
@@ -86,6 +87,31 @@ describe('a map on a parse thread', () => {
     ['runs out of stack', "const f = () => f() + 1; (async () => { f(); })(); return 'hidden';", '', { state: 'refused', message: 'The map ran out of its 1 MiB of stack: it called itself too deep, or passed too many arguments at once' }],
   ])('has no rows when an async helper it does not wait for %s', async (_what, body, head, outcome) => {
     expect(await mapped(shared(), [LENGTH, answering(body, head), LENGTH], ['1,2,x'])).toMatchObject([facts('5'), outcome, facts('5')]);
+  });
+
+  it('that is stopped leaves no thread to a later pool, where one that answered does', async () => {
+    const started: Worker[] = [];
+    const starts = (worker: Worker): void => { started.push(worker); };
+    const run = async (body: string): Promise<MapOutcome[]> => {
+      const pool = createParsePool({ size: 1, limits: { timeMs: 700 } });
+      try {
+        return await mapped(pool, [answering(body)], [TEXT], shared());
+      } finally {
+        await pool.shutdown();
+      }
+    };
+    // Loaded first, so that every thread started below is of the pools below.
+    await mapped(shared(), [LENGTH]);
+    process.on('worker', starts);
+    try {
+      expect(await run('return text.length;')).toStrictEqual([facts('8')]);
+      expect(await run('for (;;);')).toStrictEqual([refused('The map ran longer than 0.7 s')]);
+      expect([started.length, started.map(({ threadId }) => threadId)]).toStrictEqual([1, [-1]]);
+      expect(await run('return text.length;')).toStrictEqual([facts('8')]);
+      expect(started).toHaveLength(2);
+    } finally {
+      process.off('worker', starts);
+    }
   });
 
   it("leaves a thread that no later pool's module answers for", async () => {

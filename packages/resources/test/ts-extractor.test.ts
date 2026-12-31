@@ -155,6 +155,31 @@ describe('the nesting pre-scan', () => {
     }
   });
 
+  it('is made only of a text with more openers than outputDepth, and answers as it does when it is always made', () => {
+    const cap = 3;
+    const limits = { ...DEFAULT_PARSE_LIMITS, outputDepth: cap };
+    let scans = 0;
+    const counted = Object.create(typescript, { createScanner: { value: (...given: Parameters<typeof typescript.createScanner>) => { scans += 1; return typescript.createScanner(...given); } } }) as typeof typescript;
+    const answered = (text: string): readonly [outcome: string, scans: number] => {
+      scans = 0;
+      const answer = extractTsRows(counted, { text, variant: 'ts' }, limits);
+      const depth = nestingDepth(typescript, text, 'ts');
+      expect(answer, text).toMatchObject(depth > cap ? { outcome: 'breach', limit: 'outputDepth', found: depth } : { outcome: 'rows' });
+      return [answer.outcome, scans];
+    };
+    for (const nest of Object.values(NESTERS)) {
+      expect([cap - 1, cap, cap + 1].map((depth) => answered(nest(depth)))).toEqual([['rows', 0], ['rows', 0], ['breach', 1]]);
+    }
+    // Every kind at once, each opener inside the one before it.
+    expect(answered('x = `${[{a: 1}]}`;')).toEqual(['rows', 0]);
+    expect(answered('x = `${[{a: (1)}]}`;')).toEqual(['breach', 1]);
+    // Side by side, and in a comment and a string, where only the scan can tell that they do not nest.
+    expect(answered('f(); g(); h([]);')).toEqual(['rows', 1]);
+    expect(answered('// ((((\nx = "[[[[";')).toEqual(['rows', 1]);
+    // What nests in the parser without any of the three is no level, whether the scan is made or not.
+    expect(answered('let a: A<B<C<D<E<F>>>>>; x = !!!!!!a; y = - - - - -a;')).toEqual(['rows', 0]);
+  });
+
   it('counts a template middle as the same substitution, and closes it at the tail', () => {
     expect(nestingDepth(typescript, 'x = `${a}b${c}d${e}`; y = `${`${1}`}`;', 'ts')).toBe(2);
     expect(nestingDepth(typescript, 'x = `${ {a: (1)} }`;', 'ts')).toBe(3);

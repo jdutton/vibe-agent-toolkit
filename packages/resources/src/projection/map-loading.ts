@@ -14,7 +14,7 @@ import { loadMap, type LoadedMap, loadReduce, type ModuleRefusal } from '../modu
 import { SearchParametersSchema, TEXT_SEARCH, textSearchModule } from '../modules/text-search.js';
 import type { MapConfig, ReduceConfig } from '../schemas/project-config.js';
 
-import { snapshotGitContentHolds } from './crawl-source.js';
+import { listedGitContentHolds, snapshotGitContentHolds } from './crawl-source.js';
 import { credentialFileOf } from './data-credential-files.js';
 import { resolveRootPath, type RunRoot, runRootOf } from './identity.js';
 import { digestOf } from './map-declaration-subject.js';
@@ -80,19 +80,27 @@ interface FilesOfModules {
   readonly files: ModuleFiles;
 }
 
+/** Where modules are, and whether the run crawls the repository they are in, and so takes a snapshot of it anyhow. */
+interface ModulesPlace {
+  /** The analysis root. The modules may lie anywhere in the repository it is in. */
+  readonly root: RunRoot;
+  readonly isCrawled: boolean;
+}
+
 /**
  * The one view of those files that a run's maps and reduces share: git is asked when the first module is looked for.
  *
- * @param rootOf - The analysis root. The modules may lie anywhere in the repository it is in
- * @returns A function that throws the coded error of git when it gives no answer about them
+ * @returns A function that throws the coded error of git when it gives no answer about them, or whose `files` do
  */
-export const filesOfModules = (rootOf: () => RunRoot): (() => FilesOfModules) => once(() => filesAround(rootOf()));
+export const filesOfModules = (placeOf: () => ModulesPlace): (() => FilesOfModules) => once(() => filesAround(placeOf()));
 
-function filesAround(root: RunRoot): FilesOfModules {
+function filesAround({ root, isCrawled }: ModulesPlace): FilesOfModules {
   const repository = repositoryOf(root);
   const top = repository.real;
-  const holds = snapshotGitContentHolds(top);
+  const holds = (isCrawled ? snapshotGitContentHolds : listedGitContentHolds)(top);
   const linksAsFiles = gitLinksCheckedOutAsFiles(top);
+  // Whatever stopped git here, a snapshot has the coded error for, and git's own words.
+  if (linksAsFiles === null) snapshotGitContentHolds(top);
   if (linksAsFiles === null) throw new VatError(GIT_NO_ANSWER_CODE, 'git did not say which files of the repository are links, so no module can be read.');
   // A link may lead to the project alone, so what is under it is judged as the project's own too.
   const isCredentialFile = (path: string): boolean => {

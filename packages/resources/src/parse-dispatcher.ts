@@ -36,6 +36,7 @@ import {
 } from './content-key.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
+import { compiledOnce } from './modules/compiled-modules.js';
 import { MAPS_A_FILE, type RunModuleJob } from './modules/jobs.js';
 import { defaultParseCache, type ParseCache } from './parse-cache.js';
 import { inputBytesBreach, outputBreach, ParseLimitError, type ParseLimits, resolveParseLimits } from './parse-limits.js';
@@ -619,9 +620,12 @@ export class ParseDispatcher {
 
   /**
    * Run one job over an adopter's module on the run's pool: compile it, read what it declares, or map
-   * one file. Never cached: a file past {@link inputBytes} is refused before the pool is built.
+   * one file. A file past {@link inputBytes} is refused before the pool is built. Only what is compiled is held, by
+   * {@link compiledOnce}.
    */
-  readonly moduleJob: RunModuleJob = (job, byteLength) => this.#job((pool) => this.#refusedAtDispatch(byteLength) ?? pool().runModuleJob(job, byteLength), MAPS_A_FILE[job.task]);
+  readonly moduleJob: RunModuleJob = (job, byteLength) => this.#job(
+    (pool) => this.#refusedAtDispatch(byteLength) ?? compiledOnce(job, this.#limits, () => pool().runModuleJob(job, byteLength)), MAPS_A_FILE[job.task],
+  );
 
   /**
    * The input cap, held before a row-set or module job reaches (or builds) the pool: counted, and the

@@ -183,6 +183,11 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
   its one job, without routing, statements or the store. `runCheckOnFiles` (`cli/src/testing.ts`) makes a git repository of the test's files and
   runs `vat resources check`'s own function over it with nothing kept on disk (`withoutDiskCaches`), so no rule of a run is written twice. The adopter's config is given
   to that repository from outside (`withGivenConfig`); only the `module` of a map or a reduce is still read where it stands.
+  A process keeps what it compiled by the text it compiled (`modules/compiled-modules.ts`), so the next call compiles only what was edited. What git
+  says of the modules' repository is asked for again in each call: the names in its index, and the new files in the folders of modules it does not
+  track (`listedGitContentHolds`). It takes no snapshot there unless git gives no answer, a file or its folder is there in another case, or those
+  folders are many. So much of what stops git from staging the whole tree stops a real run and, unless they take a snapshot, none of these three: a file elsewhere that git cannot read,
+  a repository nested in it without a commit, or a required filter, such as Git LFS, whose program is missing.
 - **Loading an adopter map.** Only a named map is loaded (I9). A map is a TypeScript or JavaScript
   module of the repository. VAT compiles it with its vendored TypeScript on a parse thread, one file
   at a time and with no type check, so it needs no build step, no installed package and no Node flag.

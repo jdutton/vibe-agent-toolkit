@@ -20,7 +20,7 @@
  * Real repositories and, for the refusals, a real `chmod 000` (git's own walk
  * is the witness), so those suites are POSIX-only and not as root.
  */
-import { chmodSync, lstatSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 
 import { FS_FAULT_CODE, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { DirectoryListingRefusedError } from '@vibe-agent-toolkit/utils/crawl';
@@ -29,11 +29,12 @@ import {
   gitTreeSnapshot,
   runGitOrThrow,
 } from '@vibe-agent-toolkit/utils/git';
-import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { GitCrawlSource, gitContentMembers, type GitContentMembers, snapshotGitContentHolds } from '../../src/projection/crawl-source.js';
+import { type ModuleFileRead, repositoryFiles } from '../../src/modules/files.js';
+import { GitCrawlSource, gitContentMembers, type GitContentMembers, listedGitContentHolds, snapshotGitContentHolds } from '../../src/projection/crawl-source.js';
 import { createCommittedRepo, writeFileIn } from '../test-helpers.js';
 
 const COMMIT = ['-c', 'user.name=VAT Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm'];
@@ -70,12 +71,21 @@ function under(absolutePath: string, directories: readonly string[]): boolean {
   return directories.some((directory) => toForwardSlash(absolutePath).startsWith(`${toForwardSlash(directory)}/`));
 }
 
+/** What a module's reader, given `holds`, makes of each path: its text, or why it is refused. */
+function readBy(holds: (absolutePath: string) => boolean, root: string, paths: readonly string[]): Record<string, ModuleFileRead> {
+  const files = repositoryFiles({ root, isListed: (path) => holds(safePath.join(root, path)), linksAsFiles: new Set(), isCredentialFile: () => false });
+  return Object.fromEntries(paths.map((path) => [path, files.read(path)]));
+}
+
 /**
  * The parity, both halves and the disk: the crawl's snapshot-derived file members (the
  * members carrying `shape: 'file'`, which only the snapshot supplies) plus its recorded
- * symlinks, outside submodules, equal `gitContentMembers`' files plus symlinks.
+ * symlinks, outside submodules, equal `gitContentMembers`' files plus symlinks. Asked of one path at a time, a snapshot
+ * says the same, and a module's reader is told the same by `listedGitContentHolds`, which takes none.
+ *
+ * @param others - Paths under `root` to ask of too, before any member: past the new files of four folders the listing is a snapshot
  */
-async function expectParity(root: string, base: string = root): Promise<GitContentMembers> {
+async function expectParity(root: string, others: readonly string[], base: string = root): Promise<GitContentMembers> {
   const members = membersOf(root);
   const source = new GitCrawlSource(root, []);
   const enumerated = await source.enumerate();
@@ -87,10 +97,11 @@ async function expectParity(root: string, base: string = root): Promise<GitConte
   expect(relativeSorted(base, members.files)).toEqual(relativeSorted(base, crawlFiles));
   expect(relativeSorted(base, members.symlinks)).toEqual(relativeSorted(base, crawlLinks));
   expect(relativeSorted(base, [...members.files, ...members.symlinks])).toEqual(relativeSorted(base, [...crawlFiles, ...crawlLinks]));
-  // Asked of one path at a time, the answer is the same: of every entry of the snapshot, and of one that is in none.
-  const snapshot = gitTreeSnapshot({ cwd: root });
-  const asked = [...(snapshot.ok ? snapshot.entries : []).map((entry) => entry.absolutePath), safePath.join(root, 'none.ts')];
-  expect(relativeSorted(base, asked.filter(snapshotGitContentHolds(root)))).toEqual(relativeSorted(base, [...members.files, ...members.symlinks]));
+  const bySnapshot = snapshotGitContentHolds(root);
+  const asked = [...new Set([...others.map((path) => safePath.join(root, path)), ...members.files, ...members.symlinks, ...members.submodules])];
+  expect(relativeSorted(base, asked.filter(bySnapshot))).toEqual(relativeSorted(base, [...members.files, ...members.symlinks]));
+  const paths = asked.map((path) => toForwardSlash(safePath.relative(root, path)));
+  expect(readBy(listedGitContentHolds(root), root, paths)).toEqual(readBy(bySnapshot, root, paths));
   // Ground truth no shared function can fake: every member is on disk.
   for (const absolutePath of [...members.files, ...members.symlinks]) {
     expect(() => lstatSync(absolutePath), absolutePath).not.toThrow();
@@ -104,13 +115,18 @@ describe('gitContentMembers: one membership, the crawl built on it', () => {
       'src/a.ts': 'export const a = 1;\n',
       'packages/a/coverage/kept.test.ts': 'it("kept", () => {});\n',
       'deleted.ts': 'export {};\n',
+      'became.ts': 'export {};\n',
+      'odd [a] {b}/c.ts': 'export {};\n',
+      'swapped/in.ts': 'export {};\n',
+      'swapped/deep/in.ts': 'export {};\n',
     }, 'ignored/\n*.log\n');
     writeFileIn(root, 'untracked.ts', 'export {};\n');
     writeFileIn(root, 'fresh/new.ts', 'export {};\n');
     writeFileIn(root, 'ignored/x.ts', 'export {};\n');
     writeFileIn(root, 'debug.log', 'log\n');
     writeFileIn(root, 'node_modules/pkg/index.js', 'module.exports = 1;\n');
-    rmSync(safePath.join(root, 'deleted.ts'));
+    for (const path of ['deleted.ts', 'became.ts']) rmSync(safePath.join(root, path));
+    writeFileIn(root, 'became.ts/ignored/x.ts', 'export {};\n');
 
     // An embedded repository: `git add` records it as a gitlink, as a submodule would be.
     const embedded = safePath.join(root, 'embedded');
@@ -124,18 +140,32 @@ describe('gitContentMembers: one membership, the crawl built on it', () => {
     if (cap) createSymlink(cap, 'src/a.ts', safePath.join(root, 'link.ts'), 'file');
     runGitOrThrow(['add', '-A'], { cwd: root });
     runGitOrThrow([...COMMIT, 'more'], { cwd: root });
+    writeFileIn(root, 'odd [a] {b}/new.ts', 'export {};\n');
+    // A folder git has files in that is a link since.
+    renameSync(safePath.join(root, 'swapped'), safePath.join(root, 'moved'));
+    if (cap) createSymlink(cap, 'moved', safePath.join(root, 'swapped'), 'dir');
 
-    const members = await expectParity(root);
+    const members = await expectParity(root, ['swapped/in.ts', 'swapped/deep/in.ts', 'odd [a] {b}/new.ts', 'odd [a] {b}/none.ts', 'none.ts', 'debug.log', 'deleted.ts', 'became.ts', 'ignored/x.ts', 'embedded/inner.ts', 'embedded', 'node_modules/pkg/index.js', 'src/A.ts']);
     const files = relativeSorted(root, members.files);
-    expect(files).toEqual(['.gitignore', 'fresh/new.ts', 'packages/a/coverage/kept.test.ts', 'src/a.ts', 'untracked.ts']);
+    expect(files).toEqual(['.gitignore', 'fresh/new.ts', 'moved/deep/in.ts', 'moved/in.ts', 'odd [a] {b}/c.ts', 'odd [a] {b}/new.ts', 'packages/a/coverage/kept.test.ts', 'src/a.ts', 'untracked.ts']);
     expect(relativeSorted(root, members.submodules)).toEqual(['embedded']);
-    expect(relativeSorted(root, members.symlinks)).toEqual(cap ? ['link.ts'] : []);
+    expect(relativeSorted(root, members.symlinks)).toEqual(cap ? ['link.ts', 'swapped'] : []);
+  });
+
+  it('takes a new file by the name the index has for its folder, where the disk has that in another case and tells none apart', async ({ skip }) => {
+    const root = repo('vat-git-content-case-', { 'tools/a.ts': 'export {};\n', 'plain/a.ts': 'export {};\n' }, '');
+    skip(!existsSync(safePath.join(root, 'TOOLS/a.ts')), 'this disk tells case apart');
+    renameSync(safePath.join(root, 'tools'), safePath.join(root, 'moved'));
+    renameSync(safePath.join(root, 'moved'), safePath.join(root, 'Tools'));
+    for (const path of ['Tools/fresh.ts', 'Tools/new/u.ts', 'plain/new/u.ts']) writeFileIn(root, path, 'export {};\n');
+    const members = await expectParity(root, ['tools/fresh.ts', 'Tools/fresh.ts', 'Tools/a.ts', 'tools/new/u.ts', 'Tools/new/u.ts', 'plain/New/u.ts']);
+    expect(relativeSorted(root, members.files)).toEqual(['.gitignore', 'plain/a.ts', 'plain/new/u.ts', 'tools/a.ts', 'tools/fresh.ts', 'tools/new/u.ts']);
   });
 
   it('narrows a repository-wide snapshot to a subdirectory root', async () => {
     const top = repo('vat-git-content-sub-', { 'outside.ts': 'export {};\n', 'pkg/inside.ts': 'export {};\n' }, '');
     const root = safePath.join(top, 'pkg');
-    const members = await expectParity(root, top);
+    const members = await expectParity(root, ['none.ts'], top);
     expect(relativeSorted(top, members.files)).toEqual(['pkg/inside.ts']);
   });
 
@@ -144,10 +174,75 @@ describe('gitContentMembers: one membership, the crawl built on it', () => {
     runGitOrThrow(['sparse-checkout', 'set', '--no-cone', '/*', '!/out/'], { cwd: root });
     expect(runGitOrThrow(['ls-files', '-v', '--', 'out/left.ts'], { cwd: root }), 'skip-worktree').toMatch(/^S /);
 
-    const members = await expectParity(root);
+    const members = await expectParity(root, ['none.ts', 'out/left.ts']);
     const files = relativeSorted(root, members.files);
     expect(files).toContain('kept.ts');
     expect(files).not.toContain('out/left.ts');
+  });
+});
+
+describe('listedGitContentHolds: what git lists', () => {
+  /** What `holds` answers of each path, and what that asked of git. A snapshot is several calls, so with one they are not told. */
+  const spent = (root: string, holds: (path: string) => boolean, paths: readonly string[]): unknown => {
+    const before = readWorkCounters();
+    const answers = paths.map((path) => holds(safePath.join(root, path)));
+    const after = readWorkCounters();
+    const snapshots = after['git.snapshots'] - before['git.snapshots'];
+    return { answers, snapshots, ...snapshots === 0 && { calls: after['git.calls'] - before['git.calls'] } };
+  };
+
+  it('asks git once for all it tracks and once for each folder of another path, takes no snapshot, and asks again only for a new function', () => {
+    const root = repo('vat-git-content-listed-', { 'src/a.ts': 'export {};\n', 'lib/deep/a.ts': 'export {};\n', 'top.ts': 'export {};\n' }, '');
+    const first = listedGitContentHolds(root);
+    expect(spent(root, first, ['src/a.ts', 'lib/deep/a.ts', 'top.ts'])).toEqual({ answers: [true, true, true], calls: 1, snapshots: 0 });
+    expect(spent(root, first, ['src/b.ts', 'src/c.ts', 'none.ts'])).toEqual({ answers: [false, false, false], calls: 2, snapshots: 0 });
+    writeFileIn(root, 'src/b.ts', 'export {};\n');
+    writeFileIn(root, '.gitignore', 'fresh.ts\n');
+    writeFileIn(root, 'src/fresh.ts', 'export {};\n');
+    expect(spent(root, listedGitContentHolds(root), ['src/b.ts', 'src/fresh.ts'])).toEqual({ answers: [true, false], calls: 2, snapshots: 0 });
+  });
+
+  it('takes one snapshot for all the rest once the untracked files asked for are in more than four folders', () => {
+    const root = repo('vat-git-content-spread-', { 'a.ts': 'export {};\n' }, '');
+    const paths = Array.from({ length: 7 }, (_, at) => `f${String(at)}/new.ts`);
+    for (const path of paths) writeFileIn(root, path, 'export {};\n');
+    const holds = listedGitContentHolds(root);
+    expect(spent(root, holds, paths.slice(0, 4))).toEqual({ answers: [true, true, true, true], calls: 5, snapshots: 0 });
+    expect(spent(root, holds, [...paths, 'f0/none.ts', 'f6/none.ts'])).toEqual({ answers: [...paths.map(() => true), false, false], snapshots: 1 });
+  });
+
+  const thrownBy = (ask: () => unknown): unknown => { try { return ask(); } catch (error) { return { code: (error as { code?: unknown }).code, message: (error as Error).message }; } };
+
+  it('gives the coded error a snapshot gives, where git gives no answer', () => {
+    const root = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-git-content-none-'));
+    roots.push(root);
+    const expected = thrownBy(() => snapshotGitContentHolds(root));
+    expect(expected).toMatchObject({ code: expect.any(String) as string });
+    expect(thrownBy(() => listedGitContentHolds(root)(safePath.join(root, 'a.ts')))).toEqual(expected);
+  });
+
+  it('gives it too where git stops answering after it has said what it tracks, never that a new file is not there', () => {
+    const root = repo('vat-git-content-stops-', { 'a.ts': 'export {};\n' }, '');
+    writeFileIn(root, 'new.ts', 'export {};\n');
+    const holds = listedGitContentHolds(root);
+    expect(holds(safePath.join(root, 'a.ts'))).toBe(true);
+    writeFileSync(safePath.join(root, '.git/config'), '[core\n bad');
+    expect(thrownBy(() => holds(safePath.join(root, 'new.ts')))).toMatchObject({ code: 'GIT_SNAPSHOT_REFUSED', message: expect.stringContaining('bad config line 1') as string });
+  });
+});
+
+describe.skipIf(CANNOT_DENY_READS)('listedGitContentHolds over a folder that git cannot list', () => {
+  it('answers as a snapshot does, of the tracked and the new files in it and beside it', () => {
+    const root = repo('vat-git-content-partial-', { 'pkg/tracked.ts': 'export {};\n', 'pkg/locked/tracked.ts': 'export {};\n' }, '');
+    for (const path of ['pkg/new.ts', 'pkg/locked/new.ts']) writeFileIn(root, path, 'export {};\n');
+    const directory = safePath.join(root, 'pkg/locked');
+    // Its files can be opened by name, and it cannot be listed.
+    chmodSync(directory, 0o111);
+    locked.push(directory);
+    const asked = ['pkg/tracked.ts', 'pkg/locked/tracked.ts', 'pkg/new.ts', 'pkg/locked/new.ts'].map((path) => safePath.join(root, path));
+    const answers = asked.map(listedGitContentHolds(root));
+    expect(answers).toEqual([true, true, true, false]);
+    expect(answers).toEqual(asked.map(snapshotGitContentHolds(root)));
   });
 });
 

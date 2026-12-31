@@ -15,6 +15,7 @@ import { ENTRY, filesOf, jobsHere } from '../helpers/map-modules.js';
 const LINKS = symlinkCapability();
 const SECRET = 'export default "PLANTED";';
 const LINK = 'It is reached through a symbolic link';
+const NOT_GIT = 'There is no such file, or git ignores it';
 let root: string;
 let files: ModuleFiles;
 
@@ -27,6 +28,7 @@ beforeAll(() => {
   write('.gitignore', 'ignored/\n');
   for (const path of ['tools/tracked.ts', 'tools/secret.json', 'real/inner.json', 'ignored/rule.ts']) write(path);
   write('tools/gone.ts');
+  write('tools/became.ts');
   if (LINKS !== null) {
     createSymlink(LINKS, 'tracked.ts', safePath.join(root, 'tools/link.ts'), 'file');
     createSymlink(LINKS, '../../outside.json', safePath.join(root, 'tools/link.json'), 'file');
@@ -37,7 +39,8 @@ beforeAll(() => {
   write('tools/untracked.ts');
   write('tools/module.mts');
   write('tools/bom.json', '\u{FEFF}{}');
-  rmSync(safePath.join(root, 'tools/gone.ts'));
+  for (const path of ['tools/gone.ts', 'tools/became.ts']) rmSync(safePath.join(root, path));
+  mkdirSyncReal(safePath.join(root, 'tools/became.ts'));
   const listed = new Set([...gitLsFiles({ cwd: root, includeUntracked: true, unreadable: { degrade: () => undefined } }) ?? [], 'tools/folder/inner.json']);
   files = repositoryFiles({
     root, isListed: (path) => listed.has(path), linksAsFiles: new Set([...gitLinksCheckedOutAsFiles(root) ?? [], safePath.join(root, 'real/inner.json')]), isCredentialFile: (path) => path.endsWith('secret.json'),
@@ -54,22 +57,29 @@ describe('a file of the repository', () => {
     expect(files.read('tools/bom.json')).toStrictEqual({ ok: true, text: '{}', byteLength: 5 });
   });
 
-  const NOT_GIT = 'There is no such file, or git ignores it';
-
   it.each([
     ['ignored', 'ignored/rule.ts', NOT_GIT], ['absent', 'tools/none.ts', NOT_GIT], ['a folder', 'tools', NOT_GIT],
     ['outside the repository', '../outside.json', 'It is outside the repository'],
     ['a link checked out as a file', 'real/inner.json', LINK],
     ['a credential file', 'tools/secret.json', 'It is a credential file'],
-    ['tracked and deleted', 'tools/gone.ts', 'It could not be read: ENOENT'],
+    ['tracked and deleted', 'tools/gone.ts', NOT_GIT], ['tracked, and a folder has its name', 'tools/became.ts', NOT_GIT],
   ])('is refused when it is %s', (_what, path, problem) => {
     expect(files.read(path)).toStrictEqual({ ok: false, problem });
   });
 });
 
+it('is never refused because git gave no answer about it: that is thrown', () => {
+  const unanswered = repositoryFiles({ root, isListed: () => { throw Object.assign(new Error('git is not there'), { code: 'ENOENT', syscall: 'spawn git' }); }, linksAsFiles: new Set(), isCredentialFile: () => false });
+  expect(() => unanswered.read('tools/tracked.ts')).toThrow('git is not there');
+});
+
 describe.skipIf(LINKS === null)('a symbolic link', () => {
-  it.each(['tools/link.ts', 'tools/link.json', 'tools/folder/inner.json'])('is not followed: %s', (path) => {
+  it.each(['tools/link.ts', 'tools/link.json'])('is not followed: %s', (path) => {
     expect(files.read(path)).toStrictEqual({ ok: false, problem: LINK });
+  });
+
+  it('that is a folder holds no file of git\'s, though git listed one there before', () => {
+    expect(files.read('tools/folder/inner.json')).toStrictEqual({ ok: false, problem: NOT_GIT });
   });
 });
 

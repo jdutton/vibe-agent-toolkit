@@ -125,6 +125,41 @@ it('gives a module without `async` no promise, whatever it reaches and calls', (
 /** A file long enough for a map to answer 1,024 characters. */
 const ROOMY = 'x'.repeat(2000);
 
+describe('the prototypes that every array and object of a module has', () => {
+  const own = "[Array.prototype, Object.prototype].flatMap((each) => Reflect.ownKeys(each).map((key) => [each, key]))";
+  /** The code answers how many members it tried, and what gave way. */
+  const tried = (code: string): unknown => vm.compileFunction(code, [], { parsingContext: openModuleContext(HOST, '').global })();
+
+  it('take no write, member, deletion, new descriptor or prototype: strict code throws, and sloppy code changes nothing', () => {
+    const attempts = `
+      const others = [[Array.prototype, 'added'], [Object.prototype, 'added'], [Array.prototype, 0], [Object.prototype, 0], [Object.prototype, Symbol.iterator]];
+      const writes = ([each, key]) => { each[key] = {}; };
+      const removes = ([each, key]) => { delete each[key]; };
+      const redefines = ([each, key]) => { Object.defineProperty(each, key, { value: 1 }); };
+      const opens = ([each, key]) => { Object.defineProperty(each, key, { configurable: true }); };
+      const reparents = ([each]) => { Object.setPrototypeOf(each, each === Array.prototype ? null : {}); };
+      const shape = () => JSON.stringify(${own}.map(([each, key]) => { const { value, get, set, ...flags } = Object.getOwnPropertyDescriptor(each, key); return [String(key), flags]; }));
+      const values = () => ${own}.map(([each, key]) => { const { value, get, set } = Object.getOwnPropertyDescriptor(each, key); return [value, get, set]; }).flat();
+      const [shapeWas, valuesWas] = [shape(), values()];
+      const threw = (act, on) => { try { act(on); return false; } catch (error) { return error instanceof TypeError; } };
+      const isAccessor = ([each, key]) => Object.getOwnPropertyDescriptor(each, key)?.get !== undefined;
+      const members = ${own};
+      const data = members.filter((each) => !isAccessor(each));
+      const counts = [data.length, members.length - data.length].map((n) => n > 8);
+      const answers = [[...data, ...others].map((on) => threw(writes, on)), members.filter(isAccessor).map((on) => threw(writes, on)), members.map((on) => threw(removes, on)), [...members, ...others].map((on) => threw(redefines, on)), members.map((on) => threw(opens, on)), members.map((on) => threw(reparents, on))]
+        .map((each) => [...new Set(each)]);
+      const now = values();
+      return JSON.stringify([counts, answers, shape() === shapeWas, now.length === valuesWas.length && now.every((value, index) => value === valuesWas[index])]);`;
+    expect(tried(`'use strict'; ${attempts}`)).toBe('[[true,true],[[true],[true],[true],[true],[true],[true]],true,true]');
+    // In sloppy code a write of a value and a `delete` say nothing. An accessor's setter throws in both, as do the last three, which are calls.
+    expect(tried(attempts)).toBe('[[true,true],[[false],[true],[false],[true],[true],[true]],true,true]');
+  });
+
+  it('let a list or an object of the module keep its own members', () => {
+    expect(tried('const list = []; list.push(1); list[1] = 2; const o = {}; o.a = 1; return JSON.stringify([list, o]);')).toBe('[[1,2],{"a":1}]');
+  });
+});
+
 describe('the globals of a map', () => {
   it('are all that the engine has, less what VAT means to leave out', () => {
     // A map writes `Error.prepareStackTrace` at its own cost: VAT gives it, and no engine does.

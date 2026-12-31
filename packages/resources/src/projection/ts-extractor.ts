@@ -20,9 +20,9 @@
  *
  * ## Structure before the parse
  *
- * Before the parse, an iterative pass over TypeScript's own scanner ({@link nestingDepth}) counts the
- * deepest nesting of `(`, `[`, `{` and template substitutions. Past `outputDepth` the file is the
- * depth breach, refused before anything recurses. A `/` that starts an expression is rescanned as a
+ * Before the parse of a text with enough of them to nest too deep ({@link mayNestPast}), an iterative pass over
+ * TypeScript's own scanner ({@link nestingDepth}) counts the deepest nesting of `(`, `[`, `{` and template
+ * substitutions. Past `outputDepth` the file is the depth breach, refused before anything recurses. A `/` that starts an expression is rescanned as a
  * regular-expression literal (so a bracket or backtick inside one is not counted); what the scan
  * still cannot tell from code is JSX text, and a `/` after `)`, `]`, `}` or `>`, which it reads as
  * division (the count can run high); after a non-null `!` (`a! / (`) it reads the `/` as starting a
@@ -308,7 +308,7 @@ export function parseArguments(typescript: VendoredTypeScript, { text, variant }
  */
 export function parseTs(loaded: VendoredTypeScript, input: TsExtractInput, limits: Limits): ParsedTs | UnreadTs {
   const typescript = internalsOf(loaded);
-  const depth = nestingDepth(typescript, input.text, input.variant);
+  const depth = mayNestPast(limits.outputDepth, input.text) ? nestingDepth(typescript, input.text, input.variant) : 0;
   // The one cap rule, applied to the depth alone before anything recurses.
   const deep = factsOutputBreach({}, limits, { rows: 0, bytes: 0, depth });
   if (deep !== undefined) return { outcome: 'breach', limit: deep.limit, found: deep.found };
@@ -349,6 +349,25 @@ function tsRowsOf({ input, limits, tree }: TsParse): TsExtraction {
     exports,
   };
   return settleRows(rows, limits);
+}
+
+/** What opens a level that {@link nestingDepth} counts: a template substitution by its `{`. */
+const OPENERS = ['(', '[', '{'] as const;
+
+/**
+ * Whether the text has more than `most` openers. With no more than that it cannot nest past `most`, as each level the
+ * scan counts begins with an opener of its own, so the scan is not made.
+ */
+function mayNestPast(most: number, text: string): boolean {
+  if (text.length <= most) return false;
+  let found = 0;
+  for (const opener of OPENERS) {
+    for (let at = text.indexOf(opener); at !== -1; at = text.indexOf(opener, at + 1)) {
+      found += 1;
+      if (found > most) return true;
+    }
+  }
+  return false;
 }
 
 /** What a substitution's open level waits for: a `}` the scanner rescans as a template continuation. */

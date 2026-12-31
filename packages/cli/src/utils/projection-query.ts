@@ -124,7 +124,7 @@ import {
   type LensRows,
   type StatementRefusal,
 } from './projection-lenses.js';
-import { idleRelationsIn, type LoadedMaps, loadReachedMaps, mapsGiven, type MapTallies, moduleCteOf, modulesRootOf, type ModulesTold, namesModule, type PrintedSink, reachIn, refusalByModules, requireModules, routeReachedMaps } from './projection-maps.js';
+import { idleRelationsIn, type LoadedMaps, loadReachedMaps, mapsGiven, type MapTallies, moduleCteOf, type ModulesTold, namesModule, placeOfModules, type PrintedSink, reachIn, refusalByModules, requireModules, routeReachedMaps } from './projection-maps.js';
 import { type AskableModules, type LoadedReduces, loadReachedReduces, refuseUnusable, type ReducesWatch, type ReduceTallies, runReduces } from './projection-reduces.js';
 import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, runtimeDigest, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
@@ -669,7 +669,7 @@ export async function withQueriedProjection<T>(
     // before: while the store has room without pushing rows out, the budget holds the run as a whole.
     // A file an adopter's maps run on is always told: how long a first run over all of them takes is theirs to decide.
     if (watched !== undefined) populationRun.dispatcher.reportFilesTo((isMapped) => { if (isMapped || tooFull || lost()) watched.madeRows(); });
-    const around = filesOfModules(() => modulesRootOf(root, populationRun));
+    const around = filesOfModules(() => placeOfModules(root, populationRun));
     // Once, however often the run populates: only the maps have anything to ask of its store.
     let reduces: LoadedReduces | undefined;
     const gitNoAnswer = gitNoAnswerRefusal.bind(undefined, root);

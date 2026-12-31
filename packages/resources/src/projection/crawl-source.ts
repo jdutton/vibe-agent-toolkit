@@ -80,6 +80,7 @@ import {
 } from '@vibe-agent-toolkit/utils/crawl';
 import {
   gitFindRoot,
+  gitLsFiles,
   gitLsOthers,
   gitNoAnswerError,
   gitSnapshotAbsentEntries,
@@ -92,6 +93,7 @@ import { EXTENT_SOURCE_ENV, followedKindSync, isLinkChainRefusedError, isWithinU
 
 import { populationMemberFilter, type MemberAdmission, type PopulationMembers } from './population-members.js';
 import type { ObservedShape, PathShape, StatedShape } from './realizations.js';
+import { once } from './row-set-consumers.js';
 
 /** The key a `.git` pointer file uses to name the real gitdir. */
 const GITDIR_PREFIX = 'gitdir:';
@@ -935,7 +937,9 @@ export interface GitContentMembers {
 /**
  * **Git content: the one membership function.** The git crawl derives its
  * snapshot half from it, and the `git_content` relation is its `files` plus
- * `symlinks`; there is no second definition.
+ * `symlinks`. There is one other definition, {@link listedGitContentHolds}, for a
+ * caller that takes no snapshot: `expectParity`, in
+ * `git-content-members.integration.test.ts`, holds what a module's reader is told to one answer.
  *
  * Pure: it reads the snapshot and the absent-entry set it is handed and touches
  * neither git nor the disk. Its contract:
@@ -1033,6 +1037,71 @@ export function snapshotGitContentHolds(root: string): (absolutePath: string) =>
     const { files, symlinks } = gitContentMembers({ ...snapshot, entries: snapshot.entries.filter((entry) => entry.absolutePath === absolutePath) }, absent, root);
     return files.length + symlinks.length > 0;
   };
+}
+
+/** The most folders to have git list for {@link listedGitContentHolds}: listing many one by one takes longer than a snapshot. */
+const MOST_FOLDERS_LISTED = 4;
+
+/**
+ * As {@link snapshotGitContentHolds}, for a repository this run takes no snapshot of, as a snapshot stages the whole
+ * tree. This asks git for the names in its index, once, and only of a path not among them for the untracked ones in that
+ * path's folder. It may hold a file that is no longer on the disk, or one whose folder is a link since: the caller is
+ * about to read it and looks at both.
+ *
+ * What git says is kept by the function returned, so for one load of modules and no longer. A commit, a new file, an
+ * edited `.gitignore` or `info/exclude`, git's own settings and the sparse checkout each change the answer, and nothing
+ * short of asking git again shows them all, so nothing here is held for a later run.
+ *
+ * @param root - The repository's own root, absolute
+ * @returns The answer for an absolute, forward-slashed path. It throws as {@link snapshotGitContentHolds} does, once asked
+ */
+export function listedGitContentHolds(root: string): (absolutePath: string) => boolean {
+  const folders = new Map<string, ReadonlySet<string> | undefined>();
+  const tracked = once(() => namesGitLists(root));
+  const isInOtherCase = once(() => otherCaseIn(ancestorDirectories([...tracked() ?? []], root)));
+  const bySnapshot = once(() => snapshotGitContentHolds(root));
+  return (absolutePath) => {
+    if (!admitsGitContent(absolutePath, root)) return false;
+    if (tracked()?.has(absolutePath) === true) return true;
+    const folder = parentOf(absolutePath);
+    const isListed = folders.has(folder);
+    // A new file's folder gets the name the index has for it, where the disk tells no case apart.
+    if (isInOtherCase()(folder) || (!isListed && folders.size === MOST_FOLDERS_LISTED)) return bySnapshot()(absolutePath);
+    if (!isListed) folders.set(folder, namesGitLists(root, relativeToRoot(folder, root)));
+    const names = folders.get(folder);
+    if (names?.has(absolutePath) === true) return true;
+    // One that is there in another case may still be this one, by the name the index has for its folder. And without a list, a
+    // snapshot has the coded error.
+    const folded = absolutePath.toLowerCase();
+    return (names === undefined || [...names].some((name) => name.toLowerCase() === folded)) && bySnapshot()(absolutePath);
+  };
+}
+
+/** Tells a folder that one of `directories` is, or holds, by a name that differs in case alone. */
+function otherCaseIn(directories: readonly string[]): (folder: string) => boolean {
+  const spellings = new Map<string, Set<string>>();
+  for (const directory of directories) {
+    const folded = directory.toLowerCase();
+    spellings.set(folded, (spellings.get(folded) ?? new Set()).add(directory));
+  }
+  return (folder) => {
+    for (let at = folder; at !== parentOf(at); at = parentOf(at)) {
+      if ([...spellings.get(at.toLowerCase()) ?? []].some((spelling) => spelling !== at)) return true;
+    }
+    return false;
+  };
+}
+
+/**
+ * The paths git tracks, or with `folder` those it tracks or would add right in it, absolute, or undefined when it does
+ * not say. A folder it may not list hides its new files from a snapshot too.
+ */
+function namesGitLists(root: string, folder?: string): ReadonlySet<string> | undefined {
+  // Whatever the case: git takes a folder's name from a pattern as it is typed, where a disk that ignores case has it otherwise.
+  const literal = folder?.replaceAll(/[\\*?[\]]/g, String.raw`\$&`);
+  const inFolder = literal === undefined ? {} : { patterns: [`:(icase,glob)${literal === '' ? '' : literal + '/'}*`], includeUntracked: true };
+  const listed = gitLsFiles({ cwd: root, ...inFolder, unreadable: { degrade: () => undefined } });
+  return listed === null ? undefined : new Set(listed.map((path) => safePath.join(root, path)));
 }
 
 /**

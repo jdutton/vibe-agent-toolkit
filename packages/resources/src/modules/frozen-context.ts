@@ -121,5 +121,7 @@ function freezeAll(roots: readonly unknown[]): void {
     });
     for (const value of [...next, Object.getPrototypeOf(each) as unknown]) if (isReachable(value)) found.add(value);
   }
+  // By `Object.freeze`, `Array.prototype` and `Object.prototype` too. To close those two member by member and then seal them
+  // makes writes past a list's end quicker, and all other list code on the thread several times slower: do not.
   for (const each of found) Object.freeze(each);
 }
