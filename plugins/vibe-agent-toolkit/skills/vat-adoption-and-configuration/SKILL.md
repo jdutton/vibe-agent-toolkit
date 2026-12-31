@@ -26,6 +26,8 @@ bunx vibe-agent-toolkit <command>
 npm install --save vibe-agent-toolkit
 ```
 
+To add VAT's skills to Claude Code, run `npx vibe-agent-toolkit claude plugin install npm:@vibe-agent-toolkit/vat-development-agents`. On npm 10 and 11 the global install adds them too; npm 12 blocks install scripts unless you pass `--allow-scripts=@vibe-agent-toolkit/vat-development-agents`.
+
 Once installed, `vat --help` lists the top-level command groups. `vat <group> --help` and `vat <group> <cmd> --help --verbose` cover the rest.
 
 ## Recommended Repo Structure
@@ -144,7 +146,7 @@ For projects that publish skills via npm, three fields tie VAT into the npm life
 ```
 
 - **`dependencies.vibe-agent-toolkit`** — runtime dep, not dev. Needed so the postinstall hook can find `vat`.
-- **`scripts.postinstall`** — registers the built plugin into the user's `~/.claude/plugins/` tree after `npm install -g` or any install that runs lifecycle scripts. The `|| exit 0` keeps `npm install` from aborting if the hook can't run (unusual but defensive).
+- **`scripts.postinstall`** — registers the built plugin into the user's `~/.claude/plugins/` tree after `npm install -g <this package>`; as a dependency, or in a local install, it installs nothing. npm 12 blocks it unless the user adds `--allow-scripts=<this package>`, so tell users to run `npx vibe-agent-toolkit claude plugin install npm:<this package>` instead. The `|| exit 0` keeps `npm install` from aborting if the hook can't run (unusual but defensive).
 - **`vat.skills`** — declares which skill names this package ships. `vat verify` cross-checks this list against `skills.include` in `vibe-agent-toolkit.config.yaml`; mismatches fire `PACKAGE_JSON_LISTS_UNKNOWN_SKILL` / `PACKAGE_JSON_MISSING_SKILL`. The list is a packaging contract with npm, not a build input — `vat build` discovers skills from the config globs.
 
 The full distribution pipeline (build, verify, npm publish, marketplace layout, managed settings) lives in `vibe-agent-toolkit:vat-skill-distribution`.
@@ -199,7 +201,7 @@ measure yours with `du` after a warm run. Internals: [where the caches live](htt
   keeps the three most recently used (written or served) trees per root, the eight most recently
   used roots and the most recent
   content keys whose facts fit 190 MB of stored row bytes (about 130 MB on disk), and, on a separate budget on top of that, the most
-  recent `data__*` and `ts__*` row sets that fit 190 MB of stored row bytes (about 150 MB on disk),
+  recent `data__*` and `ts__*` row sets that fit 190 MB of stored row bytes (about 135 MB on disk),
   and, on a third budget, the most recent stored tsconfig and import-resolution answers that fit
   256 MB of logical row bytes (size on disk not measured);
   the parse cache keeps everything until `vat cache clear`, or until `vat cache prune` runs under
@@ -235,16 +237,16 @@ measure yours with `du` after a warm run. Internals: [where the caches live](htt
   key and value, from tracked files and from untracked files no ignore rule covers. Treat it under
   the same data-handling rules as the repository, and keep secrets out of routed files.
 - **Credentials files of the named kinds are never stored as data rows**, whatever glob matches
-  them. The list is closed and matches by file name; it is not a guarantee, so keep secrets out of
+  them. The list is closed and matches by file and folder name; it is not a guarantee, so keep secrets out of
   files a glob routes (a `secrets.yml`, or a hard link to a listed file, is routed as ordinary). An
   `.npmrc` is read through its key allowlist as `ini`. A `.yarnrc.yml` or `.yarnrc.yaml` is read
   through a key allowlist that keeps only these top-level keys: `checksumBehavior`, `compressionLevel`, `defaultSemverRangePrefix`, `enableGlobalCache`, `enableImmutableInstalls`, `enableScripts`, `enableStrictSsl`, `enableTelemetry`, `nmHoistingLimits`, `nmMode`, `nodeLinker`, `npmPublishAccess`, `npmPublishRegistry`, `npmRegistries`, `npmRegistryServer`, `npmScopes`, `packageExtensions`, `plugins`, `pnpMode`, `supportedArchitectures`, `yarnPath`; any other key answers zero rows.
   Under them every `npmAuth*` key, any alias key, and any key or value holding a URL with a password,
-  a query string, or a username (but not an ssh or git+ssh URL naming only its user), is dropped. These kinds are not routed: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`. The warning names each one a glob matched;
+  a query string, or a username (but not an ssh or git+ssh URL naming only its user), is dropped. These kinds are not routed: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `*.env`, `.envrc`, `.docker/config.json`, `.dockercfg`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `kubeconfig`, `kubeconfig.yaml`, `kubeconfig.yml`, `*.kubeconfig`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`, `application_default_credentials.json`, `.htpasswd`, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.der`, `*.gpg`, `*.jks`, `*.keystore`, `*.ppk`, `*.crt`, `*.cer`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`. The warning names each one a glob matched;
   waive one path with `resources.validation.allow.DATA_CREDENTIAL_FILE_NOT_ROUTED` or `exclude` it,
   rather than overriding the code's severity.
-- **If a broad glob already routed an untracked `.yarnrc.yml` or `.docker/config.json`** before this
-  rule, rotate the token, delete the CI `actions/cache` entries earlier releases saved, and run
+- **If a broad glob already routed a `.yarnrc.yml`, or a file of one of these kinds** (a `.docker/config.json`, a
+  `*.tfvars.json`) in an earlier version, rotate its secrets, delete the CI `actions/cache` entries earlier releases saved, and run
   `vat cache clear`; `vat cache prune` does not reach those entries.
 - **Tooling that reads the cache** locates it with `vatCacheRoot()`, `vatCacheNamespace()` and
   `vatCacheNamespaceRoot()` from `@vibe-agent-toolkit/resources`, never a hard-coded

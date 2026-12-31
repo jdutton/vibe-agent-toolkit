@@ -98,7 +98,7 @@ The RAG interfaces are small on purpose. If something isn't supported natively, 
 - **Embedding provider** — implement `EmbeddingProvider` (cohere, Voyage, local LLM endpoints, etc.). Register via config or pass directly to `RAG.open({ embedding: myProvider })`.
 - **Vector store** — implement `RAGQueryProvider` + `RAGAdminProvider` (pgvector, Pinecone, Qdrant, ChromaDB, etc.). The `@vibe-agent-toolkit/rag-lancedb` package is the reference implementation; mirror its shape.
 - **Content transform** — hook into the chunking pipeline to rewrite markdown (e.g. strip HTML comments, expand templates) before it hits the embedder.
-- **Custom metadata** — ship your own Zod schema and thread it through the CLI via config.
+- **Custom metadata** — ship your own Zod 4 schema and thread it through the CLI via config.
 
 **Contributions welcome**: native support for additional embedding providers and vector stores is on the roadmap. If you've written a clean implementation of the RAG interfaces for another backend, open a PR — the target is a small, curated set of "we ship and test these" providers, with everything else available as community packages.
 
@@ -123,6 +123,7 @@ Per-store configuration keeps multi-corpus projects (multilingual docs, product-
 - `vat rag query` returns empty: confirm `vat rag stats` shows non-zero chunks; re-run `vat rag index` after adding content.
 - Slow first index: the ONNX model downloads on first use (~23MB, int8-quantized) and caches under `~/.cache/vat-onnx-models/`.
 - Drift between indexed content and live docs: just re-run `vat rag index` — indexing is incremental (unchanged files are skipped by content hash, changed files have their stale chunks replaced; see `resourcesSkipped`/`chunksDeleted` in the output). For a full rebuild from scratch, run `vat rag clear` then `vat rag index`. There is no `--rebuild` flag.
+- A document missing with a `RAG_DOCUMENT_WITHHELD` warning is on VAT's list of files that hold credentials (`.env.md`, anything in `.ssh/`) and is never indexed: rename or move it. If an older index held it, `vat rag clear` removes the old copies.
 
 ## References
 

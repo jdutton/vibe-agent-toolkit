@@ -370,8 +370,8 @@ Use this to force-enable plugins, lock down permissions, or configure organizati
 }
 ```
 
-Combine with `npm install -g <package>` (via IT software deployment) to install the plugin
-binary, then managed settings to enable it across all machines.
+Combine with `npx vibe-agent-toolkit claude plugin install npm:<package>` (via IT software deployment)
+to install the plugin, then managed settings to enable it across all machines.
 
 ## Not Yet Implemented
 
