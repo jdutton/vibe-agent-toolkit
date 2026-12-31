@@ -27,6 +27,7 @@ it('counts one open for each database file', async () => {
       directory,
       blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
       reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+      onTierPastBudget: () => undefined,
       rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
     };
     expect(await opensOf(() => openProjectionCompileProbe().close())).toBe(1);

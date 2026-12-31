@@ -29,6 +29,7 @@ import {
   storedRelationSpecs,
 } from '@vibe-agent-toolkit/resources';
 import {
+  budgetLeaving,
   contractBlobRows,
   contractRowSet,
   contractRowSetId,
@@ -117,7 +118,7 @@ async function runChild(args: readonly string[]): Promise<{ code: number; stderr
 
 /** Open a store on the shared directory. */
 function open(options: Partial<Omit<SqliteStoreOptions, 'directory'>> = {}) {
-  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, ...options, directory });
+  return openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES, ...options, directory });
 }
 
 describe('connection configuration', () => {
@@ -218,9 +219,9 @@ describe('concurrent writers', () => {
 });
 
 /**
- * The two-writer arm's keys. Each writer holds the shared uncovered pair, an
- * uncovered marker of its own and its own three covered keys, so the union
- * (10) is larger than either held set (6), which is the window.
+ * The two-writer arms. Each writer holds the same eight members and a marker of its own, nine, against a window of six,
+ * so at least one evicts, and neither may take one of the eight: both hold them. An eviction is a transaction after its
+ * write's commit, so one marker goes, or both; what the arms assert holds in every order of the two.
  */
 /** A key of the two-writer arm, of the kind every contract key is. */
 function armKey(seed: string): ContentKey {
@@ -229,29 +230,17 @@ function armKey(seed: string): ContentKey {
 
 const UNCOVERED = ['7', '8'].map((seed) => armKey(seed));
 const MARKER_OF = { A: armKey('a'), B: armKey('b') } as const;
-const COVERED_BY = { A: ['1', '2', '3'], B: ['4', '5', '6'] } as const;
-/** The window, in keys; each writer's budget is this many keys' recorded bytes. */
+const COVERED = ['1', '2', '3', '4', '5', '6'].map((seed) => armKey(seed));
+/** The window, in keys; an eviction under each writer's budget leaves room for this many keys' recorded bytes. */
 const TWO_WRITER_WINDOW = 6;
 
-type Writer = keyof typeof COVERED_BY;
+type Writer = keyof typeof MARKER_OF;
 
-/**
- * Seed the covered keys oldest first, INTERLEAVED (A1 B1 A2 B2 A3 B3), one
- * write each so every key has its own place in the ledger order.
- *
- * Interleaving is what makes the named mutant red whichever writer commits
- * second: the first writer's eviction takes A1 B1 A2, so the later writer
- * heals some of its keys and leaves others at the old end of the order, where
- * a writer that re-stamps only what it replaced then evicts them.
- */
-async function seedInterleaved(): Promise<void> {
+/** Seed the covered keys, one write each, so every key has its own place in the ledger order. */
+async function seedCovered(): Promise<void> {
   const store = open();
   try {
-    for (let index = 0; index < COVERED_BY.A.length; index += 1) {
-      for (const seeds of [COVERED_BY.A, COVERED_BY.B]) {
-        await store.writeBlobFacts(uncoveredBlobWrite(contractBlobRows(armKey(seeds[index] ?? ''))));
-      }
-    }
+    for (const key of COVERED) await store.writeBlobFacts(uncoveredBlobWrite(contractBlobRows(key)));
   } finally {
     await store.close();
   }
@@ -317,7 +306,7 @@ function rowSetLedgerAndRows(): LedgerAndRows {
 /**
  * The bytes one seeded key records: every key of the arm carries the same rows
  * but its key, and every key is the same length, so all record alike, which is
- * what lets a byte budget of N keys' bytes hold exactly N keys.
+ * what lets an eviction leave exactly N keys.
  *
  * @returns The one size every seeded key records
  */
@@ -334,28 +323,20 @@ function oneKeyBytes(): number {
 }
 
 /**
- * Which writer committed second, from the ledger: each writer's marker is a key
- * only it holds and never covers, so it replaces and stamps it in its own
- * transaction, and transactions are serialized, so the later commit's is
- * numbered last. An earlier writer's marker may since have been evicted; the
- * later writer's cannot be, by its own write or by the earlier one.
+ * Require that two writers which both held `held` left every one of them, stamped by a writer and not still by the seeding,
+ * though one evicted: a marker, which only its own writer holds, is gone.
  *
- * 🪤 Not a sequence number taken after the commit: a child descheduled between
- * its commit and taking the number lets the other writer commit and take the
- * number first. Measured: the post-commit counter named the wrong writer in 1
- * of 20 runs against the correct writer.
- *
- * The row-set tier's arm reads the same way, on its own markers' ledger texts.
- *
- * @param ledger - Ledger key to number
+ * @param after - The tier once both writers are done
+ * @param seeded - The tier as it was seeded
+ * @param held - What both writers held, as the ledger keys it
  * @param markers - Each writer's marker, as the ledger keys it
- * @returns The later writer; the assertion fails when neither marker is held
  */
-function laterWriter(ledger: ReadonlyMap<string, number>, markers: Readonly<Record<Writer, string>>): Writer {
-  const a = ledger.get(markers.A) ?? -1;
-  const b = ledger.get(markers.B) ?? -1;
-  expect(a === b, 'neither writer\'s marker is in the ledger').toBe(false);
-  return a > b ? 'A' : 'B';
+function expectBothHeldKept(after: LedgerAndRows, seeded: LedgerAndRows, held: readonly string[], markers: readonly string[]): void {
+  expect(markers.filter((text) => after.ledger.has(text)).length, 'markers left: neither writer evicted').toBeLessThan(2);
+  const seedStamps = new Set(seeded.stamps.values());
+  expect(held.filter((text) => !after.ledger.has(text)), 'evicted though both writers held it').toEqual([]);
+  expect(held.filter((text) => seedStamps.has(after.stamps.get(text) ?? '')), 'held, and stamped by neither writer').toEqual([]);
+  expect(new Set(after.ledger.values()).size, 'two members share a number').toBe(after.ledger.size);
 }
 
 /**
@@ -372,16 +353,17 @@ async function runTwoWriters(argsOf: (writer: Writer) => readonly string[]): Pro
 }
 
 describe('two writers sharing one store', () => {
-  it('leave the ledger and the rows agreeing, and keep the later writer\'s whole held set', async () => {
-    await seedInterleaved();
-    const windowBytes = TWO_WRITER_WINDOW * oneKeyBytes();
+  it('leave the ledger and the rows agreeing, and keep every key both held', async () => {
+    await seedCovered();
+    const seeded = blobLedgerAndRows();
+    const windowBytes = budgetLeaving(TWO_WRITER_WINDOW * oneKeyBytes());
     const barrier = mkdirSyncReal(safePath.join(directory, 'barrier'));
     const heldBy = (writer: Writer): string[] =>
-      [...UNCOVERED, MARKER_OF[writer], ...COVERED_BY[writer].map((seed) => armKey(seed))];
+      [...UNCOVERED, MARKER_OF[writer], ...COVERED];
 
     await runTwoWriters((writer) => [writer, 'covering', String(windowBytes), barrier, '2', heldBy(writer).join(',')]);
-    const { ledger, stamps, rows } = blobLedgerAndRows();
-    const later = laterWriter(ledger, MARKER_OF);
+    const after = blobLedgerAndRows();
+    const { ledger, rows } = after;
 
     // Every ledger key has its tier rows (the writers write a `blobs` and a
     // harness row per key), and no tier row's key lacks a ledger row.
@@ -391,36 +373,23 @@ describe('two writers sharing one store', () => {
     for (const [table, keys] of rows) {
       expect([...keys.keys()].filter((key) => !ledger.has(key)), `${table} rows without a ledger row`).toEqual([]);
     }
-    const laterHeld = heldBy(later);
-    expect(laterHeld.filter((key) => !ledger.has(key)), `writer ${later} (later) lost held keys`).toEqual([]);
-    expect(laterHeld.filter((key) => stamps.get(key) !== stamps.get(MARKER_OF[later])), 'held keys the later writer did not stamp').toEqual([]);
-    expect(new Set(ledger.values()).size, 'two keys share a number').toBe(ledger.size);
+    expectBothHeldKept(after, seeded, [...UNCOVERED, ...COVERED], Object.values(MARKER_OF));
   });
 });
 
 /**
- * The two-writer arm's row sets. Each writer covers its own three seeded row sets and holds, whole,
- * the three the other covers, beside the shared uncovered pair and a marker of its own: nine held
- * by each, ten in the union, against a window of six. Because each writer re-writes what the other
- * covers, neither's eviction can take a row set the later writer covered; a writer that stamps and
- * protects only what it replaced evicts its own covered row sets.
+ * The two-writer arm's row sets: each writer covers its own three seeded ones and writes, whole, the three the other
+ * covers, beside the uncovered pair and its marker. A writer that protects only what it replaced evicts its covered ones.
  */
 const ROW_SET_UNCOVERED = ['rs-7', 'rs-8'];
 const ROW_SET_MARKER_OF = { A: 'rs-a', B: 'rs-b' } as const;
 const ROW_SET_COVERED_BY = { A: ['rs-1', 'rs-2', 'rs-3'], B: ['rs-4', 'rs-5', 'rs-6'] } as const;
 
-/**
- * Seed the covered row sets oldest first, interleaved, one write each: {@link seedInterleaved}'s
- * order and reason, on the row-set tier.
- */
-async function seedRowSetsInterleaved(): Promise<void> {
+/** Seed the covered row sets, one write each: {@link seedCovered} on the row-set tier. */
+async function seedCoveredRowSets(): Promise<void> {
   const store = open();
   try {
-    for (let index = 0; index < ROW_SET_COVERED_BY.A.length; index += 1) {
-      for (const seeds of [ROW_SET_COVERED_BY.A, ROW_SET_COVERED_BY.B]) {
-        await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(contractRowSetId(seeds[index] ?? ''))));
-      }
-    }
+    for (const seed of [...ROW_SET_COVERED_BY.A, ...ROW_SET_COVERED_BY.B]) await store.writeRowSets(uncoveredRowSetWrite(contractRowSet(contractRowSetId(seed))));
   } finally {
     await store.close();
   }
@@ -453,20 +422,18 @@ function oneRowSetBytes(): number {
 }
 
 describe('two writers sharing one store\'s row-set tier', () => {
-  it('leave the ledger and the rows agreeing, and keep every row set the later writer held', async () => {
-    await seedRowSetsInterleaved();
-    const windowBytes = TWO_WRITER_WINDOW * oneRowSetBytes();
+  it('leave the ledger and the rows agreeing, and keep every row set both held', async () => {
+    await seedCoveredRowSets();
+    const seeded = rowSetLedgerAndRows();
+    const windowBytes = budgetLeaving(TWO_WRITER_WINDOW * oneRowSetBytes());
     const barrier = mkdirSyncReal(safePath.join(directory, 'barrier'));
     const other = { A: 'B', B: 'A' } as const;
     const extractedBy = (writer: Writer): string[] => [...ROW_SET_UNCOVERED, ROW_SET_MARKER_OF[writer], ...ROW_SET_COVERED_BY[other[writer]]];
-    const heldBy = (writer: Writer): string[] => [...ROW_SET_COVERED_BY[writer], ...extractedBy(writer)];
 
     await runTwoWriters((writer) =>
       [writer, 'covering-rowsets', String(windowBytes), barrier, '2', ROW_SET_COVERED_BY[writer].join(','), extractedBy(writer).join(',')]);
-    const { ledger, stamps, rows } = rowSetLedgerAndRows();
-    const markerText = (writer: Writer): string => rowSetIdText(contractRowSetId(ROW_SET_MARKER_OF[writer]));
-    // Only its own writer writes a marker, so the marker numbered last is the later writer's.
-    const later = laterWriter(ledger, { A: markerText('A'), B: markerText('B') });
+    const after = rowSetLedgerAndRows();
+    const { ledger, rows } = after;
 
     // A contract row set is one file, one document and one node: every ledger row set has them
     // all, and no row belongs to a row set the ledger lacks.
@@ -477,10 +444,9 @@ describe('two writers sharing one store\'s row-set tier', () => {
     for (const [table, held] of rows) {
       expect([...held.keys()].filter((text) => !ledger.has(text)), `${table} rows without a ledger row`).toEqual([]);
     }
-    const laterHeld = heldBy(later).map((seed) => rowSetIdText(contractRowSetId(seed)));
-    expect(laterHeld.filter((text) => !ledger.has(text)), `writer ${later} (later) lost held row sets`).toEqual([]);
-    expect(laterHeld.filter((text) => stamps.get(text) !== stamps.get(markerText(later))), 'held row sets the later writer did not stamp').toEqual([]);
-    expect(new Set(ledger.values()).size, 'two row sets share a number').toBe(ledger.size);
+    const bothHeld = [...ROW_SET_UNCOVERED, ...ROW_SET_COVERED_BY.A, ...ROW_SET_COVERED_BY.B];
+    const textsOf = (seeds: readonly string[]): string[] => seeds.map((seed) => rowSetIdText(contractRowSetId(seed)));
+    expectBothHeldKept(after, seeded, textsOf(bothHeld), textsOf(Object.values(ROW_SET_MARKER_OF)));
   });
 });
 

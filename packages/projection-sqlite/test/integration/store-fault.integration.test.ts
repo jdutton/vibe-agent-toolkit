@@ -57,7 +57,7 @@ describe('a store fault propagates uncoded (integration)', () => {
   it('does NOT code "file is not a database" as a refused statement', async () => {
     directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-store-fault-'));
     // The fact store lays the schema down and puts the file in WAL mode.
-    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
     held = new DatabaseSync(safePath.join(directory, DATABASE_FILE));
     const openDatabase = openGate(held);
     runGated(openDatabase, 'SELECT COUNT(*) AS n FROM "blobs"', [], (statement) => statement.all());

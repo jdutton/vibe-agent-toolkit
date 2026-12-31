@@ -12,8 +12,7 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '../../src/store.js';
-import { SECOND_BLOB, realizationRow, sampleExtentRows } from '../fixtures.js';
+import { SECOND_BLOB, openWideStore, realizationRow, sampleExtentRows } from '../fixtures.js';
 
 /** Enough files that a group holds several rows, so "whole groups" and "one row" are told apart. */
 const FILES = 1024;
@@ -29,12 +28,7 @@ let store: FactStore;
 
 beforeEach(() => {
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-extent-groups-'));
-  store = openSqliteFactStore({
-    directory,
-    blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
-    rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
-    reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
-  });
+  store = openWideStore(directory);
 });
 
 afterEach(async () => {

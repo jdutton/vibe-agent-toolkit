@@ -5,16 +5,16 @@
  */
 
 import { mkdtempSync, rmSync } from 'node:fs';
-import { DatabaseSync, StatementSync } from 'node:sqlite';
+import { type DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { type RowSetId, rowSetIdText, type WholeRowSet, storedRowSetSpecs } from '@vibe-agent-toolkit/resources';
-import { contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
+import { budgetLeaving, contractRowSet, contractRowSetId, contractTsRowSet, contractTsRowSetId, uncoveredRowSetWrite } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, evictRowSetForTest, openSqliteFactStore } from '../../src/store.js';
-import { bytesByMember, rowSetLedgerBytes, storedRowSetRows } from '../fixtures.js';
+import { DEFAULT_ROW_SET_TIER_BUDGET_BYTES, evictRowSetForTest } from '../../src/store.js';
+import { bytesByMember, onRowSetStore, onStoreFile, rowSetLedgerBytes, storedRowSetRows } from '../fixtures.js';
 
 let directory: string;
 
@@ -40,25 +40,8 @@ function filesOf(count: number, parts: Partial<RowSetId> = {}): WholeRowSet[] {
   });
 }
 
-/** Run `use` on a store under this case's directory, and close it. */
-async function onStore(rowSetTierBudgetBytes: number, use: (store: ReturnType<typeof openSqliteFactStore>) => unknown): Promise<void> {
-  const store = openSqliteFactStore({ directory, rowSetTierBudgetBytes, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
-  try {
-    await use(store);
-  } finally {
-    await store.close();
-  }
-}
-
-/** Run `use` on a second connection to the store file. */
-function onFile<T>(use: (database: DatabaseSync) => T): T {
-  const database = new DatabaseSync(safePath.join(directory, 'projection.db'));
-  try {
-    return use(database);
-  } finally {
-    database.close();
-  }
-}
+const onStore = (budgetBytes: number, use: Parameters<typeof onRowSetStore>[2]): Promise<void> => onRowSetStore(directory, budgetBytes, use);
+const onFile = <T>(use: (database: DatabaseSync) => T): T => onStoreFile(directory, use);
 
 /** How many rows of the whole store file hold a text in any column. */
 function rowsHolding(text: string): number {
@@ -141,9 +124,9 @@ describe('the row-set ledger', () => {
     });
     const [ofKeyRow = 0] = Object.values(rowSetLedgerBytes(directory));
 
-    // Room for the row set the write holds, and for two key rows.
+    // An eviction leaves room for the row set the write holds, and for two key rows.
     const last = contractRowSet(contractRowSetId('last'));
-    await onStore((ofRows ?? 0) + 3 * ofKeyRow, (store) => store.writeRowSets(uncoveredRowSetWrite(last)));
+    await onStore(budgetLeaving((ofRows ?? 0) + 3 * ofKeyRow), (store) => store.writeRowSets(uncoveredRowSetWrite(last)));
     const left = Object.keys(rowSetLedgerBytes(directory));
     expect(left).toContain(rowSetIdText(last.id));
     expect(left).toHaveLength(3);

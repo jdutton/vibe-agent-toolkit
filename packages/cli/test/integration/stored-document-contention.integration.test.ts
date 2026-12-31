@@ -147,7 +147,7 @@ function expectAnsweredUnderLock(result: Awaited<ReturnType<typeof askUnderLock>
 describe('a stored-document question under another process\'s write lock', () => {
   it('answers nothing from a cold store, and the verb\'s enumeration still builds the home', async () => {
     // A store that exists and holds nothing: filing the home population is what meets the lock.
-    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
     const result = await askUnderLock(makeRepo());
 
     expectAnsweredUnderLock(result);

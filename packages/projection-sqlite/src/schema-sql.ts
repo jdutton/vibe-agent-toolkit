@@ -158,7 +158,7 @@ export const TIER_BYTES_COLUMN = declaredColumn(
  * What {@link EXTENTS_TABLE} is for the extent tier: the record of what may be
  * reclaimed and in what order. Blob rows carry no tree and no root, so an extent
  * eviction has no key to attribute them by; one row per content key gives them
- * one. `store.ts` keeps the newest keys whose bytes fit the blob tier's budget,
+ * one. `store.ts` evicts the oldest keys once the blob tier is past its budget,
  * ordered by `writtenAt` then by the key itself, never by its number; the keys
  * the writing call holds are excluded by key, never by that order.
  *
@@ -936,19 +936,26 @@ export function tierBytesSql(ledger: BookkeepingTable): string {
 }
 
 /**
- * The members of one stored tier past its byte budget: the one eviction statement of every
+ * The members of one stored tier past a number of bytes, which an eviction binds below the tier's budget: the one eviction statement of every
  * byte-budgeted tier.
  *
  * The members the calling write holds are named by `member`, the one ledger column that is unique to
  * each, bound as one JSON array and read through `json_each`, and are never selected; their bytes
  * count first. The rest follow newest first (`writtenAt`, then the tie-break below), and one goes once
- * the running sum of recorded bytes up to and including it passes the budget. Bound as
- * `(heldJson, budget)`.
+ * the running sum of recorded bytes up to and including it passes `bytes`. Bound as
+ * `$held` (the JSON) and `$bytes`, each used twice.
  *
  * By name and not by place in the order: a store restored from a runner whose clock ran ahead
  * holds `writtenAt` values later than this write's stamp, so the newest rows are not always the
  * write's own. The running sum only grows, so the kept members are exactly a newest prefix: one
- * cut, never a knapsack. One pass over the ledger, never over the stored rows.
+ * cut, never a knapsack. Never a pass over the stored rows.
+ *
+ * Two passes over the ledger: the first sums it by stamp, to find the stamp the cut falls in, and the second sorts
+ * that stamp's members and the older ones, which all go. Nearly all of a ledger is newer, and sorting it with the
+ * tie-break's columns in every row was most of what choosing them cost (3.7 s against 0.6 s, of 1,400,100 row sets).
+ *
+ * Each comes with its stamp and its bytes, and in the order of the ledger's index and not of its age: they are deleted
+ * over several transactions, and a page of the index that many of them share is then written in one of them, not in each.
  *
  * A whole write shares one stamp, so when part of a write goes, the tie-break alone picks which. A
  * ledger that numbers its rows breaks it by identity, so the pick does not follow the order they were
@@ -973,13 +980,17 @@ export function tierPastBudgetSql(ledger: BookkeepingTable, member: string): str
   const ties = ledger.autoIncrement ? identity : ['k."rowid" DESC'];
   const number = quoteIdentifier(INSTANCE_ID_COLUMN);
   const instances = ofRowSets ? ` LEFT JOIN ${quoteIdentifier(ROW_SET_INSTANCES_TABLE)} AS i ON i.${number} = k.${number}` : '';
-  return `SELECT ${name} FROM (`
-    + `SELECT k.${name}, k."held",`
-    + ` SUM(k.${bytes}) OVER (ORDER BY k."held" DESC, k.${writtenAt} DESC, ${ties.join(', ')}`
+  const place = [...ledger.unique, member].map((column) => quoteIdentifier(column));
+  const isFree = `CASE WHEN ${name} IN (SELECT "value" FROM json_each($held)) THEN 0 ELSE 1 END`;
+  return `WITH "stamps" AS (SELECT ${isFree} AS "free", ${writtenAt}, SUM(${bytes}) AS "own" FROM ${quoteIdentifier(ledger.name)} GROUP BY 1, 2),`
+    + ` "cut" AS MATERIALIZED (SELECT ${writtenAt}, "through" - "own" AS "before"`
+    + ` FROM (SELECT *, SUM("own") OVER (ORDER BY "free", ${writtenAt} DESC) AS "through" FROM "stamps")`
+    + ` WHERE "free" AND "through" > $bytes ORDER BY ${writtenAt} DESC LIMIT 1)`
+    + ` SELECT ${name}, ${writtenAt}, ${bytes} FROM (SELECT k.*, "cut"."before" + SUM(k.${bytes}) OVER (ORDER BY k.${writtenAt} DESC, ${ties.join(', ')}`
     + ' ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "running"'
-    + ` FROM (SELECT *, "rowid", CASE WHEN ${name} IN (SELECT "value" FROM json_each(?)) THEN 1 ELSE 0 END AS "held"`
-    + ` FROM ${quoteIdentifier(ledger.name)}) AS k${instances}`
-    + ') WHERE NOT "held" AND "running" > ?';
+    + ` FROM "cut" CROSS JOIN ${quoteIdentifier(ledger.name)} AS k${instances}`
+    + ` WHERE k.${writtenAt} <= "cut".${writtenAt} AND ${isFree}`
+    + `) WHERE "running" > $bytes ORDER BY ${place.join(', ')}`;
 }
 
 /** Every projection table, in registry order, as this module sees them. */

@@ -23,7 +23,7 @@ import type { HarnessId } from '../projection/harness/profile.js';
 import { ALL_BLOB_REQUEST, type BlobFactsWrite, type BlobScopedRows, type FactStore } from '../projection/store.js';
 
 import { testContentKey } from './test-content-key.js';
-import { assertEmptied, assertRowsMatchLedger, EMPTIED_CASE, evictOneOfTwo, MIXED_SEEDS, mintThree, PRESENCE_CASE, type StampAging } from './writer-contract-shared.js';
+import { assertEmptied, assertRowsMatchLedger, budgetLeaving, EMPTIED_CASE, evictOneOfTwo, MIXED_SEEDS, mintThree, PRESENCE_CASE, type StampAging } from './writer-contract-shared.js';
 
 /**
  * A key the contract writes under one parser kind: which kind is immaterial to a writer, which
@@ -356,14 +356,14 @@ export const BLOB_WRITER_CONTRACT: readonly BlobWriterContractCase[] = [
     mutant: 'keep a count of keys (the budget divided by a key\'s mean size) instead of their bytes',
     run: async (open: BlobWriterContractFactory): Promise<void> => {
       // Five single-key writes, key i grown by extras[i]; every key is `base`
-      // plus its extra, so the budget (B + C + D = 3 base + 400) cuts the same
-      // keys whatever `base` measures in this store. Newest first after each
-      // write: C's write takes A (3 base + 700); E's takes C and B (3 base + 600).
+      // plus its extra, so what an eviction leaves (B + C + D = 3 base + 400) cuts the same
+      // keys whatever `base` measures in this store. Newest first: C's write or D's
+      // takes A (3 base + 700); E's takes C and B (3 base + 600).
       // Each write is made older than the next: recency is the stamp's, and which of
       // two keys sharing a stamp goes is the store's own choice.
       const extras = [400, 100, 200, 100, 300];
       const base = await measuredSize(open, 0);
-      const budget = 3 * base + 100 + 200 + 100;
+      const budget = budgetLeaving(3 * base + 100 + 200 + 100);
       const keys = ['a', 'b', 'c', 'd', 'e'].map((seed) => contractKey(`budget-${seed}`));
       const survivors = await withStore(open, budget, async (subject) => {
         const { store, ledgerBytes, ageStamps } = subject;

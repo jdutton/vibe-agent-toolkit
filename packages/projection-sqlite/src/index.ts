@@ -78,6 +78,7 @@ export {
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
   DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   PROJECTION_STORE_BUDGET_INVALID_CODE,
+  type BudgetedTier,
   type SqliteStoreOptions,
   defaultStoreDirectory,
   markLostStore,

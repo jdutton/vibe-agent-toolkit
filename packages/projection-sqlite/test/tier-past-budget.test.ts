@@ -5,6 +5,7 @@
  *
  * - the membership asked of the bound JSON again for each ledger row (`EXISTS`): the cost case, on
  *   every tier;
+ * - one pass, sorting every member: the case of what is left out before the sort, on every tier;
  * - the membership left out or inverted, a tie broken by the row set's number, or by the ledger's own
  *   columns without its instance's: the victims case.
  */
@@ -74,15 +75,18 @@ describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, m
 
   const victims = (held: readonly string[], budget: number): unknown[] => {
     const nameOf = new Map(FILED.map(([name]) => [named(database, name), name]));
-    return database.prepare(sql).all(JSON.stringify(held.map((name) => named(database, name))), budget).map((row) => nameOf.get(row[member] as string | number));
+    return database.prepare(sql).all({ $held: JSON.stringify(held.map((name) => named(database, name))), $bytes: budget }).map((row) => nameOf.get(row[member] as string | number));
   };
 
-  it('names the members past the budget, newest first, and never a held one', () => {
+  it('names the members past the budget in the order of the ledger\'s index, and never a held one', () => {
+    // A row set's index leads with its instance, and each of these has its own, numbered as filed.
+    const indexed = ledger === rowSetKeys ? FILED.map(([name]) => name) : ['a', 'b', 'c', 'd', 'e'];
+    const inPlace = (names: readonly string[]): string[] => indexed.filter((name) => names.includes(name));
     const tied = ledger.autoIncrement ? ['b', 'c', 'd'] : ['d', 'b', 'c'];
     // `a` is held and counts first though it is the oldest; `absent` is in no ledger row.
-    expect(victims(['a', 'absent'], 3)).toEqual(tied.slice(1));
-    expect(victims(['a', 'absent'], 0)).toEqual(['e', ...tied]);
-    expect(victims([], 3)).toEqual([...tied.slice(2), 'a']);
+    expect(victims(['a', 'absent'], 3)).toEqual(inPlace(tied.slice(1)));
+    expect(victims(['a', 'absent'], 0)).toEqual(inPlace(['e', ...tied]));
+    expect(victims([], 3)).toEqual(inPlace([...tied.slice(2), 'a']));
     expect(victims(FILED.map(([name]) => name), 0)).toEqual([]);
     expect(victims(['a'], FILED.length)).toEqual([]);
   });
@@ -90,7 +94,7 @@ describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, m
   // A miss that walks the held members costs held times unheld. Read from the compiled program: the
   // query plan prints the same steps for both, and a time would depend on the machine.
   it('looks a member up among the held ones and never walks them', () => {
-    const program = database.prepare(`EXPLAIN ${sql}`).all('[]', 0);
+    const program = database.prepare(`EXPLAIN ${sql}`).all({ $held: '[]', $bytes: 0 });
     const cursorsOf = (opcodes: readonly string[]): unknown[] => program.filter((step) => opcodes.includes(String(step['opcode']))).map((step) => step['p1']);
     const lookedUp = cursorsOf(['Found', 'NotFound']);
     const walked = cursorsOf(['Rewind']);
@@ -98,5 +102,16 @@ describe.each(TIERS)('the past-budget statement over $ledger.name', ({ ledger, m
     expect(lookedUp).not.toEqual([]);
     expect(walked).not.toEqual([]);
     expect(walked.filter((cursor) => lookedUp.includes(cursor))).toEqual([]);
+  });
+
+  // The victims are the same without it, and the sort of a whole ledger was most of what choosing them cost.
+  it('leaves out every member newer than the cut before it sorts', () => {
+    const program = database.prepare(`EXPLAIN ${sql}`).all({ $held: '[]', $bytes: 0 });
+    // The last sort only puts the victims in place; the one before it is the running sum's.
+    const summed = program.flatMap((step, at) => (step['opcode'] === 'SorterInsert' ? [at] : [])).at(-2) ?? -1;
+    const loop = program.findLastIndex((step, at) => at < summed && step['opcode'] === 'Rewind');
+    expect(loop, 'premise: a loop feeds the sort').toBeGreaterThan(-1);
+    const skips = program.slice(loop, summed).filter((step) => ['Ge', 'Gt', 'Le', 'Lt'].includes(String(step['opcode'])) && Number(step['p2']) > Number(program[summed]?.['addr']));
+    expect(skips).toHaveLength(1);
   });
 });

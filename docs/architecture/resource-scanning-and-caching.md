@@ -669,7 +669,7 @@ the corpus:
 
 ⚠️ Flipping this makes the store every adopter's problem, so the bound came first: `projection-sqlite`
 bounds the blob tier as well as the extent tier — the blob tier by a byte budget over the logical bytes
-of each key's rows, the newest keys kept while they fit; see `DEFAULT_BLOB_TIER_BUDGET_BYTES` there.
+of each key's rows, past which the newest keys that fit nine tenths of it are kept; see `DEFAULT_BLOB_TIER_BUDGET_BYTES` there.
 
 🚨 **The store makes the POPULATION cheap and is never what SQL reads.** It is one database shared by
 every root on the machine, so a statement run against it answered from other repositories. Each run

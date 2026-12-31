@@ -1439,9 +1439,9 @@ The module is given the file's text or tree and its `parameters`, never its path
   `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A script typed as any script (`text/x-typescript` or `text/javascript`) keeps the kind its name gives. A script has the kind `ts` reads it as, its extension in lower case (`a.TS` is no script, only `raw`): `.mts` and `.cts` are `ts`, a
   declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. `markdown` is every file VAT reads as Markdown,
   so `.txt`, `README` and `LICENSE` too: `kinds: ['raw']` alone still gives their text. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
-  gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out. An `include` glob, or one
-  alternative of a glob in braces, whose files are all left out is the [`MAP_GLOB_KIND_MISMATCH`](../../../docs/validation-codes.md#map_glob_kind_mismatch) warning: `src/**/*.{ts,tsx}` over `kinds: ['ts']`
-  says so of the `.tsx` files. One that gives the map any file is not reported. The path
+  gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out. An `include` glob
+  whose files are all left out is the [`MAP_GLOB_KIND_MISMATCH`](../../../docs/validation-codes.md#map_glob_kind_mismatch) warning: `src/**/*.tsx` over `kinds: ['ts']`.
+  One that gives the map any file is not reported, so `src/**/*.{ts,tsx}` gives no warning while it finds a `.ts` file: write two globs for one. `data.maps.<map>.dropped` counts every file left out, by extension, warned of or not. The path
   alone decides the kind, so a map cannot skip a script by its text before it is parsed: one that first looks for a word still has every script parsed,
   and fails for one that does not parse. For the text alone, list `raw` alone. A kind this version does not have breaks the whole map (`CONFIG_INVALID`), also for the files it could read.
 - **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`

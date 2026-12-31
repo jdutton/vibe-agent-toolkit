@@ -60,7 +60,7 @@ let off: RunOutput;
  * @returns What the run's registry produced
  */
 async function runOnce(withStore: boolean): Promise<RunOutput> {
-  const store: FactStore | undefined = withStore ? openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: storeDirectory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }) : undefined;
+  const store: FactStore | undefined = withStore ? openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, directory: storeDirectory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }) : undefined;
   const storeOf = (): Promise<PopulationCache | undefined> =>
     Promise.resolve(store === undefined ? undefined : { store, treeHash: 'warm-registry-hydration', treeUnchanged: () => true });
   try {

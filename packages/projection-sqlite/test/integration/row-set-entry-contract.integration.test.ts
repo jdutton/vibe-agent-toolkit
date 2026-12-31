@@ -35,7 +35,7 @@ afterEach(async () => {
 const OVER_SQLITE: Pick<EntrySubject, 'open' | 'answer'> = {
   open: (rowSetTierBudgetBytes) => {
     const at = mkdtempSync(safePath.join(directory, 'store-'));
-    const store = openSqliteFactStore({ directory: at, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
+    const store = openSqliteFactStore({ directory: at, reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, onTierPastBudget: () => undefined, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes });
     opened.push(store);
     return { store, ledgerBytes: () => rowSetLedgerBytes(at), storedBytes: () => rowSetStoredBytes(at) };
   },
