@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, rmSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -71,6 +72,12 @@ const CASES: Readonly<Record<string, Case>> = {
   'clone-link': { to: 'k.txt', links: { 'k.txt': '../../tools/clone/prod.key' }, answer: OUTSIDE, called: REPOSITORY, leadsTo: 'tools/clone/prod.key' },
   'clone-tracked': { to: '../../tools/clone/r.txt', answer: 'ships' },
   'submodule-untracked': { to: '../../vend/prod.key', answer: OUTSIDE, called: UNTRACKED },
+  // Nor does the project hold a repository in a folder it ignores, whatever that repository says of its own files.
+  'private-clone-text': { to: '../../private/clone/r.txt', answer: IGNORED },
+  'private-clone-link': { to: '../../private/clone/l.txt', answer: IGNORED, leadsTo: 'private/clone/r.txt' },
+  'private-clone-entry-link': { to: '../../private/clone/l.txt', entry: true, answer: IGNORED, leadsTo: 'private/clone/r.txt' },
+  'private-clone-entry': { to: '../../private/clone/own.txt', entry: true, answer: 'ships' },
+  'private-worktree-text': { to: '../../private/tree/shared/s.txt', answer: IGNORED },
   // The package manager's ignored link leads to a workspace, and a link the workspace holds leads on.
   'workspace-entry': { to: '../../node_modules/@x/lib/prompts/h.md', entry: true, answer: IGNORED, leadsTo: 'hidden/h.md' },
   'workspace-pattern': { to: '../../node_modules/@x/lib/prompts/*.md', entry: true, answer: IGNORED, leadsTo: 'hidden/h.md' },
@@ -84,7 +91,7 @@ const CASES: Readonly<Record<string, Case>> = {
   // A match is judged as a path a person spelled: at the links on its way, and for git's own files.
   'ignored-link-pattern': { to: '../../mixed/*.txt', entry: true, answer: OUTSIDE },
   'ignored-file-pattern': { to: '../../assets/**/*', entry: true, answer: 'ships' },
-  'clone-pattern': { to: '../../tools/**/*', entry: true, answer: OUTSIDE, called: GITS },
+  'clone-pattern': { to: '../../tools/**/*', entry: true, answer: OUTSIDE, called: "is git's own, so it does not ship" },
   // An ignored link nobody committed is no package, whatever its folder holds.
   'ignored-link-folder': { to: '../../local/key.txt', entry: true, answer: IGNORED, leadsTo: 'config/key.txt' },
   // The index holds `swapped/x.txt`; on disk `swapped` is now an ignored file.
@@ -95,6 +102,20 @@ const CASES: Readonly<Record<string, Case>> = {
   'output-pattern': { to: '../../out/v2/*', entry: true, answer: IGNORED, leadsTo: 'out/v2/cli.txt' },
   'output-latest': { to: '../../out/latest/cli.txt', entry: true, answer: IGNORED, leadsTo: 'out/v2/cli.txt' },
   'output-not-spelled': { to: '../../wide/**/*.txt', entry: true, answer: IGNORED, leadsTo: 'wide/hid/s.key' },
+};
+/** What each skill that ships holds beside its own text. */
+const FILES: Readonly<Record<string, readonly string[]>> = {
+  'submodule-tracked': ['submodule-tracked/resources/pub.md'],
+  'entry-named-output': ['entry-named-output/got.txt'],
+  'entry-tracked': ['entry-tracked/got.txt'],
+  tracked: ['tracked/resources/a.txt'],
+  'tracked-chain': ['tracked-chain/resources/a.txt'],
+  'tracked-folder': ['tracked-folder/resources/s.txt'],
+  'clone-tracked': ['clone-tracked/resources/r.txt'],
+  'private-clone-entry': ['private-clone-entry/got.txt'],
+  'workspace-file': ['workspace-file/got.txt'],
+  'ignored-file-pattern': ['ignored-file-pattern/got/a.txt', 'ignored-file-pattern/got/.env'],
+  'output-itself': ['output-itself/got.txt'],
 };
 const isRefused = ({ answer }: Case): boolean => answer !== 'ships';
 const named = (keep: (one: Case) => boolean): string[] => Object.keys(CASES).filter((name) => keep(CASES[name] as Case));
@@ -146,7 +167,7 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     writeFileTree(safePath.join(project, 'vend'), { '.gitignore': 'private.*\n', 'pub.md': `# P\n\n${OPEN}\n`, 'private.md': `# P\n\n${SECRET}\n`, 'private.txt': `${SECRET}\n` });
     commitTestFixture(safePath.join(project, 'vend'));
     writeFileTree(project, {
-      '.gitignore': 'hidden/\ngen/\ndist/\nnode_modules/\n*.key\n.env\nlocal.txt\n/local\n/config/key.txt\n/swapped\n/out/\nhid/\n',
+      '.gitignore': 'hidden/\ngen/\ndist/\nnode_modules/\n*.key\n.env\nlocal.txt\n/local\n/config/key.txt\n/private/\n/swapped\n/out/\nhid/\n',
       'package.json': '{"name":"x","version":"1.0.0"}',
       'hidden/t.txt': `${SECRET}\n`,
       'hidden/h.md': `# H\n\n${SECRET}\n`,
@@ -193,6 +214,11 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     writeFileTree(project, { 'tools/clone/r.txt': `${OPEN}\n`, 'tools/clone/.gitignore': 'own.txt\n', 'tools/clone/own.txt': `${SECRET}\n`, 'vend/prod.key': `${SECRET}\n`, '.git/modules/vend/config': `# ${SECRET}\n` });
     commitTestFixture(safePath.join(project, 'tools/clone'));
     writeFileTree(project, { 'tools/clone/prod.key': `${SECRET}\n` });
+    writeFileTree(project, { 'private/clone/r.txt': `${SECRET}\n`, 'private/clone/own.txt': `${OPEN}\n` });
+    makeLinks(LINKS, project, { 'private/clone/l.txt': 'r.txt' });
+    commitTestFixture(safePath.join(project, 'private/clone'));
+    runGitOrThrow(['worktree', 'add', '--quiet', 'private/tree'], { cwd: project });
+    writeFileTree(project, { 'private/tree/shared/s.txt': `${SECRET}\n` });
     for (const path of ['.git/config', 'tools/clone/.git/config']) appendFileSync(safePath.join(project, path), `# ${SECRET}\n`);
   });
   afterAll(() => { cleanupTestTempDir(temp); });
@@ -231,7 +257,7 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
   });
 
   it('ships none of what git does not list where nothing else stops the build', async () => {
-    const { status, shipped } = await once('skills build', named((one) => isRefused(one)).filter((name) => /^(?:git|clone|workspace|swapped|output)-|^submodule-untracked|^ignored-link|^project-by/.test(name)));
+    const { status, shipped } = await once('skills build', named((one) => isRefused(one)).filter((name) => /^(?:git|clone|private|workspace|swapped|output)-|^submodule-untracked|^ignored-link|^project-by/.test(name)));
     expect(Object.entries(shipped).filter(([, mark]) => mark === SECRET)).toEqual([]);
     expect(status).toBe(1);
   });
@@ -268,5 +294,17 @@ describe.skipIf(LINKS === null)('what a bundle may hold', () => {
     const { status, said, shipped } = await once('skills build', ships);
     expect(status, said).toBe(0);
     expect(marksBySkill(shipped)).toEqual(openFor(ships));
+    // Each by its name: a mark says only that a skill holds one of its files.
+    const files = ships.flatMap((name) => FILES[name] ?? [`${name}: no file is named for it`]).map((path) => `skills/${path}`);
+    expect(new Set(Object.keys(shipped))).toEqual(new Set(files));
+  });
+
+  it('is asked of no repository above the project: one that is itself a worktree in an ignored folder ships', async () => {
+    const own = safePath.join(project, 'private/own');
+    runGitOrThrow(['worktree', 'add', '--quiet', own], { cwd: project });
+    writeFileTree(own, { 'vibe-agent-toolkit.config.yaml': configOf(['tracked']) });
+    const { status, said, shipped } = await vat(['skills', 'build'], own);
+    expect(status, said).toBe(0);
+    expect(marksBySkill(shipped)).toEqual(openFor(['tracked']));
   });
 });

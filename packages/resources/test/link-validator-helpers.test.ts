@@ -63,7 +63,7 @@ function makeOptions(overrides: Partial<GitIgnoreCheckOptions> = {}): GitIgnoreC
 
 /** One file may not ship. */
 function refuseOnly(refused: string, why: ShippingRefusal['why'], byLink = false): void {
-  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, namedBy: 'document', byLink } : { from: path }));
+  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, namedBy: 'document', ...(byLink && { link: refused }) } : { from: path }));
 }
 
 /** A DeferredArtifacts model whose only entry's `dest` is `relPath` (project-root-relative). */
@@ -441,6 +441,7 @@ describe('gitIgnoreSafetyIssue', () => {
     const issue = gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions());
     expect(issue?.code).toBe(code);
     expect(issue?.message ?? '').toContain(said);
+    expect(issue?.message ?? '').not.toContain('ship');
   });
 
   it('returns null when skipGitIgnoreCheck is true', () => {

@@ -35,15 +35,16 @@ it directly, each with its uses and its reason. The lint rule `io/only-in-io-fil
 script to it, and `test/integration/io-boundary.integration.test.ts` the bins too. Both lists are written
 by hand. A new use is not a new row: do it through `@vibe-agent-toolkit/utils/io`.
 
+`bun run io-boundary --purposes` writes `src/io-boundary/purpose-callers.generated.ts`: every file that
+states each purpose for leaving the root. Run it after reviewing a new purpose call.
+
 ## What ships is asked about
 
 `src/shipping/judged-copies-only.cjs` is the lint rule `ship/judged-copies-only`: in the folders that build, package or
-publish, a file is copied only by a function that asks
-[whether it may ship](../../docs/architecture/skill-packaging.md#what-a-bundle-may-hold). `SHIPPING_FILES` lists the folders,
-by hand: a command that ships from another one is an entry there.
-
-`bun run io-boundary --purposes` writes `src/io-boundary/purpose-callers.generated.ts`: every file that
-states each purpose for leaving the root. Run it after reviewing a new purpose call.
+publish, only the functions it names may use a function that writes, copies, renames or links a file. Those that copy an
+author's file ask [whether it may ship](../../docs/architecture/skill-packaging.md#what-a-bundle-may-hold), which a test of
+each holds them to: the rule reads names, and its header says what it does not see. `SHIPPING_FILES` lists the folders, by
+hand: a command that ships from another one is an entry there.
 
 ## Upgrading the vendored TypeScript
 

@@ -8,7 +8,7 @@ import { refuseForAll, type ShippedInput, shippingRefusals } from '../../../util
 import { isFilePath } from '../marketplace/license-utils.js';
 
 import { resolvePluginChangelogPath } from './plugin-changelog.js';
-import { planPluginCopy, type PluginCopyPlan, type PluginSymlinkRefusedError } from './tree-copy.js';
+import { planPluginCopy, type PluginCopyPlan, PluginSymlinkRefusedError } from './tree-copy.js';
 
 type NamedFiles = Pick<ClaudeMarketplaceConfig, 'publish' | 'plugins'>;
 
@@ -21,11 +21,11 @@ function filesOf(projectRoot: string, { publish, plugins }: NamedFiles): Shipped
     add('source', folder);
     add('fixed', safePath.join(folder, '.claude-plugin/plugin.json'));
     const changelog = resolvePluginChangelogPath(folder, plugin, projectRoot);
-    if (changelog !== undefined) add('config', changelog);
+    if (changelog !== undefined) add(plugin.changelog ? 'config' : 'fixed', changelog);
     add('config', ...(plugin.files ?? []).map(({ source }) => safePath.resolve(projectRoot, source)));
   }
   add('fixed', safePath.join(projectRoot, 'LICENSE'));
-  add('config', safePath.resolve(projectRoot, publish?.readme ?? 'README.md'), safePath.resolve(projectRoot, publish?.changelog ?? 'CHANGELOG.md'));
+  for (const [named, byDefault] of [[publish?.readme, 'README.md'], [publish?.changelog, 'CHANGELOG.md']] as const) add(named ? 'config' : 'fixed', safePath.resolve(projectRoot, named ?? byDefault));
   if (publish?.license !== undefined && isFilePath(publish.license)) add('config', safePath.resolve(projectRoot, publish.license));
   return files;
 }
@@ -63,8 +63,10 @@ export async function planPlugins(projectRoot: string, marketplaces: readonly Na
     if (plugin.externalSource !== undefined || refused.has(sourceDir)) return;
     const skillDirs = listPluginSourceSkillDirs(sourceDir);
     const copy = await planPluginCopy({ sourceDir, projectRoot, excludeSkillDirs: skillDirs, exclude: plugin.exclude ?? [], warn });
-    if (copy.badLinks !== undefined) badLinks.push(copy.badLinks);
     for (const [path, line] of copy.refused) if (!refused.has(path)) refused.set(path, line);
+    // One line a file: a link named above is not named again as one that leaves the folder.
+    const unnamed = (copy.badLinks?.refused ?? []).filter(({ path }) => !refused.has(safePath.join(sourceDir, path)));
+    if (unnamed.length > 0) badLinks.push(new PluginSymlinkRefusedError(unnamed));
     planned.set(plugin.name, { skillDirs, copy });
   });
   const [first, ...others] = badLinks;

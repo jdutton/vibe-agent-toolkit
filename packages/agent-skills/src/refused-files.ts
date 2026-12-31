@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
+import { shippingFindings, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { NamedFile } from './bundle-copy.js';
@@ -25,18 +25,21 @@ export interface RefusedFile {
  *
  * @param absFiles - Absolute, as named
  */
-export function refusedAmong(source: string | undefined, absFiles: readonly string[], question: ShippingQuestion): RefusedFile[] {
+export function filesRefused(source: string | undefined, absFiles: readonly string[], question: ShippingQuestion): RefusedFile[] {
   return whetherEachShips(absFiles, question).flatMap((answer, at) => ('why' in answer ? [{ source, absFile: toForwardSlash(absFiles[at] ?? ''), refusal: answer }] : []));
 }
 
-/** Turn refused files into findings, anchored at the path as named. A pattern that takes in git's own folder gets one, not one a file. */
+/** Turn refused files into findings, anchored at the path as named (see `shippingFindings` for what is one finding). */
 export function refusedFilesToIssues(refused: readonly RefusedFile[], locationRoot: string): ValidationIssue[] {
-  const isGits = ({ refusal }: RefusedFile): boolean => refusal.why === 'git' && !refusal.byLink;
-  const told = refused.filter((one, at) => !isGits(one) || refused.findIndex((other) => isGits(other) && other.source === one.source) === at);
-  return told.map(({ source, absFile, refusal }) => {
-    const location = issueLocation(absFile, locationRoot);
+  return [...Map.groupBy(refused, ({ source, refusal }) => `${refusedCode(refusal.why)} ${source ?? ''}`).values()].flatMap((alike) => {
+    const [first] = alike;
+    if (first === undefined) return [];
+    const { source, refusal: { why } } = first;
     const named = source === undefined ? '' : `, named by files: source '${source}',`;
-    return materializeIssue(refusedCode(refusal.why), { location, ...(source !== undefined && { link: source }), detail: `${location}${named} ${shippingRefusalText(refusal, locationRoot)}` });
+    return shippingFindings(alike.map(({ absFile, refusal }) => ({ path: absFile, refusal })), locationRoot).map(({ path, text }) => {
+      const location = issueLocation(path, locationRoot);
+      return materializeIssue(refusedCode(why), { location, ...(source !== undefined && { link: source }), detail: `${location}${named} ${text}` });
+    });
   });
 }
 
@@ -53,5 +56,5 @@ export function skillFileOf(skillPath: string, registries: RunSkillRegistries): 
 
 /** The finding for a `SKILL.md` that may not ship; none for one that may. */
 export function skillFileIssues({ path, ...question }: NamedFile, locationRoot: string): ValidationIssue[] {
-  return refusedFilesToIssues(refusedAmong(undefined, [path], question), locationRoot);
+  return refusedFilesToIssues(filesRefused(undefined, [path], question), locationRoot);
 }

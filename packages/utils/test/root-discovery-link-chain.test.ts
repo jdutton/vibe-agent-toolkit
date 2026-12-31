@@ -135,7 +135,7 @@ describe('root discovery never hands the kernel a planted link to a network path
     const link = toForwardSlash(plant(scanned, 'planted', skip));
     kernel = spyOnTheKernel();
     const answers = (['document', 'config'] as const).map((namedBy) => whetherShips(link, { projectRoot: scanned, namedBy }));
-    expect(answers).toEqual([{ why: 'outside', namedBy: 'document', byLink: true }, { why: 'outside', namedBy: 'config', byLink: true }]);
+    expect(answers).toEqual([{ why: 'outside', namedBy: 'document', link }, { why: 'outside', namedBy: 'config', link }]);
     expect(kernel.asked().filter((path) => toForwardSlash(path).startsWith(link))).toEqual([]);
   });
 

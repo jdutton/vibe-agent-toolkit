@@ -44,8 +44,8 @@ export type ShippingNamer = 'config' | 'pattern' | 'document' | 'plugin' | 'fixe
 export interface ShippingRefusal {
   readonly why: Why;
   readonly namedBy: ShippingNamer;
-  /** A link on the way is why, not the path itself. */
-  readonly byLink: boolean;
+  /** The first link on the way, absolute, where one is why and not the path itself. */
+  readonly link?: string;
   /** Where the links lead, absolute. Left out for a file outside the project: that is nobody's business. */
   readonly leadsTo?: string;
   /** The folder to ask git in, absolute: the repository an untracked file is in, or where git gave no answer. */
@@ -150,6 +150,30 @@ interface InRepository {
   readonly links: readonly string[];
   readonly end: string;
   readonly isFolder: boolean;
+  readonly around: readonly Nesting[];
+}
+
+/** A repository around another, and that other's folder in it. */
+interface Nesting {
+  readonly outer: string;
+  readonly nested: string;
+}
+
+/**
+ * Each repository around the one at `top`, nearest first, up to and including the project's own; undefined where one cannot
+ * be told. None above the project's own: a project is often itself in a folder the repository around it ignores.
+ */
+function repositoriesAround(top: string, projectFolder: string): readonly Nesting[] | undefined {
+  const own = repositoryOf(projectFolder) ?? projectFolder;
+  const around: Nesting[] = [];
+  for (let nested = top; !isIn(own, nested);) {
+    const outer = repositoryOf(parentOf(nested));
+    if (outer === undefined) return undefined;
+    if (outer === null || (outer !== own && isIn(own, outer))) break;
+    around.push({ outer, nested });
+    nested = outer;
+  }
+  return around;
 }
 
 /** The end by the name on disk, where git does not list it by the name asked. */
@@ -163,28 +187,31 @@ function nameOnDisk(end: string, listing: Listing): string {
   }
 }
 
-/** Whether git lists a file beneath `folder`. */
-function holdsListed(folder: string, { files }: Listing): boolean {
+/** Whether git lists a file beneath `folder`, or a tracked one. */
+function holdsListed(folder: string, { files }: Listing, which: 'any' | 'tracked'): boolean {
   const inside = `${folder}/`;
-  for (const file of files.keys()) if (toForwardSlash(file).startsWith(inside)) return true;
+  for (const [file, isTracked] of files) if ((isTracked || which === 'any') && toForwardSlash(file).startsWith(inside)) return true;
   return false;
 }
 
 function askAbout(places: readonly InRepository[], namedBy: ShippingNamer): void {
   const unlisted = new Map<string, Set<string>>();
-  for (const { top, links, end, isFolder } of places) {
+  const ask = (top: string, pathsIn: (listing: Listing) => readonly string[]): void => {
     const listing = listingOf(top);
-    if (listing === null) continue;
-    const paths = namedBy === 'document' ? [...links, nameOnDisk(end, listing)] : [nameOnDisk(end, listing)];
+    if (listing === null) return;
     const asked = unlisted.get(top) ?? new Set();
     unlisted.set(top, asked);
-    for (const path of paths) if (!listing.ignored.has(path) && (isFolder || listedName(path, listing) === undefined)) asked.add(path);
+    for (const path of pathsIn(listing)) if (!listing.ignored.has(path)) asked.add(path);
+  };
+  for (const { top, links, end, isFolder, around } of places) {
+    for (const { outer, nested } of around) ask(outer, () => [nested]);
+    ask(top, (listing) => [...(namedBy === 'document' ? links : []), nameOnDisk(end, listing)].filter((path) => isFolder || listedName(path, listing) === undefined));
   }
   for (const [top, paths] of unlisted) {
     const listing = listingOf(top);
     if (listing === null) continue;
     // Git calls a file tracked where its index still holds a folder of that name, unless it is asked without the index.
-    const { replaced = [], others = [] } = Object.groupBy(paths, (path) => (holdsListed(path, listing) ? 'replaced' : 'others'));
+    const { replaced = [], others = [] } = Object.groupBy(paths, (path) => (holdsListed(path, listing, 'any') ? 'replaced' : 'others'));
     askIgnored(others, top, listing.ignored);
     askIgnored(replaced, top, listing.ignored, '--no-index');
   }
@@ -194,7 +221,7 @@ type Standing = 'tracked' | 'untracked' | 'ignored' | 'no-answer';
 
 /** What git says of a path {@link askAbout} asked about. */
 function standingOf(path: string, isFolder: boolean, listing: Listing): Standing {
-  if (isFolder && [...listing.files].some(([file, tracked]) => tracked && isIn(file, path))) return 'tracked';
+  if (isFolder && holdsListed(path, listing, 'tracked')) return 'tracked';
   const listed = isFolder ? undefined : listedName(path, listing);
   if (listed !== undefined) return listing.files.get(listed) === true ? 'tracked' : 'untracked';
   const ignored = listing.ignored.get(path);
@@ -202,7 +229,16 @@ function standingOf(path: string, isFolder: boolean, listing: Listing): Standing
   return ignored ? 'ignored' : 'untracked';
 }
 
-function whyRefusedIn({ top, links, end, isFolder }: InRepository, { namedBy, projectRoot }: ShippingQuestion): Why | undefined {
+/** What the repositories around the file's own say of its folder: ignored by one is ignored. A submodule is in each one's index, so it is not. */
+function whyRefusedAround(around: readonly Nesting[]): Why | undefined {
+  const answers = new Set(around.map(({ outer, nested }) => listingOf(outer)?.ignored.get(nested)));
+  if (answers.has(true)) return 'ignored';
+  return answers.has(undefined) ? 'no-answer' : undefined;
+}
+
+function whyRefusedIn({ top, links, end, isFolder, around }: InRepository, { namedBy, projectRoot }: ShippingQuestion): Why | undefined {
+  const outside = whyRefusedAround(around);
+  if (outside !== undefined) return outside;
   const listing = listingOf(top);
   if (listing === null) return 'no-answer';
   const standing = standingOf(nameOnDisk(end, listing), isFolder, listing);
@@ -233,7 +269,10 @@ function placeOf(links: readonly string[], end: string, isFolder: boolean, quest
   const tops = links.map((link) => repositoryOf(parentOf(link)));
   if (top === undefined || tops.includes(undefined)) return { why: 'no-answer' };
   if (tops.some((other) => other !== top)) return { why: isIn(end, repositoryOf(folder) ?? folder) ? 'repository' : 'outside' };
-  if (top !== null) return { ask: { top, links, end, isFolder } };
+  if (top !== null) {
+    const around = repositoriesAround(top, folder);
+    return around === undefined ? { why: 'no-answer' } : { ask: { top, links, end, isFolder, around } };
+  }
   return [...links, end].every((path) => isIn(path, folder)) ? {} : { why: 'outside' };
 }
 
@@ -248,37 +287,37 @@ function wayTo(path: string, root: string): LinksOnTheWay | undefined {
 /** A path on its way to an answer. */
 interface Placed {
   readonly from: string;
-  readonly byLink: boolean;
+  readonly link: string | undefined;
   readonly end: string;
   readonly place: Place;
 }
 
 function placed(path: string, question: ShippingQuestion): Placed {
   const written = safePath.resolve(path);
-  const refused = (why: Why, byLink: boolean): Placed => ({ from: written, byLink, end: written, place: { why } });
+  const refused = (why: Why, link?: string): Placed => ({ from: written, link, end: written, place: { why } });
   try {
     const way = wayTo(written, safePath.resolve(question.projectRoot));
-    if (way === undefined) return { from: written, byLink: false, end: written, place: {} };
-    const byLink = way.links.length > 0;
+    if (way === undefined) return { from: written, link: undefined, end: written, place: {} };
+    const [link] = way.links;
     const end = way.isFolder ? gitFolderOf(way.end) : inRealFolder(way.end);
-    return { from: byLink ? way.end : written, byLink, end, place: placeOf(way.links.map(inRealFolder), end, way.isFolder, question) };
+    return { from: link === undefined ? written : way.end, link, end, place: placeOf(way.links.map(inRealFolder), end, way.isFolder, question) };
   } catch (error) {
-    if (isLinkChainRefusedError(error)) return refused('outside', true);
+    if (isLinkChainRefusedError(error)) return refused('outside', written);
     // A defect is thrown on; what the system refused is the answer.
     linkResolutionFault(error);
-    return refused('unreadable', false);
+    return refused('unreadable');
   }
 }
 
-function answerFor({ from, byLink, end, place }: Placed, question: ShippingQuestion): ShippingAnswer {
+function answerFor({ from, link, end, place }: Placed, question: ShippingQuestion): ShippingAnswer {
   const why = place.ask === undefined ? place.why : whyRefusedIn(place.ask, question);
   if (why === undefined) return { from };
   const askGitIn = why === 'untracked' ? place.ask?.top : parentOf(end);
   return {
     why,
     namedBy: question.namedBy,
-    byLink,
-    ...(byLink && why !== 'outside' && { leadsTo: end }),
+    ...(link !== undefined && { link }),
+    ...(link !== undefined && why !== 'outside' && { leadsTo: end }),
     ...((why === 'untracked' || why === 'no-answer') && askGitIn !== undefined && { askGitIn }),
   };
 }
@@ -327,27 +366,93 @@ const MOVE_IT: Readonly<Record<ShippingNamer, (end: string | undefined) => strin
   source: () => POINT_SOURCE,
 };
 
-function remedyOf({ why, namedBy, byLink }: ShippingRefusal, end: string | undefined, askGitIn: string | undefined): string {
+/** What to do about a file or folder of git's own. Never to remove it: it is some repository's history. */
+const LEAVE_GIT_OUT: Readonly<Record<ShippingNamer, string>> = {
+  config: 'Remove the entry that names it.',
+  pattern: 'Narrow the pattern so it does not match it.',
+  document: 'Remove the link to it.',
+  plugin: "Leave it out with the plugin's `exclude:`.",
+  fixed: PUT_THE_FILE_THERE,
+  source: POINT_SOURCE,
+};
+
+function remedyOf({ why, namedBy, link }: ShippingRefusal, end: string | undefined, askGitIn: string | undefined): string {
   switch (why) {
-    case 'git': return "Git's own files never ship. Remove it.";
+    case 'git': return `Git's own files never ship. ${LEAVE_GIT_OUT[namedBy]}`;
     case 'no-answer': return `Make \`git status\` work in \`${askGitIn ?? '.'}\`.`;
     case 'unreadable': return 'Fix the permissions on the way to it.';
     case IGNORED_LINK: return `Link to \`${end ?? ''}\` itself.`;
     case 'untracked': return namedBy === 'source' ? POINT_SOURCE : `Add it to git in \`${askGitIn ?? '.'}\`.`;
-    case 'ignored': return byLink ? MOVE_IT[namedBy](end) : 'Add it under `files:` and link to its `dest:`, or remove the link.';
+    case 'ignored': return link === undefined ? 'Add it under `files:` and link to its `dest:`, or remove the link.' : MOVE_IT[namedBy](end);
     case 'outside':
     case 'repository': return MOVE_IT[namedBy](end);
   }
 }
 
-/** What a refusal says of the path it is about, which its caller names first: where a link leads, why that may not ship, and what to do. */
-export function shippingRefusalText(refusal: ShippingRefusal, locationRoot: string): string {
-  const { why, namedBy, byLink, leadsTo, askGitIn } = refusal;
-  const shown = (path: string | undefined): string | undefined => path && (issueLocation(path, gitFolderOf(locationRoot)) || '.');
+/** What is said of a refused path after its name. */
+interface ShippingRefusalWords {
+  /** What it is: where a link leads, and why that is not to be had. */
+  readonly is: string;
+  /** What to do for the file to ship. */
+  readonly remedy: string;
+}
+
+/** The words for a refusal, for a caller that says for itself what comes of it. */
+export function shippingRefusalWords(refusal: ShippingRefusal, locationRoot: string): ShippingRefusalWords {
+  const { why, namedBy, link, leadsTo, askGitIn } = refusal;
+  const shown = (path: string | undefined): string | undefined => path && shownIn(path, locationRoot);
   const end = shown(leadsTo);
   const isUncommitted = namedBy === 'source' && (why === 'ignored' || why === 'untracked');
   const called = isUncommitted ? 'a folder git tracks no file in' : REASONS[why];
   const leads = end === undefined ? called : `to ${end}, ${called}`;
   const reached = why === IGNORED_LINK ? 'reached by a symbolic link that git ignores, which nobody else has' : `reached by a symbolic link that leads ${leads}`;
-  return `is ${byLink ? reached : called}, so it does not ship. ${remedyOf(refusal, end, shown(askGitIn))}`;
+  return { is: link === undefined ? called : reached, remedy: remedyOf(refusal, end, shown(askGitIn)) };
+}
+
+const shownIn = (path: string, locationRoot: string): string => issueLocation(path, gitFolderOf(locationRoot)) || '.';
+const NOT_SHIPPED = 'so it does not ship.';
+
+/** What a refusal says of the path it is about, which its caller names first: where a link leads, why that may not ship, and what to do. */
+export function shippingRefusalText(refusal: ShippingRefusal, locationRoot: string): string {
+  const { is, remedy } = shippingRefusalWords(refusal, locationRoot);
+  return `is ${is}, ${NOT_SHIPPED} ${remedy}`;
+}
+
+/** One finding about refused files: the path it names, absolute, and what it says of that. */
+interface ShippingFinding {
+  readonly path: string;
+  readonly text: string;
+}
+
+/** Through one link, more files than this are one finding. */
+const FEW = 5;
+
+/** The `.git` a path as named is in, or is. */
+function gitFolderOn(path: string, locationRoot: string): string {
+  const parts = toForwardSlash(safePath.relative(locationRoot, path)).split('/');
+  return safePath.join(locationRoot, ...parts.slice(0, parts.findIndex(namesGitFolder) + 1));
+}
+
+/**
+ * What to say of files one pattern, one plugin's folder or one config names: each once, but for a folder of git's own, which
+ * is named in place of what it holds, and for many files through one link, where the first stands for all.
+ *
+ * @param refused - Each file as named, absolute
+ */
+export function shippingFindings(refused: readonly { readonly path: string; readonly refusal: ShippingRefusal }[], locationRoot: string): ShippingFinding[] {
+  const isFound = ({ namedBy }: ShippingRefusal): boolean => namedBy === 'pattern' || namedBy === 'plugin';
+  const isGitFolder = (refusal: ShippingRefusal): boolean => refusal.why === 'git' && refusal.link === undefined && isFound(refusal);
+  const alike = Map.groupBy(refused, ({ path, refusal }) => {
+    if (isGitFolder(refusal)) return gitFolderOn(path, locationRoot);
+    return isFound(refusal) && refusal.link !== undefined ? `${refusal.why} ${refusal.link}` : path;
+  });
+  return [...alike].flatMap(([key, files]) => {
+    const each = files.map(({ path, refusal }) => ({ path, text: shippingRefusalText(refusal, locationRoot) }));
+    const [first] = files;
+    if (first === undefined) return [];
+    if (isGitFolder(first.refusal)) return [{ path: key, text: `is git's own, ${NOT_SHIPPED} ${remedyOf(first.refusal, undefined, undefined)}` }];
+    if (files.length <= FEW || first.refusal.link === undefined) return each;
+    const through = shownIn(first.refusal.link, locationRoot);
+    return each.slice(0, 1).map(({ path, text }) => ({ path, text: `${text} The same goes for ${String(files.length - 1)} more files through the link ${through}.` }));
+  });
 }

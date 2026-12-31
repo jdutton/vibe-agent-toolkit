@@ -211,7 +211,9 @@ Exit Codes:
       --marketplace), CONFIG_INVALID (no config; an empty or colliding plugin
       declaration; an invalid files[].dest), INPUT_UNREADABLE (a plugin file
       that is not JSON, a pool skill or files[].source nothing built, a
-      symlink no bundle can ship, a file the build copies -- LICENSE,
+      symlink no bundle can ship, a file that a link leads to and that may not
+      ship -- ignored, outside the project, in .git -- each named before
+      anything is written, a file the build copies -- LICENSE,
       README.md, CHANGELOG.md, a plugin file, a files[].source, a built skill
       in dist/skills -- that the OS will not read), RUN_INCOMPLETE (the packager refused a
       plugin-local skill's content, e.g. a skill files: source that does not
@@ -635,7 +637,7 @@ async function copyDistributionFiles(
     // Absent is skipped once the project root's listing agrees (a wrong absent silently ships less); a file the OS will not let the build examine refuses.
     // The file is an input; the directories above it, and the root listed to confirm it absent, are the project the build writes into.
     if (pathPresent(srcPath, { follow: configDir }, sideWithin(srcPath, 'source', 'destination'), 'confirmed')) {
-      await copyFileIntoMarketplace({ path: srcPath, projectRoot: configDir, namedBy: file === 'LICENSE' ? 'fixed' : 'config' }, { root: marketplaceDir, relative: file }, issueLocation(srcPath, configDir), issueLocation(safePath.join(marketplaceDir, file), configDir));
+      await copyFileIntoMarketplace({ path: srcPath, projectRoot: configDir, namedBy: override ? 'config' : 'fixed' }, { root: marketplaceDir, relative: file }, issueLocation(srcPath, configDir), issueLocation(safePath.join(marketplaceDir, file), configDir));
       if (override) {
         logger.info(`   ${file} (from publish.${file === 'README.md' ? 'readme' : 'changelog'}: ${override})`);
       } else {
@@ -1607,7 +1609,7 @@ async function buildPlugin(input: BuildPluginInput): Promise<PluginBuildOutcome>
   if (changelogPath) {
     const target = { root: pluginDir, relative: 'CHANGELOG.md' };
     await copyFileIntoMarketplace(
-      { path: changelogPath, projectRoot: configDir, namedBy: 'config' },
+      { path: changelogPath, projectRoot: configDir, namedBy: pluginDef.changelog ? 'config' : 'fixed' },
       target,
       issueLocation(changelogPath, configDir),
       issueLocation(safePath.join(target.root, target.relative), configDir),

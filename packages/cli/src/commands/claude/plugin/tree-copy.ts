@@ -219,6 +219,9 @@ const EXCLUDE_PATTERNS = [
   ...toAnyDepthGlobs(AGENT_INSTRUCTION_FILE_PATTERNS),
 ];
 
+/** What a plugin's folder holds under a name its readers look for: a link there is told what to put in its place. */
+const BY_DEFAULT_NAME: ReadonlySet<string> = new Set(['README.md', 'CHANGELOG.md']);
+
 /**
  * picomatch options for caller `exclude:` patterns.
  *
@@ -553,11 +556,13 @@ export async function planPluginCopy(options: PluginCopyOptions): Promise<Plugin
     links.filter(notExcludedByCaller),
     new Set(shippedRegular.map((entry) => entry.rel)),
   );
-  const files = [...shippedRegular, ...copyable].map(({ abs, rel }) => ({ rel, source: { path: abs, projectRoot, namedBy: 'plugin' as const } }));
+  const inputOf = ({ abs, rel }: SourceEntry): ShippedInput => ({ path: abs, projectRoot, namedBy: BY_DEFAULT_NAME.has(rel) ? 'fixed' : 'plugin' });
+  const files = [...shippedRegular, ...copyable].map((entry) => ({ rel: entry.rel, source: inputOf(entry) }));
+  const badByDefaultName = refused.flatMap(({ path }) => (BY_DEFAULT_NAME.has(path) ? [inputOf({ abs: safePath.join(sourceDir, path), rel: path })] : []));
 
   return {
     badLinks: refused.length > 0 ? new PluginSymlinkRefusedError(refused) : undefined,
-    refused: shippingRefusals(files.map(({ source }) => source)),
+    refused: shippingRefusals([...files.map(({ source }) => source), ...badByDefaultName]),
     files,
     found: {
       symlinksCopied: copyable.map((entry) => entry.rel),

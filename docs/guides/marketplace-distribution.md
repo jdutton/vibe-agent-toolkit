@@ -524,6 +524,8 @@ plugins:
 
 `dest` cannot escape the plugin output dir, cannot land inside `skills/` (owned by the skill stream — use that skill's own `files:`), and cannot target `.claude-plugin/plugin.json` (owned by merge-write). All three are decided by the place `dest` names, not its spelling: `./skills/x`, `docs/../skills/x` and `Skills/x` are refused as `skills/x` is (`CONFIG_INVALID`). A later entry overwrites an earlier one's file, or a tree-copied file, and says so at info level; a `dest` that lands on a directory, or under a file, refuses the build.
 
+A `source` that is a symbolic link, or has one on its way, must lead to a file the project holds, and so must every file in the plugin's folder: [what a bundle may hold](../architecture/skill-packaging.md#what-a-bundle-may-hold).
+
 ### What the verbatim tree-copy leaves behind
 
 The plugin `source:` directory is copied verbatim, except:

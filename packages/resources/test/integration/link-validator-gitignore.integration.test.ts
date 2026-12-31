@@ -13,8 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { mkdirSyncReal, normalizedTmpdir, createSymlink, symlinkCapability, normalizePath } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fragmentIndex, validateLink } from '../../src/link-validator.js';
 import { isWithinProject } from '../../src/utils.js';
@@ -233,6 +234,36 @@ describe('validateLink - git-ignore safety', () => {
     }
 
     expect(codes).toEqual({ './alias.md': 'LINK_TO_GITIGNORED', '../ignored/back.md': 'LINK_TO_GITIGNORED', './folder': undefined, '../ignored': 'LINK_TO_GITIGNORED', './folder/secret.md': 'LINK_TO_GITIGNORED' });
+  });
+
+  it('says where a link leads, and nothing of shipping: nothing is shipped here', async ({ skip }) => {
+    const links = symlinkCapability() ?? skip();
+    const { projectRoot, sourceFile } = await setupGitProject(suite.tempDir);
+    createSymlink(links, '../ignored/secret.md', safePath.join(projectRoot, 'docs/alias.md'), 'file');
+    const issue = await validateWithGitIgnoreCheck(sourceFile, './alias.md', projectRoot);
+    expect(issue?.message).toContain('alias.md, which is reached by a symbolic link that leads to ignored/secret.md, a file git ignores. Gitignored files are local-only');
+    expect(`${issue?.message ?? ''} ${issue?.fix ?? ''}`).not.toMatch(/ship|`files:`|dest:/);
+  });
+
+  it('asks git nothing of a linked folder, or of a file its listing holds, with a tracker', async () => {
+    const { projectRoot, sourceFile } = await setupGitProject(suite.tempDir);
+    const folders = ['a', 'b', 'c', 'ignored'];
+    for (const folder of folders) mkdirSyncReal(safePath.join(projectRoot, folder), { recursive: true });
+    for (const folder of folders) fs.writeFileSync(safePath.join(projectRoot, folder, 'f.md'), '# F\n');
+    runGitOrThrow(['add', '.'], { cwd: projectRoot });
+    const gitTracker = new GitTracker(projectRoot);
+    await gitTracker.initialize();
+    // Git writes every command it runs here.
+    const trace = safePath.join(projectRoot, '.git/trace');
+    vi.stubEnv('GIT_TRACE', trace);
+    const codes: (string | undefined)[] = [];
+    for (const folder of folders) codes.push((await validateLink(createLink('local_file', `../${folder}`, 'x', 1), sourceFile, fragmentIndex(), linkOptions({ projectRoot, skipGitIgnoreCheck: false, gitTracker })))?.code);
+    codes.push((await validateLink(createLink('local_file', '../a/f.md', 'x', 1), sourceFile, fragmentIndex(), linkOptions({ projectRoot, skipGitIgnoreCheck: false, gitTracker })))?.code);
+    expect(codes).toEqual([undefined, undefined, undefined, 'LINK_TO_GITIGNORED', undefined]);
+    expect(fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8') : '').toBe('');
+    await validateWithGitIgnoreCheck(sourceFile, '../a', projectRoot);
+    expect(fs.readFileSync(trace, 'utf8'), 'the trace sees a git command').toContain('check-ignore');
+    vi.unstubAllEnvs();
   });
 
   it('should handle files matching gitignore patterns', async () => {

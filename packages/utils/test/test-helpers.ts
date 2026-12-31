@@ -79,7 +79,9 @@ export function stripCommentLines(source: string): string {
  * ```
  */
 export function createGitRepo(directory: string): string {
-  spawnSync(gitExecutable(), ['init'], { cwd: directory, stdio: 'pipe' });
+  // A folder that is not there is a spawn error, and no status.
+  const { status, stderr, error } = spawnSync(gitExecutable(), ['init'], { cwd: directory, stdio: 'pipe', encoding: 'utf8' });
+  if (status !== 0) throw new Error(`git init in ${directory} failed: ${error?.message ?? stderr}`);
   // `gitFindRoot()` memoizes `null` for any directory a prior walk climbed
   // through (e.g. before this repo existed). Without this reset, a later
   // crawl in the same process silently keeps answering from that stale

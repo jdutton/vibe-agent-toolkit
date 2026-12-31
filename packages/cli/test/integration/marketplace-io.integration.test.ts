@@ -15,8 +15,11 @@ import { installFaultFs, refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { composePublishTree } from '../../src/commands/claude/marketplace/publish-tree.js';
+import { readAuthorPluginJson } from '../../src/commands/claude/plugin/plugin-validators.js';
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { copyFileIntoMarketplace, copyTreeIntoMarketplace } from '../../src/utils/marketplace-io.js';
+import { configNamedFileAbsent } from '../../src/utils/project-root-policy.js';
+import { readShippedInput } from '../../src/utils/shipped-input.js';
 import { writeFileTree } from '../system/test-common.js';
 import { commitTestFixture } from '../test-helpers.js';
 
@@ -179,6 +182,31 @@ describe('marketplace copies', () => {
     const refusal = await refusalOf(() => copyTreeIntoMarketplace({ path: tree, side: 'destination' }, { root: safePath.join(root, 'out'), relative: '' }, 'dist/skills/pool-b', 'out'));
 
     expect(refusal).toMatchObject({ code: 'RUN_INCOMPLETE', side: 'destination' });
+  });
+});
+
+/** Each judges what it is given, whoever asked about it before. */
+describe('a link to an ignored file, at each place that reads one', () => {
+  it.for([
+    ['copyFileIntoMarketplace', (root: string) => copyFileIntoMarketplace({ path: safePath.join(root, 'link.json'), projectRoot: root, namedBy: 'config' }, { root: safePath.join(root, 'out'), relative: 'a.json' }, 'link.json', 'a.json')],
+    ['readShippedInput', (root: string) => readShippedInput({ path: safePath.join(root, 'link.json'), projectRoot: root, namedBy: 'config' }, configNamedFileAbsent('publish.readme', 'link.json'))],
+    ['readAuthorPluginJson', (root: string) => readAuthorPluginJson(root, root)],
+  ] as const)('%s refuses it, and nothing is written', async ([, read], { skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    const root = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-judged-again-'));
+    try {
+      writeFileTree(root, { '.gitignore': 'hidden.json\n', 'hidden.json': '{"name":"made-up-secret"}', '.claude-plugin/README.md': 'x\n' });
+      createSymlink(cap, 'hidden.json', safePath.join(root, 'link.json'), 'file');
+      createSymlink(cap, '../hidden.json', safePath.join(root, '.claude-plugin/plugin.json'), 'file');
+      commitTestFixture(root);
+
+      const refusal = await refusalOf(async () => { await read(root); });
+
+      expect(refusal).toMatchObject({ code: 'INPUT_UNREADABLE', message: expect.stringContaining('leads to hidden.json, a file git ignores') as unknown });
+      expect(existsSync(safePath.join(root, 'out'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

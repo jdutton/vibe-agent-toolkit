@@ -3,8 +3,15 @@
  * asks whether it may (`whetherShips`), or as text the run composed. {@link SHIPPING_FILES} says which folders, and
  * {@link SHIPPING_FUNCTIONS} which functions.
  *
- * It reads names: a call of one, one handed on, and one taken under another name. It is registered in `eslint.config.js`
- * and not in the rule pack `utils` publishes: it knows this repository.
+ * It reports every reference to a name of {@link WRITES} that an import, a destructuring or nothing in the file declares, and
+ * each member of that name, outside those functions: a plain import alone is no use. It reads names, so it does not see:
+ *
+ * - whether a function of {@link SHIPPING_FUNCTIONS} asks: a test of each does;
+ * - a function of another package or file that writes under a name not listed, or a whole module handed on;
+ * - a member whose name is computed, a `link` of anything but a module (a document has links), or a tree plan whose
+ *   `from: 'copy'` comes from a variable of another name.
+ *
+ * It is registered in `eslint.config.js` and not in the rule pack `utils` publishes: it knows this repository.
  *
  * CommonJS so `eslint.config.js` can load it with nothing built. Types: `judged-copies-only.d.cts`.
  */
@@ -13,24 +20,42 @@
 
 /** Where a file VAT ships is copied. Not where one is installed, staged for a test, or sent to an organization. */
 const SHIPPING_FILES = {
-  files: ['packages/agent-skills/src/**/*.ts', 'packages/cli/src/commands/claude/**/*.ts', 'packages/cli/src/commands/skills/**/*.ts', 'packages/cli/src/utils/marketplace-io.ts'],
+  files: ['packages/agent-skills/src/**/*.ts', 'packages/cli/src/commands/claude/**/*.ts', 'packages/cli/src/commands/skills/**/*.ts', 'packages/cli/src/commands/build.ts', 'packages/cli/src/utils/**/*.ts'],
   ignores: ['packages/agent-skills/src/skill-test/**', 'packages/agent-skills/src/skill-source/**', 'packages/cli/src/commands/claude/org/**', 'packages/cli/src/commands/claude/plugin/install.ts'],
 };
 
-/** The functions that may write: each package's judged copy and its one writer of composed text, and the copy of a tree of VAT's own. */
+/**
+ * The functions that may write: each package's judged copy and its one writer of composed text, the copy of a tree of VAT's
+ * own, a report written to the file a user names, and a skill installed on the user's machine.
+ */
 const SHIPPING_FUNCTIONS = {
   'packages/agent-skills/src/bundle-copy.ts': ['copyIntoBundle', 'writeComposed'],
   'packages/cli/src/utils/marketplace-io.ts': ['copyFileIntoMarketplace', 'writeComposed', 'copyTreeIntoMarketplace'],
+  'packages/cli/src/utils/document-writer.ts': ['writeArtifactFile'],
+  'packages/cli/src/utils/install-plan.ts': ['skillCopyChange'],
 };
 
-const WRITES = new Set([
+/** What puts bytes, or a name for them, where they were not. */
+const WRITES = [
   'appendFile', 'appendFileSync', 'copyFile', 'copyFileSync', 'copyRegularFile', 'copyTree', 'copyTreeIntoMarketplace', 'cp', 'cpSync', 'createSymlink', 'createSymlinkAsync',
-  'createWriteStream', 'replaceFile', 'symlink', 'symlinkSync', 'writeFile', 'writeFileSync', 'writeFileUnder', 'zipOfDirectory',
-]);
+  'createWriteStream', 'link', 'linkSync', 'rename', 'renameFileAtomic', 'renameFileAtomicAs', 'renameSync', 'replaceFile', 'symlink', 'symlinkSync', 'writeFile', 'writeFileSync', 'writeFileUnder',
+  'zipOfDirectory',
+];
 const IN_MARKETPLACE = /[/\\]commands[/\\]claude[/\\]marketplace[/\\]/;
 
-const nameOf = (node) => (node.type === 'MemberExpression' ? nameOf(node.property) : node.name ?? node.value);
-const inner = (node) => (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression' ? inner(node.expression) : node);
+const nameOf = (node) => node.name ?? node.value;
+
+/** Whether `node` is a module, or `outside`, by what it is written as: `await import(...)`, or a name an import gave. */
+function isModule(node, variableOf) {
+  if (node?.type === 'AwaitExpression') return node.argument.type === 'ImportExpression';
+  return node?.type === 'Identifier' && variableOf(node)?.defs[0]?.type === 'ImportBinding';
+}
+
+/** Whether `node` is what a property or variable called `from` is given, on its own, typed, or as one of two. */
+function isValueOfFrom({ parent }) {
+  if (['TSAsExpression', 'TSSatisfiesExpression', 'ConditionalExpression', 'LogicalExpression'].includes(parent.type)) return isValueOfFrom(parent);
+  return nameOf(parent.key ?? parent.id ?? parent.left ?? {}) === 'from';
+}
 
 /** Whether `node` is in the body of a function of one of these names. */
 function isIn(node, names) {
@@ -56,28 +81,51 @@ const rule = {
   },
   create(context) {
     const [{ functions }] = context.options;
+    const banned = new Set(IN_MARKETPLACE.test(context.filename) ? [...WRITES, 'readInputFile'] : WRITES);
     const report = (node, messageId, name) => {
       if (!isIn(node, functions)) context.report({ node, messageId, data: { name } });
     };
     const use = (node, name) => {
-      if (WRITES.has(name)) report(node, 'write', name);
-      if (name === 'readInputFile' && IN_MARKETPLACE.test(context.filename)) report(node, 'read', name);
+      if (banned.has(name)) report(node, name === 'readInputFile' ? 'read' : 'write', name);
     };
-    /** One taken under another name, which no later use would show. */
-    const taken = (node, from, as) => {
-      if (nameOf(from) !== nameOf(as)) use(node, nameOf(from));
+    const variables = new Map();
+    const variableOf = (node) => variables.get(node);
+    /** A `link` is most often a document's: only a module's is the function. */
+    const isFunction = (name, from) => name !== 'link' || isModule(from, variableOf);
+    /** What a variable is taken from, where its name is that of a property it is taken by. */
+    const isTaken = (variable, name) => {
+      const [definition] = variable.defs;
+      if (definition === undefined || definition.type === 'ImportBinding') return true;
+      const { parent } = definition.name;
+      const property = parent.type === 'AssignmentPattern' ? parent.parent : parent;
+      return property.type === 'Property' && property.parent.type === 'ObjectPattern' && nameOf(property.key) === name && isFunction(name, definition.node.init);
     };
+    const members = [];
     return {
-      CallExpression({ callee, arguments: handed }) {
-        for (const node of [callee, ...handed]) if (node.type === 'Identifier' || node.type === 'MemberExpression') use(node, nameOf(node));
+      MemberExpression: (node) => { members.push(node); },
+      ImportSpecifier({ imported, local }) {
+        if (nameOf(imported) !== nameOf(local)) use(imported, nameOf(imported));
       },
-      ImportSpecifier: (node) => taken(node, node.imported, node.local),
-      'ObjectPattern > Property': (node) => taken(node, node.key, node.value),
-      Property(node) {
-        if (nameOf(node.key) === 'from' && inner(node.value).value === 'copy') report(node, 'plan', 'from');
+      ExportNamedDeclaration({ source, specifiers }) {
+        if (source !== null) for (const { local } of specifiers) use(local, nameOf(local));
+      },
+      'ObjectPattern > Property'({ key, value }) {
+        if (nameOf(key) !== nameOf(value.type === 'AssignmentPattern' ? value.left : value) && nameOf(key) !== 'link') use(key, nameOf(key));
+      },
+      Literal(node) {
+        if (node.value === 'copy' && isValueOfFrom(node)) report(node, 'plan', 'copy');
+      },
+      'Program:exit'() {
+        const references = context.sourceCode.scopeManager.scopes.flatMap((scope) => scope.references);
+        for (const { identifier, resolved } of references) variables.set(identifier, resolved);
+        for (const { identifier, resolved, init } of references) {
+          // The name a variable is declared by is no use of it.
+          if (init !== true && (resolved === null || isTaken(resolved, identifier.name))) use(identifier, identifier.name);
+        }
+        for (const { object, property } of members) if (isFunction(nameOf(property), object)) use(property, nameOf(property));
       },
     };
   },
 };
 
-module.exports = { rule, SHIPPING_FILES, SHIPPING_FUNCTIONS };
+module.exports = { rule, WRITES, SHIPPING_FILES, SHIPPING_FUNCTIONS };

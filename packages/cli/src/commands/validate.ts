@@ -179,8 +179,8 @@ Exit Codes:
       say — or after it), or was killed, died or exited against its report
       before its population completed, or a checks supervisor that could not
       watch its child — a file a configured marketplace would ship that a link
-      leads to and that may not ship (INPUT_UNREADABLE, as 'vat build' gives;
-      the finished surfaces still in data.phases) — a path argument or the retired '--only'
+      leads to and that may not ship (INPUT_UNREADABLE; the finished surfaces
+      still in data.phases) — a path argument or the retired '--only'
       (USAGE_INVALID), no project root. One exit 2 publishes NO document: a
       signal on Windows, or one that cannot kill this process (PID 1) — see
       the signal paragraph below

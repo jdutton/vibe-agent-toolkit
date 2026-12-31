@@ -1,61 +1,86 @@
 /** Each banned call, planted in a folder that ships and in one that does not, as this repository's own blocks apply the rule. */
 
+import tsparser from '@typescript-eslint/parser';
 import { Linter } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
-import { rule, SHIPPING_FILES, SHIPPING_FUNCTIONS } from '../../src/shipping/judged-copies-only.cjs';
+import { rule, SHIPPING_FILES, SHIPPING_FUNCTIONS, WRITES } from '../../src/shipping/judged-copies-only.cjs';
 
 const MARKETPLACE = 'packages/cli/src/commands/claude/marketplace/a.ts';
 const COPIES = 'packages/cli/src/utils/marketplace-io.ts';
-const LINTED = ['packages/agent-skills/src/a.ts', 'packages/cli/src/commands/claude/plugin/a.ts', 'packages/cli/src/commands/skills/a.ts', MARKETPLACE, COPIES];
-const EXCLUDED = ['packages/agent-skills/src/skill-test/a.ts', 'packages/agent-skills/src/skill-source/a.ts', 'packages/cli/src/commands/claude/org/a.ts', 'packages/cli/src/commands/claude/plugin/install.ts', 'packages/cli/src/utils/a.ts'];
+const LINTED = ['packages/agent-skills/src/a.ts', 'packages/cli/src/commands/claude/plugin/a.ts', 'packages/cli/src/commands/skills/a.ts', MARKETPLACE, COPIES, 'packages/cli/src/commands/build.ts', 'packages/cli/src/utils/a.ts'];
+const EXCLUDED = ['packages/agent-skills/src/skill-test/a.ts', 'packages/agent-skills/src/skill-source/a.ts', 'packages/cli/src/commands/claude/org/a.ts', 'packages/cli/src/commands/claude/plugin/install.ts', 'packages/cli/src/commands/skill/a.ts'];
 
 /** The rule's findings on `code` in `filename`, by message. */
 function found(code: string, filename: string): (string | undefined)[] {
   const plugins = { ship: { rules: { it: rule } } };
   const allowing = (functions: readonly string[]): Linter.RulesRecord => ({ 'ship/it': ['error', { functions }] });
   return new Linter().verify(code, [
-    { ...SHIPPING_FILES, plugins, rules: allowing([]) },
+    { ...SHIPPING_FILES, languageOptions: { parser: tsparser }, plugins, rules: allowing([]) },
     ...Object.entries(SHIPPING_FUNCTIONS).map(([file, functions]) => ({ files: [file], rules: allowing(functions) })),
   ], { filename }).filter(({ ruleId }) => ruleId === 'ship/it').map(({ messageId }) => messageId);
 }
 
-const WRITES: Readonly<Record<string, string>> = {
-  'a text write': "writeFile('a', 'b');",
-  'a write under a root': "writeFileUnder('a', 'b', 'c');",
-  'an outside write': "outside.writeFileSync('why', 'a', 'b');",
-  'a file copy': "copyRegularFile('a', 'b', 'c');",
-  'a tree copy': "async () => { await copyTree('a', 'b'); };",
-  'a tree copied into a marketplace': "copyTreeIntoMarketplace('a', 'b');",
-  'an archive': "zipOfDirectory('a');",
-  'a link': "createSymlink('a', 'b');",
-  'one handed on': "each(copyRegularFile);",
+/** One name in each form that puts it to use: a call, and what hands it on or gives it another name. */
+const FORMS: Readonly<Record<string, string>> = {
+  'a call': "import { copyTree } from 'x'; copyTree('a', 'b');",
+  'a call of no import': "copyTree('a', 'b');",
+  'a member': "import { outside } from 'x'; outside.copyTree('why', 'a');",
+  'a member named by text': "x['copyTree']('a');",
+  'a member handed on': 'run(fs.copyTree);',
+  'a method of the function': "copyTree.call(null, 'a');",
+  'a call behind a type': "(copyTree as any)('a');",
+  'a call behind a non-null mark': "copyTree!('a');",
+  'one handed on': 'each(copyTree);',
+  'one given another name': "const w = copyTree; w('a');",
+  'one in an object': 'run({ copy: copyTree });',
+  'one in an object, by its own name': 'run({ copyTree });',
+  'one of two': 'const copy = x ? copyTree : other;',
+  'a default': 'function f(w = copyTree) {}',
   'one imported under another name': "import { copyTree as move } from 'x';",
-  'one taken under another name': "const { zipOfDirectory: pack } = await import('x');",
+  'one exported on': "export { copyTree } from 'x';",
+  'one taken by its name': "const { copyTree } = await import('x'); copyTree('a');",
+  'one taken under another name': "const { copyTree: pack } = await import('x');",
+  'one taken with a default': "const { copyTree = other } = x; copyTree('a');",
 };
 
 describe('ship/judged-copies-only', () => {
-  it.each(Object.entries(WRITES))('reports %s where VAT ships, and nowhere else', (_what, code) => {
-    expect(LINTED.map((file) => found(code, file))).toEqual(LINTED.map(() => ['write']));
-    expect(EXCLUDED.flatMap((file) => found(code, file))).toEqual([]);
+  it.each(WRITES)('reports %s, called, of a module and handed on, where VAT ships and nowhere else', (name) => {
+    for (const code of [`import { ${name} } from 'x'; ${name}('a', 'b');`, `import { outside } from 'x'; outside.${name}('a');`, `import { ${name} } from 'x'; each(${name});`]) {
+      expect(LINTED.map((file) => found(code, file))).toEqual(LINTED.map(() => ['write']));
+      expect(EXCLUDED.flatMap((file) => found(code, file))).toEqual([]);
+    }
+  });
+
+  it.each(Object.entries(FORMS))('reports %s', (_what, code) => {
+    expect(found(code, LINTED[0] ?? '')).toEqual(['write']);
   });
 
   it('reports a tree plan filled by a copy', () => {
     const plan = (from: string): string => `planTreeChanges([{ op: 'replace', fill: { from: '${from}', source } }]);`;
     expect(LINTED.map((file) => found(plan('copy'), file))).toEqual(LINTED.map(() => ['plan']));
+    for (const code of ["const from = 'copy' as const; f({ from });", "f({ from: x ? 'copy' : 'write' });", "function f(from = 'copy') {}"]) expect(found(code, LINTED[0] ?? '')).toEqual(['plan']);
     expect([...LINTED.map((file) => found(plan('write'), file)), ...EXCLUDED.map((file) => found(plan('copy'), file))].flat()).toEqual([]);
   });
 
   it('reports a file read to be published, where a marketplace is published', () => {
-    expect(LINTED.map((file) => found('readInputFile(path, absent);', file))).toEqual(LINTED.map((file) => (file === MARKETPLACE ? ['read'] : [])));
+    for (const code of ['readInputFile(path, absent);', 'const read = readInputFile;']) expect(LINTED.map((file) => found(code, file))).toEqual(LINTED.map((file) => (file === MARKETPLACE ? ['read'] : [])));
   });
 
-  it('takes the write of a function that asks, by its name in its own file', () => {
-    const code = (name: string): string => `async function ${name}() { await inside(() => copyRegularFile('a')); }`;
-    expect([found(code('copyFileIntoMarketplace'), COPIES), found(code('another'), COPIES), found(code('copyFileIntoMarketplace'), MARKETPLACE)]).toEqual([[], ['write'], ['write']]);
+  it('takes the write of each function that may, by its name in its own file', () => {
+    const code = (name: string): string => `async function ${name}() { await inside(() => copyRegularFile('a')); f({ from: 'copy' }); }`;
+    for (const [file, functions] of Object.entries(SHIPPING_FUNCTIONS)) {
+      expect(functions.map((name) => [found(code(name), file), found(code(name), MARKETPLACE)])).toEqual(functions.map(() => [[], ['write', 'plan']]));
+      expect(found(code('another'), file)).toEqual(['write', 'plan']);
+    }
   });
 
-  it('says nothing of what neither writes nor renames', () => {
-    expect(found("import { copyTree } from 'x'; import { a as b } from 'x'; const { c: d, readFile } = x; readFile('a'); f({ from: 'write' });", LINTED[0] ?? '')).toEqual([]);
+  it.each([
+    'an import, and what is not on the list', "import { copyTree } from 'x'; import { a as b } from 'x'; const { c: d, readFile } = x; readFile('a'); f({ from: 'write' });",
+    "a function, parameter or variable of its own by that name", 'function rename() {} rename(); function f(cp) { cp(); } const symlink = 1; g(symlink);',
+    "a document's link", 'const { link } = row; f(link, row.link, { link: 1 }); const { link: at } = row;',
+    'a key, a type and a word', "f({ copyFile: 1 }); type T = { from: 'copy' }; const how = 'copy';",
+  ].flatMap((what, at, all) => (at % 2 === 0 ? [[what, all[at + 1] ?? '']] : [])))('says nothing of %s', (_what, code) => {
+    expect(found(code, LINTED[0] ?? '')).toEqual([]);
   });
 });

@@ -43,8 +43,8 @@
  */
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, issueLocation, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
-import { type GitTracker, isGitIgnored, shippingRefusalText, type ShippingQuestion, type ShippingRefusal, whetherShips } from '@vibe-agent-toolkit/utils/git';
+import { classifyFsFault, issueLocation, linkResolutionFault, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
+import { type GitTracker, isGitIgnored, type ShippingQuestion, type ShippingRefusal, shippingRefusalWords, whetherShips } from '@vibe-agent-toolkit/utils/git';
 import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DeferredArtifacts } from './deferred-artifacts.js';
@@ -983,19 +983,21 @@ export function gitIgnoreSafetyIssue(
   }
 
   const question: ShippingQuestion = { projectRoot: options.projectRoot, namedBy: 'document', gitTracker: options.gitTracker };
+  const { fault } = realpathRowFrom(options.realpaths, resolvedTarget);
+  // An ignored source can leak nothing, whatever its target is.
+  const isSourceIgnored = (): boolean => {
+    const source = whetherShips(sourceFilePath, question);
+    return 'why' in source && isIgnored(source);
+  };
+
+  // Nothing ships from here, so a folder is asked about by the path as written alone, and first: a tracker answers that with no git command.
+  if (fault === null && isFolder(resolvedTarget, options.projectRoot)) {
+    return isIgnoredFolder(resolvedTarget, options) && !isSourceIgnored() ? leakIssue(undefined, link, sourceFilePath, resolvedTarget, options) : null;
+  }
+
   const answer = whetherShips(resolvedTarget, question);
   const refusal = 'why' in answer ? answer : undefined;
-  const { fault } = realpathRowFrom(options.realpaths, resolvedTarget);
-  if (refusal === undefined && fault === null) return null;
-
-  // An ignored source can leak nothing, whatever its target is.
-  const source = whetherShips(sourceFilePath, question);
-  if ('why' in source && isIgnored(source)) return null;
-
-  // Nothing ships from here, so a link to a folder is asked of the path as written alone.
-  if (refusal !== undefined && refusal.why !== 'unreadable' && fault === null && followedKindSync(resolvedTarget, options.projectRoot) === 'directory') {
-    return isIgnoredFolder(resolvedTarget, options) ? leakIssue(undefined, link, sourceFilePath, resolvedTarget, options) : null;
-  }
+  if ((refusal === undefined && fault === null) || isSourceIgnored()) return null;
 
   // FAIL-CLOSED: a target git ignores is the leak itself (`LINK_TO_GITIGNORED`), whatever the OS says of where it leads,
   // so an adopter who downgrades `LINK_TARGET_UNREADABLE` silences only a target nobody can answer for.
@@ -1004,6 +1006,16 @@ export function gitIgnoreSafetyIssue(
   return isLeak
     ? leakIssue(refusal, link, sourceFilePath, resolvedTarget, options)
     : uncheckedTargetIssue(fault, refusal, link, sourceFilePath, resolvedTarget, options.projectRoot);
+}
+
+/** Whether a link leads to a folder. One the system will not show is no folder here: `whetherShips` says what it is. */
+function isFolder(path: string, projectRoot: string): boolean {
+  try {
+    return followedKindSync(path, projectRoot) === 'directory';
+  } catch (error) {
+    linkResolutionFault(error);
+    return false;
+  }
 }
 
 /** Whether git ignores a folder, by the path as written. */
@@ -1047,10 +1059,10 @@ function leakIssue(
     );
   }
 
-  const reached = refusal?.byLink === true ? `, which ${shippingRefusalText(refusal, options.projectRoot)}` : '.';
+  const reached = refusal?.link === undefined ? '' : `, which is ${shippingRefusalWords(refusal, options.projectRoot).is}`;
   return createRegistryIssue(
     'LINK_TO_GITIGNORED',
-    `Non-ignored file links to gitignored file: ${resolvedTarget}${reached} Gitignored files are local-only and will not exist in the repository. Remove this link, or link a file git tracks.`,
+    `Non-ignored file links to gitignored file: ${resolvedTarget}${reached}. Gitignored files are local-only and will not exist in the repository. Remove this link, or link a file git tracks.`,
     linkExtras(link, sourceFilePath, options.projectRoot),
   );
 }
@@ -1203,10 +1215,11 @@ function uncheckedTargetIssue(
 ): ValidationIssue | null {
   if (fault === null) {
     // Nothing is shipped here: git's silence matters only for what a link leads to.
-    if (refusal?.why !== 'unreadable' && !(refusal?.why === 'no-answer' && refusal.byLink)) return null;
+    if (refusal?.why !== 'unreadable' && !(refusal?.why === 'no-answer' && refusal.link !== undefined)) return null;
+    const { is, remedy } = shippingRefusalWords(refusal, projectRoot);
     return createRegistryIssue(
       'LINK_TARGET_UNREADABLE',
-      `Link target ${messagePath(resolvedTarget, projectRoot)} ${shippingRefusalText(refusal, projectRoot)}`,
+      `Link target ${messagePath(resolvedTarget, projectRoot)} is ${is}. ${remedy}`,
       linkExtras(link, sourceFilePath, projectRoot),
     );
   }

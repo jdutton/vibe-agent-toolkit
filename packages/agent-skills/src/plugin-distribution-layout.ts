@@ -133,7 +133,7 @@ function crawlSkillDirs(pluginSourceDir: string, respectGitignore: boolean): str
   if (!pathPresent(skillsDir, { follow: pluginSourceDir }, everywhere('source'), 'probe')) return [];
 
   // `exclude: []` (not the crawler's default) so this sees exactly what
-  // treeCopyPlugin sees — the only filter either applies is git visibility.
+  // planPluginCopy sees — the only filter either applies is git visibility.
   //
   // A directory this crawl cannot LIST stops the build, by name, for the same
   // reason the tree-copy stops: this listing decides which skills get packaged,

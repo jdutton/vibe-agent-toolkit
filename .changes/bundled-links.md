@@ -9,8 +9,9 @@
     bundle does not take it back.
   - For a skill, `vat skills build`, `skills package`, `skills validate`, `build`, `validate` and `audit` now refuse such a file
     with `LINK_TO_GITIGNORED_FILE`, `LINK_OUTSIDE_PROJECT` or `LINK_TARGET_UNREADABLE` (exit 1). For a plugin's or a
-    marketplace's own files, `build`, `claude plugin build` and `claude marketplace publish` refuse it with `INPUT_UNREADABLE`
-    (exit 2), all of them named at once, before anything is written.
+    marketplace's own files, `claude plugin build` and `claude marketplace publish` refuse it with `INPUT_UNREADABLE` (exit 2),
+    all of them named at once, before either writes anything. `vat build` gives that code on its `claude` phase and
+    `RUN_INCOMPLETE` as its own (exit 2), and by then has written `dist/skills`.
   - `vat validate` also checks the files a marketplace's config names and each plugin's `source:` folder. Neither it nor
     `vat audit` looks inside a plugin's folder: build it to find out.
 - **The advice to `allow` an ignored file once its risk has been reviewed is gone.** `validation.allow` and `validation.severity`
@@ -19,8 +20,10 @@
   what it held.
 - **`vat skills build` bundled a file when git could not say whether it is ignored.** It is now `LINK_TARGET_UNREADABLE`. Make
   `git status` work in that folder.
-- **A submodule's tracked file is no longer reported as ignored,** and its ignored file now is: each file is asked about in its
-  own repository.
+- **A submodule's tracked file is no longer reported as ignored,** and its ignored file now is: a file is asked about in
+  its own repository, and in each one around that up to the project's.
+- **A file in a clone or a git worktree that sits in a folder the project ignores** could be bundled when a document or a link
+  led to it. It is now refused as ignored. A submodule is not, and a file the config names by its own path still ships.
 
 ### Breaking
 
@@ -37,3 +40,7 @@
   - a link into a submodule or another repository inside the project and, with no repository, a link that leaves the project's
     folder;
   - a readme, license, changelog, `plugin.json` or plugin `source:` that is a link to such a file or folder.
+- **`vat resources validate` judges a link to a file by where that file really is.** A document's link to a tracked symbolic
+  link that leads to an ignored file, or to a file in a clone or worktree the project ignores, is now `LINK_TO_GITIGNORED`
+  (exit 1), so a run that passed can fail. Link to a file git tracks, or remove the link. A submodule's tracked file no longer
+  is one. A link to a folder is judged as before, by its own path.

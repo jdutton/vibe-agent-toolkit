@@ -1,7 +1,7 @@
 /** The CLI's one check of a file or folder it ships: a plugin's, a marketplace's, a published tree's. */
 
 import { everywhere, issueLocation } from '@vibe-agent-toolkit/utils';
-import { type ShippingAnswer, shippingRefusalText, type ShippingQuestion, whetherEachShips, whetherShips } from '@vibe-agent-toolkit/utils/git';
+import { shippingFindings, type ShippingQuestion, type ShippingRefusal, shippingRefusalText, whetherEachShips, whetherShips } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from './command-refusal.js';
@@ -12,13 +12,12 @@ export interface ShippedInput extends Omit<ShippingQuestion, 'gitTracker'> {
   readonly path: string;
 }
 
-/** Why an input may not ship, in one line, or undefined for one that may. */
-function refusalLine({ path, projectRoot }: ShippedInput, answer: ShippingAnswer): string | undefined {
-  if ('from' in answer) return undefined;
-  // Asked again for the system's own refusal, which names the fault.
-  if (answer.why === 'unreadable') pathPresent(path, { follow: projectRoot }, everywhere('source'), 'probe');
-  return `${issueLocation(path, projectRoot) || '.'} ${shippingRefusalText(answer, projectRoot)}`;
+/** Asks again for a file the system refused to look at, for its own refusal, which names the fault. */
+function throwOfUnreadable({ path, projectRoot }: ShippedInput, { why }: ShippingRefusal): void {
+  if (why === 'unreadable') pathPresent(path, { follow: projectRoot }, everywhere('source'), 'probe');
 }
+
+const lineOf = (path: string, text: string, projectRoot: string): string => `${issueLocation(path, projectRoot) || '.'} ${text}`;
 
 /**
  * The file or folder to read for an input: the one its links lead to. One that is not there is given back, and its
@@ -29,7 +28,8 @@ function refusalLine({ path, projectRoot }: ShippedInput, answer: ShippingAnswer
 export function shippedFile(input: ShippedInput): string {
   const answer = whetherShips(input.path, input);
   if ('from' in answer) return answer.from;
-  throw new CommandRefusalError('INPUT_UNREADABLE', refusalLine(input, answer) ?? input.path);
+  throwOfUnreadable(input, answer);
+  throw new CommandRefusalError('INPUT_UNREADABLE', lineOf(input.path, shippingRefusalText(answer, input.projectRoot), input.projectRoot));
 }
 
 /**
@@ -41,20 +41,25 @@ export function readShippedInput(input: ShippedInput, absent: AbsentInput): stri
   return readInputFile(shippedFile(input), absent);
 }
 
-/** Why each of these may not ship, by its path, for those that may not. One question of git for each way they are named. */
+/**
+ * Why each of these may not ship, by its path, for those that may not (see `shippingFindings` for what is said once of many
+ * files a folder holds). One question of git for each way they are named.
+ */
 export function shippingRefusals(inputs: readonly ShippedInput[]): Map<string, string> {
-  const refused = new Map<string, string>();
+  const lines = new Map<string, string>();
   for (const alike of Map.groupBy(inputs, ({ projectRoot, namedBy }) => `${namedBy} ${projectRoot}`).values()) {
     const [first] = alike;
     if (first === undefined) continue;
     const answers = whetherEachShips(alike.map(({ path }) => path), first);
-    for (const [index, input] of alike.entries()) {
-      const answer = answers[index];
-      const line = answer && refusalLine(input, answer);
-      if (line !== undefined && !refused.has(input.path)) refused.set(input.path, line);
-    }
+    const refused = alike.flatMap((input, at) => {
+      const answer = answers[at];
+      if (answer === undefined || 'from' in answer) return [];
+      throwOfUnreadable(input, answer);
+      return [{ path: input.path, refusal: answer }];
+    });
+    for (const { path, text } of shippingFindings(refused, first.projectRoot)) if (!lines.has(path)) lines.set(path, lineOf(path, text, first.projectRoot));
   }
-  return refused;
+  return lines;
 }
 
 /**

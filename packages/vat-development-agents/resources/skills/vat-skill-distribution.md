@@ -506,4 +506,6 @@ merged author. A `files:` entry's `source` may be a glob (`*`, `**`, `?`, `[`) â
 
 The plugin tree-copy drops agent-instruction files at any depth but **keeps** `README.md` â€” a plugin-root README is the plugin's front page. Project-specific junk goes in `exclude: ["scratch/**"]` on the plugin entry.
 
+A file reached through a symbolic link ships only if the project holds the file it leads to: see [what a bundle may hold](../../../../docs/architecture/skill-packaging.md#what-a-bundle-may-hold).
+
 See [docs/guides/marketplace-distribution.md](../../../../docs/guides/marketplace-distribution.md) section "Full-plugin authoring".

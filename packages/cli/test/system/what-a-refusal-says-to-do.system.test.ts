@@ -42,6 +42,13 @@ const CASES: Readonly<Record<string, Case>> = {
 /** What a build of the plugins says to do, before. */
 const PLUGIN_SAYS = ['Point `source:` at a folder whose files are committed', 'add `hidden/assets/a.txt` under `files:`', 'Put the file itself where the link is', 'Name `hidden/a.txt` itself'];
 
+/** Files found by a default name, each a link to an ignored file: the marketplace's, and a plugin's. By what each says, and where it ships. */
+const BY_DEFAULT_NAME: Readonly<Record<string, readonly [target: string, ships: string]>> = {
+  'CHANGELOG.md': ['hidden/a.txt', 'CHANGELOG.md'],
+  'plug/README.md': ['../hidden/a.txt', 'plugins/plug/README.md'],
+  'plug/CHANGELOG.md': ['../hidden/a.txt', 'plugins/plug/CHANGELOG.md'],
+};
+
 const configOf = (when: 0 | 1): string => JSON.stringify({
   skills: {
     include: ['skills/*/SKILL.md'],
@@ -87,6 +94,7 @@ describe.skipIf(LINKS === null)('what a refusal says to do', () => {
       'readme.md': 'hidden/a.txt',
       linked: '../outside',
       'plug/.claude-plugin/plugin.json': '../../hidden/plugin.json',
+      ...Object.fromEntries(Object.entries(BY_DEFAULT_NAME).map(([path, [target]]) => [path, target])),
     });
     commitTestFixture(safePath.join(project, 'clone'));
     writeFileTree(project, { 'clone/new.txt': OPEN });
@@ -106,10 +114,17 @@ describe.skipIf(LINKS === null)('what a refusal says to do', () => {
     expect(plugins.status, plugins.said).toBe(2);
     expect(PLUGIN_SAYS.filter((says) => !plugins.said.replaceAll(/\s+/g, ' ').includes(says)), plugins.said).toEqual([]);
 
-    for (const at of [...Object.values(CASES).flatMap(({ link }) => (link === undefined ? [] : [link[0]])), 'plug/assets', 'plug/.claude-plugin/plugin.json', 'linked', 'readme.md']) rmSync(safePath.join(project, at));
+    // Standard error names each on a line of its own.
+    const lines = plugins.said.split('\n');
+    for (const path of Object.keys(BY_DEFAULT_NAME)) {
+      const about = lines.filter((line) => line.startsWith(`${path} is reached`) || line.startsWith(`  - '${path.replace('plug/', '')}' points`));
+      expect(about, plugins.said).toEqual([expect.stringMatching(/leads to hidden\/a\.txt, .* Put the file itself where the link is/)]);
+    }
+
+    for (const at of [...Object.keys(BY_DEFAULT_NAME), ...Object.values(CASES).flatMap(({ link }) => (link === undefined ? [] : [link[0]])), 'plug/assets', 'plug/.claude-plugin/plugin.json', 'linked', 'readme.md']) rmSync(safePath.join(project, at));
     writeFileTree(project, {
       ...texts(1), ...Object.fromEntries(Object.values(CASES).flatMap(({ puts = {} }) => Object.entries(puts))),
-      'plug/.claude-plugin/plugin.json': '{"name":"plug"}', 'other/commands/c.md': OPEN,
+      'plug/.claude-plugin/plugin.json': '{"name":"plug"}', 'other/commands/c.md': OPEN, ...Object.fromEntries(Object.keys(BY_DEFAULT_NAME).map((path) => [path, OPEN])),
     });
     configure(project, configOf(1));
     runGitOrThrow(['add', 'new.txt'], { cwd: safePath.join(project, 'clone') });
@@ -119,6 +134,6 @@ describe.skipIf(LINKS === null)('what a refusal says to do', () => {
     expect(built.status, built.said).toBe(0);
     expect(marksBySkill(built.shipped)).toEqual(openFor(Object.keys(CASES)));
     const inMarketplace = Object.keys(built.shipped).flatMap((path) => /marketplaces\/m\/(.*)$/.exec(path)?.[1] ?? []);
-    expect(new Set(inMarketplace)).toEqual(new Set(['README.md', 'plugins/plug/assets/a.txt', 'plugins/other/commands/c.md']));
+    expect(new Set(inMarketplace)).toEqual(new Set(['README.md', 'plugins/plug/assets/a.txt', 'plugins/other/commands/c.md', ...Object.values(BY_DEFAULT_NAME).map(([, ships]) => ships)]));
   });
 });

@@ -117,8 +117,8 @@ export const CODE_REGISTRY = {
   LINK_OUTSIDE_PROJECT: entry(
     'finding',
     'error',
-    'Markdown link points to a file outside the project root.',
-    'Move the target inside the project or remove the link. Use validation.allow if the reference is intentional and cross-project.',
+    'Markdown link leads outside the project root, or to a file the project does not hold: in `.git`, in another repository through a link, or not in git.',
+    'Do what the message says, move the target inside the project, or remove the link. validation.allow silences the finding; the file still does not ship.',
     'link_outside_project',
   ),
   // The SKILL-DIRECTORY boundary, deliberately a separate key from the

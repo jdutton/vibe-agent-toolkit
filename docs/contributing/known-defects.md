@@ -393,9 +393,10 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 ### `vat validate` and `vat audit` do not see a link inside a plugin's folder that its build refuses
 
 - **Severity:** Minor (loud: the build stops) · **Effort:** M · **User-visible:** yes, late
-- **Mechanism:** both judge the files the config names and each plugin's `source:` folder, and do not list the folder.
+- **Mechanism:** `validate` judges the files the config names and each plugin's `source:` folder, and does not list the folder.
+  `audit` judges neither: it reports only what its skills name.
 - **Where:** [`plugin-inputs.ts`](../../packages/cli/src/commands/claude/plugin/plugin-inputs.ts)
-- **Fix:** plan each plugin's copy there, as the build does.
+- **Fix:** plan each plugin's copy there, as the build does, and ask `assertMarketplacesMayShip` in `audit`.
 
 ### `resource-compiler` imports `typescript` and does not declare it
 

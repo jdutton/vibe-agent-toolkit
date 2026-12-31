@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -81,6 +82,20 @@ describe('copyIntoBundle', () => {
     expect(thrown, String(thrown)).toMatchObject({ code: FS_FAULT_CODE, side: 'source', origin: 'content', faultClass: 'occupied', path: safePath.join(tempDir, link) });
     expect(await fs.readFile(safePath.join(tempDir, 'outside', 'victim.md'), 'utf-8')).toBe('precious');
     expect(await fs.readdir(safePath.join(tempDir, 'outside'))).toEqual(['victim.md']);
+  });
+
+  it('judges the file it is given: a link to an ignored one is refused, and nothing is written', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    runGitOrThrow(['init', '--quiet'], { cwd: tempDir });
+    await fs.writeFile(safePath.join(tempDir, '.gitignore'), 'hidden.txt\n');
+    await fs.writeFile(safePath.join(tempDir, 'hidden.txt'), 'made-up-secret');
+    createSymlink(cap, 'hidden.txt', safePath.join(tempDir, 'i.txt'), 'file');
+
+    const thrown = await copied("files: entry 'i.txt'", safePath.join(tempDir, 'i.txt'), safePath.join(tempDir, 'outi', 'i.txt'));
+
+    expect(String(thrown)).toContain("files: entry 'i.txt' is reached by a symbolic link that leads to hidden.txt, a file git ignores");
+    expect(isSkillPackagingInputError(thrown), String(thrown)).toBe(true);
+    await expect(fs.stat(safePath.join(tempDir, 'outi'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('a later copy replaces an earlier one at the same dest', async () => {

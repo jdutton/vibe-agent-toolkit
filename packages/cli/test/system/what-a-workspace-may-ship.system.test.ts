@@ -108,6 +108,13 @@ describe.skipIf(LINKS === null)('what a project below the top of its repository 
     if (LINKS === null) return;
     temp = scratch.create();
     ({ project } = plant('repository', ['priv', ...Object.keys(REFUSED)]));
+    configure(plant('shared', Object.keys(INSTALLED)).project, configOf([...SHARED, ...Object.keys(INSTALLED)], INSTALLED));
+    // A refused build leaves this as it was.
+    const { project: licensed } = plant('license', ['beside']);
+    rmSync(safePath.join(licensed, 'LICENSE'));
+    makeLinks(LINKS, licensed, { LICENSE: '../../hidden/t.txt' });
+    configure(licensed, configOf(['beside'], {}));
+    commitTestFixture(safePath.join(licensed, '../..'));
   });
   afterAll(() => { scratch.cleanupAll(); });
 
@@ -129,12 +136,10 @@ describe.skipIf(LINKS === null)('what a project below the top of its repository 
     expect(said).not.toContain(SECRET);
   });
 
+  // One repository for all three: the first two only read it.
   it.each(['skills validate', 'audit skills', 'build'])('takes every link to what the repository holds, and an installed file: %s', async (command) => {
     const skills = [...SHARED, ...Object.keys(INSTALLED)];
-    const name = `shared-${command.replace(' ', '-')}`;
-    const { project: at } = plant(name, Object.keys(INSTALLED));
-    configure(at, configOf(skills, INSTALLED));
-    const { status, findings, said, shipped } = await vat(name, command.split(' '));
+    const { status, findings, said, shipped } = await vat('shared', command.split(' '));
     expect(findings.filter(({ severity }) => severity === 'error').map(({ code, location }) => [code, location])).toEqual([]);
     expect(status, said).toBe(0);
     if (command === 'build') {
@@ -144,12 +149,7 @@ describe.skipIf(LINKS === null)('what a project below the top of its repository 
   });
 
   it.each(['validate', 'build'])('refuses a license that leads to a file git ignores: %s', async (command) => {
-    const { project: at } = plant(`license-${command}`, ['beside']);
-    rmSync(safePath.join(at, 'LICENSE'));
-    if (LINKS !== null) makeLinks(LINKS, at, { LICENSE: '../../hidden/t.txt' });
-    configure(at, configOf(['beside'], {}));
-    commitTestFixture(safePath.join(at, '../..'));
-    const { status, said, shipped } = await vat(`license-${command}`, [command]);
+    const { status, said, shipped } = await vat('license', [command]);
     expect([status, Object.values(shipped).includes(SECRET)], said).toEqual([2, false]);
     expect(said).toContain('code: INPUT_UNREADABLE');
     expect(said).not.toContain(SECRET);

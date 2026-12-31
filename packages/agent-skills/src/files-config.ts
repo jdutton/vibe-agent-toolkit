@@ -18,7 +18,7 @@ import picomatch from 'picomatch';
 
 import { copyIntoBundle } from './bundle-copy.js';
 import { isMachineFault, packagingInputError } from './packaging-errors.js';
-import { refusedAmong, refusedFilesToIssues, type RefusedFile } from './refused-files.js';
+import { filesRefused, type RefusedFile, refusedFilesToIssues } from './refused-files.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
 import { isNeverPackagedBasename } from './validators/validation-rules.js';
 
@@ -643,7 +643,7 @@ async function copyNonGlobEntry(
       );
     }
   });
-  const [refused] = refusedAmong(entry.source, [absoluteSource], namedIn(entry, projectRoot));
+  const [refused] = filesRefused(entry.source, [absoluteSource], namedIn(entry, projectRoot));
   if (refused !== undefined) return refused;
   // joinUnderRoot rejects a dest that escapes the skill output dir (absolute /
   // drive-letter / '..'), defense-in-depth beyond the schema refine.
@@ -747,7 +747,7 @@ async function expandGlobEntry(
   const { regular, nonRegular } = await partitionRegularFiles(allMatches, absoluteBase, unreadable);
   const { kept: packageable, dropped } = partitionNeverPackaged(regular);
   const absFileOf = (rel: string): string => toForwardSlash(safePath.joinUnderRoot(absoluteBase, rel));
-  const refused = refusedAmong(entry.source, packageable.map(absFileOf), namedIn(entry, projectRoot));
+  const refused = filesRefused(entry.source, packageable.map(absFileOf), namedIn(entry, projectRoot));
   const refusedFiles = new Set(refused.map(({ absFile }) => absFile));
   const kept = packageable.filter((rel) => !refusedFiles.has(absFileOf(rel)));
 
@@ -1041,7 +1041,7 @@ export async function collectPreBuildGlobFindings(
   await forEachInOrder(filesConfig, async (entry) => {
     if (!isGlob(entry.source)) {
       // A source that cannot be resolved is `validateFilesConfig`'s to report.
-      const judged = refusedAmong(entry.source, [safePath.resolve(safePath.join(projectRoot, entry.source))], namedIn(entry, projectRoot));
+      const judged = filesRefused(entry.source, [safePath.resolve(safePath.join(projectRoot, entry.source))], namedIn(entry, projectRoot));
       appendAll(refused, judged.filter(({ refusal }) => refusal.why !== 'unreadable'));
       return;
     }
