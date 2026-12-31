@@ -21,6 +21,7 @@ describe('the outcome of a check over a few files', () => {
     ['nothing is found', [], 'passed'],
     ['only warnings are', [issue(OWN, 'warning'), issue('DATA_CREDENTIAL_FILE_NOT_ROUTED', 'warning')], 'passed'],
     ['a glob that matches nothing is an error in config', [issue('MAP_GLOB_INERT')], 'passed'],
+    ['a glob of `data` that matches nothing is one', [issue('DATA_INCLUDE_GLOB_INERT')], 'passed'],
     ['a row of its own is an error', [issue(OWN)], 'failed'],
     ['an error stands beside a warning', [issue('DATA_CREDENTIAL_FILE_NOT_ROUTED', 'warning'), issue('MAP_FILE_NO_ROWS')], 'failed'],
     ['no file reaches a map it names', [issue(BROKEN, 'error', { reason: { refusal: 'CONFIG_INVALID' } })], 'broken'],
@@ -52,8 +53,9 @@ describe('what is told of a check over a few files', () => {
     ]);
   });
 
-  it('is what the modules print, and a column that nearly has a name VAT reads', () => {
+  it('is what the modules print, a glob of `data` that matches nothing, and a column that nearly has a name VAT reads', () => {
     expect(resultOf([]).printed).toEqual(['a line']);
+    expect(resultOf([issue('DATA_INCLUDE_GLOB_INERT'), issue('MAP_GLOB_INERT')])).toMatchObject({ findings: [], printed: ['a line', 'about DATA_INCLUDE_GLOB_INERT'] });
     expect(resultOf([], { ...COST, nearMisses: ['line'] }).printed).toEqual(['a line', expect.stringContaining('"line" (reserved: "finding_line")')]);
   });
 });

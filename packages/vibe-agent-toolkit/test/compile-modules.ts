@@ -8,7 +8,7 @@ import ts from 'typescript';
 
 import type { TypeSource, TypeSources } from './later-types.js';
 
-const REPO = resolveFromImportMeta(import.meta.url, '../../..');
+export const REPO = resolveFromImportMeta(import.meta.url, '../../..');
 const MODULES = safePath.join(REPO, 'packages/vibe-agent-toolkit/test/modules');
 const SOURCES: Readonly<Record<TypeSource, string>> = {
   authoring: safePath.join(REPO, 'packages/vibe-agent-toolkit/src/authoring.ts'),
@@ -56,16 +56,8 @@ export function importedNames(names: readonly string[]): Set<string> {
   return new Set(bindings.flatMap((each) => (each !== undefined && ts.isNamedImports(each) ? each.elements.map(({ name }) => name.text) : [])));
 }
 
-/**
- * What the compiler refuses, as `<file>: <message>`, one for each error.
- *
- * @param types - The copy of the types
- * @param modules - Files of `test/modules`, or the text of a module that stands there under that name
- */
-export function refusals(types: TypeSources, modules: Readonly<Record<string, string | null>>): string[] {
-  const texts = new Map(Object.entries(SOURCES).map(([source, path]) => [path, types[source as TypeSource]]));
-  for (const [name, text] of Object.entries(modules)) if (text !== null) texts.set(safePath.join(MODULES, name), text);
-
+/** The program of the files `roots`, where `texts` has the text of each file that is not the one on disk. */
+export function programOf(roots: readonly string[], texts: ReadonlyMap<string, string>, options: ts.CompilerOptions, resolve?: (host: ts.CompilerHost) => ts.CompilerHost['resolveModuleNameLiterals']): ts.Program {
   const host = ts.createCompilerHost(options);
   const { getSourceFile, fileExists, readFile } = host;
   host.fileExists = (path) => texts.has(toForwardSlash(path)) || fileExists(path);
@@ -75,8 +67,21 @@ export function refusals(types: TypeSources, modules: Readonly<Record<string, st
     if (!parsed.has(path)) parsed.set(path, getSourceFile(path, version, ...rest));
     return parsed.get(path);
   };
+  const resolver = resolve?.(host);
+  if (resolver !== undefined) host.resolveModuleNameLiterals = resolver;
+  return ts.createProgram(roots, options, host);
+}
 
-  const program = ts.createProgram(Object.keys(modules).map((name) => safePath.join(MODULES, name)), options, host);
+/**
+ * What the compiler refuses, as `<file>: <message>`, one for each error.
+ *
+ * @param types - The copy of the types
+ * @param modules - Files of `test/modules`, or the text of a module that stands there under that name
+ */
+export function refusals(types: TypeSources, modules: Readonly<Record<string, string | null>>): string[] {
+  const texts = new Map(Object.entries(SOURCES).map(([source, path]) => [path, types[source as TypeSource]]));
+  for (const [name, text] of Object.entries(modules)) if (text !== null) texts.set(safePath.join(MODULES, name), text);
+  const program = programOf(Object.keys(modules).map((name) => safePath.join(MODULES, name)), texts, options);
   return ts.getPreEmitDiagnostics(program).map(({ file, messageText }) =>
     `${file === undefined ? 'options' : toForwardSlash(file.fileName).split('/').at(-1) ?? ''}: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`);
 }

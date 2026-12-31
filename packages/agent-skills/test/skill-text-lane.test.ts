@@ -129,7 +129,7 @@ describe('readSkillDocument', () => {
     expect(document.frontmatter).toEqual({ name: 'stored' });
     expect(document.skillText.h1).toBe('Heading');
     expect(document.decoding).toEqual(PLAIN_UTF8);
-    expect(source.storedDocument).toHaveBeenCalledWith(testDecision('/nowhere/SKILL.md', 'markdown'));
+    expect(source.storedDocument).toHaveBeenCalledWith(testDecision(safePath.resolve('/nowhere/SKILL.md'), 'markdown'));
     expect(misses() - before).toBe(0);
   });
 
@@ -177,7 +177,7 @@ describe('storedSkillText', () => {
     const before = misses();
     const facts = await storedSkillText('/nowhere/ref.md', scanRun(source, NO_PARSE));
     expect(facts?.h1).toBe('Heading');
-    expect(source.storedDocument).toHaveBeenCalledWith(testDecision('/nowhere/ref.md', 'markdown'));
+    expect(source.storedDocument).toHaveBeenCalledWith(testDecision(safePath.resolve('/nowhere/ref.md'), 'markdown'));
     expect(misses() - before).toBe(0);
   });
 

@@ -475,6 +475,21 @@
       "cache": true,
       "env": ["CI", "VAT_TEST_SHARD"]
     },
+    // vibe-agent-toolkit: `readme-blocks.integration.test.ts` compiles the `ts` blocks of every published
+    // README against each package's built types. `^build` orders the cli's closure; the two edges order
+    // the published packages outside it. A new one left out of here fails a cold run: its module is not found.
+    "vibe-agent-toolkit#test:integration": {
+      "dependsOn": ["^build", "build", "@vibe-agent-toolkit/rag-lancedb#build", "@vibe-agent-toolkit/resource-compiler#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/*/README.md",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/dev-tools/src/workspace-graph.ts"
+      ],
+      "outputs": [],
+      "cache": true,
+      "env": ["CI", "VAT_TEST_SHARD"]
+    },
     // --- Native-memory serialisation ---
     // The root `test:integration` / `test:system` scripts ran turbo with
     // `--concurrency=1` because integration forks in THREE packages hold 1–3 GB of

@@ -7,8 +7,9 @@
 - **Every listed file a command would have read as a document, a data file or a script, and leaves unread, is named in its report.** A Markdown or
   HTML document is a `DOCUMENT_WITHHELD` warning of `vat resources validate`, `scan` and `check`, `vat audit` and the commands that check or
   package a skill that links it; a script (`.env.js`) is a `TS_CREDENTIAL_FILE_NOT_ROUTED` warning of `vat resources check`; a data file
-  is a `DATA_CREDENTIAL_FILE_NOT_ROUTED` one, as before. None fails a run.
-  Rename the file, exclude it, or allow the one path. A listed file no parser reads (a `.env`, a `.pem`) is not named.
+  is a `DATA_CREDENTIAL_FILE_NOT_ROUTED` one, as before. None fails a run,
+  but for `vat skill review --strict`, which exits 1 on any warning: waive it there with `validation.allow.DOCUMENT_WITHHELD` in that skill's config.
+  Otherwise rename the file, exclude it, or allow the one path. A listed file no parser reads (a `.env`, a `.pem`) is not named.
 - **Limit:** where a listed file is itself the config, settings, manifest or `SKILL.md` a command works on (reached through a link, or because
   the project lies in a folder like `.ssh`), what VAT says about it can include names and values from it.
 - **No parser's message about such a file quotes it:** a listed JSON or YAML file that does not parse is only said not to, in every command,

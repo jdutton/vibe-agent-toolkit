@@ -21,7 +21,7 @@ All packages share one version ([`docs/publishing.md`](../docs/publishing.md)).
 | [`claude-marketplace`](./claude-marketplace/) | `@vibe-agent-toolkit/claude-marketplace` | yes | Claude plugin marketplace tools: compatibility analysis, provenance, enterprise settings (no README yet) | agent-skills, resources, schema, utils |
 | [`cli`](./cli/README.md) | `@vibe-agent-toolkit/cli` | yes | The `vat` command-line interface — orchestrates the packages above | agent-skills, claude-marketplace, discovery, projection-sqlite, resources, schema, utils |
 | [`vat-development-agents`](./vat-development-agents/README.md) | `@vibe-agent-toolkit/vat-development-agents` | yes | The `vibe-agent-toolkit` plugin of agent-facing skills — VAT dogfooding itself | cli, schema |
-| [`vibe-agent-toolkit`](./vibe-agent-toolkit/README.md) | `vibe-agent-toolkit` | yes | Umbrella package — installs the CLI and the VAT skills plugin, and has `/authoring`, what an adopter's modules import | cli, schema, vat-development-agents |
+| [`vibe-agent-toolkit`](./vibe-agent-toolkit/README.md) | `vibe-agent-toolkit` | yes | Umbrella package — installs the CLI and the VAT skills plugin, and has `/authoring`, what an adopter's modules import | cli, resources, schema, vat-development-agents |
 | [`dev-tools`](./dev-tools/) | `@vibe-agent-toolkit/dev-tools` | **private** | Monorepo tooling: validation gates, version bumps, publishing, duplication checks (no README; `src/` is the index) | agent-skills, claude-marketplace, resources, utils |
 | [`lab`](./lab/README.md) | `@vibe-agent-toolkit/lab` | **private** | Quality lab — `vat-lab`: report on a project and compare across projects, versions and vat builds | utils |
 

@@ -119,7 +119,7 @@ export function leftUnreadIssues(paths: readonly string[], step: keyof typeof re
   return fresh.map((path) => createRegistryIssue(
     'DOCUMENT_WITHHELD',
     'This document is on the list of files that hold credentials, so VAT neither followed nor rewrote its links. '
-      + 'A bundle of the skill does not carry what it links, and a relative link in it may be broken there. '
+      + 'A bundle of the skill has the document itself, as it is, but not what only it links, and a relative link in it may be broken there. '
       + `${wayOffCredentialsList(path)}, if it holds none.`,
     { location: issueLocation(path, locationRoot) },
   ));

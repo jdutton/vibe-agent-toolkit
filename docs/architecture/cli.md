@@ -18,7 +18,7 @@ The `vat` CLI provides command-line access to vibe-agent-toolkit capabilities fo
 ### Umbrella Package: `vibe-agent-toolkit`
 
 User-facing package that provides the `vat` command, and `vibe-agent-toolkit/authoring`, which an
-adopter's modules import: `defineMap`, `defineReduce` and their types. `vibe-agent-toolkit/testing` runs one map or one check in an
+adopter's modules import: `defineMap`, `defineReduce` and their types. `vibe-agent-toolkit/testing` runs one map, one reduce or one check in an
 adopter's tests; the check half is `@vibe-agent-toolkit/cli/testing`.
 
 **Installation:**

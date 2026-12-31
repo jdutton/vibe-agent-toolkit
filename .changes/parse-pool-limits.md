@@ -31,8 +31,8 @@
   is "not a YAML mapping" (`SKILL_MISSING_FRONTMATTER`), where it used to pass as an empty mapping;
   an empty block is refused as empty.
 - **`parseMarkdown` and `parseHtml` are deleted from `@vibe-agent-toolkit/resources`; every parse
-  is asynchronous and runs in a bounded worker.** Use `parseFileCached(path, kind, route)`, or
-  `parseContentCached(content, kind, route)` for text you hold, the route required —
+  is asynchronous and runs in a bounded worker.** Use `parseFileCached(decideMarkdown(path), route)`, or
+  `parseContentCached(content, decideMarkdown(path), route)` for text you hold (`decideDocument(path, 'html')` for HTML), the route required —
   `{ dispatcher: undefined }` for the default route: each reads the parse cache and, on
   a miss, parses in a worker under the default limits — through the `ParseDispatcher` you pass as
   `route.dispatcher` (open one with `withParseDispatcher(work)`, which shuts it down) when you
@@ -56,20 +56,19 @@
   message no longer names the decoded type. `readDeclaredSkillName` throws the refusal for a
   `SKILL.md` whose parse was refused, or one past the input cap, rather than answering "declares no
   name". `FrontmatterError.cause` is required.
-  `runCompatDetectors(content, filePath, locationRoot, frontmatter)` takes the frontmatter the
+  `runCompatDetectors(facts, filePath, locationRoot, frontmatter)` takes the file's skill-text record and the frontmatter the
   caller parsed once (from the new `detectorFrontmatter(input, route)`) and stays synchronous.
 - **Every skill validation lane takes the project's `resources.validation` from its caller, as a
   required field** (`{}` where no project config governs the run): `validateSkillForPackaging(
-  skillPath, resourcesValidation, packagingConfig?, context?, shared?)` takes it as its new second
+  skillPath, resourcesValidation, packagingConfig, context, shared)` takes it as its new second
   argument, and `ValidateOptions.resourcesValidation` (`validateSkill`) is required. The packager
   takes no such field: it refuses a refused file whatever the config.
-- **`@vibe-agent-toolkit/agent-skills` skill validation takes the run's parse dispatcher, as a
-  required field.** Set `dispatcher` on `ValidateOptions` (`validateSkill`) and on
-  `SkillValidationSharedContext`: the run's `ParseDispatcher`, or `undefined` for the validation to
-  open one of its own.
+- **`@vibe-agent-toolkit/agent-skills` skill validation parses through the run it is given, as a
+  required field.** Set `run` on `ValidateOptions` (`validateSkill`), or `undefined` for the
+  validation to open a dispatcher of its own, and `registries` on `SkillValidationSharedContext`.
 - **`@vibe-agent-toolkit/claude-marketplace` compatibility checks take the run's parse
-  dispatcher, required.** `analyzeCompatibility(pluginDir, locationRoot, dispatcher, options?)` and
-  `checkSettingsCompatibility(pluginDir, effectiveSettings, dispatcher)` no longer open a worker
+  dispatcher, required.** `analyzeCompatibility(pluginDir, locationRoot, dispatcher, isLeftOut, options?)` and
+  `checkSettingsCompatibility(pluginDir, effectiveSettings, dispatcher, isLeftOut)` no longer open a worker
   pool per plugin: open one with `withParseDispatcher` around the run and pass it to each call. A
   plugin manifest with no `name` is a `SyntaxError`. A markdown file past the parse input cap is
   listed under `unchecked` (in `vat audit --compat` too), naming the limit.
@@ -190,7 +189,7 @@
   `parseFileCached`, `parseContentCached` (each taking a required route), `readContentForParse`,
   `parseInputRefusal`, `MeasuredContent` / `keyContent`,
   `ParseDispatcher` (its `inputBytes` the cap it runs under), `withParseDispatcher`,
-  `readContentWithKey`, `readKeyedContent`, `RunContentCache` (taking no options: its reads are held to the population's
+  `readContentWithKey`, `readKeyedContent`, `RunContentCache` (taking the run's `membersOf`: its reads are held to the population's
   own input cap), `calculateChecksumFromContent`, `ResourceRegistry.getParseRefusedResources()`
   (`ParseRefusedResource`, carrying `code` and `reason`) and the not-admitted contract
   (`ResourceRegistry.getNotAdmitted()`, `notAdmittedIssues`, `notAdmittedFindings`,

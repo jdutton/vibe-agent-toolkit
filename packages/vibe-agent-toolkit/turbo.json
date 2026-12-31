@@ -1,0 +1,11 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "lint": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/dev-tools/src/common.ts", "$TURBO_ROOT$/packages/dev-tools/src/resolve-workspace-deps.ts", "$TURBO_ROOT$/packages/dev-tools/src/workspace-graph.ts"]
+    },
+    "typecheck": {
+      "inputs": ["$TURBO_EXTENDS$", "$TURBO_ROOT$/packages/dev-tools/src/common.ts", "$TURBO_ROOT$/packages/dev-tools/src/resolve-workspace-deps.ts", "$TURBO_ROOT$/packages/dev-tools/src/workspace-graph.ts"]
+    }
+  }
+}

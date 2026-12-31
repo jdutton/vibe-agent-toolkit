@@ -17,7 +17,7 @@ bun add @vibe-agent-toolkit/schema
 JSON Schema files are available in the `schemas/` directory:
 
 ```typescript
-import vatPackageMetadataSchema from '@vibe-agent-toolkit/schema/schemas/vat-package-metadata.json';
+import vatPackageMetadataSchema from '@vibe-agent-toolkit/schema/schemas/vat-package-metadata.json' with { type: 'json' };
 ```
 
 Available schemas:

@@ -41,7 +41,7 @@ boundary, or every invocation prints it.
 ## Usage
 
 ```typescript
-import { ALL_EXTENT_REQUEST, splitProjectionByScope } from '@vibe-agent-toolkit/resources';
+import { ALL_EXTENT_REQUEST, type Projection, splitProjectionByScope } from '@vibe-agent-toolkit/resources';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -55,6 +55,11 @@ const store = openSqliteFactStore({
   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
 });
+
+// What your scan made, the id of its root, and the git tree it read.
+declare const projection: Projection;
+declare const rootId: string;
+declare const treeHash: string;
 
 const { blobs, extent } = splitProjectionByScope(projection);
 // Nothing was read first, so nothing is covered: every held key is written.

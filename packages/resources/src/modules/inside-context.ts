@@ -169,23 +169,34 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
 
   // --- A full stack, which no module may hide.
 
-  /** Whether `thrown` is the engine's stack overflow, or a failed release that holds one. What cannot be read is not. */
-  const isOverflow = (thrown: unknown): boolean => {
-    if (!isObject(thrown)) return false;
+  /**
+   * The engine's stack overflow that `thrown` is, that a failed release holds, or that asking runs into. What cannot be
+   * read is none.
+   */
+  const overflowIn = (thrown: unknown): unknown => {
+    if (!isObject(thrown)) return undefined;
     const found = new Set<unknown>([thrown]);
     for (const each of found) {
       if (!isObject(each)) continue;
       try {
-        const { name, message } = each;
-        if (saysStackIsFull(name, message, overflow)) return true;
+        const { message } = each;
+        // Asking filled the stack, and that is the answer. The message alone tells it: even the name of an error takes a
+        // call to read, which would fail in its turn, for ever.
+        if (each !== thrown && overflow !== '' && message === overflow) return each;
+        const { name } = each;
+        if (saysStackIsFull(name, message, overflow)) return each;
         if (name === 'SuppressedError') found.add(each['error']).add(each['suppressed']);
       } catch (error_) {
         found.add(error_);
       }
     }
-    return false;
+    return undefined;
   };
-  const passOn = (thrown: unknown): void => { if (isOverflow(thrown)) throw thrown; };
+  /** Throws on the overflow itself, never what led to it: whoever catches that next would run into it again to ask. */
+  const passOn = (thrown: unknown): void => {
+    const full = overflowIn(thrown);
+    if (full !== undefined) throw full;
+  };
 
   // `catch`, `finally` and the functions of `Promise` all go through `then`; `await` is behind the module's own `catch`. The
   // engine queues a handler where the handler was made, and nothing runs TypeScript's queue: so none but one made here.
@@ -230,7 +241,7 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
       passOn(thrown);
       return threwOf(thrown);
     } catch (error_) {
-      if (isOverflow(error_)) return { outcome: 'over-stack' };
+      if (overflowIn(error_) !== undefined) return { outcome: 'over-stack' };
       throw error_;
     }
   };

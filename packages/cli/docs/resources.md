@@ -347,7 +347,8 @@ A write is refused before it runs,
 drops everything after it. Placeholders are `?` only; a named one (`:p`, `@p`, `$p`, `#p`, `$$`,
 `#$`) is refused. Rows of a statement without `ORDER BY` come in the same order warm or cold:
 primary-key order for a plain scan of one relation; a join, `GROUP BY` or `DISTINCT` follows the
-plan.
+plan. That order, and with it `rowid` and the rows a `LIMIT` keeps, can change with any edit and with
+the projection store off: a relation keyed by `blob` is in the order of its keys, and those are other keys then.
 
 **Content relations**: what a file's bytes say, one set of rows per distinct content. `blob` is
 `resource_realizations.contentKey`, which gives the paths:
@@ -623,8 +624,8 @@ two derived relations are computed for the run:
 - `ts__import_names` has one row per local binding of a static import, an `importEquals` or a `require`: `imported` is the name
   bound, `default`, or `*` for a namespace import and a whole-module `require`; `import` is the
   reference's `ordinal`. A `require` binding is rowed for a module-scope `const`, `let` or `var`
-  only; `const { a: b } = require('m')` is `imported = 'a'`, `local = 'b'`. What a dynamic import is taken apart into
-  (`const { a } = await import('m')`) has no row here, only the `dynamic` one in `ts__imports`.
+  only; `const { a: b } = require('m')` is `imported = 'a'`, `local = 'b'`. What an `import()` call is assigned to, whole or taken apart
+  (`const m = await import('m')`, `const { a } = await import('m')`), has no row here: the call has only its `dynamic` one in `ts__imports`.
 - `ts__exports` has one row per exported name or form of a top-level statement: an export inside a
   namespace, `declare module` body, block or function is not the file's. `kind` is `declaration`,
   `local`, `expression`, `reexport`, `star`, `namespace`, `assignment` (`export =`,
@@ -1639,7 +1640,15 @@ resources:
   `date()`, `datetime()`, `time()`, `julianday()`, `unixepoch()`, `strftime()` and `timediff()` work on the dates they are given. Written with
   `'now'`, `'localtime'` or `'utc'`, or with no date, they are refused too; given one of those out of a column, they fail on that row. A `LIMIT` that is no whole number
   counts as a value too, even written out (`LIMIT 'x'`). This holds for a reduce's statements only.
-- **Row order.** The module gets each list sorted by its columns, so an `ORDER BY` changes nothing. A `LIMIT` without one keeps the rows SQLite comes to first.
+- **Row order.** The module gets each list sorted by its columns, so an `ORDER BY` at the end of a statement with no `LIMIT` changes nothing. What a statement takes from the order SQLite reads rows in is not refused,
+  and can change with an edit of an unrelated file and with the projection store off: the rows a `LIMIT` keeps without an `ORDER BY`; `group_concat()`, `json_group_array()` and the like without an `ORDER BY` of their own;
+  `row_number()`, `first_value()` and the like over a window without one; a column that is neither grouped nor aggregated beside an aggregate (`SELECT path, count(*)`);
+  and a subquery in the place of one value that finds several rows, of which SQLite takes the first (`(SELECT path FROM resource_realizations)`).
+  The safe habit: give each of them its own `ORDER BY`, inside the brackets for a function (`group_concat(path, ',' ORDER BY path, line)`, `row_number() OVER (ORDER BY path, line)`), over columns that tell every row apart,
+  never `blob`, whose keys are others with the store off; give such a subquery an `ORDER BY` and `LIMIT 1`; and write `min(path)` for the lone column, or group by it.
+- **No `rowid`.** A column a relation declares by the name `rowid` or `oid` is read as any other. Where SQLite keeps the row, which `rowid`, `_rowid_` and `oid` are for every other relation, is refused for the same reason:
+  name the relation's own columns, or number the rows as above. VAT cannot see such a read where an alias or a relation around a subquery has the name, so
+  do not give an alias the name `rowid`, `_rowid_` or `oid`, and in a subquery write the table before the name (`l.oid`). A check's or a query's own SQL may read it.
 - **When it runs.** Once in a run, when a check or a query reaches it, after all it reads, and on every run: its rows are not
   stored. One that nothing reaches is not loaded. The maps it reads run over the same files and fail the run with the same
   `MAP_FILE_NO_ROWS`; one no check reaches, itself or through another reduce, is the [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.

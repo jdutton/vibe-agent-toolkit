@@ -45,7 +45,7 @@ project writes for itself: it takes `ts`, reads the file's syntax tree and asks 
 | Where a pattern stands in a file's text | **`vat:text-search`**, a map VAT ships: name the patterns in config | Built |
 | A per-file fact VAT does not extract, a function of that file's bytes alone | A **project map** | Built for a file's text (`raw`) and for parsed JSON, YAML, TypeScript, JavaScript and Markdown |
 | A judge SQL says badly: a worklist, a fixed point over names | A **code reduce** over named SQL inputs, whose rows a SQL rule reads | Built: it runs on every run |
-| A derived relation computed from many files, where redoing it each run is the cost | A **stored reduce**: kept per subject, recomputed only when an input it read changed | Built for the TypeScript import graph and the tsconfig relations; yours would use the recorder library (`@vibe-agent-toolkit/utils/recorded-calls`), not yet wired into config |
+| A derived relation computed from many files, where redoing it each run is the cost | A **stored reduce**: kept, and run again only when an input it read changed | Built for VAT's own: the TypeScript import graph and the tsconfig relations. For yours, write a code reduce, as in the row above: that VAT stores what it returned is planned, and will not change the module |
 | What a running process, the clock, the network, gitignored build output or a type checker answers | **Stay outside VAT** | VAT stores facts about git content only |
 
 Pick the first row that fits. A rule that needs both a new per-file fact and a judgement over it is

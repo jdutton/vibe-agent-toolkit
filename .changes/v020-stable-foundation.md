@@ -768,7 +768,7 @@
   Removed: `writeInstalledPlugins`, `writeKnownMarketplaces` (registry files are written only by a plan's
   registry edit), and `uninstallPlugin`.
   Added: `uninstallPlugins` and the `RegistryEdit` type.
-- **`uninstallPlugins({ pluginKeys, paths, dryRun? })` replaces `uninstallPlugin({ pluginKey, … })`** and
+- **`uninstallPlugins({ pluginKeys, paths, authority, dryRun?, wait? })` replaces `uninstallPlugin({ pluginKey, … })`** and
   resolves `{ results, changes, leftover? }`: one result per distinct key, the plan's `describe()` lines, and
   — when a moved-aside directory will not delete after the registry was rewritten — the fault, every key
   uninstalled. A failure before that puts back every directory and registry file, for every key, and is thrown.
@@ -984,7 +984,7 @@
 - **New finding code `PLUGIN_NOT_INSTALLED_BY_VAT`** (warning, `vat claude plugin uninstall`),
   documented in `docs/validation-codes.md`.
 
-- **`@vibe-agent-toolkit/utils/io`: `pathPresent(path, mode, side, absence)`**, the one presence
+- **`@vibe-agent-toolkit/utils/io`: `pathPresent(path, mode, sideOf, absence)`**, the one presence
   predicate: only an absence answers `false` (and, with `absence: 'confirmed'`, only once the parent's
   listing agrees); a probe the OS refuses is a classified fault, never "not there". `isParkedTreeEntry(name)`
   says whether a directory entry is a previous tree a change moved aside (`….vat-staged-*.previous`).
@@ -1097,7 +1097,7 @@
   directory its source's mode with the owner's `rwx` kept, so a read-only source never becomes a
   copy nothing can remove. `readRegularFile` refuses a link, and a named pipe, socket or device.
 
-- `@vibe-agent-toolkit/utils/io`: `requireConfirmedAbsent(entry, absentError, ctx)` — a probe's "nothing there"
+- `@vibe-agent-toolkit/utils/io`: `requireConfirmedAbsent(entry, absentError, ctx, { follows, sideOf })` — a probe's "nothing there"
   is believed only when the parent's listing agrees.
 
 - **`@vibe-agent-toolkit/utils`:**
@@ -1105,7 +1105,7 @@
     success and removed only when the work failed. It records a disposal fault beside the
     failure (`@vibe-agent-toolkit/utils` `suppressedFaultsOf`), never thrown in its place.
   - `recordSuppressedFault(error, fault)`.
-  - On the `./testing` subpath: `scratchTmpdirEnv()` / `registerScratchTmpdir()` make a scratch
+  - On the `./testing` subpath: `scratchTmpdirEnv(prefix)` / `registerScratchTmpdir(prefix, hooks)` make a scratch
     directory THE temp directory for one test, spawned children included.
   - A temp-directory disposal fault's message now names the directory itself as well as the
     entry the OS refused.
@@ -1171,9 +1171,9 @@
     `PackageSkillOptions.sourceGeneratedInOutput` are gone: an occupied output is `TREE_DEST_NOT_OWNED`.
   - `@vibe-agent-toolkit/utils/io`:
     `openEachFileForReading` → `proveTreeReadable(root, { links, filter?, side })`; `copyTree` and a
-    `copy` fill (`TreeFill`) take a required `side`; `new FollowedWalk(side)` takes the side its tree
+    `copy` fill (`TreeFill`) take a required `side`; `new FollowedWalk(side, within)` takes the side its tree
     is on, and a directory it cannot resolve is an `FsFaultError` there; `requireConfirmedAbsent` takes
-    `{ follows }`; `TreeRollbackIncompleteError` (with `stranded`) and `TreeRollbackStranded` are
+    `{ follows, sideOf }`; `TreeRollbackIncompleteError` (with `stranded`) and `TreeRollbackStranded` are
     exported; `withTempDir()` returns `TempDirOutcome { value, leftover }` and no longer throws when
     only the disposal failed, and `disposeTempDir()` answers the leftover fault (or `undefined`), not
     a message string; a `{ refuse }` listing policy's `side` is required (on
@@ -1181,7 +1181,7 @@
   - `@vibe-agent-toolkit/utils/crawl` and `@vibe-agent-toolkit/resources`: the crawl's `baseSide` and
     `ListingSides` are replaced by the required `outputs` — `settleCrawlRefusal(policy, refusal, outputs)`,
     `crawlSourceFor(root, outputs)`, the `FilesystemCrawlSource` / `GitCrawlSource` constructors,
-    `buildResourcePopulation({ root, outputs })`, `ResourcePopulationSource.enumerate(root, outputs)`;
+    `buildResourcePopulation({ root, run, outputs })`, `ResourcePopulationSource.enumerate(root, outputs, unreadable, members)`;
     the `FilesystemExtentContributor` `sourceFor` and `contentDemand` arguments are required; `projectRootSide` and
     `detectPackagedAgentInstructionFiles`'s `rootSide` are gone.
   - `@vibe-agent-toolkit/claude-marketplace`: `codedUserStateWrite` → `writeUserState(action, mutate)`;

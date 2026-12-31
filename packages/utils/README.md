@@ -85,7 +85,7 @@ import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils/path';
 import { safeExecSync, spawnHardened } from '@vibe-agent-toolkit/utils/process';
 
 // Reaches node builtins only — no third-party package, whatever you destructure
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 ```
 
 `./package.json` is exported as well, so `require('@vibe-agent-toolkit/utils/package.json')` (or a `with { type: 'json' }` import) works for version reporting and "which build am I on?" resolution assertions instead of failing with `ERR_PACKAGE_PATH_NOT_EXPORTED`.
@@ -138,7 +138,7 @@ if (isZodType(schema, ZodTypeNames.STRING)) {
 - `isZodNullable(zodType)` - Check if type is nullable
 
 **Available Constants** (`ZodTypeNames`):
-```typescript
+```text
 STRING, NUMBER, BOOLEAN, ARRAY, OBJECT, ENUM,
 OPTIONAL, NULLABLE, DATE, BIGINT, PIPE,
 UNION, INTERSECTION, TUPLE, RECORD, MAP, SET,

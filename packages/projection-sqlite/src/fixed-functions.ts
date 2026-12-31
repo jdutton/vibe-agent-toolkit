@@ -1,6 +1,7 @@
 /**
  * What a reduce's statements may call: the functions whose answer their arguments decide, whatever the clock, the
- * machine or the connection. `fixed-functions.test.ts` holds the list to every function SQLite has.
+ * machine or the connection. `fixed-functions.test.ts` holds the list to every function SQLite has. And the one thing
+ * they may not read, though it calls nothing: where SQLite keeps a row ({@link assertReadsNoRowPlace}).
  */
 
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
@@ -9,7 +10,7 @@ import { PROJECTION_ROWS_UNREADABLE_CODE, PROJECTION_STATEMENT_REFUSED_CODE, quo
 import { VatError } from '@vibe-agent-toolkit/utils';
 import { openMemoryDatabase } from '@vibe-agent-toolkit/utils/sqlite';
 
-import { functionWhile } from './scalar-functions.js';
+import { functionWhile, registerScalarFunctions } from './scalar-functions.js';
 
 const SCALARS = '-> ->> abs char coalesce concat concat_ws format glob hex if ifnull iif instr length like likelihood likely lower ltrim max min nullif'
   + ' octet_length printf quote replace round rtrim sign substr substring subtype trim typeof unhex unicode unistr unistr_quote unlikely upper zeroblob';
@@ -114,6 +115,43 @@ export function withFixedDates(sql: string): string {
     from = end;
   }
   return fixed + sql.slice(from);
+}
+
+/** SQLite's names for where it keeps a row. */
+const ROW_PLACES: ReadonlySet<string> = new Set(['_rowid_', 'rowid', 'oid']);
+/** SQLite gives an unknown column no code of its own, so its words are read: the name is the last of them, after a table or not, quoted or not. */
+const NO_PLACE = /^no such column: .*\b(_rowid_|rowid|oid)\b[^.]*$/iu;
+
+/**
+ * Refuses a statement that reads where SQLite keeps a row. The order the rows were inserted in decides that: by content
+ * key, which is another with the store off, and among the rows of every other file.
+ *
+ * The statement is compiled over empty copies of its relations that are `WITHOUT ROWID`: a declared column is found there as
+ * ever, and the row's place is not. A known limit: a name with no place goes on to an alias, or to a column of a relation
+ * around the subquery, and is not refused.
+ *
+ * @param database - The connection that holds the relations
+ * @param sql - A statement that compiles on it
+ * @param relations - Those of its relations that the statement names
+ * @throws VatError `PROJECTION_STATEMENT_REFUSED`
+ * @throws What SQLite throws, when it finds another fault without the place
+ */
+export function assertReadsNoRowPlace(database: DatabaseSync, sql: string, relations: readonly string[]): void {
+  if (!sqlTokens(sql).some(({ value }) => ROW_PLACES.has(value.toLowerCase()))) return;
+  const created = database.prepare("SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?");
+  const placeless = openMemoryDatabase();
+  try {
+    registerScalarFunctions(placeless);
+    for (const relation of relations) placeless.exec(`${String(created.get(relation)?.['sql'])} WITHOUT ROWID`);
+    placeless.prepare(sql);
+  } catch (error) {
+    const name = NO_PLACE.exec((error as Error).message)?.[1];
+    if (name === undefined) throw error;
+    throw new VatError(PROJECTION_STATEMENT_REFUSED_CODE, `This statement reads \`${name}\`, the place where SQLite keeps the row in this run, which moves with other files and with the store on or off.`
+      + " A reduce's may read only what the row holds: name its own columns, or number the rows with `row_number() OVER (ORDER BY ...)`.", { cause: error });
+  } finally {
+    placeless.close();
+  }
 }
 
 /** Whether this runtime gives a text only up to its first NUL, as Node 22 does, so that nobody who reads one can tell. */

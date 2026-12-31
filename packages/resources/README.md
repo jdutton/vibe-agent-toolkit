@@ -52,23 +52,14 @@ import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
 // Create registry
 const registry = new ResourceRegistry();
 
-// Add single resource
-await registry.addResource('./README.md');
-
-// Crawl directory for all markdown files
-await registry.crawl({
-  outputs: [],
-  baseDir: './docs',
-  unreadable: 'refuse',              // required: stop on a directory the crawl cannot list, or { degrade: (refusal) => … }
-  include: ['**/*.md'],
-  exclude: ['**/node_modules/**']
-});
+// Add resources; to add every file of a folder, see `crawl` below
+await registry.addResources(['./README.md', './docs/guide.md']);
 
 // Validate all links
 const result = await registry.validate();
 console.log(`Validated ${result.totalLinks} links in ${result.totalResources} files`);
 console.log(`Status: ${result.passed ? 'PASSED' : 'FAILED'}`);
-console.log(`Errors: ${result.errorCount}, Warnings: ${result.warningCount}`);
+console.log(`Issues: ${result.errorCount}, of which errors: ${result.hasErrors ? 'some' : 'none'}`);
 
 // Show any issues
 for (const issue of result.issues) {
@@ -85,8 +76,10 @@ Main class for managing collections of markdown resources.
 
 #### Constructor
 
+Every field of `ResourceRegistryOptions` is optional, and so is the argument.
+
 ```typescript
-new ResourceRegistry(options?: ResourceRegistryOptions)
+const registry = new ResourceRegistry({ baseDir: './docs' });
 ```
 
 #### Methods
@@ -129,29 +122,43 @@ const resources = await registry.addResources([
 ##### crawl(options: CrawlOptions): Promise<RegistryCrawl>
 
 Crawl a directory and add all matching markdown files, as one `addResources` batch. Returns the
-admitted resources and where their file list came from: `population` is `{ lane: 'walk' }` when
-the directory was walked, or `{ lane: 'projection', outcome, extentSource }` when a
-`populationSource` enumerated it.
+admitted resources and, in `population`, how their file list was made (`{ outcome, extentSource }`).
+The list comes from a run's population, so a crawl is made inside a run. This one keeps no store:
 
 ```typescript
-const { resources, population } = await registry.crawl({
-  outputs: [],
-  baseDir: './docs',
-  unreadable: 'refuse',              // REQUIRED, no default: 'refuse' throws DirectoryListingRefusedError on a directory it cannot list;
-                                     // { degrade: (refusal) => … } keeps going and hands you the gap to report
-  include: ['**/*.md'],              // Glob patterns (default: DEFAULT_RESOURCE_INCLUDE — md and html)
-  exclude: ['**/node_modules/**'],   // Exclude patterns, REPLACING the default (DEFAULT_RESOURCE_EXCLUDE)
-  followSymlinks: false              // Follow symbolic links (default: false)
-});
+import { type CrawlOptions, IGNORE_HOME_SETTLEMENT, NO_GIT_MEMBERS, ResourceRegistry, withRunPopulation } from '@vibe-agent-toolkit/resources';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { GitTracker } from '@vibe-agent-toolkit/utils/git';
+
+/** Crawls a folder in a run of its own. */
+function crawlFolder(registry: ResourceRegistry, folder: string, globs: Pick<CrawlOptions, 'include' | 'exclude'> = {}) {
+  const root = safePath.resolve(folder);
+  const none = () => Promise.resolve(undefined);
+  return withRunPopulation({
+    root, outputs: [], membersOf: NO_GIT_MEMBERS, gitTracker: new GitTracker(root),
+    cacheOf: none, questionCacheOf: none, holdsStore: false, collectionsFor: none, onHomeSettled: IGNORE_HOME_SETTLEMENT,
+  }, (run) => registry.crawl({
+    baseDir: root,
+    outputs: [],                 // The folders the caller writes: none, for one that only reads
+    unreadable: 'refuse',        // 'refuse' throws DirectoryListingRefusedError on a directory it cannot list;
+                                 // { degrade: (refusal) => { ... } } keeps going and hands you the gap to report
+    populationSource: run.source,
+    ignoredRefusals: 'skip',     // 'record' to be told of unreadable directories that git ignores too
+    dataClaims: 'none',          // 'project' to add the data files that collections claim
+    ...globs,
+  }));
+}
+
+const { resources, population } = await crawlFolder(registry, './docs', { include: ['**/*.md'] });
+console.log(`${resources.length} files, listed by ${population.extentSource}`);
 ```
 
 **Options:**
-- `baseDir` (required) - Base directory to crawl
+- `baseDir`, `outputs`, `unreadable`, `populationSource`, `ignoredRefusals`, `dataClaims` (required) - As the comments above say
 - `include` - Include glob patterns (default: `DEFAULT_RESOURCE_INCLUDE` — `**/*.md`, `**/*.html`, `**/*.htm`)
 - `exclude` - Exclude glob patterns (default: `DEFAULT_RESOURCE_EXCLUDE` — `node_modules/`, `.git/`,
   `.worktrees/`, `.claude/worktrees/`, a build's staging residue `.<name>.vat-staged-*`, and `dist/`).
   A value you pass replaces the default; spread `DEFAULT_RESOURCE_EXCLUDE` to keep it
-- `followSymlinks` - Follow symbolic links (default: `false`)
 
 ##### validate(): Promise<ValidationResult>
 
@@ -162,9 +169,8 @@ const result = await registry.validate();
 
 console.log(`Resources: ${result.totalResources}`);
 console.log(`Links: ${result.totalLinks}`);
-console.log(`Errors: ${result.errorCount}`);
-console.log(`Warnings: ${result.warningCount}`);
-console.log(`Info: ${result.infoCount}`);
+console.log(`Issues: ${result.errorCount}`); // of every severity
+console.log(`Has errors: ${result.hasErrors}`);
 console.log(`Passed: ${result.passed}`);
 console.log(`Duration: ${result.durationMs}ms`);
 
@@ -198,7 +204,7 @@ For each `local_file` link, sets the `resolvedId` property to the target resourc
 registry.resolveLinks();
 
 const resource = registry.getResource('./README.md');
-for (const link of resource.links) {
+for (const link of resource?.links ?? []) {
   if (link.type === 'local_file' && link.resolvedId) {
     console.log(`Link to ${link.href} resolves to resource: ${link.resolvedId}`);
   }
@@ -451,7 +457,7 @@ ResourceCollection wraps an array of resources and provides efficient duplicate 
 ```typescript
 import { ResourceCollection } from '@vibe-agent-toolkit/resources';
 
-const collection = new ResourceCollection([resource1, resource2, resource3]);
+const everything = new ResourceCollection(registry.getAllResources());
 
 // Or from a query
 const collection = ResourceQuery.from(registry.getAllResources())
@@ -514,6 +520,8 @@ console.log(`${unique.length} unique resources`);
 Complete metadata for a markdown resource.
 
 ```typescript
+import type { ContentKey, HeadingNode, ResourceLink } from '@vibe-agent-toolkit/resources';
+
 interface ResourceMetadata {
   id: string;                        // Unique identifier (auto-generated from file name)
   filePath: string;                  // Absolute path to file
@@ -522,6 +530,7 @@ interface ResourceMetadata {
   sizeBytes: number;                 // File size in bytes
   estimatedTokenCount: number;       // Estimated tokens for LLM context (~1 token per 4 chars)
   modifiedAt: Date;                  // Last modified timestamp
+  contentKey: ContentKey;            // Which parser read it, and the hash of its bytes
 }
 ```
 
@@ -530,6 +539,8 @@ interface ResourceMetadata {
 Represents a link found in a markdown resource.
 
 ```typescript
+import type { LinkType } from '@vibe-agent-toolkit/resources';
+
 interface ResourceLink {
   text: string;                      // Link text displayed to users
   href: string;                      // Raw href attribute from markdown
@@ -546,13 +557,15 @@ interface ResourceLink {
 Type of link found in markdown.
 
 ```typescript
-type LinkType = 'local_file' | 'anchor' | 'external' | 'email' | 'unknown';
+type LinkType = 'local_file' | 'local_directory' | 'anchor' | 'external' | 'email' | 'embedded' | 'unknown';
 ```
 
 - `local_file` - Link to a local file (relative or absolute path)
+- `local_directory` - Link to a local directory
 - `anchor` - Link to a heading anchor (e.g., `#heading-slug`)
 - `external` - HTTP/HTTPS URL to external resource
 - `email` - Mailto link
+- `embedded` - An image or other content held in the address itself (`data:`, `blob:`)
 - `unknown` - Unclassified link type
 
 ### HeadingNode
@@ -576,15 +589,16 @@ interface HeadingNode {
 Complete results from validating a collection of resources.
 
 ```typescript
+import type { IssueSeverity } from '@vibe-agent-toolkit/schema';
+
 interface ValidationResult {
   totalResources: number;            // Total resources validated
   totalLinks: number;                // Total links found
   linksByType: Record<string, number>; // Count of links by type
-  issues: ValidationIssue[];         // All validation issues
-  errorCount: number;                // Number of error-level issues
-  warningCount: number;              // Number of warning-level issues
-  infoCount: number;                 // Number of info-level issues
+  issues: { code: string; severity: IssueSeverity; message: string }[]; // With the other fields of a ValidationIssue, below
+  errorCount: number;                // Number of issues, of every severity
   passed: boolean;                   // True if errorCount === 0
+  hasErrors: boolean;                // True if an issue has the severity 'error'
   durationMs: number;                // Validation duration in milliseconds
   timestamp: Date;                   // When validation was performed
 }
@@ -600,9 +614,11 @@ in `@vibe-agent-toolkit/schema`). Each issue carries a registry `code`
 `severity`.
 
 ```typescript
+import type { IssueSeverity } from '@vibe-agent-toolkit/schema';
+
 interface ValidationIssue {
   code: string;                      // Registry code, e.g. 'LINK_BROKEN_FILE', 'EXTERNAL_URL_DEAD'
-  severity: SeverityLevel;           // Resolved severity (after config overrides)
+  severity: IssueSeverity;           // Resolved severity (after config overrides)
   message: string;                   // Human-readable description
   location?: string;                 // Project-relative path of the file containing the issue
   line?: number;                     // Line number where the issue occurs
@@ -613,10 +629,10 @@ interface ValidationIssue {
 }
 ```
 
-### SeverityLevel
+### IssueSeverity
 
 ```typescript
-type SeverityLevel = 'error' | 'warning' | 'info' | 'ignore';
+type IssueSeverity = 'error' | 'warning' | 'info' | 'ignore';
 ```
 
 - `error` - Critical issue that should block usage (e.g., broken file link)
@@ -639,7 +655,7 @@ const registry = new ResourceRegistry();
 await registry.addResource('./docs/guide.md');
 
 const resource = registry.getResource('./docs/guide.md');
-console.log('Frontmatter:', resource.frontmatter);
+console.log('Frontmatter:', resource?.frontmatter);
 // { title: 'User Guide', category: 'tutorial', tags: ['api', 'getting-started'] }
 ```
 
@@ -664,7 +680,7 @@ Validate frontmatter against JSON Schema to enforce required fields and data typ
 ```typescript
 import {
   compileSchema,
-  parseMarkdown,
+  ResourceRegistry,
   validateCompiledFrontmatter,
 } from '@vibe-agent-toolkit/resources';
 
@@ -684,7 +700,7 @@ const compiled = compileSchema({
 
 // Validate a document: issues are ValidationIssue[] with registry codes
 // (FRONTMATTER_MISSING, FRONTMATTER_SCHEMA_ERROR, ...); empty means valid
-const { frontmatter } = await parseMarkdown('./docs/guide.md');
+const { frontmatter } = await new ResourceRegistry().addResource('./docs/guide.md');
 const issues = validateCompiledFrontmatter(frontmatter, compiled, 'docs/guide.md');
 
 if (issues.length > 0) {
@@ -866,19 +882,13 @@ for (const issue of frontmatterIssues) {
 ### Error Handling
 
 ```typescript
-const validator = new FrontmatterValidator(schema);
+for (const { filePath, frontmatter } of registry.getAllResources()) {
+  const issues = validateCompiledFrontmatter(frontmatter, compiled, filePath); // `compiled` as above
 
-for (const resource of registry.getAllResources()) {
-  const result = validator.validate(resource);
-
-  if (!result.valid) {
-    console.error(`\n${resource.filePath}:`);
-    for (const error of result.errors) {
-      console.error(`  - ${error.message}`);
-      if (error.field) {
-        console.error(`    Field: ${error.field}`);
-      }
-    }
+  if (issues.length > 0) console.error(`\n${filePath}:`);
+  for (const issue of issues) {
+    console.error(`  - ${issue.message}`);
+    if (issue.field) console.error(`    Field: ${issue.field}`);
   }
 }
 ```
@@ -903,7 +913,8 @@ import {
   ValidationResultSchema
 } from '@vibe-agent-toolkit/resources';
 
-// Runtime validation
+// Runtime validation, of a value nothing has checked yet
+declare const data: unknown;
 const result = ResourceMetadataSchema.safeParse(data);
 if (result.success) {
   console.log('Valid resource:', result.data);
@@ -921,9 +932,9 @@ const jsonSchema = toJsonSchema(ResourceMetadataSchema);
 For advanced use cases, parse a single file with `parseFileCached`:
 
 ```typescript
-import { parseFileCached } from '@vibe-agent-toolkit/resources';
+import { decideMarkdown, parseFileCached } from '@vibe-agent-toolkit/resources';
 
-const result = await parseFileCached('./document.md', 'markdown');
+const result = await parseFileCached(decideMarkdown('/abs/path/to/document.md'), { dispatcher: undefined });
 console.log('Links:', result.links);
 console.log('Headings:', result.headings);
 console.log('Content:', result.content);
@@ -931,15 +942,13 @@ console.log('Size:', result.sizeBytes);
 console.log('Estimated tokens:', result.estimatedTokenCount);
 ```
 
-`parseFileCached(filePath, parserKind, cache?)` is content-addressed: it keys on the file's bytes
-plus the parser they route to, so a second call for unchanged content is served from
-`<tmpdir>/.vat-cache/` instead of re-parsing. Omit `cache` to use the process-wide instance
-(`defaultParseCache()`). Set `VAT_CACHE=0` to disable it.
+`parseFileCached` is content-addressed: it keys on the file's bytes plus the parser they route to
+(`decideMarkdown(path)` says Markdown, `decideDocument(path, 'html')` HTML), so a second call for unchanged content is
+served from VAT's cache folder instead of being parsed again. Set `VAT_CACHE=0` to disable it. For text you
+hold, call `parseContentCached(content, decideMarkdown(path), { dispatcher: undefined })`.
 
-`parseMarkdown(path)` and `parseHtml(path)` are still exported, but they read the file and hand the
-bytes straight to a parser — they **bypass the cache entirely**. That is deliberate (VAT's own
-parse-fact oracle uses them, since an oracle that consults the cache cannot verify it), so treat
-them as the explicit uncached escape hatch rather than the default choice.
+A parse runs in a worker thread, which the call starts and ends. To parse many documents, open one
+dispatcher around them with `withParseDispatcher` and pass it as `dispatcher`.
 
 ### Query Patterns
 
@@ -995,18 +1004,13 @@ async function validateDocs() {
   const registry = new ResourceRegistry();
 
   // Crawl all markdown in project
-  await registry.crawl({
-    outputs: [],
-    baseDir: process.cwd(),
-    unreadable: 'refuse',
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.git/**']
-  });
+  await crawlFolder(registry, '.', { exclude: ['**/node_modules/**', '**/dist/**', '**/.git/**'] }); // as under `crawl`
 
   // Validate
   const result = await registry.validate();
 
   if (!result.passed) {
-    console.error(`\nValidation failed with ${result.errorCount} errors\n`);
+    console.error(`\nValidation found ${result.errorCount} issues\n`);
 
     for (const issue of result.issues.filter(i => i.severity === 'error')) {
       console.error(`${issue.location ?? '(unknown)'}:${issue.line ?? '?'}`);
@@ -1032,7 +1036,7 @@ import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
 
 async function buildGraph() {
   const registry = new ResourceRegistry();
-  await registry.crawl({ outputs: [], baseDir: './docs', unreadable: 'refuse' });
+  await crawlFolder(registry, './docs'); // as under `crawl`
 
   // Resolve all cross-references
   registry.resolveLinks();
@@ -1068,7 +1072,7 @@ buildGraph();
 ```typescript
 async function linkReport() {
   const registry = new ResourceRegistry();
-  await registry.crawl({ outputs: [], baseDir: './docs', unreadable: 'refuse' });
+  await crawlFolder(registry, './docs'); // as under `crawl`
 
   const result = await registry.validate();
 

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 import { NO_GIT_MEMBERS, type ResourceCheck, runReduceOnRows, withPopulationRun } from '@vibe-agent-toolkit/resources';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
+import { PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { parseProgressLog, reducesOf } from '../../src/commands/resources/check-progress.js';
@@ -15,6 +16,7 @@ import { buildCheckOutputData, buildInterruptedCheckInput } from '../../src/comm
 import { queryCommand } from '../../src/commands/resources/query.js';
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { loadReachedReduces } from '../../src/utils/projection-reduces.js';
+import { PROJECTION_STORE_OFF } from '../../src/utils/projection-store.js';
 import { ask, askAll, checkRun, NO_MODULES, queryLaneDirs } from '../helpers/query-lane-asks.js';
 import { captureCommand } from '../helpers/stdout-capture.js';
 
@@ -310,6 +312,21 @@ describe('the run', () => {
     const other = dirs.plantTree({ 'docs/z.json': String.raw`{"a": "x\u0000y"}`, 'tools/t.ts': reduceOf("{ t: { type: 'text', nullable: true } }", TOTAL, 'return { total: [] };'), 'vibe-agent-toolkit.config.yaml': configOf({ checks: {}, maps: {}, reduces: { sum_texts: { module: './tools/t.ts', rows: { of: 'SELECT root, value AS t FROM data__values' } } } }) });
     const refusal = await askAll(other, ['SELECT n FROM sum_texts__total']).catch((error: unknown) => error);
     expect([refusalCodeOf(refusal), (refusal as Error).message]).toEqual(['INPUT_UNREADABLE', expect.stringContaining('t` holds a NUL, which no reduce is given')]);
+  });
+
+  it('refuses where SQLite keeps a row, which is another with the store off', async () => {
+    const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((name) => [`docs/${name}.json`, `{"name": "${name}"}`]));
+    const other = dirs.plantTree({ ...files, 'tools/first.ts': reduceOf("{ n: { type: 'integer' }, t: { type: 'text' } }", "{ first: { t: { type: 'text', max: 9 } } }", 'return { first: rows.of.slice(0, 1).map(({ t }) => ({ t })) };'),
+      'vibe-agent-toolkit.config.yaml': configOf({ checks: {}, maps: {}, reduces: { sum_place: { module: './tools/first.ts', rows: { of: "SELECT rowid AS n, value AS t FROM data__nodes WHERE pointer = '/name'" } } } }) });
+    const answer = (): Promise<unknown> => ask(other, 'SELECT t FROM sum_place__first').then(({ rows }) => rows, (error: unknown) => [refusalCodeOf(error), (error as Error).message]);
+    const refused = ['CONFIG_INVALID', expect.stringContaining('resources.reduces.sum_place.rows.of: This statement reads `rowid`, ')];
+    expect(await answer()).toEqual(refused);
+    vi.stubEnv(PROJECTION_STORE_ENV, PROJECTION_STORE_OFF);
+    try {
+      expect(await answer()).toEqual(refused);
+    } finally {
+      vi.stubEnv(PROJECTION_STORE_ENV, undefined);
+    }
   });
 
   it('names the file that broke what a check reads, through a reduce or not', async () => {

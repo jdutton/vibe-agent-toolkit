@@ -14,7 +14,7 @@
 - **(library) `ValidateOptions.run` (`validateSkill`) is required and replaces `dispatcher`**: the
   run whose store and dispatcher the validation reads through (a `RunPopulation` or
   `RunSkillRegistries`), or `undefined` to validate with a dispatcher of its own and no store.
-- **(library) `ResourcePopulationSource` has a required `storedDocument(absolutePath, parserKind)`**;
+- **(library) `ResourcePopulationSource` has a required `storedDocument(file)`, given the router's decision for the file**;
   a custom source with no store returns `undefined`. **`ResourcePopulationSource.holdsStore` and
   `RunPopulationOptions.holdsStore` are required**: whether the run has a projection store to ask.
   `scannedSkillText` and `linkedFileSkillText` take the `SkillTextRun` instead of its dispatcher. **`RunPopulationOptions.outputs` is required**:

@@ -45,7 +45,6 @@ import {
   nearMissesOf,
   notAdmittedFindings,
   notAdmittedRealizations,
-  relationsNamedBy,
   uninterpretableRowsReason,
   type BoundBuiltinCheck,
   type CheckIssue,
@@ -74,13 +73,13 @@ import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.
 import { loadConfigCached } from '../../utils/config-loader.js';
 import { endWithRefusal, leaveFindingsToSupervisor, NOTHING_FINISHED } from '../../utils/document-writer.js';
 import { formatDurationSecs } from '../../utils/duration.js';
+import { silencesOf } from '../../utils/few-files.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
 import { EVERY_NOTICE, type NoticeAudience, withNoticeAudience } from '../../utils/operator-notices.js';
 import { assertDirectoryArgument, projectRootOrLoudCwd, projectRootOrNull } from '../../utils/project-root-policy.js';
 import { filesReadFor, mapsField, type PrintedSink, reachIn, resourcesIn, unusedMapFindings } from '../../utils/projection-maps.js';
 import {
-  blocksRead,
   rowSetRoutingFindings,
   RelationRefusedError,
   withQueriedProjection,
@@ -1896,31 +1895,10 @@ function plannedFor(checks: Readonly<Record<string, ResourceCheck>>, only: reado
   };
 }
 
-/** Holds a row when a config that a script compiles, or that `resources.typescript.configs` names, compiles a file. */
-const COMPILED_FILE = 'SELECT 1 FROM ts_program_files LIMIT 1';
-
-/** What a test is told whose files no config compiles: a check of where imports lead passes on them, whatever they import. */
-const NOTHING_COMPILED = 'The check reads `ts_import_targets`, which has no rows: no config compiles any of these files.'
-  + ' Give a `package.json` with a script that runs `tsc` over a `tsconfig.json` that includes them.';
-
 /** What a caller that tests a check is shown of its run. */
 interface CheckObserver {
   readonly selected: (sql: string, rows: ReturnType<AskProjection>) => void;
   readonly printed: PrintedSink;
-}
-
-/**
- * What would leave the statements without rows and the check passed, each with the statement that finds nothing then. A
- * block that config declares is not among them: the run is refused where one routes no file, unless it says that it may be empty.
- */
-function silencesOf(root: string, statements: readonly string[]): readonly { readonly probe: string; readonly said: string }[] {
-  // They read `data` too, and what is said of them says what to do.
-  if (statements.some((sql) => relationsNamedBy(sql, ['ts_import_targets']).length > 0)) return [{ probe: COMPILED_FILE, said: NOTHING_COMPILED }];
-  const { extractors = {} } = resourcesIn(root);
-  return blocksRead(statements).filter((block) => extractors[block] === undefined).map((block) => ({
-    probe: `SELECT 1 FROM ${block}__routes LIMIT 1`,
-    said: `The check reads the rows of \`${block}\`, and none of these files is one that has them: is a path misspelt?${block === 'data' ? ' Beyond the defaults, such as `package.json`, a file has them only where `resources.extractors.data` names it.' : ''}`,
-  }));
 }
 
 /**
@@ -1965,7 +1943,7 @@ export function runOutcome(options: {
   // relations the run hydrates, which row sets it extracts and which lenses it evaluates.
   const planned = plannedFor(checks, only);
   const reached = reachIn(root, planned.statements).statements;
-  const silences = observed === undefined ? [] : silencesOf(root, reached);
+  const silences = observed === undefined ? [] : silencesOf(resourcesIn(root).extractors, reached);
   let notAdmitted: readonly ValidationIssue[] = [];
   const onPopulated: Parameters<typeof withQueriedProjection>[0]['onPopulated'] = ({ provenance, extent, projection, rowSetFindings, inertMapGlobs }) => {
     // 🔑 Emitted HERE, in this callback, because it is the one place where

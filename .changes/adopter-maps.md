@@ -26,7 +26,8 @@
 - **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
   version, are named by line and column alone, because either could be a secret. Their codes are the same.
 - **`VAT_DEBUG=1` and `--debug` no longer say on every run that output is blocking.** They say so only when a stream could not be
-  made blocking, and its output may be cut.
+  made blocking, and its output may be cut. `describeStdioBlocking` (`@vibe-agent-toolkit/utils/process`) returns `undefined` when
+  there is nothing to say.
 
 ### Fixed
 

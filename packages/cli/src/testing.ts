@@ -5,17 +5,16 @@
 
 import { fileURLToPath } from 'node:url';
 
-import { checkStatements, parseConfigFile, type ProjectConfig, reachOf, type ResourceCheck, type SqlRow, withoutDiskCaches } from '@vibe-agent-toolkit/resources';
+import { parseConfigFile, type ProjectConfig, type SqlRow, withoutDiskCaches } from '@vibe-agent-toolkit/resources';
 import { appendAll, forEachInOrder } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { withTempDir, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
-import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
 import { runOutcome } from './commands/resources/check.js';
 import { brokenByConfig, checkResultOf, type CheckResult } from './utils/check-result.js';
 import { CommandRefusalError } from './utils/command-refusal.js';
 import { withGivenConfig } from './utils/config-loader.js';
-import { blocksRead } from './utils/projection-query.js';
+import { forAFewFiles, requirePlainPaths } from './utils/few-files.js';
 
 export type { CheckResult } from './utils/check-result.js';
 
@@ -24,26 +23,6 @@ type Files = Readonly<Record<string, string>>;
 const PREFIX = 'vat-check-on-files-';
 const noop = (): void => undefined;
 const SILENT = { info: noop, warn: noop, error: noop, debug: noop };
-
-/** Throws for a path that not every machine's repository can hold as it is written. */
-function requirePlainPaths(paths: readonly string[]): void {
-  const spelled = new Map<string, string>();
-  const keyOf = (path: string): string => path.normalize('NFC').toLowerCase();
-  const files = new Set(paths.map(keyOf));
-  for (const path of paths) {
-    const segments = toForwardSlashAnyPlatform(path).split('/');
-    if (/^[a-z]:/iu.test(path) || /[\\\0]/u.test(path) || segments.some((segment) => ['', '.', '..', '.git'].includes(segment.toLowerCase()))) {
-      throw new TypeError(`${JSON.stringify(path)} is not a path of a file in a repository: give one relative to its root, with forward slashes, outside \`.git\`.`);
-    }
-    for (const end of segments.keys()) {
-      const here = segments.slice(0, end + 1).join('/');
-      const other = spelled.get(keyOf(here)) ?? here;
-      if (other !== here) throw new TypeError(`${JSON.stringify(path)} differs from ${JSON.stringify(other)} only by case or by how an accent is written, and not every machine keeps both.`);
-      if (here !== path && files.has(keyOf(here))) throw new TypeError(`${JSON.stringify(path)} is under ${JSON.stringify(here)}, which is a file too.`);
-      spelled.set(keyOf(here), here);
-    }
-  }
-}
 
 function git(root: string, args: readonly string[]): void {
   const { status, stderr, error } = runGit(args, { cwd: root });
@@ -57,18 +36,6 @@ async function plant(root: string, files: Files): Promise<void> {
   await forEachInOrder(Object.entries(files), ([path, text]) => writeFileUnder(root, path, text, { existing: 'refuse', writing: 'a file of the test' }));
   // Forced: a file a `.gitignore` names is one the caller gave all the same.
   git(root, ['add', '--all', '--force']);
-}
-
-/** `config` with each `extractors` block that `check` does not read as a tree without a file for it may have it: a block says which files the whole project has. */
-function forAFewFiles(config: ProjectConfig, check: ResourceCheck): ProjectConfig {
-  const { data, ts } = config.resources?.extractors ?? {};
-  if (data === undefined && ts === undefined) return config;
-  const read = new Set(blocksRead(reachOf(checkStatements(check), config.resources ?? {}).statements));
-  const extractors = {
-    ...(data && { data: read.has('data') ? data : { ...data, allowEmpty: true as const } }),
-    ...(ts && { ts: read.has('ts') ? ts : { ...ts, allowEmpty: true as const } }),
-  };
-  return { ...config, resources: { ...config.resources, extractors } };
 }
 
 async function runOver(root: string, { config }: Parameters<typeof withGivenConfig>[1], name: string): Promise<CheckResult> {

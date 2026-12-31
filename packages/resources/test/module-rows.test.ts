@@ -101,6 +101,11 @@ describe('free text', () => {
     expect(checked({ a: rows, b: rows }, '', {}, tables)).toStrictEqual({ outcome: 'free-text', found: 400, cap: 256 });
   });
 
+  it('is counted once in a table, whichever of its columns it is in', () => {
+    const text = { type: 'text', max: 1024 } as const;
+    expect(checked({ a: [{ from: line(200), to: line(200) }] }, '', {}, { a: { from: text, to: text } })).toMatchObject({ outcome: 'rows' });
+  });
+
   it('leaves out the values of `oneOf`', () => {
     const long = line(300);
     expect(checked({ a: [{ kind: long }] }, '', {}, { a: { kind: { type: 'text', oneOf: [long] } } })).toMatchObject({ outcome: 'rows' });

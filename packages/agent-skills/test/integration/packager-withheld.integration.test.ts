@@ -75,7 +75,7 @@ describe('a skill that links a document on the credentials list', () => {
     const { root, result, cached } = await buildLinkingListed(body, listed);
 
     expect(readFileSync(safePath.join(result.outputPath, 'resources', basename(listed)), 'utf-8')).toBe(body);
-    const named = { code: 'DOCUMENT_WITHHELD', severity: 'warning', location: `skills/example/${listed}`, message: expect.stringContaining('neither followed nor rewrote its links') as string };
+    const named = { code: 'DOCUMENT_WITHHELD', severity: 'warning', location: `skills/example/${listed}`, message: expect.stringMatching(/neither followed nor rewrote its links\. A bundle of the skill has the document itself, as it is/) as string };
     expect(leftUnread(result.postBuildIssues)).toEqual([expect.objectContaining(named)]);
     const skillPath = safePath.join(root, 'skills/example/SKILL.md');
     expect(leftUnread((await validateForPackagingInRun(skillPath, {})).allErrors), 'the check of the source').toEqual([expect.objectContaining(named)]);

@@ -12,7 +12,13 @@ const SKILL = textOf('../../vat-development-agents/resources/skills/vat-knowledg
 
 /** The path a block's first line gives it, in a comment. */
 const pathOf = (code: string): string | undefined => /^(?:\/\/|#) (\S+\.\w+)\n/.exec(code)?.[1];
-const blocksOf = (text: string): readonly string[] => [...text.matchAll(/^```\w+\n([\s\S]*?)^```/gm)].map(([, code = '']) => code);
+/** One fenced block: its text, the line that text starts on, and the line above the fence. */
+export interface Fence { readonly language: string; readonly code: string; readonly line: number; readonly above: string }
+export const fencesOf = (text: string): readonly Fence[] => [...text.matchAll(/^```(\w+)\n([\s\S]*?)^```/gm)].map(({ index, 1: language = '', 2: code = '' }) => {
+  const before = text.slice(0, index).split('\n');
+  return { language, code, line: before.length + 1, above: before.at(-2) ?? '' };
+});
+const blocksOf = (text: string): readonly string[] => fencesOf(text).map(({ code }) => code);
 const filesOf = (text: string): Readonly<Record<string, string>> => Object.fromEntries(blocksOf(text).flatMap((code) => {
   const path = pathOf(code);
   return path === undefined ? [] : [[path, code]];

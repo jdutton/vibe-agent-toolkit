@@ -32,7 +32,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { countWork, isVatError, VatError } from '@vibe-agent-toolkit/utils';
 
-import { assertCallsNoneOfVats, isFixed, NUL_FOUND_CODE, nulRefusal, refusingNuls, withFixedDates } from './fixed-functions.js';
+import { assertCallsNoneOfVats, assertReadsNoRowPlace, isFixed, NUL_FOUND_CODE, nulRefusal, refusingNuls, withFixedDates } from './fixed-functions.js';
 import type { SqliteValue } from './values.js';
 
 /** The leading run of letters, which is the only thing the statement-kind gate reads. */
@@ -1064,12 +1064,13 @@ function fixedText(database: DatabaseSync, sql: string): string {
   return withFixedDates(sql);
 }
 
-/** The columns of a statement that {@link compiled} admits as `fixed`, and whose functions all have a fixed answer. */
+/** The columns of a statement that {@link compiled} admits as `fixed`, whose functions all have a fixed answer and which reads no row's place. */
 function fixedColumns(gate: GateConnection, sql: string, fixed: string): readonly string[] {
   // VAT's date functions take any number of arguments: SQLite's own refuse a wrong one here.
   gate.database.prepare(sql);
   const statement = compiled(gate, fixed);
   assertCallsFixed(gate, fixed);
+  assertReadsNoRowPlace(gate.database, sql, relationsNamedBy(sql, new Set(gate.relationOfRootPage.values())));
   return statement.columns().map(({ name }) => name);
 }
 

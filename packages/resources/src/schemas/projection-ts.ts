@@ -97,7 +97,7 @@ export const TsImportRowSchema = z.strictObject({
 
 export type TsImportRow = z.infer<typeof TsImportRowSchema>;
 
-/** A row of the `ts__import_names` table: one per local binding a module reference creates. */
+/** A row of the `ts__import_names` table: one per local binding a module reference creates, but what an `import()` call is assigned to, which has no row. */
 export const TsImportNameRowSchema = z.strictObject({
   blob: ContentKeySchema.describe(BLOB_DESC),
   variant: TsVariantSchema,

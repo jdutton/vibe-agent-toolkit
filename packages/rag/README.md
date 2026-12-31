@@ -105,7 +105,7 @@ bun add @vibe-agent-toolkit/rag
 import type { RAGQueryProvider, RAGQuery } from '@vibe-agent-toolkit/rag';
 
 // Get a RAG provider implementation (from rag-lancedb or other package)
-const rag: RAGQueryProvider = ...; // Implementation
+declare const rag: RAGQueryProvider;
 
 // Query the RAG database
 // `tags` and `type` are METADATA fields: filter them under `filters.metadata`.
@@ -130,6 +130,10 @@ for (const chunk of result.chunks) {
 
 ```typescript
 import { RAGQuerySchema, RAGChunkSchema } from '@vibe-agent-toolkit/rag';
+
+// Values of a shape nothing has checked yet
+declare const userInput: unknown;
+declare const data: unknown;
 
 // Validate a query
 const queryResult = RAGQuerySchema.safeParse(userInput);
@@ -225,6 +229,9 @@ of the counter you pick. It is derived from the *model's* token limit — see be
 The padding factor provides a safety margin to avoid exceeding embedding model token limits:
 
 ```typescript
+import { OnnxEmbeddingProvider } from '@vibe-agent-toolkit/rag';
+
+const embeddingProvider = new OnnxEmbeddingProvider();
 const targetChunkSize = embeddingProvider.maxInputTokens; // e.g. 256 locally
 const paddingFactor = 0.84;
 const effectiveTarget = targetChunkSize * paddingFactor; // 215 tokens
@@ -369,6 +376,8 @@ Chunking utilities split documents into semantic chunks for embedding and retrie
 ### Usage
 
 ```typescript
+import { readFile } from 'node:fs/promises';
+
 import { chunkResource, enrichChunks } from '@vibe-agent-toolkit/rag';
 import { ApproximateTokenCounter } from '@vibe-agent-toolkit/rag';
 import { resolveChunkingConfig } from '@vibe-agent-toolkit/rag-lancedb';
@@ -376,13 +385,11 @@ import { ResourceRegistry } from '@vibe-agent-toolkit/resources';
 
 // 1. Get resource from ResourceRegistry
 const registry = new ResourceRegistry();
-await registry.crawl({ outputs: [], baseDir: './docs' });
-const metadata = registry.getResourceById('resource-id');
+const metadata = await registry.addResource('./docs/guide.md');
 
-// 2. Read file content and parse frontmatter (not included in ResourceMetadata)
-const content = await fs.readFile(metadata.filePath, 'utf-8');
-const frontmatter = /* parse frontmatter */;
-const resource = { ...metadata, content, frontmatter };
+// 2. Read file content (not included in ResourceMetadata)
+const content = await readFile(metadata.filePath, 'utf-8');
+const resource = { ...metadata, content, frontmatter: metadata.frontmatter ?? {} };
 
 // 3. Configure chunking
 //
@@ -464,7 +471,7 @@ const chunks = chunkByTokens('long text...', config);
 // The rungs of that ladder, individually. `splitBySentences` RETAINS the
 // terminating `.`/`!`/`?` — it used to discard them, which was lossy the
 // moment anything put it on the indexing path.
-const paragraphs = splitByParagraphs(text);
+const paragraphs = splitByParagraphs('First.\n\nSecond.');
 
 // Generate content hash for change detection
 const hash = generateContentHash(content);
@@ -482,8 +489,10 @@ const effectiveTarget = calculateEffectiveTarget(256, 0.84); // 215
 Read-only provider interface for querying RAG databases.
 
 ```typescript
-interface RAGQueryProvider {
-  query(query: RAGQuery): Promise<RAGResult>;
+import type { DefaultRAGMetadata, RAGQuery, RAGResult, RAGStats } from '@vibe-agent-toolkit/rag';
+
+interface RAGQueryProvider<TMetadata extends Record<string, unknown> = DefaultRAGMetadata> {
+  query(query: RAGQuery<TMetadata>): Promise<RAGResult<TMetadata>>;
   getStats(): Promise<RAGStats>;
 }
 ```
@@ -493,7 +502,10 @@ interface RAGQueryProvider {
 Read/write provider interface for building and managing RAG databases.
 
 ```typescript
-interface RAGAdminProvider extends RAGQueryProvider {
+import type { DefaultRAGMetadata, IndexResult, ProgressCallback, RAGQueryProvider } from '@vibe-agent-toolkit/rag';
+import type { ResourceMetadata, RunContentCache } from '@vibe-agent-toolkit/resources';
+
+interface RAGAdminProvider<TMetadata extends Record<string, unknown> = DefaultRAGMetadata> extends RAGQueryProvider<TMetadata> {
   indexResources(resources: ResourceMetadata[], content: RunContentCache, onProgress?: ProgressCallback): Promise<IndexResult>;
   updateResource(resourceId: string): Promise<void>;
   deleteResource(resourceId: string): Promise<void>;
