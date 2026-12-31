@@ -1,30 +1,28 @@
+### Breaking
+
+- **`vibe-agent-toolkit` resolves only `/authoring`, `/testing` and `/package.json`.** Code that imported or resolved
+  `vibe-agent-toolkit/bin/vat` must run the `vat` command instead (`npx vat`, `node_modules/.bin/vat`); running the
+  file by its path, `node ./node_modules/vibe-agent-toolkit/bin/vat`, still works. The README no longer resolves.
+- **`vibe-agent-toolkit` installs `typescript` 6.0.3**, 24 MB on disk, and `@types/mdast`, also where no map is written: the types a map is
+  written against come from them.
+
 ### Added
 
-- **Maps of your own:** name a module under `resources.maps`, and `vat resources check` and `query` read the rows it
-  makes of each file: its text (`raw`), or a JSON, JSON Lines or YAML file parsed (`json`, `jsonc`, `jsonl`, `yaml`), with where each
-  value is written, or a TypeScript or JavaScript file as TypeScript's own tree (`ts`, `tsx`, `dts`, `js`), with what a name
-  in it refers to and whether it may be a global, or a Markdown file as its `mdast` tree (`markdown`), with its fenced blocks, each
-  of which the map can have parsed as any of the data or script kinds. The rows are stored, so a later run maps only what changed. `resources.unmapped` keeps
-  files from every map. See `packages/cli/docs/resources.md`.
-- **Reduces of your own:** name a module under `resources.reduces`, with a SQL statement for each list of rows it asks for, and
-  checks, queries and other reduces read the rows it gives. For a rule that follows a chain through many files. It runs
-  whenever a check or a query reaches it; its rows are not stored.
-- **Library: `vibe-agent-toolkit/authoring`** has `defineMap`, `defineReduce` and the types of what a module declares, receives and
-  returns.
-- **Library: `vibe-agent-toolkit/testing`** has a function for each piece: `runMapOnText` runs one configured map on a text,
-  `runReduceOnRows` one reduce on rows, and `runCheckOnFiles` one check over files. The package's README has an example from
-  file to finding.
+- **Rules of your own over what files hold.** `vat resources check` and `query` can read rows that your project makes, so a script
+  that walks the tree can become a check. Which of these a rule needs, their limits and rules to copy are in `packages/cli/docs/resources.md`:
+  - **Text search:** a map with `module: vat:text-search` gives the line and column of every match of the patterns you name, with no code.
+  - **Maps** (`resources.maps`): a TypeScript module of yours turns one file into rows. It is given the text, or the file parsed: JSON, JSON Lines, YAML, TypeScript, JavaScript, or
+    Markdown with its fenced blocks. Rows are stored, so a later run maps only what changed. `resources.unmapped` keeps files from every map.
+  - **Reduces** (`resources.reduces`): a module turns rows that SQL selects into rows, for a rule that follows a chain through many files. It runs on every run that reaches it.
+  - **`vibe-agent-toolkit/authoring`** has `defineMap`, `defineReduce` and their types. **`vibe-agent-toolkit/testing`** tests each piece
+    with your own config: `runMapOnText`, `runReduceOnRows`, and `runCheckOnFiles` for a whole check.
+  - A module that cannot be used, or a map no file reaches, breaks the checks that read it, and only those. A file a map could not read fails the run, by name.
 - **`vat resources check --check` may be given more than once,** and runs each check named.
-- **Text search:** a map with `module: vat:text-search` finds the patterns its `parameters` name, a table for each, with the
-  line and column of every match and never its text.
 - **Library: `@vibe-agent-toolkit/utils/yaml`** also exports what VAT uses of the YAML library, `parse` and `parseDocument` among
   it, with its regular expressions compiled before a text is read.
 
 ### Changed
 
-- **A module that hangs as it loads ends the run with exit 2** when `--budget` is shorter than VAT's own limit on it; under a longer one only the checks that reach it break.
-- **`vibe-agent-toolkit` installs `typescript` 6.0.3**, 24 MB on disk, also where no map is written: `vibe-agent-toolkit/authoring`
-  takes from it the types of the trees a map is given. It installs `@types/mdast` for the tree of a Markdown file.
 - **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
   version, are named by line and column alone, because either could be a secret. Their codes are the same.
 - **`VAT_DEBUG=1` and `--debug` no longer say on every run that output is blocking.** They say so only when a stream could not be

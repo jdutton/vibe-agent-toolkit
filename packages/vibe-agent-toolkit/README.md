@@ -44,8 +44,9 @@ vat resources validate docs/
 
 ## Writing a map
 
-A map turns one file into rows. `vibe-agent-toolkit/authoring` has `defineMap` and the types of what a map declares,
-receives and returns.
+A map turns one file into rows, for a rule that SQL over the rows VAT has, or its text search, cannot say
+([which to take, and every limit](../cli/docs/resources.md#maps-rows-of-your-own)). `vibe-agent-toolkit/authoring` has `defineMap` and the types of what a map declares,
+receives and returns. This one is given a file's text:
 
 ```ts
 import { defineMap } from 'vibe-agent-toolkit/authoring';
@@ -88,14 +89,13 @@ export default defineMap({
 ```
 
 `value` is a node's plain meaning; `entries` and `items` are the nodes as written, so a repeated key and an alias still show.
-An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`.
 
 A map of `ts`, `tsx`, `dts` or `js` is given TypeScript's own tree, and `ts`, the functions that read one:
 
 ```ts
 import { defineMap, type ts } from 'vibe-agent-toolkit/authoring';
 
-/** Every environment variable the code reads by name, and where. */
+/** Every `process.env.NAME`, and where. */
 export default defineMap({
   input: { kinds: ['ts', 'tsx', 'js'] },
   tables: { reads: { line: { type: 'integer' }, name: { type: 'text', max: 100 } } },
@@ -113,16 +113,15 @@ export default defineMap({
 });
 ```
 
-A `.d.ts` file is `dts` alone. The tree is frozen, so a write to it throws, and so does its method `update`. VAT parses with
-TypeScript 6.0.3 whatever your project installs, and a file with newer syntax fails with `TS_PARSE_ERROR`. The types are
+It does not see `process.env['NAME']` or `const { NAME } = process.env`: a rule that must see those also tests for `ts.isElementAccessExpression`, and for a `ts.isVariableDeclaration` whose name is a `ts.isObjectBindingPattern`.
+
+VAT parses with TypeScript 6.0.3 whatever your project installs, and a file with newer syntax fails with `TS_PARSE_ERROR`. The types are
 those of the `typescript` 6.0.3 this package depends on. Errors such as "Property 'isPropertyAccessExpression' does not exist on
 type 'TsApi'" or "has no exported member 'Node'" mean that `vibe-agent-toolkit` finds no `typescript`, or version 7: let it
 resolve 6.0.3, for one by lifting an override of it. An override to 5.9.3 compiles, against types the trees may not match.
 
-Two more functions say what a name in the file refers to. `declarationsOf(name)` gives what the file declares for it, imports
-included, as nodes of the same tree. `globalStatus(name)` says how a use stands to the global of that name: `hidden` by the file's own
-declaration, `imported`, or `possiblyGlobal`, which is also the answer in doubt. It is null for what is no use of a name, which a rule
-skips ([both in full](../cli/docs/resources.md#maps-rows-of-your-own)):
+Two more functions say what a name in the file refers to: `declarationsOf(name)` gives what the file declares for it, and `globalStatus(name)` whether a use is `hidden` by such
+a declaration, `imported` or `possiblyGlobal`, which is also the answer in doubt ([both in full](../cli/docs/resources.md#maps-rows-of-your-own)):
 
 ```ts
 import { defineMap, type ts } from 'vibe-agent-toolkit/authoring';
@@ -156,16 +155,10 @@ export default defineMap({
 });
 ```
 
-At the top level of a file with no `import` or `export`, a `var`, a function or an `enum` may be the global itself, so a use of it is
-`possiblyGlobal`: `var fetch = require('node-fetch')` too, which this map allows by what declares it. A `const` or `let` there is `hidden`,
-unless the file has a top-level `using`.
-`globalThis.fetch` is a member, so no use of a name: finding it is the map's own work. The two read one file, with no
-type checker, so where an import leads is a question for SQL over the rows. A map that asks neither pays nothing for them.
-A use may lie inside its own declaration (`const next = () => next()`), so a map that follows `declarationsOf` into bodies puts them on a
-list and reads each later, once: one that reads them at once, and skips those it is in, loses rows without a word.
+At the top level of a file with no `import` or `export`, a `var` may be the global itself, so a use of `var fetch = require('node-fetch')` is `possiblyGlobal`, and this map
+allows it by what declares it. `globalThis.fetch` is a member, so no use of a name: finding it is the map's own work.
 
-A map of `markdown` is given the `mdast` tree VAT parses the file into, front matter included as a `yaml` node, and `fences`, its fenced
-blocks in order. Each has the words after its opening marks in `info`, its `text`, and `parse`, which gives what a map of a file of that kind is given:
+A map of `markdown` is given the `mdast` tree VAT parses the file into, and `fences`, its fenced blocks in order. `parse` gives what a map of a file of that kind is given:
 
 ```ts
 import { defineMap } from 'vibe-agent-toolkit/authoring';
@@ -185,10 +178,7 @@ export default defineMap({
 });
 ```
 
-`parse` takes every kind but `markdown` and `raw`. Null means that VAT could not read the text as that kind, not that the text is wrong. A fence's
-`positionAt` takes a place in the fence's text, so also a `start` in what `parse` gives, and answers with the place in the file.
-The types of the tree are those of `@types/mdast`, which this package depends on; the tree itself is
-`Root` ([all of it](../cli/docs/resources.md#maps-rows-of-your-own)).
+Null means that VAT could not read the text as that kind, not that the text is wrong. A fence's `positionAt` answers with the place in the file.
 
 ### Check its types first
 
@@ -204,33 +194,18 @@ A run takes the types out and does not check them, so run `tsc -p tools` before 
 }
 ```
 
-The last two options are a run's own rules: an import says the file's real extension (`./shared.ts`), and no TypeScript is used that
-leaves more than types to take out, such as a constructor's `private name: string`, an `enum` or a `namespace`.
+The last two options are a run's own rules: an import says the file's real extension (`./shared.ts`), and no TypeScript is used that leaves more than types to take out.
 
-It also finds a test that `ts` has not got. `ts.isStringLiteralLike`, `ts.isTypeAssertionExpression`, `ts.isParameter`, `ts.isPropertySignature`
-and `ts.isMethodSignature` are among those left out, because TypeScript 7.1 has none by those names. Compare the kind instead:
-`node.kind === ts.SyntaxKind.Parameter`. Walk a tree with `node.forEachChild`; there is no `ts.forEachChild`.
+Three limits decide what the tables can hold, so count first ([all of them, and how to stay below](../cli/docs/resources.md#what-a-map-may-keep-and-use)):
 
-### Before you design its tables
-
-Three limits decide what a map can keep, so count first:
-
-- **Free text, one file:** half the file's size, less its indentation and line breaks, plus 256 bytes. It is what `text` columns
-  without a `oneOf` hold, and a text repeated in one table counts once.
+- **Free text, one file:** half the file's size, less its indentation and line breaks, plus 256 bytes.
 - **Rows, one file:** 16,384, all tables of the map together.
 - **Rows into a reduce:** 1,000,000 for each root, all its lists together.
 
-Two things that keep a map of scripts below them: do not copy what VAT has rows of, such as imports and exports (`ts_imports`,
-`ts__exports`); and write a set that many rows share once, in a table of its own, and have each row name it by a number.
-
-Do not resolve imports yourself: `ts_import_targets` has the file each one leads to, `paths` and workspace packages included. There is an example of a rule that [follows them](#a-rule-that-follows-imports).
-
 ### Using it
 
-What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead: maps and
-reduces may import local files.
-Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, in two words or more joined by `_`, as for a reduce, and its tables are SQL relations
-([how](../cli/docs/resources.md#maps-rows-of-your-own)).
+Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, in two words or more joined by `_`, and its tables are SQL relations
+([how](../cli/docs/resources.md#maps-rows-of-your-own)). Only VAT calls a map: to share code, have modules import one of helper functions.
 
 An `include` that lists packages by hand misses the next one. This check finds each package of which the map `long_lines_raw` reads no file:
 
@@ -249,7 +224,7 @@ const result = await runMapOnText({ config, map: 'long_lines_raw', kind: 'raw', 
 // { outcome: 'rows', tables: { long_lines: [] }, printed: [] }, or { outcome: 'failed', code, message, printed }
 ```
 
-`kind` is the kind to read the text as, one the map lists. It has no path, so it withholds nothing: test with made-up tokens.
+`kind` is the kind to read the text as, one the map lists.
 
 ### Testing a check
 
@@ -263,27 +238,13 @@ const result = await runCheckOnFiles({ config, check: 'no-home-paths', files: { 
 // { outcome: 'failed', rows: [{ path: 'docs/a.md', finding_line: 1 }], findings: [], examined: 1, printed: [] }
 ```
 
-It gives what `vat resources check --check no-home-paths` would, over a repository that holds only those files, and
-stores nothing. `rows` are what the SQL selected, also where a run could not use them and reports none.
-`findings` are all others, such as a file no map could read. The outcome is `broken` when the check gave no answer or
-examined nothing it may not: its map could not be used, say, or no file reached it. It is `failed` when an error is
-left, and `passed` otherwise, warnings or not. A `broken` check mostly has no `rows`, just as one that found nothing: assert
-the `outcome` first, or a test that wants no rows passes on a check that never ran. `printed` is what the modules print, and a warning when the SQL names a
-column nearly as VAT does (`line` for `finding_line`), or reads `ts_import_targets` when no config compiles a file. A check that reads
-`ts_import_targets` needs a `package.json` among its files whose script runs `tsc` over a `tsconfig.json` that includes the others: without, the table
-has no rows, and the check passes on a file it should report. What a map prints for a credential file is withheld, and what a reduce prints over rows of one. A map,
-or a `data` or `ts` block of your config, that the check reads and that gets none of the files breaks it, unless config says `allowEmpty`. Without such a block
-`printed` says so, as it does for an `include` glob of `data` that meets none of them. Other misspelt paths are not noticed, so state `examined`. Every file counts, one your `.gitignore` names too.
-Over no files the outcome is `broken`. A path must be relative, with forward slashes. It needs git, and
-each call makes a small repository, and lists your own when the check reaches a module of yours, so give one call many
-files rather than making many calls.
+It gives what `vat resources check --check no-home-paths` would, over a repository that holds only those files, and stores nothing. Assert the `outcome` before the `rows`: a `broken` check mostly has none,
+just as one that found nothing. [What else to assert, and the files a test needs](../cli/docs/resources.md#testing-a-check-a-map-or-a-reduce).
 
 ## From a file to a finding
 
 Some rules need more than one file, and more than SQL says well. This one is about services that need each other in a loop:
 a map reads each file, a reduce follows the needs from service to service, and a check reports what the reduce found.
-To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
-cannot build up. A rule that one map and SQL can say needs none.
 The types and the tests come from this package, so add it to your project: `npm install --save-dev vibe-agent-toolkit`.
 
 ```yaml
@@ -356,7 +317,7 @@ export default defineReduce({
 });
 ```
 
-**3. The config** names both, gives the reduce a SQL statement for each list it asks for, and has the check:
+**3. The config,** which has no `version` key, names both, gives the reduce a SQL statement for each list it asks for, and has the check:
 
 ```yaml
 # vibe-agent-toolkit.config.yaml
@@ -379,7 +340,7 @@ resources:
 
 A table's relation is `<map or reduce>__<table>`. VAT adds `root` and `path` to a map's rows, and `root` to a reduce's:
 a reduce that wants to say which file a row is about asks for `path` and gives it back, as this one does.
-VAT's own count does not see a `rows` statement that selects nothing: declare `examined` over the reduce's input, selected the same way. Its own table serves only if it holds what was looked at, not just what was found.
+State `examined` over what the reduce is given: VAT's own count [does not see a `rows` statement that selects nothing](../cli/docs/resources.md#vat-resources-check-path).
 
 **4. The finding.** `vat resources check` now reports `services/a.yaml` line 3, with `loop: a > b > a` as its evidence, and
 `services/b.yaml` line 4. Take `- a` out of `b.yaml`, and it passes.
@@ -413,8 +374,7 @@ assert.equal(straight.outcome, 'passed');
 ```
 
 `runReduceOnRows` wants every list the reduce asks for, in any order of rows, each row with exactly the declared columns: a
-boolean is 0 or 1, as SQL has it, and `root` is left out, because the rows are those of one root. It answers as `runMapOnText` does. Neither
-withholds anything of a credential file, having no path: test with made-up tokens. A run drops what a module prints, so read `printed` here.
+boolean is 0 or 1, as SQL has it, and `root` is left out, because the rows are those of one root. It answers as `runMapOnText` does.
 
 ### When a piece fails
 
@@ -488,28 +448,27 @@ export default defineReduce({
 });
 ```
 
-It follows the imports that VAT resolves to a file of the repository, and reports those that VAT could not resolve. Those have no `target`, and their `kind` says why:
+It follows the imports that VAT resolves to a file of the repository, and reports those that VAT could not resolve. Those have no `target`, and their `kind` is
+[why](../cli/docs/resources.md#vat-resources-query-sql-path): `memberUndeclared`, `outputUnmapped` or `unresolved`, or this statement's own word `unanswered`, for an import in a file that no config compiles or one the
+compiler does not follow, such as `createRequire`. A stylesheet or an image is `unresolved`; to leave those out by extension, end the check's `sql` with
+`WHERE (specifier GLOB '*.css' OR specifier GLOB '*.svg') IS NOT TRUE`.
 
-- `memberUndeclared`: a workspace package that no `package.json` above the file declares.
-- `outputUnmapped`: one whose build output no config makes. If git has that output file, the row has it as its `target`, and the rule follows it.
-- `unresolved`: that too, or a file that is not there, or one the compiler does not read, such as CSS or an image. To leave those out by extension, end the
-  check's `sql` with `WHERE (specifier GLOB '*.css' OR specifier GLOB '*.svg') IS NOT TRUE`.
-- `unanswered`, this statement's own word: an import in a file that no config compiles, or one the compiler does not follow, such as
-  `createRequire`. The configs are those that a `package.json` script or `resources.typescript.configs` names.
+An import only of types counts too. To leave those out, put this around the `steps` statement ([what it keeps](../cli/docs/resources.md#vat-resources-query-sql-path)):
 
-Some of what it does not see:
+```sql
+SELECT * FROM (
+  -- the statement above
+) WHERE (root, path, ordinal) IN (
+  SELECT root, path, ordinal FROM ts_imports
+  WHERE NOT typeOnly AND scope <> 'ambientModule' AND kind IN ('import', 'export', 'importEquals', 'dynamic', 'require', 'createRequire'))
+```
 
-- `external` is a bare name that is no workspace member and that no `paths` matches. That is a `file:` or `link:` dependency and a bundler's alias too, and the rule passes over them.
-  A name in your own scope gets it too when no member has it, such as a package since removed.
-- Only files with `ts_imports` rows are read, so no `.vue` or `.svelte`.
-- What only asks where a file is has no row: `require.resolve('a')`, `createRequire(u).resolve('a')`, `import.meta.resolve('a')`.
-- The answers are the compiler's, with the `types` condition. A `.d.ts`, beside a `.js` or in a member, may stand for one that imports more, and Node or a bundler may load another file.
+What it does not see: what an `external` name leads to, imports in files that are no script, such as `.vue`, and what only asks where a file is (`require.resolve('a')`). The answers are the compiler's:
+a `.d.ts` may stand for a file that imports more, and Node or a bundler may load another. Look for what is missing with `EXCEPT` or `NOT IN`, as here, not with
+[a `NOT EXISTS` for each row](../cli/docs/resources.md#vat-resources-query-sql-path).
 
-Look for what is missing with `EXCEPT`, as here: `NOT EXISTS` by `root` and `path` reads the whole table again for each row, because `config`
-comes between them in its key.
-
-`ts_*` tables are by path and `ts__*` tables by a file's text, so use `ts_*`. Only for what they lack, such as the names a file exports or imports,
-join `ts__routes` on `blob` and `variant` for the path. `blob` is for joins only: its form changes with the cache, so never compare it with a hash of your own.
+`ts_import_targets` and `ts_imports` are by path; the `ts__*` tables are by a file's text, so join `ts__routes` for the path.
+For all that a module exports, through `export *`, copy [the guide's query](../cli/docs/resources.md#vat-resources-query-sql-path).
 This finds each name a file re-exports with `export ... from` at its top level, and what it is from:
 
 ```sql
