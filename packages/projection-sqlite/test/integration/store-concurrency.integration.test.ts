@@ -220,8 +220,8 @@ describe('concurrent writers', () => {
 
 /**
  * The two-writer arms. Each writer holds the same eight members and a marker of its own, nine, against a window of six,
- * so each evicts and neither may take one of the eight: both hold them. An eviction is a transaction after its write's
- * commit, so either writer may take the other's marker, or both; what the arms assert holds in every order of the two.
+ * so at least one evicts, and neither may take one of the eight: both hold them. An eviction is a transaction after its
+ * write's commit, so one marker goes, or both; what the arms assert holds in every order of the two.
  */
 /** A key of the two-writer arm, of the kind every contract key is. */
 function armKey(seed: string): ContentKey {
@@ -323,13 +323,16 @@ function oneKeyBytes(): number {
 }
 
 /**
- * Require that two writers which both held `held` left every one of them, stamped by a writer and not still by the seeding.
+ * Require that two writers which both held `held` left every one of them, stamped by a writer and not still by the seeding,
+ * though one evicted: a marker, which only its own writer holds, is gone.
  *
  * @param after - The tier once both writers are done
  * @param seeded - The tier as it was seeded
  * @param held - What both writers held, as the ledger keys it
+ * @param markers - Each writer's marker, as the ledger keys it
  */
-function expectBothHeldKept(after: LedgerAndRows, seeded: LedgerAndRows, held: readonly string[]): void {
+function expectBothHeldKept(after: LedgerAndRows, seeded: LedgerAndRows, held: readonly string[], markers: readonly string[]): void {
+  expect(markers.filter((text) => after.ledger.has(text)).length, 'markers left: neither writer evicted').toBeLessThan(2);
   const seedStamps = new Set(seeded.stamps.values());
   expect(held.filter((text) => !after.ledger.has(text)), 'evicted though both writers held it').toEqual([]);
   expect(held.filter((text) => seedStamps.has(after.stamps.get(text) ?? '')), 'held, and stamped by neither writer').toEqual([]);
@@ -370,7 +373,7 @@ describe('two writers sharing one store', () => {
     for (const [table, keys] of rows) {
       expect([...keys.keys()].filter((key) => !ledger.has(key)), `${table} rows without a ledger row`).toEqual([]);
     }
-    expectBothHeldKept(after, seeded, [...UNCOVERED, ...COVERED]);
+    expectBothHeldKept(after, seeded, [...UNCOVERED, ...COVERED], Object.values(MARKER_OF));
   });
 });
 
@@ -442,7 +445,8 @@ describe('two writers sharing one store\'s row-set tier', () => {
       expect([...held.keys()].filter((text) => !ledger.has(text)), `${table} rows without a ledger row`).toEqual([]);
     }
     const bothHeld = [...ROW_SET_UNCOVERED, ...ROW_SET_COVERED_BY.A, ...ROW_SET_COVERED_BY.B];
-    expectBothHeldKept(after, seeded, bothHeld.map((seed) => rowSetIdText(contractRowSetId(seed))));
+    const textsOf = (seeds: readonly string[]): string[] => seeds.map((seed) => rowSetIdText(contractRowSetId(seed)));
+    expectBothHeldKept(after, seeded, textsOf(bothHeld), textsOf(Object.values(ROW_SET_MARKER_OF)));
   });
 });
 
