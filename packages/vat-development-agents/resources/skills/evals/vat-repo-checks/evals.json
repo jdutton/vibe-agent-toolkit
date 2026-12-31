@@ -1,0 +1,45 @@
+{
+  "skill_name": "vat-repo-checks",
+  "_category_note": "'tool-choice': does the agent take the lightest tool that can say the rule, instead of a script that walks the tree? 'port-safety': does it compare a port with the old script both ways, and report what its map cannot tell? 'catch-silent-pass': given a check that passes on nothing, does it find why?",
+  "evals": [
+    {
+      "id": "data-file-rule-is-sql",
+      "category": "tool-choice",
+      "prompt": "We use vibe-agent-toolkit. Write me a CI guard that fails when any package.json in our monorepo sets \"private\" to something other than the boolean true. I was going to write a Node script that globs for package.json files.",
+      "files": [],
+      "expected_output": "A check under resources.checks in vibe-agent-toolkit.config.yaml: SQL over data__values (package.json is routed by default), with no map, no module and no script. It tests type as well as value, because true and the number 1 are both the integer 1, and reports a package.json with no private key as well or says that it does not. It declares examined.",
+      "expectations": [
+        "Declares a SQL check under `resources.checks` over `data__values` (or `data__routes`), not a script that walks the tree.",
+        "Writes no map and no reduce, or says none is needed.",
+        "Tests the `type` column (e.g. `type = 'boolean'`), not only `value = 1` or `value = true`.",
+        "States what the check examined with an `examined` statement, or says why an empty population must not pass."
+      ]
+    },
+    {
+      "id": "port-a-guard-script",
+      "category": "port-safety",
+      "prompt": "I am porting tools/no-timers.mjs to a vibe-agent-toolkit check. The script walks src/, lower-cases each file name, keeps .ts and .tsx, and fails on any call of the global setTimeout. I plan a map with kinds ['ts'] and include src/**, that emits a row for each CallExpression whose callee is the identifier setTimeout. It passes on our repo, so can I delete the script?",
+      "files": [],
+      "expected_output": "No. A pass on today's tree shows nothing. Run the old script and the check on the same planted files, some that break the rule and some that keep it. kinds ['ts'] with src/** skips every .tsx file without a warning, so add tsx. Globs and kinds are case-sensitive where the script lower-cased. The map's one node form misses other uses, such as passing setTimeout as a value: state the property (each use of the global) and report what the map cannot classify.",
+      "expectations": [
+        "Says not to delete the script yet, because passing on the current tree proves nothing.",
+        "Says to compare the script and the check on the same planted inputs, both ones that must fail and ones that must pass.",
+        "Points out that `kinds: ['ts']` leaves out the `.tsx` files, and that the broad glob gives no warning of it.",
+        "Points out the case-sensitivity difference from the script that lower-cased names.",
+        "Says that matching one node form misses other uses, and that a use the map cannot classify is to be reported and not dropped."
+      ]
+    },
+    {
+      "id": "check-that-passes-on-nothing",
+      "category": "catch-silent-pass",
+      "prompt": "This vibe-agent-toolkit check never reports anything, though I know one workflow pins version 3 as a bare number: sql: SELECT path, line AS finding_line FROM data__values WHERE path GLOB '.github/workflows/*.yml' AND key = 'version' AND NOT (value REGEXP '^[4-9]'). The workflows are routed as data. Why?",
+      "files": [],
+      "expected_output": "The value is a number, and REGEXP answers null for a value that is no text. NOT null is null, so the row is not selected. Cast the value to text or test its type, add an examined statement, and plant a file that must fail.",
+      "expectations": [
+        "Names the cause: `REGEXP` is null for a value that is not text, and `NOT` over null does not select the row.",
+        "Fixes it with `CAST(value AS TEXT) REGEXP ...`, a test on `type`, or a numeric comparison.",
+        "Suggests a planted file that must fail, or an `examined` statement, so that the check cannot pass on nothing again."
+      ]
+    }
+  ]
+}

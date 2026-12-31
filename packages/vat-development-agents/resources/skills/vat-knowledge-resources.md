@@ -1,6 +1,6 @@
 ---
 name: vat-knowledge-resources
-description: Use when working with VAT resource collections, per-directory frontmatter schema validation, link validation, or the vat resources commands. Covers collection configuration, schema mapping, validation modes, querying the resource projection with SQL via `vat resources query`, declaring standing SQL assertions that gate CI via `vat resources check`, and writing maps and reduces for them (`resources.maps`, `resources.reduces`).
+description: Use when working with VAT resource collections, per-directory frontmatter schema validation, link validation, or the vat resources commands. Covers collection configuration, schema mapping, validation modes, querying the resource projection with SQL via `vat resources query`, and the tables, config keys and error codes of `vat resources check`, `resources.maps` and `resources.reduces`.
 ---
 
 # VAT Resources: Collections & Frontmatter Validation
@@ -546,6 +546,9 @@ Three consequences worth knowing:
   a stderr warning, and `checksRun: 0` now means not even a built-in ran.
 
 ### Your own checks
+
+Writing or porting a rule over many files? Load `vibe-agent-toolkit:vat-repo-checks` first: it says whether the rule is SQL, a map, a reduce or a
+script, and which traps let a check pass on nothing.
 
 Declare them under `resources.checks` in `vibe-agent-toolkit.config.yaml` — each is a description
 plus one SQL statement selecting the rows that **VIOLATE** it:

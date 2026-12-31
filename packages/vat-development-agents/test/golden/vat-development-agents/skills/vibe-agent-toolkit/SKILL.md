@@ -2,8 +2,8 @@
 name: vibe-agent-toolkit
 description: Use when starting VAT work or deciding which VAT sub-skill applies.
   Router that points at sub-skills for adoption, skill authoring, audit,
-  distribution, RAG, knowledge resources, skill review, and enterprise org
-  admin.
+  distribution, RAG, knowledge resources, repository checks, skill review, and
+  enterprise org admin.
 ---
 
 # Vibe Agent Toolkit
@@ -20,6 +20,7 @@ Good fits:
 - Validating plugins / skills / marketplaces with `vat audit` before shipping
 - Enforcing frontmatter schemas across large markdown corpora
 - Wiring RAG indexing over a markdown corpus
+- Replacing lint and guard scripts that walk a repository's files with checks
 
 Poor fits:
 
@@ -34,7 +35,8 @@ Poor fits:
 | Writing or revising a SKILL.md — frontmatter, body, references, packagingOptions, validation overrides | `vibe-agent-toolkit:vat-skill-authoring` |
 | `vat audit` on plugins, marketplaces, skills, or settings — including `--compat`, `--exclude`, `--user`, CI use | `vibe-agent-toolkit:vat-audit` |
 | Markdown collections, `resources:` config, frontmatter schema validation, `vat resources validate` | `vibe-agent-toolkit:vat-knowledge-resources` |
-| Asking the resource projection SQL questions (`vat resources query`) or declaring standing SQL assertions that gate CI (`vat resources check`, `--budget`), with maps and reduces of your own | `vibe-agent-toolkit:vat-knowledge-resources` |
+| Writing or porting a lint, guard script or CI check over many files: whether it is SQL, a map, a reduce or a script, and the traps | `vibe-agent-toolkit:vat-repo-checks` |
+| Asking the resource projection SQL questions (`vat resources query`), and the tables, config keys and error codes of `vat resources check`, its maps and its reduces | `vibe-agent-toolkit:vat-knowledge-resources` |
 | `vat build`, `vat verify`, plugin/marketplace layout, npm publishing, postinstall | `vibe-agent-toolkit:vat-skill-distribution` |
 | `vat rag index` / `vat rag query`, **installing the opt-in RAG backends**, embedding providers, vector stores, chunking | `vibe-agent-toolkit:vat-rag` |
 | Pre-publication quality review, `vat skill review`, validation-code triage | `vibe-agent-toolkit:vat-skill-review` |

@@ -16,6 +16,7 @@ reds the plugin output either way).
 | `vat-skill-authoring` | `SKILL.md` files: frontmatter, body structure, references, packagingOptions, validation overrides | Plugin packaging, RAG | — |
 | `vat-audit` | `vat audit` on plugins/marketplaces/skills/settings: `--compat`, `--exclude`, `--user`, CI usage | What to fix (defer elsewhere) | `vat audit` |
 | `vat-knowledge-resources` | Markdown collections, `resources:` config section, frontmatter schemas, validation modes | RAG indexing (separate skill) | `vat resources validate` |
+| `vat-repo-checks` | Writing or porting a lint, guard or CI check over many files: choosing SQL, a map, a reduce or a script; one worked example; the traps | Tables, `resources:` config keys and error codes (knowledge-resources owns); the map and reduce API (`packages/cli/docs/resources.md`) | `vat resources check` |
 | `vat-skill-distribution` | `vat validate`, `vat build`, `vat verify`, plugin/marketplace config, npm publishing, `vat.skills` field | Authoring the SKILL.md itself | `vat validate`, `vat build`, `vat verify` |
 | `vat-rag` | `vat rag index`, `vat rag query`, native embedding/vector store support, extension points | Markdown collection authoring (knowledge-resources owns) | `vat rag` |
 | `vat-skill-review` | Pre-publication review rubric, validation-code reference, best-practices integration | The validators themselves (live in code) | `vat skill review` |

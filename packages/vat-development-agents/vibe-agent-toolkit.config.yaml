@@ -138,6 +138,10 @@ skills:
       test:
         evals: evals/vat-knowledge-resources/evals.json
         model: claude-sonnet-5
+    vat-repo-checks:
+      test:
+        evals: evals/vat-repo-checks/evals.json
+        model: claude-sonnet-5
     vat-skill-distribution:
       test:
         evals: evals/vat-skill-distribution/evals.json

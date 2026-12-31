@@ -1413,6 +1413,8 @@ resources:
       sql: SELECT path, line AS finding_line, length FROM long_lines_raw__long_lines
 ```
 
+The module is given the file's text or tree and its `parameters`, never its path. VAT adds `path` to each row, so a rule about where a file lies is SQL.
+
 - **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the module was
   given) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. A column is `integer`, `real`, `boolean`,
   or `text` with a `max` of up to 1,024 UTF-16 units (`bounded(text, max)` cuts one) or a `oneOf` list; `nullable: true` lets it be null. `<map>__routes` has

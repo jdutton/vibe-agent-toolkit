@@ -484,6 +484,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/*/README.md",
         "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-knowledge-resources.md",
+        "$TURBO_ROOT$/packages/vat-development-agents/resources/skills/vat-repo-checks.md",
         "$TURBO_ROOT$/packages/dev-tools/src/workspace-graph.ts"
       ],
       "outputs": [],
