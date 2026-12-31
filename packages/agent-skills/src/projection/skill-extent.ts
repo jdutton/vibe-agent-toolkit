@@ -316,7 +316,7 @@ const GITIGNORED_FLAGS: Readonly<Record<string, boolean>> = { gitignored: true, 
  * ⚠️ **The gitignore rule is where the two arms stop being symmetric in the
  * no-tracker state, and that is a fact about the WALKER.**
  * `walkLinkGraph`'s branch needs no tracker: with none it spawns `git
- * check-ignore` per target (`readShipping`), so it refuses ignored targets
+ * check-ignore` per document (`askShipping`), so it refuses ignored targets
  * anyway. The closure's only gitignore input is a column a tracker-less
  * population never fills, so the two agree in that state only on a corpus with
  * no gitignored link target.

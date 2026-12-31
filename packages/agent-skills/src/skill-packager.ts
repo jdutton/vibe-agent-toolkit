@@ -719,11 +719,7 @@ async function preparePackage(
     target = DEFAULT_PACKAGING_TARGET,
   } = options;
 
-  // 1. Parse SKILL.md frontmatter and links
-  const parseResult = await parseSkillOrRefuse(skillPath, options.registries.dispatcher);
-  const skillMetadata = extractSkillMetadata(parseResult, skillPath);
-
-  // 2. Find project boundary (config root -> git root -> skill dir).
+  // 1. Find project boundary (config root -> git root -> skill dir).
   // Library callers fall back to the skill directory when canonical
   // findProjectRoot returns null. The CLI command boundary is responsible
   // for any user-facing warning about missing project roots.
@@ -743,17 +739,24 @@ async function preparePackage(
   // root would get issue locations in one coordinate system and a report header in
   // another, with no error anywhere.
   const projectRoot = findProjectRoot(dirname(skillPath)) ?? dirname(skillPath);
+
+  // With no file to leave out, there is no bundle to make, whatever severity the config gives the finding. Asked before the
+  // file is parsed: a parse error quotes the text, and this one's is not to be shown.
+  const skillFile = skillFileOf(skillPath, options.registries);
+  const skillFileRefused = skillFileIssues(skillFile, projectRoot);
+  if (skillFileRefused.length > 0) {
+    const name = basename(dirname(skillPath));
+    throw new SkillPackageChecksFailedError({ outputPath: options.outputPath ?? getDefaultSkillOutputPath(skillPath, name), skill: { name }, files: { root: 'SKILL.md', dependencies: [] }, residue: [], postBuildIssues: skillFileRefused, hasErrors: true });
+  }
+
+  // 2. Parse SKILL.md frontmatter and links
+  const parseResult = await parseSkillOrRefuse(skillPath, options.registries.dispatcher);
+  const skillMetadata = extractSkillMetadata(parseResult, skillPath);
   const skillRoot = dirname(skillPath);
 
   // 2b. Determine output path (decided before any crawl: it is what the run writes).
   const outputPath = options.outputPath ??
     getDefaultSkillOutputPath(skillPath, skillMetadata.name);
-  // With no file to leave out, there is no bundle to make, whatever severity the config gives the finding.
-  const skillFile = skillFileOf(skillPath, options.registries);
-  const skillFileRefused = skillFileIssues(skillFile, projectRoot);
-  if (skillFileRefused.length > 0) {
-    throw new SkillPackageChecksFailedError({ outputPath, skill: skillMetadata, files: { root: 'SKILL.md', dependencies: [] }, residue: [], postBuildIssues: skillFileRefused, hasErrors: true });
-  }
   // What this run writes: the package's output, and whatever the caller's run writes besides —
   // the previous output beside a staged tree included. A crawl fault on, in or above one is the
   // destination's.
@@ -1486,7 +1489,7 @@ function runPostBuildValidation(
     packaged,
     // The built skill IS this run's output, inside the project the check crawls — and so is
     // everything else the run writes (`outputs`, the previous output beside a staged one).
-    { allowLedger, registries, unreadable: 'refuse', outputs, checkUnreferencedFiles: false },
+    { allowLedger, registries, unreadable: 'refuse', outputs, skillFile: 'not-judged', checkUnreferencedFiles: false },
   );
 }
 

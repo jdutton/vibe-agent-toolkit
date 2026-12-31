@@ -17,7 +17,7 @@ import { GitTracker, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { mkdirSyncReal, normalizedTmpdir, createSymlink, symlinkCapability, normalizePath } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fragmentIndex, validateLink } from '../../src/link-validator.js';
+import { fillLinkFacts, fragmentIndex, judgeLink, judgeOptionsFrom, resolveLinkEntries, validateLink } from '../../src/link-validator.js';
 import { isWithinProject } from '../../src/utils.js';
 import { createGitRepo, createLink, linkOptions, setupTempDirTestSuite } from '../test-helpers.js';
 
@@ -74,6 +74,19 @@ async function validateWithGitIgnoreCheck(
     projectRoot,
     skipGitIgnoreCheck: false,
   }));
+}
+
+/** The git commands run while `run` is, by name. */
+async function gitCommandsOf(projectRoot: string, run: () => Promise<unknown>): Promise<string[]> {
+  const trace = safePath.join(projectRoot, '.git/trace');
+  fs.rmSync(trace, { force: true });
+  vi.stubEnv('GIT_TRACE', trace);
+  try {
+    await run();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  return fs.existsSync(trace) ? [...fs.readFileSync(trace, 'utf8').matchAll(/built-in: git (\S+)/g)].map(([, name]) => name ?? '') : [];
 }
 
 describe('isWithinProject', () => {
@@ -245,7 +258,23 @@ describe('validateLink - git-ignore safety', () => {
     expect(`${issue?.message ?? ''} ${issue?.fix ?? ''}`).not.toMatch(/ship|`files:`|dest:/);
   });
 
-  it('asks git nothing of a linked folder, or of a file its listing holds, with a tracker', async () => {
+  it('asks git once about every ignored file that is linked to, whatever document links to it', async () => {
+    const { projectRoot, sourceFile } = await setupGitProject(suite.tempDir);
+    const names = Array.from({ length: 12 }, (_, nth) => `n${String(nth)}.md`);
+    for (const name of names) fs.writeFileSync(safePath.join(projectRoot, 'ignored', name), '# N\n');
+    const options = linkOptions({ projectRoot, skipGitIgnoreCheck: false });
+    const entries = names.map((name, nth) => ({ link: createLink('local_file', `../ignored/${name}`, 'x', 1), sourceFilePath: nth % 2 === 0 ? sourceFile : safePath.join(projectRoot, 'docs/public.md') }));
+    const codes: (string | undefined)[] = [];
+    const commands = await gitCommandsOf(projectRoot, async () => {
+      const resolved = resolveLinkEntries(entries, projectRoot);
+      const judge = judgeOptionsFrom(options, await fillLinkFacts(resolved, options.fsCache, options));
+      codes.push(...resolved.map((entry) => judgeLink(entry, fragmentIndex(), judge)?.code));
+    });
+    expect(codes).toEqual(names.map(() => 'LINK_TO_GITIGNORED'));
+    expect(commands).toEqual(['ls-files', 'check-ignore']);
+  });
+
+  it('asks git no more than what its index holds of a linked folder, or of a file its listing holds, with a tracker', async () => {
     const { projectRoot, sourceFile } = await setupGitProject(suite.tempDir);
     const folders = ['a', 'b', 'c', 'ignored'];
     for (const folder of folders) mkdirSyncReal(safePath.join(projectRoot, folder), { recursive: true });
@@ -253,17 +282,13 @@ describe('validateLink - git-ignore safety', () => {
     runGitOrThrow(['add', '.'], { cwd: projectRoot });
     const gitTracker = new GitTracker(projectRoot);
     await gitTracker.initialize();
-    // Git writes every command it runs here.
-    const trace = safePath.join(projectRoot, '.git/trace');
-    vi.stubEnv('GIT_TRACE', trace);
     const codes: (string | undefined)[] = [];
-    for (const folder of folders) codes.push((await validateLink(createLink('local_file', `../${folder}`, 'x', 1), sourceFile, fragmentIndex(), linkOptions({ projectRoot, skipGitIgnoreCheck: false, gitTracker })))?.code);
-    codes.push((await validateLink(createLink('local_file', '../a/f.md', 'x', 1), sourceFile, fragmentIndex(), linkOptions({ projectRoot, skipGitIgnoreCheck: false, gitTracker })))?.code);
-    expect(codes).toEqual([undefined, undefined, undefined, 'LINK_TO_GITIGNORED', undefined]);
-    expect(fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8') : '').toBe('');
-    await validateWithGitIgnoreCheck(sourceFile, '../a', projectRoot);
-    expect(fs.readFileSync(trace, 'utf8'), 'the trace sees a git command').toContain('check-ignore');
-    vi.unstubAllEnvs();
+    const commands = await gitCommandsOf(projectRoot, async () => {
+      for (const href of [...folders.map((folder) => `../${folder}`), '../a/f.md', '../b/f.md']) codes.push((await validateLink(createLink('local_file', href, 'x', 1), sourceFile, fragmentIndex(), linkOptions({ projectRoot, skipGitIgnoreCheck: false, gitTracker })))?.code);
+    });
+    expect(codes).toEqual([undefined, undefined, undefined, 'LINK_TO_GITIGNORED', undefined, undefined]);
+    expect(commands).toEqual(['ls-files']);
+    expect(await gitCommandsOf(projectRoot, () => validateWithGitIgnoreCheck(sourceFile, '../a', projectRoot))).toContain('check-ignore');
   });
 
   it('should handle files matching gitignore patterns', async () => {

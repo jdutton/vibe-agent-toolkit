@@ -51,7 +51,7 @@
  * ⚠️ **And the arms are not equal in the no-tracker state, which is a fact about
  * the WALKER and is stated here so it is not read as absent.** `walkLinkGraph`'s
  * gitignore branch does not need a tracker: with none it spawns
- * `git check-ignore` per target (`readShipping`), so it still refuses ignored
+ * `git check-ignore` per document (`askShipping`), so it still refuses ignored
  * targets. The closure cannot, because its only gitignore input is a column that
  * a tracker-less population never fills. The two therefore agree in the
  * no-tracker state only on a corpus with no gitignored link targets — which is

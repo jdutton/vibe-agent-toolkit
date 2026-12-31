@@ -10,7 +10,7 @@ import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { configure, LINKS, marksBySkill, OPEN, openFor, plantTree, type Run, runVat, skillText } from '../helpers/shipped-bytes.js';
+import { configure, LINKS, marksBySkill, OPEN, openFor, plantTree, type Run, runInProject, skillText } from '../helpers/shipped-bytes.js';
 import { commitTestFixture } from '../test-helpers.js';
 
 import { writeFileTree } from './test-common.js';
@@ -67,7 +67,7 @@ describe.skipIf(LINKS === null)('what a refusal says to do', () => {
   const scratch = tempDirTracker('vat-what-a-refusal-says-to-do-');
   let temp = '';
   let project = '';
-  const vat = (...args: string[]): Promise<Run> => runVat(args, { cwd: project, out: safePath.join(project, 'dist'), cache: safePath.join(temp, 'cache') });
+  const vat = (...args: string[]): Promise<Run> => runInProject(temp, args);
   const texts = (when: 0 | 1): Record<string, string> => Object.fromEntries(Object.entries(CASES).filter(([name]) => name !== 'itself')
     .map(([name, { text }]) => [`skills/${name}/SKILL.md`, skillText(name, text === undefined ? 'Hi' : `[it](${text[when]})`)]));
 

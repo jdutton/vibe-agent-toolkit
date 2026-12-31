@@ -1,6 +1,8 @@
 /** Each banned call, planted in a folder that ships and in one that does not, as this repository's own blocks apply the rule. */
 
 import tsparser from '@typescript-eslint/parser';
+import * as archive from '@vibe-agent-toolkit/utils/archive';
+import * as io from '@vibe-agent-toolkit/utils/io';
 import { Linter } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
@@ -20,6 +22,25 @@ function found(code: string, filename: string): (string | undefined)[] {
     ...Object.entries(SHIPPING_FUNCTIONS).map(([file, functions]) => ({ files: [file], rules: allowing(functions) })),
   ], { filename }).filter(({ ruleId }) => ruleId === 'ship/it').map(({ messageId }) => messageId);
 }
+
+/**
+ * The functions of `utils` that put no file, nor a name for one, where it was not. `applyTreePlan` does, and the rule judges
+ * the plan it is given. The rest that write make folders, VAT's own state or a file's mode.
+ */
+const NOT_WRITERS = `
+  ArchiveEntryReadError ArchiveRefusedError CopyLinkEscapesSourceError DirectorySpellingIndex DirectoryWalkRevisitedError FollowedWalk FsLookupCache TreeRollbackIncompleteError applyTreePlan
+  applyTreePlanOrLeftover archiveEntryRefusal assertLocalChain assumeProjectRoot canonicalPath changeDirectory chmod contentAnswer currentDirectory direntKindFollowing direntKindFollowingSync
+  disposeTempDir disposeTempDirAfterFailure disposeTempDirSync dynamicImportPath ensureTimingDirectory entryIdentities entryPresentAs entryPresentIn envSnapshot exceedsDecodableLength
+  existsSync fileContentHash fillPathSpellings fillRealpaths findConfigFile findNodeWorkspaceRoot findProjectRoot foldsCase followedKind followedKindSync followedRealpath followedRealpathSync
+  followedStat followedStatSync fsBoundary homeDirectory isInsideByIdentity isLinkChainRefusedError isParkedTreeEntry isTreeChangeResidue isUnderRoot isWithinUnder libraryCall listArchive
+  lstat lstatSync makeDirectoryUnder markVatCacheRoot mkdir mkdirSync mkdirSyncReal mkdirSyncRealAs mkdtemp modelCacheDirectory normalizePath normalizeTimingDirectory normalizedTmpdir
+  openArchive openForReading openForReadingSync openOnceSync opendirNamesSync operatorEnvironment operatorUserName pathPresent pathSpellingFrom planTreeChanges proveTreeReadable
+  readArchiveFile readDecodableBytes readEnv readFile readFileForText readFileSync readOperatorEnv readRegularFile readTextContent readTextContentSync readTimingProcess readdir readdirSync
+  readlink readlinkSync realpath realpathNative realpathNativeSync realpathRowFrom realpathSync recogniseVatCacheRoot refuseEscapingLinks refuseSharedTempState requireConfirmedAbsent
+  requireFollowedStat requireFollowedStatSync requireTestScratch resetProjectRootCaches resolveAssetReference resolveFromImportMeta resolvePackage rm rmSync rmdir sameEntry setEnv
+  spellingWalkRoot stat statSync statWalkedTo symlinkCapability tempDirectoryName transientRefusalClause treeChain treeContainment unlink unlinkSync untrustedLinkRefusal untrustedTextRefusal
+  vatCacheRoot vatLinkCacheDirectory walkedPlaceSync win32FoldedName withPlaceKindSnapshot withTempDir withWalkPlaceKindSnapshot withoutPlaceKindSnapshot writeTimingDump
+`.trim().split(/\s+/);
 
 /** One name in each form that puts it to use: a call, and what hands it on or gives it another name. */
 const FORMS: Readonly<Record<string, string>> = {
@@ -45,6 +66,11 @@ const FORMS: Readonly<Record<string, string>> = {
 };
 
 describe('ship/judged-copies-only', () => {
+  it('knows of each function utils exports whether it writes', () => {
+    const exported = Object.entries({ ...io, ...archive }).flatMap(([name, value]) => (typeof value === 'function' ? [name] : []));
+    expect(new Set(exported.filter((name) => !WRITES.includes(name)))).toEqual(new Set(NOT_WRITERS));
+  });
+
   it.each(WRITES)('reports %s, called, of a module and handed on, where VAT ships and nowhere else', (name) => {
     for (const code of [`import { ${name} } from 'x'; ${name}('a', 'b');`, `import { outside } from 'x'; outside.${name}('a');`, `import { ${name} } from 'x'; each(${name});`]) {
       expect(LINTED.map((file) => found(code, file))).toEqual(LINTED.map(() => ['write']));

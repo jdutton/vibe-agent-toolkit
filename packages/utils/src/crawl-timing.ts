@@ -288,9 +288,9 @@ export const CRAWL_WALKER_ID = 'walk-link-graph:walk';
 /**
  * Synthetic contributor id for the link walker's gitignore oracle.
  *
- * Charged on the MISS path only: `WalkState.shippingFacts` memoizes the answer
- * within one walk, and a memo hit costs nothing worth a bracket. So `calls` here
- * counts questions to `whetherShips`, not the number of times the cascade asked.
+ * One document's targets are one question, and a target `WalkState.shippingFacts`
+ * already holds is not asked about again. So `calls` here counts questions to
+ * `whetherEachShips`, not the targets.
  */
 export const CRAWL_WALKER_GITIGNORE_ID = 'walk-link-graph:gitignore';
 

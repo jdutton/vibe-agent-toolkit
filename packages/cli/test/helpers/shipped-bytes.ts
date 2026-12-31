@@ -92,6 +92,12 @@ export async function runVat(args: string[], { cwd, out, cache }: { cwd: string;
   return { status, findings: findingsOf(stdout), said: stdout + stderr, shipped: marksIn(out) };
 }
 
+/** Runs `vat` in the folder `project` of `temp`, whose build is in its `dist`. */
+export function runInProject(temp: string, args: string[]): Promise<Run> {
+  const cwd = safePath.join(temp, 'project');
+  return runVat(args, { cwd, out: safePath.join(cwd, 'dist'), cache: safePath.join(temp, 'cache') });
+}
+
 /** The run ended with `status`, and neither what it wrote nor what it said holds a file that may not ship. */
 export function expectRefused({ status, said, shipped }: Run, code: number): void {
   expect(status, said).toBe(code);

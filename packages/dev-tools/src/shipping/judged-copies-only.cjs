@@ -26,20 +26,22 @@ const SHIPPING_FILES = {
 
 /**
  * The functions that may write: each package's judged copy and its one writer of composed text, the copy of a tree of VAT's
- * own, a report written to the file a user names, and a skill installed on the user's machine.
+ * own, a report written to the file a user names, and a skill or plugin unpacked or installed on the user's machine.
  */
 const SHIPPING_FUNCTIONS = {
   'packages/agent-skills/src/bundle-copy.ts': ['copyIntoBundle', 'writeComposed'],
   'packages/cli/src/utils/marketplace-io.ts': ['copyFileIntoMarketplace', 'writeComposed', 'copyTreeIntoMarketplace'],
   'packages/cli/src/utils/document-writer.ts': ['writeArtifactFile'],
-  'packages/cli/src/utils/install-plan.ts': ['skillCopyChange'],
+  'packages/cli/src/utils/install-plan.ts': ['skillCopyChange', 'extractSkillZip'],
+  'packages/cli/src/commands/claude/plugin/helpers.ts': ['downloadNpmPackage'],
+  'packages/cli/src/commands/skills/source-resolvers.ts': ['extractTarballToTemp'],
 };
 
 /** What puts bytes, or a name for them, where they were not. */
 const WRITES = [
   'appendFile', 'appendFileSync', 'copyFile', 'copyFileSync', 'copyRegularFile', 'copyTree', 'copyTreeIntoMarketplace', 'cp', 'cpSync', 'createSymlink', 'createSymlinkAsync',
-  'createWriteStream', 'link', 'linkSync', 'rename', 'renameFileAtomic', 'renameFileAtomicAs', 'renameSync', 'replaceFile', 'symlink', 'symlinkSync', 'writeFile', 'writeFileSync', 'writeFileUnder',
-  'zipOfDirectory',
+  'createWriteStream', 'extractArchive', 'link', 'linkSync', 'rename', 'renameFileAtomic', 'renameFileAtomicAs', 'renameSync', 'replaceFile', 'symlink', 'symlinkSync', 'writeFile', 'writeFileSync', 'writeFileUnder',
+  'zipOfArchive', 'zipOfDirectory',
 ];
 const IN_MARKETPLACE = /[/\\]commands[/\\]claude[/\\]marketplace[/\\]/;
 

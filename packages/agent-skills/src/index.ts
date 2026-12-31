@@ -130,6 +130,7 @@ export {
 export { describeIssues } from './validators/describe-issues.js';
 export { manifestReadFailure, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
 export { validateSkill } from './validators/skill-validator.js';
+export { skillFileIssues, skillFileOf } from './refused-files.js';
 export { validateInstalledPluginsRegistry, validateKnownMarketplacesRegistry } from './validators/registry-validator.js';
 export {
   projectConfigOrNone,

@@ -45,6 +45,7 @@ export function validateForPackagingInRun(
     validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, 'source', {
       unreadable: 'refuse',
       outputs: [],
+      skillFile: 'ships',
       checkUnreferencedFiles: false,
       registries,
     }));

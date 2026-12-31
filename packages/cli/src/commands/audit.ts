@@ -595,6 +595,7 @@ async function validateDeclaredSkill(
     unreadable: degradingRegistry(root, logger, options.unread),
     // An audit only reads the trees it scans.
     outputs: [],
+    skillFile: 'ships',
     checkUnreferencedFiles: checkUnreferencedFiles && { isDeclaredSkill: await resolveIsDeclaredSkill(root, discovery, options.registries) },
     locationRoot,
     // The project's declared eval suites, memoized per config root: no skill's report

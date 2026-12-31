@@ -5,7 +5,7 @@ import { DeferredArtifacts } from '@vibe-agent-toolkit/resources';
 import type { ResourceLink, ResourceMetadata, SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, FS_FAULT_CODE, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import type { ShippingRefusal } from '@vibe-agent-toolkit/utils/git';
+import type { ShippingAnswer, ShippingQuestion, ShippingRefusal } from '@vibe-agent-toolkit/utils/git';
 import { withPlaceKindSnapshot, createSymlink, mkdirSyncReal, symlinkCapability, withoutPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 import { __readCrawlTimingSnapshot, __setCrawlTimingForTest, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,17 +15,19 @@ import { walkLinkGraph, type ExcludeRule, type WalkableRegistry, type WalkLinkGr
 
 import { setupTempDir } from './test-helpers.js';
 
-// Mock whetherShips: a target ships unless a test says otherwise
+// Mock whetherShips: a target ships unless a test says otherwise. `whetherEachShips` asks it of each path.
 vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const one = vi.fn((path: string, _: ShippingQuestion): ShippingAnswer => ({ from: path }));
   return {
     ...actual,
-    whetherShips: vi.fn((path: string) => ({ from: path })),
+    whetherShips: one,
+    whetherEachShips: vi.fn((paths: readonly string[], question: ShippingQuestion) => paths.map((path) => one(path, question))),
   };
 });
 
 // Import after mock setup so we get the mocked version
-const { shippingRefusalText, whetherShips } = await import('@vibe-agent-toolkit/utils/git');
+const { shippingRefusalText, whetherEachShips, whetherShips } = await import('@vibe-agent-toolkit/utils/git');
 
 // ============================================================================
 // Constants
@@ -1255,12 +1257,15 @@ describe('walkLinkGraph', () => {
      */
     it.each([['ignored', IGNORED, FAN_IN_LINKER_IDS.length], ['ships', undefined, 0]] as const)('asks once about a target three documents link: %s', (_, answer, refused) => {
       const { root, skillPath, sharedPath, registry } = createFanInGitignoredFixture();
+      vi.mocked(whetherEachShips).mockClear();
       vi.mocked(whetherShips).mockClear().mockImplementation((path) => (path === sharedPath && answer !== undefined ? answer : { from: path }));
 
       const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({ projectRoot: root, skillRootPath: skillPath }));
 
       expect(result.excludedReferences.map(r => r.path)).toEqual(Array.from({ length: refused }, () => sharedPath));
       expect(vi.mocked(whetherShips).mock.calls.filter(([path]) => path === sharedPath)).toHaveLength(1);
+      // SKILL.md's three targets are one question.
+      expect(vi.mocked(whetherEachShips).mock.calls.map(([paths]) => paths.length)).toEqual([FAN_IN_LINKER_IDS.length, 1]);
     });
   });
 
@@ -1839,10 +1844,10 @@ describe('walkLinkGraph', () => {
       expect(timedCalls(CRAWL_WALKER_ID)).toBe(1);
     });
 
-    it('charges the gitignore oracle per READ, not per ask', () => {
+    it('charges the gitignore oracle per question, not per target', () => {
       __setCrawlTimingForTest(getTempDir());
       const { root, skillPath, registry } = createOnDiskChain();
-      vi.mocked(whetherShips).mockClear();
+      vi.mocked(whetherEachShips).mockClear();
 
       walkLinkGraph(SKILL_ID, registry, {
         maxDepth: 5,
@@ -1853,12 +1858,9 @@ describe('walkLinkGraph', () => {
         faultSide: SOURCE_SIDE,
       });
 
-      // The chain has two existing, non-excluded targets, so the cascade reaches
-      // its last branch twice — and the memo means each is asked of the oracle
-      // once. The row must equal the oracle reads the stub actually served: an
-      // instrument that counted memo hits would report a number no `git
-      // check-ignore` spawn corresponds to.
-      const asked = vi.mocked(whetherShips).mock.calls.length;
+      // The row must equal the questions the stub served: an instrument that
+      // counted targets would report a number no git command corresponds to.
+      const asked = vi.mocked(whetherEachShips).mock.calls.length;
       expect(asked).toBeGreaterThan(0);
       expect(timedCalls(CRAWL_WALKER_GITIGNORE_ID)).toBe(asked);
     });

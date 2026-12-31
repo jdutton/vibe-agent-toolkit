@@ -84,9 +84,9 @@ vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
   const actual = await importOriginal<typeof UtilsGitModule>();
   return {
     ...actual,
-    whetherShips: (path: string, question: UtilsGitModule.ShippingQuestion) => {
-      if (question.gitTracker === undefined) gitIgnoreQueries.push(path);
-      return actual.whetherShips(path, question);
+    whetherEachShips: (paths: readonly string[], question: UtilsGitModule.ShippingQuestion) => {
+      if (question.gitTracker === undefined) gitIgnoreQueries.push(...paths);
+      return actual.whetherEachShips(paths, question);
     },
   };
 });

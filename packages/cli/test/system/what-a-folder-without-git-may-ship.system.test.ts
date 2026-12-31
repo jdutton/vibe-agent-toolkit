@@ -9,8 +9,10 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { configure, expectRefused, IGNORED, LINKS, marksBySkill, OPEN, openFor, OUTSIDE, plantTree, type Run, runVat, SECRET, skillText } from '../helpers/shipped-bytes.js';
+import { configure, expectRefused, IGNORED, LINKS, marksBySkill, OPEN, openFor, OUTSIDE, plantTree, type Run, runInProject, SECRET, skillText } from '../helpers/shipped-bytes.js';
 import { commitTestFixture } from '../test-helpers.js';
+
+import { writeFileTree } from './test-common.js';
 
 const scratch = tempDirTracker('vat-what-a-folder-without-git-may-ship-');
 
@@ -18,6 +20,7 @@ const scratch = tempDirTracker('vat-what-a-folder-without-git-may-ship-');
 const CASES: Readonly<Record<string, { readonly text: string; readonly at?: string } | { readonly entry: string }>> = {
   'clone-link': { text: 'a.txt' },
   'clone-text': { text: '../../hidden/t.txt' },
+  'clone-untracked': { text: '../../loose.txt' },
   'clone-entry': { entry: 'clone/l.txt' },
   'beside-entry': { entry: '../shared/l.txt' },
   'beside-pattern': { entry: '../shared/*' },
@@ -26,7 +29,7 @@ const CASES: Readonly<Record<string, { readonly text: string; readonly at?: stri
   'folder-link': { entry: 'by-link.txt' },
 };
 const REFUSED: Readonly<Record<string, string>> = {
-  'clone-link': IGNORED, 'clone-text': IGNORED, 'clone-entry': IGNORED, 'beside-entry': OUTSIDE, 'beside-pattern': OUTSIDE, 'git-installed': OUTSIDE,
+  'clone-link': IGNORED, 'clone-text': IGNORED, 'clone-untracked': OUTSIDE, 'clone-entry': IGNORED, 'beside-entry': OUTSIDE, 'beside-pattern': OUTSIDE, 'git-installed': OUTSIDE,
 };
 const SHIPS = Object.keys(CASES).filter((name) => !(name in REFUSED));
 
@@ -43,7 +46,7 @@ const configOf = (skills: readonly string[]): string => JSON.stringify({
 describe.skipIf(LINKS === null)('what a project in no repository may ship', () => {
   let temp = '';
   let project = '';
-  const vat = (args: string[]): Promise<Run> => runVat(args, { cwd: project, out: safePath.join(project, 'dist'), cache: safePath.join(temp, 'cache') });
+  const vat = (args: string[]): Promise<Run> => runInProject(temp, args);
 
   beforeAll(() => {
     temp = scratch.create();
@@ -64,6 +67,7 @@ describe.skipIf(LINKS === null)('what a project in no repository may ship', () =
       'project/node_modules/lib': '../../lib',
     });
     commitTestFixture(safePath.join(project, 'clone'));
+    writeFileTree(project, { 'clone/loose.txt': `${SECRET}\n` });
     commitTestFixture(safePath.join(temp, 'lib'));
     appendFileSync(safePath.join(temp, 'lib/.git/config'), `# ${SECRET}\n`);
   });

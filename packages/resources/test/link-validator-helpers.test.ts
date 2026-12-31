@@ -7,9 +7,9 @@
  */
 
 import { issueLocation } from '@vibe-agent-toolkit/utils';
-import { type ShippingRefusal, whetherShips } from '@vibe-agent-toolkit/utils/git';
+import type { ShippingRefusal } from '@vibe-agent-toolkit/utils/git';
 import { type RealpathTable } from '@vibe-agent-toolkit/utils/io';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { DeferredArtifacts } from '../src/deferred-artifacts.js';
 import {
@@ -24,8 +24,6 @@ import {
   type GitIgnoreCheckOptions,
 } from '../src/link-validator.js';
 import type { ResourceLink } from '../src/types.js';
-
-vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), whetherShips: vi.fn((path: string) => ({ from: path })) }));
 
 function makeLink(href: string, line = 1): ResourceLink {
   return { type: 'local_file', href, text: 'link', line, nodeType: 'link' };
@@ -58,12 +56,16 @@ const REALPATHS: RealpathTable = new Map(
 );
 
 function makeOptions(overrides: Partial<GitIgnoreCheckOptions> = {}): GitIgnoreCheckOptions {
-  return { projectRoot: PROJECT_ROOT, realpaths: REALPATHS, ...overrides };
+  return { projectRoot: PROJECT_ROOT, realpaths: REALPATHS, shipping: new Map([...SHIPPING, ...refusedRows]), ...overrides };
 }
+
+/** The filled shipping column: every file these tests judge may ship, but for what {@link refuseOnly} says. */
+const SHIPPING: GitIgnoreCheckOptions['shipping'] = new Map([SOURCE, TARGET_FOO, TARGET_SECRET].map((path) => [path, 'ships']));
+const refusedRows = new Map<string, ShippingRefusal>();
 
 /** One file may not ship. */
 function refuseOnly(refused: string, why: ShippingRefusal['why'], byLink = false, askGitIn?: string): void {
-  vi.mocked(whetherShips).mockImplementation((path) => (path === refused ? { why, namedBy: 'document', ...(byLink && { link: refused }), ...(askGitIn !== undefined && { askGitIn }) } : { from: path }));
+  refusedRows.set(refused, { why, namedBy: 'document', ...(byLink && { link: refused }), ...(askGitIn !== undefined && { askGitIn }) });
 }
 
 /** A DeferredArtifacts model whose only entry's `dest` is `relPath` (project-root-relative). */
@@ -426,7 +428,7 @@ describe('checkAnchor', () => {
 });
 
 describe('gitIgnoreSafetyIssue', () => {
-  afterEach(() => { vi.mocked(whetherShips).mockImplementation((path) => ({ from: path })); });
+  afterEach(() => { refusedRows.clear(); });
 
   it.each([
     ['no-answer', true, 'LINK_TARGET_UNREADABLE', 'git gave no answer about'],
@@ -463,7 +465,7 @@ describe('gitIgnoreSafetyIssue', () => {
   });
 
   it('returns null when projectRoot is undefined', () => {
-    // An EMPTY realpath table on purpose: with no project root the check must
+    // EMPTY tables on purpose: with no project root the check must
     // return before it reads the column, which is exactly what lets the fill
     // leave it empty in this configuration. A throw here would mean the gate and
     // the fill had drifted apart.
@@ -471,6 +473,7 @@ describe('gitIgnoreSafetyIssue', () => {
       gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, {
         skipGitIgnoreCheck: false,
         realpaths: new Map(),
+        shipping: new Map(),
       }),
     ).toBeNull();
   });

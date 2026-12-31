@@ -14,29 +14,23 @@
  * - Ignored files CAN link to non-ignored files (no error)
  * - External resources (outside project) skip git-ignore checks
  *
- * **Two passes, not one — and the fill is still not finished.**
+ * **Two passes, not one.**
  *
  * The fill pass ({@link fillLinkFacts}) resolves every link once
  * ({@link resolveLinkEntries}), names the local targets
  * ({@link linkTargets}), and materialises two columns over them concurrently:
  * how every component of each resolved path is spelled on disk
  * (`fillPathSpellings`) and their canonical paths (`fillRealpaths`, together
- * with the project root). The judge pass ({@link judgeLink}) is synchronous and
+ * with the project root). A third follows from those: why each may not ship, git
+ * asked about all of them together ({@link shippingOf}). The judge pass ({@link judgeLink}) is synchronous and
  * does **no directory listing, no href resolution and no realpath** — every one
- * of those facts travels to it, the two columns in {@link LinkFactTables} and
+ * of those facts travels to it, the columns in {@link LinkFactTables} and
  * the resolution on the entry.
  *
  * ⚠️ **The judge is still not I/O-free, and no comment in this file may claim it
- * is.** One fact judgement needs remains unfilled, and it is read at judgement
- * time through a direct import rather than through anything the judge is handed:
- *
- * - `whetherShips` — asked by {@link gitIgnoreSafetyIssue} of every existing local
- *   target unless `skipGitIgnoreCheck` is set. It states what it costs.
- *
- * That is the next column the fill should grow (ledger entry D9), and it is
- * explicitly not part of the realpath change. Until it is filled, judging a
- * corpus does interleave I/O — just far less of it, and never a `readdir` and
- * never a `realpath`.
+ * is.** {@link gitIgnoreSafetyIssue} asks at judgement time whether git ignores a
+ * FOLDER, or a target the system would not show: a lookup where there is a
+ * `GitTracker`, for most paths, and a git command where there is none.
  *
  * {@link validateLink} is the one-shot composition for a caller with a single
  * link.
@@ -44,7 +38,7 @@
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, issueLocation, linkResolutionFault, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
-import { type GitTracker, isGitIgnored, type ShippingQuestion, type ShippingRefusal, shippingRefusalWords, whetherShips } from '@vibe-agent-toolkit/utils/git';
+import { type GitTracker, isGitIgnored, type ShippingRefusal, shippingRefusalWords, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DeferredArtifacts } from './deferred-artifacts.js';
@@ -215,9 +209,9 @@ export function linkTargets(resolved: Iterable<ResolvedLinkEntry>): PathSpelling
 }
 
 /**
- * The pass-1′ columns the judge reads. Fill both with {@link fillLinkFacts}.
+ * The pass-1′ columns the judge reads. Fill them with {@link fillLinkFacts}.
  *
- * ⚠️ **A missing row in either table THROWS**, by design (`pathSpellingFrom`,
+ * ⚠️ **A missing row in any table THROWS**, by design (`pathSpellingFrom`,
  * `realpathRowFrom`): a divergence between the filled set and the judged set is a
  * programming error, and a crash names it — where a silent recompute would only
  * make the run slower and a `null` degradation would answer wrongly. The
@@ -254,7 +248,15 @@ export interface LinkFactTables {
    * path.
    */
   realpaths: RealpathTable;
+  /**
+   * The shipping column: what each target in the project is ({@link Shipping}), and each file that links to one something
+   * is to be said of. Empty whenever {@link needsRealpathColumn} is false.
+   */
+  shipping: ReadonlyMap<string, Shipping>;
 }
+
+/** A folder, a file that may ship, or why a file may not. */
+export type Shipping = 'folder' | 'ships' | ShippingRefusal;
 
 /**
  * What the judge reads: the filled columns, plus the policy.
@@ -266,7 +268,7 @@ export interface LinkFactTables {
  *
  * ⚠️ **Withholding the handle does not make the judge I/O-free, and this type
  * must not be read as claiming it does.** The judge's own module imports
- * `whetherShips` directly, so {@link gitIgnoreSafetyIssue} can still run git
+ * `isGitIgnored` directly, so {@link gitIgnoreSafetyIssue} can still run git
  * without asking this bag for anything. See the module docblock.
  */
 export interface JudgeLinkOptions extends LinkFactTables {
@@ -369,11 +371,11 @@ export function unreadableTargetsFrom(log: NotAdmittedLog): UnreadableTargets {
 export type LinkPolicyOptions = Omit<JudgeLinkOptions, keyof LinkFactTables>;
 
 /**
- * What {@link gitIgnoreSafetyIssue} reads: the policy plus the one filled column
+ * What {@link gitIgnoreSafetyIssue} reads: the policy plus the filled columns
  * it consumes. Spelled as its own type so the check's dependency on a *filled
  * table* is visible in its signature rather than buried in its body.
  */
-export type GitIgnoreCheckOptions = LinkPolicyOptions & Pick<LinkFactTables, 'realpaths'>;
+export type GitIgnoreCheckOptions = LinkPolicyOptions & Pick<LinkFactTables, 'realpaths' | 'shipping'>;
 
 /**
  * What the one-shot composition reads: the judge's options, minus the table it
@@ -482,13 +484,13 @@ export function needsRealpathColumn<
  *
  * @param resolved - Entries already carrying their resolutions
  * @param fsCache - Per-run lookup cache (one instance per validation run)
- * @param policy - The judge's policy, read only through {@link needsRealpathColumn}
- * @returns Both columns, filled over the same target set
+ * @param policy - The judge's policy
+ * @returns The columns, filled over the same target set
  */
 export async function fillLinkFacts(
   resolved: readonly ResolvedLinkEntry[],
   fsCache: FsLookupCache,
-  policy: { projectRoot?: string | undefined; skipGitIgnoreCheck?: boolean | undefined },
+  policy: { projectRoot?: string | undefined; skipGitIgnoreCheck?: boolean | undefined; gitTracker?: GitTracker | undefined },
 ): Promise<LinkFactTables> {
   const targets = linkTargets(resolved);
 
@@ -500,7 +502,40 @@ export async function fillLinkFacts(
   ]);
   if (policy.projectRoot !== undefined) refuseUnresolvedRoot(realpaths, policy.projectRoot);
 
-  return { spellings, realpaths };
+  return { spellings, realpaths, shipping: needsRealpathColumn(policy) ? shippingOf(resolved, realpaths, policy) : new Map() };
+}
+
+/**
+ * What each target in the project is, and each file that links to one something is to be said of: git is asked about all the
+ * targets together, then about those files.
+ */
+function shippingOf(
+  resolved: readonly ResolvedLinkEntry[],
+  realpaths: RealpathTable,
+  { projectRoot, gitTracker }: { projectRoot: string; gitTracker?: GitTracker | undefined },
+): Map<string, Shipping> {
+  const rows = new Map<string, Shipping>();
+  const ask = (paths: Iterable<string>): void => {
+    const files = [...new Set(paths)].filter((path) => !rows.has(path));
+    for (const [at, answer] of whetherEachShips(files, { projectRoot, namedBy: 'document', gitTracker }).entries()) {
+      rows.set(files[at] ?? '', 'why' in answer ? answer : 'ships');
+    }
+  };
+  const isFaulted = (target: string): boolean => realpathRowFrom(realpaths, target).fault !== null;
+  const inProject = linkTargets(resolved).filter(({ target }) => isWithinProjectFrom(realpaths, target, projectRoot));
+  const targets = new Set(inProject.map(({ target }) => target));
+  // Nothing ships from here, so a folder is asked about by the path as written alone.
+  for (const target of targets) if (!isFaulted(target) && isFolder(target, projectRoot)) rows.set(target, 'folder');
+  ask(targets);
+  ask(inProject.filter(({ target }) => rows.get(target) !== 'ships' || isFaulted(target)).map(({ referrer }) => referrer));
+  return rows;
+}
+
+/** A row of the shipping column. One that is missing was never filled, which is a defect. */
+function shippingRowFrom(shipping: LinkFactTables['shipping'], path: string): Shipping {
+  const row = shipping.get(path);
+  if (row === undefined) throw new Error(`No shipping row for "${path}". Fill it with fillLinkFacts() before judging.`);
+  return row;
 }
 
 /**
@@ -537,6 +572,7 @@ export function judgeOptionsFrom(
   return {
     spellings: tables.spellings,
     realpaths: tables.realpaths,
+    shipping: tables.shipping,
     ...(options?.projectRoot !== undefined && { projectRoot: options.projectRoot }),
     ...(options?.skipGitIgnoreCheck !== undefined && {
       skipGitIgnoreCheck: options.skipGitIgnoreCheck,
@@ -562,10 +598,8 @@ export function judgeOptionsFrom(
  * registry, frontmatter validation) call this directly; {@link validateLink} is
  * the ad-hoc entry point that resolves and fills for one link first.
  *
- * ⚠️ **It is still not I/O-free.** With `skipGitIgnoreCheck` unset and a
- * `projectRoot` set, every *existing* local target reaches
- * {@link gitIgnoreSafetyIssue}, which asks `whetherShips`: the last unfilled
- * column (ledger entry D9), and it is not addressed here.
+ * ⚠️ **It is still not I/O-free**: {@link gitIgnoreSafetyIssue} can ask whether git
+ * ignores a folder, or a target the system would not show.
  *
  * @param entry - The link, its source file, and its one resolution
  * @param fragmentsByFile - Fragment index: file path → set of valid fragments (markdown slugs + HTML id/name)
@@ -956,15 +990,14 @@ export function deferredArtifactIssue(
  * gitignored target. Returns a ValidationIssue when this rule is violated,
  * null otherwise (including when checks are disabled or out of scope).
  *
- * **The containment test is a table read, not a syscall** — hence
+ * **The containment test and the shipping answer are table reads** — hence
  * {@link GitIgnoreCheckOptions} rather than {@link LinkPolicyOptions}. The gate
  * it opens on is {@link needsRealpathColumn}, the same predicate
- * {@link fillLinkFacts} uses to decide whether to populate that column: when it
- * is false this returns before touching `options.realpaths`, and the table it
- * would have read is legitimately empty.
+ * {@link fillLinkFacts} uses to decide whether to populate those columns: when it
+ * is false this returns before touching either, and the tables it would have
+ * read are legitimately empty.
  *
- * ⚠️ **It can still spawn**, through `whetherShips` — the one remaining unfilled
- * column (ledger entry D9).
+ * ⚠️ **It can still spawn**, for a folder or a target the system would not show.
  */
 export function gitIgnoreSafetyIssue(
   link: JudgedLink,
@@ -973,7 +1006,7 @@ export function gitIgnoreSafetyIssue(
   options: GitIgnoreCheckOptions | undefined,
 ): ValidationIssue | null {
   // Same predicate the fill asked, so the two can never disagree about whether
-  // `options.realpaths` holds the rows the next line reads.
+  // the tables hold the rows the next lines read.
   if (options === undefined || !needsRealpathColumn(options)) {
     return null;
   }
@@ -982,21 +1015,19 @@ export function gitIgnoreSafetyIssue(
     return null;
   }
 
-  const question: ShippingQuestion = { projectRoot: options.projectRoot, namedBy: 'document', gitTracker: options.gitTracker };
   const { fault } = realpathRowFrom(options.realpaths, resolvedTarget);
   // An ignored source can leak nothing, whatever its target is.
   const isSourceIgnored = (): boolean => {
-    const source = whetherShips(sourceFilePath, question);
-    return 'why' in source && isIgnored(source);
+    const source = shippingRowFrom(options.shipping, sourceFilePath);
+    return typeof source === 'object' && isIgnored(source);
   };
 
-  // Nothing ships from here, so a folder is asked about by the path as written alone, and first: a tracker answers that with no git command.
-  if (fault === null && isFolder(resolvedTarget, options.projectRoot)) {
+  const row = shippingRowFrom(options.shipping, resolvedTarget);
+  if (row === 'folder') {
     return isIgnoredFolder(resolvedTarget, options) && !isSourceIgnored() ? leakIssue(undefined, link, sourceFilePath, resolvedTarget, options) : null;
   }
 
-  const answer = whetherShips(resolvedTarget, question);
-  const refusal = 'why' in answer ? answer : undefined;
+  const refusal = row === 'ships' ? undefined : row;
   if ((refusal === undefined && fault === null) || isSourceIgnored()) return null;
 
   // FAIL-CLOSED: a target git ignores is the leak itself (`LINK_TO_GITIGNORED`), whatever the OS says of where it leads,
@@ -1008,7 +1039,7 @@ export function gitIgnoreSafetyIssue(
     : uncheckedTargetIssue(fault, refusal, link, sourceFilePath, resolvedTarget, options.projectRoot);
 }
 
-/** Whether a link leads to a folder. One the system will not show is no folder here: `whetherShips` says what it is. */
+/** Whether a link leads to a folder. One the system will not show is no folder here: `whetherEachShips` says what it is. */
 function isFolder(path: string, projectRoot: string): boolean {
   try {
     return followedKindSync(path, projectRoot) === 'directory';
@@ -1075,9 +1106,7 @@ function leakIssue(
  * on), the existence/spelling fact out of `options.spellings`, and the
  * containment fact out of `options.realpaths`.
  *
- * It can still reach the filesystem and git, through {@link gitIgnoreSafetyIssue}.
- * That fact is not filled yet (ledger entry D9); do not describe this function as
- * free of I/O until it is.
+ * It can still run git, through {@link gitIgnoreSafetyIssue}, for a folder.
  */
 function validateLocalFileLink(
   entry: ResolvedLinkEntry,

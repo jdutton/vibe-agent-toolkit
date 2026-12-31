@@ -84,7 +84,7 @@ A skill is therefore never tree-copied — `applyTreeCopiedSkillFiles` (the old 
 
 ### One listing, one answer
 
-The plugin's skills are listed **once**, before anything is written (`planPlugins`), and both the packager and the tree-copy's exclusion list take that listing, never a second one of `skills/`. Two independent filters over the same directory would let a directory be excluded by one and skipped by the other, and it would then ship NOWHERE with no diagnostic. Both halves of the exclusion list (packaged skills, plus pool-sourced collisions) come from a single Phase 1.4 discovery, partitioned.
+The plugin's skills are listed **once**, before anything is written (`planPlugins`), and both the packager and the tree-copy's exclusion list take that listing, never a second one of `skills/`. Two independent filters over the same directory would let a directory be excluded by one and skipped by the other, and it would then ship NOWHERE with no diagnostic.
 
 That discovery — `listPluginSourceSkillDirs` in `packages/agent-skills/src/plugin-distribution-layout.ts` — defines what a plugin-local skill *is*, for the build, for `vat verify`, for the consistency check, and for skill-reference resolution alike. Every lane that asks whether a *discovered* skill is plugin-local asks `indexPluginLocalSkills` over it, matching the directory holding the skill's `SKILL.md` — never its name, never a path prefix. A plugin listed in several marketplaces yields one location per listing, and the first in config order is the skill's location. Why a skill under a plugin's `skills/` is *not* plugin-local — untracked, or nested inside another skill's directory — is answered by the same index (`exclusionOf`), which is what `PUBLISHED_SKILL_NOT_IN_PLUGIN`'s fix text reports:
 

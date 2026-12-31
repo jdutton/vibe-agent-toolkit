@@ -371,6 +371,15 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** ask `whetherShips` (`@vibe-agent-toolkit/utils/git`) of each document and read the file it answers with, as
   [the skill builds do](../architecture/skill-packaging.md#what-a-bundle-may-hold).
 
+### The version in a `package.json` that is a link to a private file goes into the built manifests
+
+- **Severity:** Minor (exposes one field) · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the `version` of the project's `package.json` is read through its links and nothing asks where they lead.
+- **Reproduce:** make `package.json` a link to a file git ignores, then `vat build`: that file's `version` is in `plugin.json` and
+  `marketplace.json`.
+- **Where:** [`build.ts`](../../packages/cli/src/commands/claude/plugin/build.ts)
+- **Fix:** read it as [the other inputs are](../architecture/skill-packaging.md#what-a-bundle-may-hold), with `namedBy: 'fixed'`.
+
 ### `copyResources` copies an excluded file that a symbolic link leads to
 
 - **Severity:** Major (exposes data the caller excluded) · **Effort:** S · **User-visible:** yes
