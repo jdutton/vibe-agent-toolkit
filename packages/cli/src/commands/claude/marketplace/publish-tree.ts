@@ -7,6 +7,7 @@
  */
 
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { parseShippedJson, safePath, sideWithin, withFsFault } from '@vibe-agent-toolkit/utils';
 import { copyTree, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
 
@@ -151,10 +152,11 @@ async function readBuiltMarketplaceJson(outputDir: string, marketplaceName: stri
   try {
     parsed = parseShippedJson(raw, 'claude-loads-a-mark');
   } catch (error) {
+    const quotable = quotableParserError(error, path);
     throw new CommandRefusalError(
       'INPUT_UNREADABLE',
-      `${built}/.claude-plugin/marketplace.json is not valid JSON: ${(error as Error).message}. Run "vat build" to regenerate it.`,
-      { cause: error },
+      `${built}/.claude-plugin/marketplace.json is not valid JSON: ${quotable.message}. Run "vat build" to regenerate it.`,
+      { cause: quotable },
     );
   }
   if (!isMarketplaceManifest(parsed)) {

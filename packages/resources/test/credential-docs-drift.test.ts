@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { REFUSED_CREDENTIAL_KINDS_PROSE } from '../src/projection/data-credential-files.js';
-import { YARNRC_KEPT_KEYS_PROSE } from '../src/projection/data-yarnrc.js';
+import { ALLOWLISTED_CREDENTIAL_KINDS_PROSE, REFUSED_CREDENTIAL_KINDS_PROSE } from '../src/projection/data-credential-files.js';
+import { YARNRC_KEPT_KEYS_PROSE } from '../src/projection/data-kept-keys.js';
 
 /** A repo file's text, by path from the repository root. */
 function repoFile(relative: string): string {
@@ -28,6 +28,14 @@ const KEY_DOCS = KIND_DOCS;
 describe('the credentials docs are held to the code', () => {
   it.each(KIND_DOCS)('%s lists exactly the refused kinds the code refuses', (doc) => {
     expect(repoFile(doc)).toContain(REFUSED_CREDENTIAL_KINDS_PROSE);
+  });
+
+  it.each(['docs/validation-codes.md', 'packages/cli/docs/resources.md'])('%s says which more files a map that keeps free text is not given', (doc) => {
+    expect(repoFile(doc)).toContain(`and ${ALLOWLISTED_CREDENTIAL_KINDS_PROSE}, which only \`data\` reads`);
+  });
+
+  it('docs/validation-codes.md names those files where it explains `MAP_CREDENTIAL_FILE`', () => {
+    expect(repoFile('docs/validation-codes.md')).toContain(`which for maps also holds ${ALLOWLISTED_CREDENTIAL_KINDS_PROSE}, and the map is not given it`);
   });
 
   it.each(KEY_DOCS)('%s lists exactly the yarnrc keys the code keeps', (doc) => {

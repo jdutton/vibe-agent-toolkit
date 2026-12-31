@@ -6,9 +6,10 @@
 
 import { type FsFaultContext, type FsSide, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { readTextContent, readTextContentSync, findConfigFile } from '@vibe-agent-toolkit/utils/io';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
 
 import { CONFIG_LOAD_CODE, parseConfigAllowingUnknownKeys } from './config-issues.js';
+import { quotableParserError } from './parser-error.js';
 import { ProjectConfigSchema, type ProjectConfig } from './schemas/project-config.js';
 
 /**
@@ -85,7 +86,8 @@ export async function parseConfigFile(
   try {
     parsed = parseYaml(content);
   } catch (error) {
-    throw new VatError(CONFIG_LOAD_CODE, `Invalid YAML in config file: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    const quotable = quotableParserError(error, configPath);
+    throw new VatError(CONFIG_LOAD_CODE, `Invalid YAML in config file: ${quotable.message}`, { cause: quotable });
   }
 
   // Validate against schema. The message is built by the ONE formatter all THREE

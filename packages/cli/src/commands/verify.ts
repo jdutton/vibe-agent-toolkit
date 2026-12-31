@@ -987,7 +987,7 @@ async function verifyTopLevelCommand(
     const cwd = currentDirectory();
     const projectRoot = requireProjectRoot(cwd, COMMAND_NAME);
     const { config, error: configError } = loadConfigTolerant(projectRoot);
-    // One run for every phase: each file read, keyed, parsed and admitted once.
+    // One run for every phase, so each file is keyed and admitted once.
     await withRunContext({ verb: 'verify', projectionStore: 'on-demand', root: projectRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (context) => {
       const phases = applyPhaseSelection(selectVerifyPhases(cwd, config, context, configError, options.verbose), logger);
 

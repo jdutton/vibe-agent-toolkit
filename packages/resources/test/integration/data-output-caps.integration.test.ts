@@ -15,9 +15,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, isParseLimitError, type ParseLimits, resolveDataOutputCaps } from '../../src/parse-limits.js';
 import { createParsePool, type ParsePool } from '../../src/parse-pool.js';
 import { __readParseTimingSnapshot, __setParseTimingForTest, __writeParseTimingDumpForTest, type ParseTimingDump } from '../../src/parse-timing.js';
-import { extractDataRows } from '../../src/projection/data-extractor.js';
+import type { DataVariant } from '../../src/schemas/projection-data.js';
 import { pastDataBytes } from '../../src/testing/data-cap-fixtures.js';
 import { dataCapFixture } from '../helpers/data-cap-fixture.js';
+import { extractDataRows } from '../helpers/data-rows.js';
+import { dataOnPool } from '../helpers/row-set-jobs.js';
 import { stubParkingMachine } from '../test-helpers.js';
 
 /** The caps a data job runs under when its caller names none. */
@@ -83,9 +85,9 @@ function poolNaming(limits?: Partial<ParseLimits>): ParsePool {
   return pool;
 }
 
-/** A strict JSON data job on `pool`. */
-function dataRows(pool: ParsePool, text: string): ReturnType<ParsePool['dataRows']> {
-  return pool.dataRows('json', text, Buffer.byteLength(text, 'utf8'), false);
+/** A data job of one consumer on `pool`, strict JSON unless a variant is given. */
+function dataRows(pool: ParsePool, text: string, variant: DataVariant = 'json'): ReturnType<typeof dataOnPool> {
+  return dataOnPool(pool, text, variant);
 }
 
 describe('a data job on a pool', () => {
@@ -113,8 +115,8 @@ describe('a data job on a pool', () => {
   it('reads a YAML stream of as many documents as the row cap holds on a 1 MiB worker stack', async () => {
     // 130,000 empty documents: a document row and a node row each, and the file row, under 262,144.
     const text = '---\n'.repeat(130_000);
-    const answer = await poolNaming({ stackMb: 1 }).dataRows('yaml', text, Buffer.byteLength(text, 'utf8'), false);
-    expect(answer.outcome === 'rows' ? answer.rows.files : answer).toStrictEqual([{ documents: 130_000, bom: false, nodeCount: 130_000, maxDepth: 0 }]);
+    const answer = await dataRows(poolNaming({ stackMb: 1 }), text, 'yaml');
+    expect(answer).toMatchObject({ outcome: 'rows', rows: { files: [{ documents: 130_000, bom: false, nodeCount: 130_000, maxDepth: 0 }] } });
   });
 
   it('records, with timing on, what its data jobs measured: the admitted fixture and one refused past the row cap', async () => {

@@ -96,7 +96,8 @@ export interface BuiltinCheck {
   readonly code: IssueCode;
   /**
    * The SQL that selects the same rows, for an adopter to copy into
-   * `resources.checks` and adapt. Documentation, never executed here.
+   * `resources.checks` and adapt. Never executed here: it says to a reader, and to a run that names
+   * the documents a check could not see, which relations the check reads.
    */
   readonly sqlTwin: string;
   /**

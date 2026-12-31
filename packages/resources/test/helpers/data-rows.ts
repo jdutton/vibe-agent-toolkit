@@ -8,12 +8,20 @@ import { expect } from 'vitest';
 
 import { DEFAULT_PARSE_LIMITS, type ParseLimits, resolveDataOutputCaps } from '../../src/parse-limits.js';
 import {
+  DATA_CONSUMERS,
   type DataExtraction,
+  type DataExtractInput,
   type ExtractedDataNode,
   type ExtractedDataRows,
-  extractDataRows,
+  extractDataRowSets,
 } from '../../src/projection/data-extractor.js';
 import type { DataVariant } from '../../src/schemas/projection-data.js';
+
+/** One document's `data` row set, from a job of that one consumer: its rows, its defect, or the output cap breached. */
+export function extractDataRows(input: DataExtractInput, limits: Parameters<typeof extractDataRowSets>[1]): DataExtraction {
+  const [extraction] = extractDataRowSets(input, limits, ['data'], DATA_CONSUMERS);
+  return extraction as DataExtraction;
+}
 
 /**
  * The extraction of `text` under the caps a data job runs under when its caller names `limits`: a

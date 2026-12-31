@@ -16,14 +16,14 @@ import {
   type ValidationConfig,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
+import { everywhere, forEachInOrder, type FsFaultFacts, isPathAbsentError, issueLocation, linkResolutionFault, ownCopy, relativeEscapesRoot, safePath, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
 import { followedKindSync, pathPresent, type FollowedPathKind, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 
 import type { EvidenceRecord } from '../evidence/index.js';
 import { parseRefusalIssue } from '../parse-refusal-issues.js';
 import { frontmatterVerdictOf } from '../parsers/frontmatter-parser.js';
-import { linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
+import { isLeftUnread, leftUnreadIssues, linkedFileSkillText, rawUtf8Text, readSkillDocument, runContentOf, type SkillDocument, type SkillTextRun, withSkillTextRun } from '../skill-text-lane.js';
 
 import { detectBundledResourceWithoutLinks } from './bundled-resource-link-detection.js';
 import { observationToIssue, runCompatDetectors } from './compat-detectors.js';
@@ -446,6 +446,10 @@ async function traverseLinks(
     // Each file's links, frontmatter and record: the run's store's when it holds
     // the file, else its parse, a counted miss.
     let document: SkillDocument;
+    if (currentPath !== resolvedSkillPath && isLeftUnread(currentPath, run.dispatcher)) {
+      appendAll(issues, leftUnreadIssues([currentPath], 'check', run.dispatcher, locationRoot));
+      return;
+    }
     try {
       // The SKILL.md is the document the caller already read; every other file is read here.
       document = currentPath === resolvedSkillPath ? root : await readSkillDocument(currentPath, run, side);
@@ -724,8 +728,7 @@ function findBoundedMatch(line: string, candidate: string): number {
 
 /**
  * Scan a single file's lines for implicit references to unreferenced files: its raw UTF-8 text,
- * read through the run's one content reader (the read the BFS's parse was made from, so no second
- * read of the file).
+ * read through the run's one content reader.
  */
 async function scanFileForReferences(
   visitedPath: string,
@@ -756,7 +759,7 @@ async function scanFileForReferences(
       // Extract a reasonable snippet around the match
       const snippetStart = Math.max(0, matchIndex - 20);
       const snippetEnd = Math.min(line.length, matchIndex + candidate.length + 20);
-      const matchedText = line.slice(snippetStart, snippetEnd).trim();
+      const matchedText = ownCopy(line.slice(snippetStart, snippetEnd).trim());
 
       results.push({
         referencedFile,

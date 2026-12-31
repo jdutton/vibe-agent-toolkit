@@ -1,4 +1,4 @@
-import { emptyBlobRows, type PopulationRun } from '@vibe-agent-toolkit/resources';
+import { emptyBlobRows, type PopulationRun, runRootOf } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,8 +19,8 @@ import { evaluateClaudeContextLens } from '../../src/utils/claude-context-lens.j
 // eslint-disable-next-line import/first -- must come after vi.mock calls
 import { createLogger } from '../../src/utils/logger.js';
 
-/** The population run handed to the (mocked) population builder, which never reads it. */
-const STUB_RUN = {} as PopulationRun;
+/** The population run handed to the (mocked) population builder, asked only for the root's real path. */
+const STUB_RUN = { content: { rootOf: runRootOf } } as unknown as PopulationRun;
 
 /** A projection whose only rows are one blob declined as not text, at a path typed as markdown. */
 function declinedMarkdown(): object {

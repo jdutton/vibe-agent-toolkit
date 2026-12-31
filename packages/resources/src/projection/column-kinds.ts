@@ -120,13 +120,21 @@ export function scalarColumn(companions: ScalarCompanions): z.ZodUnion<typeof SC
  *   relation carrying one of these and no `root` column cannot say which root a row's path is under.
  *   A `json` column is this when any value inside it is (`zone_provenance.parameterSet` holds a
  *   closure's `closureFrom` and `traverseGlobs`).
- * - `other` — anything else: an id, a hash, an enum member, authored text, or an ABSOLUTE path
- *   (`roots.path`), which names its root by itself.
+ * - `fileText` — text read out of a file, or a value or message that can quote some: a reference as
+ *   written, a heading, a specifier, a YAML error. In a table keyed by a file's content, these are what
+ *   the store refuses to file for a file on the credentials list (`withheld-rows.ts`), so a new column
+ *   there is covered by the role it declares. In a table of a tree (`extent`) nothing is refused: what
+ *   fills it must read a listed file's text nowhere, and a test names each such column.
+ * - `other` — anything else: an id, a hash, an enum member, VAT's own words, or an ABSOLUTE path
+ *   (`roots.path`), which names its root by itself. Never text of a file.
  */
-export type ColumnRole = 'rootRelativePath' | 'other';
+export type ColumnRole = 'rootRelativePath' | 'fileText' | 'other';
 
 /** {@link ColumnRole}'s path member, named once for the registries. */
 export const ROOT_RELATIVE_PATH: ColumnRole = 'rootRelativePath';
+
+/** {@link ColumnRole}'s file-text member, named once for the registries. */
+export const FILE_TEXT: ColumnRole = 'fileText';
 
 /** {@link ColumnRole}'s other member, named once for the registries. */
 export const OTHER: ColumnRole = 'other';

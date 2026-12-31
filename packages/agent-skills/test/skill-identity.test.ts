@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 
-import { inMemoryContent, isPerRunParseRefusal } from '@vibe-agent-toolkit/resources';
+import { isPerRunParseRefusal } from '@vibe-agent-toolkit/resources';
+import { testKeyed } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing';
@@ -96,7 +97,7 @@ describe('readDeclaredSkillName', () => {
     const path = writeSkillMdRaw(tempDir, 'parse-refused', DEEP_SKILL);
     const thrown: unknown = await readDeclaredSkillName(path, ROUTE).then(() => undefined, (error: unknown) => error);
     expect(isPerRunParseRefusal(thrown)).toBe(true);
-    const fromBytes: unknown = await declaredSkillNameIn(inMemoryContent(DEEP_SKILL), ROUTE).then(() => undefined, (error: unknown) => error);
+    const fromBytes: unknown = await declaredSkillNameIn(testKeyed(DEEP_SKILL, 'markdown'), ROUTE).then(() => undefined, (error: unknown) => error);
     expect(isPerRunParseRefusal(fromBytes)).toBe(true);
   });
 });

@@ -11,14 +11,15 @@
  *
  * A `.yarnrc.yml` routinely holds `npmAuthToken` and `npmAuthIdent`, top level
  * and under each `npmScopes.<scope>` and `npmRegistries.<registry>`.
- * {@link YARNRC_ALLOWED_KEYS} is the reviewed list of the only top-level keys
- * kept: adding one is a code change reviewed as one, and a key not on it (an
+ * {@link KEPT_KEYS} holds the reviewed list of the only top-level keys
+ * kept: a key not on it (an
  * `httpProxy` URL can hold a password) is dropped with its whole subtree. Under a
  * kept key, every member whose key starts with `npmAuth` is dropped, with its
  * subtree, at any depth. A row that copies a dropped row through an alias is
  * dropped too, so `nodeLinker: *token` cannot carry a token into a kept key.
- * The root of a document is always kept; a root that is not a map keeps nothing
- * else.
+ * No tag is kept: it is text of the file, on a kept key too. A document whose root
+ * is no map (`npmAuthToken "x"` on every line is one long text to YAML) is a defect
+ * of the file; one that sets nothing keeps its empty root.
  *
  * ## URLs under a kept key
  *
@@ -54,44 +55,9 @@
 import type { OutputLimitName, ParseLimits } from '../parse-limits.js';
 
 import type { DataExtraction, ExtractedDataCondition, ExtractedDataDocument, ExtractedDataNode, ExtractedDataRows } from './data-extractor.js';
+import { AUTH_KEY_PREFIX, KEPT_KEYS } from './data-kept-keys.js';
 import { settleRows } from './data-row-rules.js';
 import { lineStarts } from './line-index.js';
-
-/**
- * The reviewed list of the only top-level `.yarnrc.yml` keys kept. Anything
- * else in the file may be a credential.
- */
-const YARNRC_ALLOWED_KEYS: readonly string[] = [
-  'checksumBehavior',
-  'compressionLevel',
-  'defaultSemverRangePrefix',
-  'enableGlobalCache',
-  'enableImmutableInstalls',
-  'enableScripts',
-  'enableStrictSsl',
-  'enableTelemetry',
-  'nmHoistingLimits',
-  'nmMode',
-  'nodeLinker',
-  'npmPublishAccess',
-  'npmPublishRegistry',
-  'npmRegistries',
-  'npmRegistryServer',
-  'npmScopes',
-  'packageExtensions',
-  'plugins',
-  'pnpMode',
-  'supportedArchitectures',
-  'yarnPath',
-];
-
-const ALLOWED: ReadonlySet<string> = new Set(YARNRC_ALLOWED_KEYS);
-
-/** Yarn's auth settings all start so (`npmAuthToken`, `npmAuthIdent`): dropped at any depth. */
-const AUTH_KEY_PREFIX = 'npmAuth';
-
-/** The keys kept, as the docs state them: generated from {@link YARNRC_ALLOWED_KEYS}, never retyped. */
-export const YARNRC_KEPT_KEYS_PROSE: string = YARNRC_ALLOWED_KEYS.map((key) => '`' + key + '`').join(', ');
 
 /** The schemes whose username-only userinfo names the ssh user (`git+ssh://git@host/x`), never a secret. */
 const SSH_SCHEMES: ReadonlySet<string> = new Set(['ssh:', 'git+ssh:']);
@@ -190,13 +156,16 @@ const idOf = (doc: number, ordinal: number): string => `${String(doc)}:${String(
  * Whether one node is kept, given what was decided for the nodes before it (a
  * parent and an anchored original always come first in pre-order).
  */
-function isKept(node: ExtractedDataNode, kept: ReadonlyMap<string, number>, rootIsMap: boolean, aliasKey: boolean): boolean {
+function isKept(node: ExtractedDataNode, kept: ReadonlyMap<string, number>, aliasKey: boolean): boolean {
   if (node.parent === null) return true;
   if (!kept.has(idOf(node.doc, node.parent))) return false;
   if (node.aliasOf !== null && !kept.has(idOf(node.doc, node.aliasOf))) return false;
-  if (node.depth === 2 && !(rootIsMap && node.key !== null && ALLOWED.has(node.key))) return false;
+  if (node.depth === 2 && (node.key === null || !KEPT_KEYS.yarnrc.has(node.key))) return false;
   return !aliasKey && !carriesCredential(node);
 }
+
+/** Said of a root YAML reads as a text, a number or a list. */
+const NOT_A_MAP = 'The Yarn settings file is not a map of settings (each is `key: value`), and its text is never quoted:';
 
 /** The largest depth of a container among the nodes; 0 when there is none. */
 function maxContainerDepth(nodes: readonly ExtractedDataNode[]): number {
@@ -219,18 +188,22 @@ export function keptYarnrcRows(extraction: DataExtraction, text: string, limits:
   }
   if (extraction.outcome !== 'rows') return extraction;
   const { rows } = extraction;
-  const rootIsMap = new Set(rows.documents.filter(({ rootType }) => rootType === 'object').map(({ doc }) => doc));
+  const notAMap = rows.nodes.find(({ parent, type }) => parent === null && type !== 'object' && type !== 'null');
+  if (notAMap !== undefined) {
+    const { line, column } = notAMap;
+    return { outcome: 'defect', code: 'DATA_PARSE_ERROR', message: `${NOT_A_MAP} at line ${String(line)}, column ${String(column)}`, at: { line, column } };
+  }
   const starts = lineStarts(text);
   const kept = new Map<string, number>();
   const nextOrdinal = new Map<number, number>();
   const nodes: ExtractedDataNode[] = [];
   for (const node of rows.nodes) {
-    if (!isKept(node, kept, rootIsMap.has(node.doc), keyIsAlias(node, text, starts))) continue;
+    if (!isKept(node, kept, keyIsAlias(node, text, starts))) continue;
     const ordinal = nextOrdinal.get(node.doc) ?? 0;
     nextOrdinal.set(node.doc, ordinal + 1);
     kept.set(idOf(node.doc, node.ordinal), ordinal);
     const mapped = (old: number | null): number | null => (old === null ? null : (kept.get(idOf(node.doc, old)) ?? null));
-    nodes.push({ ...node, ordinal, parent: mapped(node.parent), aliasOf: mapped(node.aliasOf), childCount: 0 });
+    nodes.push({ ...node, ordinal, parent: mapped(node.parent), aliasOf: mapped(node.aliasOf), tag: null, childCount: 0 });
   }
   const childCounts = new Map<string, number>();
   for (const node of nodes) if (node.parent !== null) childCounts.set(idOf(node.doc, node.parent), (childCounts.get(idOf(node.doc, node.parent)) ?? 0) + 1);

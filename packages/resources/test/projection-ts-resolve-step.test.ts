@@ -10,9 +10,9 @@
 import { readWorkCounters, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import type { RowSetDemand } from '../src/projection/data-stage.js';
 import type { DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
 import { tsRoutingFor, type TsRouting } from '../src/projection/router.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 import { resolveTsImports, type TsResolveAnswer, type TsResolveRows } from '../src/projection/ts-resolve-step.js';
 import { workspaceLinks, type WorkspaceLinkTable } from '../src/projection/workspace-links.js';
 import type { ProjectConfig } from '../src/schemas/project-config.js';
@@ -468,6 +468,21 @@ describe('refusals', () => {
     expect(refusalOf(run).message).toContain("'tsconfig.json' reaches 'src/lib/l.ts' (ts)");
     expect(refusalOf(run).remedy).toContain('remove the glob that matches it from resources.extractors.ts.exclude');
     expect(run.reads.at(-1)).toStrictEqual([{ root: ROOT_ID, path: 'src/lib/l.ts', instance: 'ts', variant: 'ts' }]);
+  });
+
+  it('a reached file on the credentials list is a program file whose own imports are not followed, and refuses nothing', async () => {
+    const files = [
+      ...onePackage().filter(({ path }) => path !== 'src/index.ts'),
+      source('src/index.ts', "import { t } from './.env.js';", "export { l } from './lib/l.js';", 'export { t };'),
+      source('src/.env.ts', "import './beyond.js';", 'export const t = 1;'),
+      source('src/beyond.ts', 'export const b = 1;'),
+    ];
+    const rows = rowsOf(await resolve(files));
+    expect(rows.targets.map((row) => [row.path, row.specifier, row.targetKind, row.target])).toStrictEqual([
+      ['src/index.ts', './.env.js', 'file', 'src/.env.ts'],
+      ['src/index.ts', './lib/l.js', 'file', 'src/lib/l.ts'],
+    ]);
+    expect(rows.programFiles.map((row) => row.path)).toStrictEqual(['src/.env.ts', 'src/index.ts', 'src/lib/l.ts']);
   });
 
   it('refuses at the first stuck config in root and config order, naming it, though a later config is stuck too', async () => {

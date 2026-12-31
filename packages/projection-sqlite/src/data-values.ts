@@ -12,15 +12,18 @@
  * them all and no JavaScript derivation stands beside it.
  */
 
-import { DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES } from '@vibe-agent-toolkit/resources';
+import { DERIVED_TABLES, quoteIdentifier, ROW_SET_TABLES, type RowSetId, type RowSetInstanceField, type StoredRowSetSpec } from '@vibe-agent-toolkit/resources';
 
-import { joinedColumn, numberedJoinSql } from './schema-sql.js';
+import { INSTANCE_ID_COLUMN, joinedColumn, named, numberedJoinSql, ROW_SET_ID_COLUMN, ROW_SET_KEYS_TABLE } from './schema-sql.js';
 
-/** Where the nodes are: the run database's own `data__nodes`, or the store's, attached under a schema name. */
-export type DataNodesAt = { readonly in: 'run' } | { readonly in: 'store'; readonly schema: string };
+/**
+ * Where a row-set table is: the run database's own, or the store's, attached under a schema name. The store's are the
+ * run's by their ledger numbers (`held`, one JSON array), or by the number of the one instance they are all of (`instanceId`).
+ */
+export type RowsAt = { readonly in: 'run' } | { readonly in: 'store'; readonly schema: string; readonly givenBy: 'numbers' | 'instance' };
 
-/** The columns a row takes from its route; every other is its node's. They lead the relation's key. */
-const ROUTE_COLUMNS: ReadonlySet<string> = new Set(['root', 'path', 'variant']);
+/** The columns a row takes from its route, for `data__values` and a map's tables alike. They lead the relation's key. */
+export const ROUTE_COLUMNS: ReadonlySet<string> = new Set(['root', 'path', 'variant']);
 
 /**
  * A node's pointer as SQLite must compare it to order rows as `compareRows` does. SQLite compares
@@ -40,35 +43,70 @@ function pointerOrder(pointer: string): string {
  * canonical already; only one route's nodes are ever sorted.
  *
  * @param nodes - Where the nodes are
- * @returns The `INSERT ... SELECT`, with no placeholder
+ * @returns The `INSERT ... SELECT`: over the store's, `held` bound by name to the ledger numbers of the
+ *   run's row sets as one JSON array; over the run's, with no placeholder
  */
-export function insertDataValuesSql(nodes: DataNodesAt): string {
+export function insertDataValuesSql(nodes: RowsAt): string {
   const { columns, name } = DERIVED_TABLES.dataValues;
   const into = columns.map((column) => quoteIdentifier(column)).join(', ');
-  const node = (column: string): string => nodeColumn(nodes, column);
+  const node = (column: string): string => rowColumn(ROW_SET_TABLES.dataNodes, nodes, column);
   const from = columns.map((column) => (ROUTE_COLUMNS.has(column) ? `r.${quoteIdentifier(column)}` : node(column))).join(', ');
   return `INSERT INTO main.${quoteIdentifier(name)} (${into}) SELECT ${from}`
     + ` FROM main.${quoteIdentifier(DERIVED_TABLES.dataRoutes.name)} AS r`
-    + nodesOfRouteSql(nodes)
+    + rowsOfRouteSql(ROW_SET_TABLES.dataNodes, nodes)
     + ` WHERE r."state" = 'facts' AND NOT ${node('shadowed')}`
     + ` ORDER BY r.rowid, ${node('doc')}, ${pointerOrder(node('pointer'))}`;
 }
 
-/** One of the node relation's columns, where {@link nodesOfRouteSql} puts it. */
-function nodeColumn(nodes: DataNodesAt, column: string): string {
-  return nodes.in === 'store' ? joinedColumn(ROW_SET_TABLES.dataNodes, column) : `n.${quoteIdentifier(column)}`;
+/** One of a row-set table's columns, where {@link rowsOfRouteSql} puts it. */
+export function rowColumn(table: StoredRowSetSpec, at: RowsAt, column: string): string {
+  return at.in === 'store' ? joinedColumn(table, column) : `n.${quoteIdentifier(column)}`;
+}
+
+/** The column of a route, and of a row, holding each part of its row set's identity that is the file's. A part with no entry does not compile. */
+const ROUTE_COLUMN_OF: Readonly<Record<Exclude<keyof RowSetId, RowSetInstanceField>, string>> = { contentKey: 'blob', variant: 'variant' };
+
+/** What finds the ledger row `k` of a route `r` beside its instance: what the identity has of the file. */
+function fileOfRoute(): string {
+  return Object.entries(ROUTE_COLUMN_OF).map(([field, column]) => ` AND k.${quoteIdentifier(field)} = r.${quoteIdentifier(column)}`).join('');
+}
+
+/** The instance a statement is bound to, by its number. */
+const BOUND_INSTANCE = `k.${quoteIdentifier(INSTANCE_ID_COLUMN)} = ${named(INSTANCE_ID_COLUMN)}`;
+
+/**
+ * The files of a run whose row set the ledger does not hold: one statement over every `facts` route, by the whole
+ * identity, whatever the row set's number was when the run was served it.
+ *
+ * @param routes - The SQL name of the routes, already filled
+ * @param schema - The schema the store is attached under
+ * @returns The `SELECT` of each one's content key and variant, `instanceId` bound by name
+ */
+export function rowSetsGoneSql(routes: string, schema: string): string {
+  const fields = Object.entries(ROUTE_COLUMN_OF).map(([field, column]) => `r.${quoteIdentifier(column)} AS ${quoteIdentifier(field)}`).join(', ');
+  return `SELECT DISTINCT ${fields} FROM main.${quoteIdentifier(routes)} AS r WHERE r."state" = 'facts'`
+    + ` AND NOT EXISTS (SELECT 1 FROM ${quoteIdentifier(schema)}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} AS k WHERE ${BOUND_INSTANCE}${fileOfRoute()})`;
 }
 
 /**
- * The join from a route `r` to its row set's nodes `n`, matched on the bytes and the variant. The
- * store's are reached through their ledger row.
+ * The join from a route `r` to its row set's rows `n` of one table. The store's are reached through the ledger rows
+ * the run was given; the run's own table holds its routes' row sets and no other. Either
+ * way a route finds its own among them by what it carries of the identity.
  *
- * @param nodes - Where the nodes are
- * @returns The `CROSS JOIN` terms
+ * Numbers only admit a ledger row (`+` keeps them from being what it is searched by): a route
+ * searches the ledger by its unique key, under each instance the numbers name, never all of them.
+ *
+ * @param table - The table
+ * @param at - Where it is
+ * @returns The `CROSS JOIN` terms, `held` or `instanceId` bound by name over the store's
  */
-function nodesOfRouteSql(nodes: DataNodesAt): string {
-  const table = ROW_SET_TABLES.dataNodes;
-  const ofRoute = ['blob', 'variant'].map((column) => `${nodeColumn(nodes, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
-  if (nodes.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${ofRoute}`;
-  return ` CROSS JOIN ${numberedJoinSql(table, nodes.schema)} AND ${ofRoute}`;
+export function rowsOfRouteSql(table: StoredRowSetSpec, at: RowsAt): string {
+  const terms = Object.values(ROUTE_COLUMN_OF).map((column) => `${rowColumn(table, at, column)} = r.${quoteIdentifier(column)}`).join(' AND ');
+  if (at.in === 'run') return ` CROSS JOIN main.${quoteIdentifier(table.name)} AS n ON ${terms}`;
+  if (at.givenBy === 'instance') return ` CROSS JOIN ${numberedJoinSql(table, at.schema)} AND ${BOUND_INSTANCE}${fileOfRoute()}`;
+  const instance = quoteIdentifier(INSTANCE_ID_COLUMN);
+  const number = quoteIdentifier(ROW_SET_ID_COLUMN);
+  const given = `(SELECT "value" FROM json_each(${named('held')}))`;
+  const instances = `(SELECT ${instance} FROM ${quoteIdentifier(at.schema)}.${quoteIdentifier(ROW_SET_KEYS_TABLE)} WHERE ${number} IN ${given})`;
+  return ` CROSS JOIN ${numberedJoinSql(table, at.schema)} AND k.${instance} IN ${instances} AND ${terms} AND +k.${number} IN ${given}`;
 }

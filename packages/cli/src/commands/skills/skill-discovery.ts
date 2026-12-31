@@ -7,7 +7,7 @@
 
 import { type PluginLocalSkillIndex, readSkillDocument, skillNameOf, type SkillTextRun, withSkillTextRun } from '@vibe-agent-toolkit/agent-skills';
 import {
-  MARKDOWN_BY_CONTRACT,
+  decideMarkdown,
   parseFileCached,
   type ParseRefusedResource,
   parseRefusedEntryFor,
@@ -89,7 +89,7 @@ interface SkillDiscovery {
  */
 export async function skillDocumentOrRefused(skillPath: string, route: ParseRoute): Promise<SkillDocumentRead> {
   try {
-    return { kind: 'parsed', document: await parseFileCached(skillPath, MARKDOWN_BY_CONTRACT, route) };
+    return { kind: 'parsed', document: await parseFileCached(decideMarkdown(skillPath), route) };
   } catch (error) {
     const refused = parseRefusedEntryFor(skillPath, error);
     if (refused === undefined) throw error;
@@ -367,7 +367,7 @@ export const SKILLS_INCLUDE_REMEDY =
  * @param unreadable - What to do with a directory the crawl cannot list —
  *   see {@link DiscoveryUnreadablePolicy}; required, no default
  * @param run - The run's population, so each SKILL.md its store holds is not read
- *   at all and every other is read and parsed once per run, and each base is crawled
+ *   at all and every other is read through the run's reader, and each base is crawled
  *   once per run, or `undefined` for a caller with no run (a dispatcher of its own,
  *   no store)
  * @returns The skills it named, with their source paths, and the SKILL.md files the parse worker refused

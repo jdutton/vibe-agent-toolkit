@@ -84,8 +84,10 @@ updates:
           - "patch"
 
       # TypeScript patches on their own, because the copy `resources` ships is this exact version:
-      # the root, `dev-tools` and `resources` manifests pin it exactly and move together, and the
-      # PR changes VAT's parser. Minors are ignored above.
+      # every manifest that names it pins it exactly and they move together, and the PR changes VAT's
+      # parser and what adopters' maps read. So a green check is not enough: `packages/dev-tools/README.md`,
+      # "Upgrading the vendored TypeScript", says what else to change, the changelog's Breaking
+      # among it. Minors are ignored above.
       typescript:
         patterns:
           - "typescript"

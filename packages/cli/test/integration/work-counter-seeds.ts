@@ -34,7 +34,7 @@ import {
   type RunDatabase,
 } from '@vibe-agent-toolkit/projection-sqlite';
 import { NO_GIT_MEMBERS, ALL_BLOB_REQUEST, ALL_EXTENT_REQUEST, blobFactsReader, type CollectionConfig, type ProjectConfig, type BlobScopedRows, computeContentKey, createCollectionMimeResolver, type ExtentScopedRows, GitCrawlSource, IGNORE_HOME_SETTLEMENT, isProjectionTable, ParseCache, ParseDispatcher, parseContentCached, ProjectConfigSchema, parseRoutingFor, type ParsePoolPolicy, type PopulationCache, type Projection, readContentWithKey, ResourceRegistry, RunContentCache, StoreQuestionUnavailableError, storedRelationSpecs, withRunPopulation } from '@vibe-agent-toolkit/resources';
-import { testContentKey, uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
+import { testContentKey, uncoveredBlobWrite, testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { IO_COUNTER_NAMES, type IoCounter, readWorkCounters, safePath, toForwardSlash, WORK_COUNTER_NAMES, type WorkCounter } from '@vibe-agent-toolkit/utils';
 import { type GitObjectReaders, gitFindRoot, GitTracker, gitTreeSnapshot, openGitObjectReaders, runGitOrThrow, withGitSnapshotCache } from '@vibe-agent-toolkit/utils/git';
 import { PROJECTION_STORE_ENV, TEST_FAIL_REDUCE_WRITE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV, normalizedTmpdir , markVatCacheRoot } from '@vibe-agent-toolkit/utils/io';
@@ -63,8 +63,11 @@ const SEEDED_COUNTER_NAMES: readonly SeededCounter[] = WORK_COUNTER_NAMES.filter
 /** The fact store's counters. */
 type StoreLaneCounter = Extract<WorkCounter, `store.${'rows' | 'reads' | 'writes'}.${string}`>;
 
+/** An adopter's reduces': counted with the maps they run after. */
+type AdopterReduceCounter = 'reduce.modulesLoaded' | 'reduce.run';
+
 /** The stored reduce's counters: what each step serves from the store and what it computes. */
-type ReduceCounter = Extract<WorkCounter, `reduce.${string}`>;
+type ReduceCounter = Exclude<Extract<WorkCounter, `reduce.${string}`>, AdopterReduceCounter>;
 
 /** The parse route's and the content key's counters. */
 type ParseCounter = Extract<WorkCounter, `parse.${string}` | `content.${string}`>;
@@ -381,7 +384,7 @@ function dispatcherOf(scope: SeedScope, policy: ParsePoolPolicy = {}, cacheDir =
  * on counters, and a refusal is the work some seeds exist to count.
  */
 async function parseOnce(content: string, dispatcher: ParseDispatcher): Promise<ActResult> {
-  await parseContentCached(content, 'markdown', { dispatcher }).catch(() => undefined);
+  await parseContentCached(content, testDecision('in-memory', 'markdown'), { dispatcher }).catch(() => undefined);
   return undefined;
 }
 
@@ -514,7 +517,7 @@ export const PARSE_SEEDS: Readonly<Record<ParseCounter, Seed>> = {
       const file = safePath.join(scope.dir(), 'over-cap.md');
       writeFileSync(file, '# over the cap\n', 'utf8');
       return async () => {
-        await readContentWithKey(file, 'markdown', 4).catch(() => undefined);
+        await readContentWithKey(testDecision(file, 'markdown'), 4).catch(() => undefined);
         return undefined;
       };
     },
@@ -551,7 +554,7 @@ export const PARSE_SEEDS: Readonly<Record<ParseCounter, Seed>> = {
         const file = safePath.join(scope.dir(), 'read.md');
         writeFileSync(file, content, 'utf8');
         return async () => {
-          await readContentWithKey(file, 'markdown', null);
+          await readContentWithKey(testDecision(file, 'markdown'), null);
           return undefined;
         };
       },
@@ -659,7 +662,7 @@ function queryOf(root: string, statement: string): () => Promise<ActResult> {
   return async () => {
     const lines: string[] = [];
     await withQueriedProjection(
-      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined },
+      { root, verb: 'resources query', perFileRows: 'all', logger: recordingLogger(lines), statements: [statement], base: undefined, watched: undefined , onPopulated: undefined, modulesPrinted: undefined},
       (ask) => {
         lines.push(JSON.stringify(ask(statement)));
       },
@@ -1297,6 +1300,50 @@ const VALIDATED_SEED: Seed = claimingSeed({
   verdicts: { 'dataSchema.extracted': 2, 'dataSchema.validated': 2, 'dataSchema.verdicts.computed': 2 },
 });
 
+/**
+ * One statement over two tables of one map that is given two files, and over a reduce of its rows, asked again of a
+ * primed tree: each module loaded once, each file mapped once and the reduce run once, whatever the store holds.
+ */
+const MAPPED_SEED: Seed = {
+  prepare: async (scope) => {
+    const { root, query } = queriedTreeAt(scope, {
+      'a.txt': 'a',
+      'b.txt': 'b',
+      'same-as-b.txt': 'b',
+      'sizes.ts': "import { defineMap } from 'vibe-agent-toolkit/authoring';\nexport default defineMap({ input: { kinds: ['raw'] }, tables: { sizes: { size: { type: 'integer' } } }, map: ({ text }) => ({ sizes: [{ size: text.length }] }) });\n",
+      'total.ts': "import { defineReduce } from 'vibe-agent-toolkit/authoring';\nexport default defineReduce({ input: { rows: { of: { n: { type: 'integer' } } } }, tables: { total: { n: { type: 'integer' } } }, reduce: ({ rows }) => ({ total: rows.of }) });\n",
+      'vibe-agent-toolkit.config.yaml': 'resources:\n  maps:\n    raw_sizes: { module: ./sizes.ts, include: ["*.txt"] }\n  reduces:\n    all_total: { module: ./total.ts, rows: { of: "SELECT root, size AS n FROM raw_sizes__sizes" } }\n',
+    });
+    // The population alone: no statement of it names the map or the reduce, so the store holds none of its rows.
+    await query();
+    return queryOf(root, 'SELECT size FROM raw_sizes__sizes JOIN raw_sizes__routes USING (path) WHERE size IN (SELECT n FROM all_total__total)');
+  },
+  delta: {
+    'map.modulesLoaded': 1,
+    'map.filesMapped': 2,
+    'reduce.modulesLoaded': 1,
+    'reduce.run': 1,
+    // A row of each file.
+    'store.rows.written.persistent': 2,
+    'store.writes.persistent': 1,
+    // The two files, probed once each and read through one `cat-file --batch`.
+    'content.gitRead': 2,
+    'content.gitSized': 2,
+    'fs.stat': 2,
+    // A served population's three, which links are checked out as files, for the map's module and the reduce's alike, and the reader above.
+    'git.calls': 5,
+    'git.snapshots': 1,
+    'extent.served': 1,
+    'store.reads.extent': 1,
+    'store.reads.blob': 1,
+    'store.rows.decoded.persistent': 32,
+    // The query, and the reduce's own statement twice as it is judged and twice as it is read: for what it opens, and for the functions it calls.
+    'statement.explained': explained({ handles: 1, gatedCalls: 5 }),
+    // The population's, and the check that no link stands on the way to the module.
+    'fs.lstat': 2 * GIT_MARKER_LSTATS,
+  },
+};
+
 /** The seeds filed under several counters: each act runs once, and every counter's case asserts the whole delta. */
 const HYDRATION_SEED = hydrationSeed();
 
@@ -1361,7 +1408,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'harness.pairsDerived': 2,
       'parse.dispatched': 2,
       'parse.cache.written': 2,
-      'content.gitRead': 2,
+      // Each document's facts, then its harness pair: a git member is read again, never held.
+      'content.gitRead': 4,
       'content.gitSized': 2,
       'fs.stat': 2,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1461,7 +1509,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'rowSet.rows.decoded': 1,
       'hydration.writes': 1,
       'hydration.rows.copied': 1,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 1,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1500,7 +1549,8 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
       'statement.explained': explained({ handles: 1, gatedCalls: 1 }),
       'extent.derived': 1,
       'rowSet.refused': 1,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 1,
       'git.calls': POPULATION_GIT_CALLS,
@@ -1596,6 +1646,10 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
     },
     delta: { 'git.calls': 1, 'git.listings': 1 },
   },
+  'map.modulesLoaded': MAPPED_SEED,
+  'map.filesMapped': MAPPED_SEED,
+  'reduce.modulesLoaded': MAPPED_SEED,
+  'reduce.run': MAPPED_SEED,
   'skillText.storeMiss': skillTextScanSeed(true),
   'skillText.noStore': skillTextScanSeed(false),
   'skillText.storeUnopened': skillTextStoreUnopenedSeed(),
@@ -1608,7 +1662,7 @@ export const POPULATION_SEEDS: Readonly<Record<PopulationCounter, Seed>> = {
         debug: false,
         cores: () => 2,
         childHomeKey: HOME_KEY,
-        routing: parseRoutingFor(undefined, ROOT),
+        routing: parseRoutingFor(undefined, ROOT, undefined),
         spawn: () => Promise.reject(new Error('the seed never spawns')),
       });
       gate.onHomeSettled(HOME_KEY, hit({ [`${ROOT}/a.md`]: keyedRealization(BLOB_KEY) }, () => Promise.resolve(blobFactsReader(oneBlobRow()))));
@@ -1642,7 +1696,7 @@ export const REGISTRY_SEEDS: Readonly<Record<RegistryCounter, Seed>> = {
       const resolver = createCollectionMimeResolver({
         prose: { include: ['docs'], mimeType: 'text/markdown' },
         data: { include: ['data'], mimeType: 'application/json' },
-      });
+      }, undefined);
       for (const name of ['a', 'b', 'c']) {
         expect(resolver.mimeFor(`${ROOT}/docs/${name}.md`, `docs/${name}.md`)).toBe('text/markdown');
       }
@@ -1769,7 +1823,8 @@ function changedResolveSeed(): Seed {
       'store.writes.persistent': 4,
       'store.rows.written.persistent': 12,
       'blob.storeServed': 3,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 4,
       'rowSet.extracted': 1,
@@ -1853,7 +1908,8 @@ function absentReduceSeed(): Seed {
       'store.writes.persistent': 4,
       'store.rows.written.persistent': 10,
       'blob.storeServed': 4,
-      'content.gitRead': 1,
+      // Its facts, then its rows: a git member is read again, never held.
+      'content.gitRead': 2,
       'content.gitSized': 1,
       'fs.stat': 5,
       'rowSet.extracted': 1,
@@ -2085,8 +2141,8 @@ function skillTextOutsideRootSeed(): Seed {
         collectionsFor: () => Promise.resolve(undefined),
         onHomeSettled: IGNORE_HOME_SETTLEMENT,
       }, async (population) => {
-        await population.source.storedDocument(outside, 'markdown');
-        await population.source.storedDocument(outside, 'markdown');
+        await population.source.storedDocument(testDecision(outside, 'markdown'));
+        await population.source.storedDocument(testDecision(outside, 'markdown'));
         return undefined;
       });
     },
@@ -2118,8 +2174,8 @@ function skillTextStoreUnopenedSeed(): Seed {
         collectionsFor: () => Promise.resolve(undefined),
         onHomeSettled: IGNORE_HOME_SETTLEMENT,
       }, async (population) => {
-        await population.source.storedDocument(safePath.join(root, 'SKILL.md'), 'markdown');
-        await population.source.storedDocument(safePath.join(root, 'guide.md'), 'markdown');
+        await population.source.storedDocument(testDecision(safePath.join(root, 'SKILL.md'), 'markdown'));
+        await population.source.storedDocument(testDecision(safePath.join(root, 'guide.md'), 'markdown'));
         return undefined;
       });
     },
@@ -2158,6 +2214,8 @@ function skillTextScanSeed(holdsStore: boolean): Seed {
     },
     delta: {
       [holdsStore ? 'skillText.storeMiss' : 'skillText.noStore']: 1,
+      // Where the file really lies, asked once for both reads: whether it is on the credentials list.
+      'fs.lstat': 1,
       'parse.dispatched': 1,
       'parse.cache.written': 1,
       'content.read': 1,

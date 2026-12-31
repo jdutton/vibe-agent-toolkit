@@ -133,6 +133,9 @@ export interface MeasuredSequenceSpec {
  */
 const RESOURCES_VALIDATE_READER: ProvenanceReader = 'none';
 
+/** Counts what the ten searches of `resources-query-search-count` find. */
+const TEN_SEARCHES = `SELECT sum(n) AS n FROM (${Array.from({ length: 10 }, (_, at) => 'SELECT count(*) AS n FROM search_' + String(at) + '__hits').join(' UNION ALL ')})`;
+
 /**
  * Every vat command the lab knows how to measure, by name.
  *
@@ -241,6 +244,54 @@ export const MEASURABLE_COMMANDS = Object.freeze({
       'resources',
       'query',
       'SELECT count(*) AS n FROM resource_realizations',
+      '--format',
+      'json',
+    ]),
+  }),
+  'resources-query-search-count': Object.freeze({
+    name: 'resources-query-search-count',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // What ten `vat:text-search` maps find, one row back. The subject's config declares them: `search_0` to `search_9`, each with one pattern, `hits`.
+    args: Object.freeze([
+      'resources',
+      'query',
+      TEN_SEARCHES,
+      '--format',
+      'json',
+    ]),
+  }),
+  'resources-query-marks-count': Object.freeze({
+    name: 'resources-query-marks-count',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // What one map over every JSON and YAML file finds, one row back. The subject's config declares it: `public_marks`, with the table `sites`.
+    args: Object.freeze([
+      'resources',
+      'query',
+      'SELECT count(*) AS n FROM public_marks__sites',
+      '--format',
+      'json',
+    ]),
+  }),
+  'resources-query-env-reads-count': Object.freeze({
+    name: 'resources-query-env-reads-count',
+    provenance: 'none',
+    exit: COMPLETES_CLEAN,
+    // The query populates the projection, so a cold first step is judged by the cold rule.
+    populates: true,
+    writes: [],
+    // What one map over every script finds, one row back. The subject's config declares it: `env_reads`, with the table `reads`.
+    args: Object.freeze([
+      'resources',
+      'query',
+      'SELECT count(*) AS n FROM env_reads__reads',
       '--format',
       'json',
     ]),
@@ -476,6 +527,11 @@ export const MEASURABLE_COMMANDS = Object.freeze({
  * - `ci-c` — the single run: `validate`.
  * - `graph-count` / `floor-count` — one step each: a one-row count over the TypeScript import graph, and over
  *   `resource_realizations` (the floor that names no graph). Their warm difference is the served graph's cost.
+ * - `search-count` — one step: a one-row count of what ten `vat:text-search` maps find, for a subject whose config declares
+ *   `search_0` to `search_9`, each with the pattern `hits`. Against `floor-count` in the same state it is the searches' cost.
+ * - `marks-count` - one step: a one-row count of what a map over the parsed JSON and YAML files finds, for a subject whose
+ *   config declares `public_marks` with the table `sites`. Against `floor-count` in the same state it is that map's cost.
+ * - `env-reads-count` - the same for a map over the parsed TypeScript and JavaScript: `env_reads`, with the table `reads`.
  */
 export const MEASURABLE_SEQUENCES = Object.freeze({
   'ci-a': Object.freeze({
@@ -498,6 +554,18 @@ export const MEASURABLE_SEQUENCES = Object.freeze({
   'floor-count': Object.freeze({
     name: 'floor-count',
     steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-floor-count']]),
+  }),
+  'search-count': Object.freeze({
+    name: 'search-count',
+    steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-search-count']]),
+  }),
+  'marks-count': Object.freeze({
+    name: 'marks-count',
+    steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-marks-count']]),
+  }),
+  'env-reads-count': Object.freeze({
+    name: 'env-reads-count',
+    steps: Object.freeze([MEASURABLE_COMMANDS['resources-query-env-reads-count']]),
   }),
 }) satisfies Readonly<Record<string, MeasuredSequenceSpec>>;
 

@@ -73,6 +73,7 @@ const POPULATION: ProgressEntry = {
   populationMs: 1180,
   lensMs: 340,
   lensesEvaluated: ['claude-context'],
+  maps: {},
   membersEnumerated: 8123,
 };
 const FIRST_COST: ProgressEntry = { kind: 'check', name: 'no-markdown', durationMs: 4.25, rows: 3 };
@@ -844,6 +845,7 @@ describe('readCompletedDocument — a child whose exit DISAGREES with its own do
       populationMs: 1180,
       lensMs: 0,
       lensesEvaluated: [],
+      maps: {}, reduces: {},
       membersEnumerated: 8123,
     },
     issues: [],
@@ -1239,6 +1241,10 @@ const BRANCHES: ReadonlyArray<readonly [string, readonly ProgressEntry[], string
   // An empty log is a child that never booted; `started` alone is one that was populating.
   ['startup', [], 'before the child process had finished starting', 'Node and vat were still loading'],
   ['population', [STARTED], 'before its population completed', 'Population is legitimately slow'],
+  ['a module', [STARTED, { kind: 'module-start', of: 'reduces', name: 'all_loops' }], 'while the module of `resources.reduces.all_loops` was loading, so no check ran', 'does not finish at its top level'],
+  ['a module after two that were refused', [STARTED, ...['It is no map.', 'It is no reduce.'].map((refused) => ({ kind: 'module-end', refused }) as const), { kind: 'module-start', of: 'maps', name: 'all_words' }], ' Refused before that: It is no map. It is no reduce.', 'does not finish at its top level'],
+  ['a reduce', [POPULATION, { kind: 'reduce-start', name: 'all_loops' }], 'while `resources.reduces.all_loops` was running, so no check ran', 'A statement that will not finish'],
+  ['a reduce after two that were refused', [POPULATION, ...['One.', 'Two.'].map((refused) => ({ kind: 'reduce', name: 'all_words', did: { state: 'refused', refused } }) as const), { kind: 'reduce-start', name: 'all_last' }], ' Refused before that: One. Two.', 'A statement that will not finish'],
   ['a statement', [POPULATION, FIRST_COST, HUNG_START], 'while the check "', 'A statement that will not finish'],
   ['idle', [POPULATION, FIRST_COST], 'after the last one had filed its cost', 'A statement that will not finish'],
   ['converting', [POPULATION, FIRST_COST, CONVERTING_START, CONVERTING], 'while its rows were being converted', 'the conversion runs in this process'],
@@ -1394,6 +1400,7 @@ describe('a run stopped while a check\'s rows were being converted', () => {
     expect(() => runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: [],
       checks: { 'big-select': { description: 'big', sql: 'SELECT path FROM a' } },
       only: undefined,
@@ -1473,6 +1480,7 @@ describe('a run stopped while a check\'s examined statement was running', () => 
     expect(() => runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: [],
       checks: { counted: { description: 'counted', sql: 'SELECT path FROM a', examined: 'SELECT path FROM b' } },
       only: undefined,
@@ -1513,6 +1521,7 @@ describe('a killed run rebuilds a check that completed broken exactly as a compl
   const run = (onProgress?: (entry: ProgressEntry) => void): ReturnType<typeof runProjectChecks> => runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    filesReadFor: () => undefined,
     builtins: [], checks: BROKEN_CHECKS, only: undefined, ask, validation: undefined, membersEnumerated: 2, now: () => 0, onProgress,
   });
 

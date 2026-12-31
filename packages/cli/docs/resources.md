@@ -50,8 +50,9 @@ including link integrity checking and anchor validation.
 `--format json` (schema: `packages/cli/schemas/resources-scan.json`); logs on
 stderr.
 
-- `examined` — files enumerated, admitted or not. The scan's only findings are
-  the files it could not admit.
+- `examined` — files enumerated, admitted or not. The scan's findings are
+  the files it could not admit, and a `DOCUMENT_WITHHELD` warning for each document on the
+  credentials list, whose links and headings it did not count.
 - `durationMs` — wall time of the run.
 - `data.root` is stated once and is the only absolute path in the document;
   every `data.files[].path` is relative to it.
@@ -166,8 +167,12 @@ for the loud-cwd fallback policy and the projectRoot discovery ladder.
 - `findings` — every finding, flat: `{code, severity, message, location, line?,
   link?, fix?, reference?}`, `location` relative to `data.root`
 - `summary` — `{errors, warnings, info}` over `findings`
-- `data.root` — the project root, the one base every `location` and `path` is
-  relative to
+- `data.root` — the project root as you named it, the one base every `location` and `path` is
+  relative to. Opened through a link, the project is still read under its real path (`roots.path`): the
+  answers and the cache are the ones it has when opened directly, and so is what git ignores. Two
+  exceptions: `vat audit` refuses a link as its argument (`USAGE_INVALID`), so give it the folder's own path
+  or a path below the link; and VAT looks for its config in the folders above the path you gave, so a config
+  above the folder a link leads to is found only by that folder's own path
 - `data.collections` — per configured collection: `resourceCount`, `hasSchema`,
   `validationMode?`, `filesWithErrors`, and `summary` over its files' findings
 - `data.population` — where the file list came from: `store` (the projection
@@ -310,7 +315,20 @@ WITH manifests AS MATERIALIZED (
 SELECT ...
 ```
 
-**Writing a check that stays fast.** Four shapes make SQLite do more work than the question needs:
+Read each `WITH` term once where you can. SQLite 3.54.1, which Node 24.24 has, counts every place a term is read again, `MATERIALIZED`
+or not, toward a depth of 1,000, and refuses the statement past it: "VIEWs and/or subqueries nested too deep". With terms that each
+read the one before twice, 8 levels run there and 9 do not; Node 22.23.3 (SQLite 3.51.3) runs 13. Read once each, 200 levels run on both.
+If the terms cannot be merged, give the first of them to a [reduce](#reduces-rows-from-rows).
+
+**Writing a check that stays fast.** These shapes make SQLite do more work than the question needs:
+
+- `ts_import_targets` and `ts_program_files` have `config` in their key before `path`, so an `EXISTS` or `NOT EXISTS` that names no
+  `config` reads the whole root again for each row. Ask once, as a list: `(root, path, ordinal) IN (SELECT root, path, ordinal FROM
+  ts_import_targets)`, or `NOT IN`; a join on the three is as good. Over 12,000 imports, the whole command took 3.9 s with `NOT EXISTS` and 0.8 s with `NOT IN`
+  (Node 24.24 on a laptop, rows already stored).
+- `data__values` and `data__nodes` are filled with the rows of every routed file, whichever paths the `WHERE` asks for. Only the relations a
+  run names are filled. With 1.6 million nodes stored, `data__values` for one small file took 1.7 s; `data__routes`, `data__files`,
+  `data__documents` and `data__conditions` took 0.2 to 0.3 s each (same laptop). Keep large files a rule does not need out of `resources.extractors.data`.
 
 - A correlated lookup into `data__values` must name its whole key (`root`, `path`, `variant`, `doc`,
   `pointer`), or it scans the file's rows for every outer row.
@@ -329,7 +347,8 @@ A write is refused before it runs,
 drops everything after it. Placeholders are `?` only; a named one (`:p`, `@p`, `$p`, `#p`, `$$`,
 `#$`) is refused. Rows of a statement without `ORDER BY` come in the same order warm or cold:
 primary-key order for a plain scan of one relation; a join, `GROUP BY` or `DISTINCT` follows the
-plan.
+plan. That order, and with it `rowid` and the rows a `LIMIT` keeps, can change with any edit and with
+the projection store off: a relation keyed by `blob` is in the order of its keys, and those are other keys then.
 
 **Content relations**: what a file's bytes say, one set of rows per distinct content. `blob` is
 `resource_realizations.contentKey`, which gives the paths:
@@ -344,6 +363,8 @@ plan.
 | `harness_blob_imports` | `blob`, `harness`, `ordinal` | `rawRef`, `target`, `line` |
 | `skill_text_facts` | `blob` | `lineCount`, `h1`, `frontmatterFence` (`none`, `unclosed`, `closed`), `matchCount`, `held` |
 | `skill_text_matches` | `blob`, `ordinal` | `family`, `patternId`, `line`, `matchText`, `loneSurrogates` |
+
+A `blob_conditions` row of code `BLOB_TEXT_WITHHELD`, severity `info`, is a file on the [credentials list](#configuration): it has no rows about its text because VAT keeps none. `check` names each such document (`DOCUMENT_WITHHELD`) and script (`TS_CREDENTIAL_FILE_NOT_ROUTED`), `query` says so on stderr when its statement reads what they say, and `validate` and `scan` name each document. A listed file no parser reads (a `.env`, a `.pem`) is not named.
 
 - **`blob_sections.title` is the heading's text as a reader sees it**, without its markup:
   `## [1.2.0](url)` and ``## `1.2.0` `` both have the title `1.2.0`. For a heading's link, join
@@ -369,7 +390,8 @@ plan.
 | `git_content` | `root`, `repository` (`''` for the repository the root is in), `path` | a git working tree |
 
 `git_content` is git's own content under each root: every tracked file present in the worktree and
-every untracked file no ignore rule covers. A symlink is one listed name, with nothing beneath a
+every untracked file no ignore rule covers. Data rows, script rows and maps are given both alike, and no relation says which a file
+is: `changed_files` calls a staged new file and an untracked one `added`. A symlink is one listed name, with nothing beneath a
 directory link. An ignored file, a tracked file deleted from the worktree, a skip-worktree file
 absent from disk and a submodule's gitlink are not rows, and nothing beneath a submodule is listed.
 It comes from the snapshot the run already takes and is git's membership, not the crawl's: the crawl
@@ -439,7 +461,7 @@ vat resources query "SELECT path, value FROM data__values WHERE pointer = '/engi
 - `blob` is a content key (`<parser>.<kind>.<hex>`), the identity of the bytes VAT read, not a
   documented digest: a tracked file in a git repository is keyed by its git object ID (`git-sha1` or
   `git-sha256`), and only a file read from disk by the SHA-256 of its bytes. Do not parse a digest
-  out of it.
+  out of it, or compare it with a hash of your own: it is VAT's own cache key, for joins only.
 
 Every `data__*` relation answers from the routed files that have rows. A routed file with none is
 one `DATA_FILE_NO_ROWS` error finding at its path, once per run of `check` or `query` that names a
@@ -462,10 +484,13 @@ A routed file's rows are held to the data extractor's own output caps: 262,144 r
 conditions, and its file and document rows) and 64 MiB of the rows' JSON, against 16,384 rows and
 4 MiB for a markdown or HTML document; the depth cap (1,000 levels) is the same for both. A file
 past one is `defective` with `PARSE_LIMIT_EXCEEDED`, and no config moves them. A 1.1 MB JSON Schema
-document is about 23,000 rows and 6.6 MB of rows' JSON. With the projection store off (outside a
-git repository, or `VAT_PROJECTION_STORE` off), a run holds at most 64 MiB of extracted rows'
+document is about 23,000 rows and 6.6 MB of rows' JSON. With no projection store
+(`VAT_PROJECTION_STORE` off, or a tree git cannot key: one outside a git repository, or with a file on
+disk that its index marks assume-unchanged or skip-worktree), a run holds at most 64 MiB of extracted rows'
 JSON in memory, and a routed file past that is `refused` with `PARSE_LIMIT_EXCEEDED`, named; with
-the store on, row sets are written as they are extracted, so no such bound applies.
+the store on, row sets are written as they are extracted, so no such bound applies. Nor does it when
+the store is full, locked or damaged: the run writes them to a temporary file of its own. Only when that
+file fails too does the bound return, and passing it refuses the run (`BACKEND_UNAVAILABLE`), not the file.
 
 **A check takes its subjects from `data__routes WHERE state = 'facts'`.** A file with no rows is
 already its own error finding, and it has no values: a check that takes every routed path as a
@@ -534,7 +559,8 @@ whose root is an object:
 **TypeScript relations**: the module surface of TypeScript and JavaScript files as their syntax
 states it, read only when a statement names a `ts__*` relation or `ts_imports` (routing:
 `resources.extractors.ts`, under [Configuration](#configuration)). Every git-content file with a
-routed extension outside `**/node_modules/**` is routed, case-sensitively, to one variant, and parsed
+routed extension, in lower case (not `a.TS`), outside `**/node_modules/**` and not on the [credentials list](#configuration) (`.env.js`; each is a
+`TS_CREDENTIAL_FILE_NOT_ROUTED` warning) is routed to one variant, and parsed
 by the TypeScript VAT ships (`createSourceFile`, never a program, never the project's own
 TypeScript) under a fixed file name per variant, so a file's rows depend on its bytes and variant
 alone:
@@ -546,7 +572,7 @@ alone:
 | `tsx` | `.tsx` |
 | `js` | `.js`, `.jsx`, `.mjs`, `.cjs` |
 
-A gitignored file is never routed, on any crawl lane, and a tracked symlink is not git content, so
+A gitignored file is never routed, on any crawl lane, and a tracked symlink is not followed, so
 it has no rows (its target has rows at its own path). Rows are keyed by `blob` and `variant`; the
 two derived relations are computed for the run:
 
@@ -572,8 +598,10 @@ two derived relations are computed for the run:
   callee is the identifier `require`), `createRequire` (a call through a `createRequire(...)`
   result), `ambient` (`declare module 'm'`), `referencePath`, `referenceTypes`, `referenceLib`
   (`/// <reference ...>`), and in `js` files only `jsdocImport` and `jsdocImportType`. Names are
-  matched by spelling, never by what they bind. Any other way of loading a module
-  (`require.resolve`, a `require` reached through another name, `new Worker(url)`) is no row.
+  matched by spelling, never by what they bind. Any other way of loading a module (a `require` reached through another
+  name, `new Worker(url)`) is no row, and neither is what only asks where a module is: `require.resolve('a')`,
+  `createRequire(u).resolve('a')`, `import.meta.resolve('a')`. So no `kind` is a boundary by itself: a rule about what
+  a file may load takes every `kind` that loads, and says that it does not see these.
   `specifier` is the text when it is a string literal or a template literal with no substitutions
   (a call's argument read through any parentheses around it), else null; `scope` is `module` (a
   top-level statement), `ambientModule` (inside a `declare module` body) or `nested` (inside a
@@ -582,10 +610,22 @@ two derived relations are computed for the run:
   type annotations, so `function f(a = import('x')) {}` and `const f = (): import('r').R => 1` are
   `nested`, while the same annotation on a body-less overload signature, a function type or a
   body-less declaration is `module`).
-- `ts__import_names` has one row per local binding a reference creates: `imported` is the name
+- **Which references load a module at run time.** To leave out those only of types, keep the `ts_imports` rows with
+
+  ```sql
+  NOT typeOnly AND scope <> 'ambientModule' AND kind IN ('import', 'export', 'importEquals', 'dynamic', 'require', 'createRequire')
+  ```
+
+  This keeps every form that loads the module under some build. Among them are `import { type T } from`, `import {} from` and the same two with `export`: they load it under
+  `verbatimModuleSyntax`, or when Node strips the types, but `tsc` without that option drops them. If yours is such a build, add
+  `AND (NOT hasDefault AND NOT hasNamespace AND typeOnlyNamed = namedBindings) IS NOT TRUE`. Never write that as `NOT (...)`: both counts are null where there is no list of
+  names in braces (`import './a.js'`, `export * from`, `import()`, `require()`), so `NOT` drops those rows and the check passes on them.
+  `tsc` without that option also drops an `import` whose names are used only as types, or not at all, and no column says so.
+- `ts__import_names` has one row per local binding of a static import, an `importEquals` or a `require`: `imported` is the name
   bound, `default`, or `*` for a namespace import and a whole-module `require`; `import` is the
   reference's `ordinal`. A `require` binding is rowed for a module-scope `const`, `let` or `var`
-  only; `const { a: b } = require('m')` is `imported = 'a'`, `local = 'b'`.
+  only; `const { a: b } = require('m')` is `imported = 'a'`, `local = 'b'`. What an `import()` call is assigned to, whole or taken apart
+  (`const m = await import('m')`, `const { a } = await import('m')`), has no row here: the call has only its `dynamic` one in `ts__imports`.
 - `ts__exports` has one row per exported name or form of a top-level statement: an export inside a
   namespace, `declare module` body, block or function is not the file's. `kind` is `declaration`,
   `local`, `expression`, `reexport`, `star`, `namespace`, `assignment` (`export =`,
@@ -605,7 +645,7 @@ two derived relations are computed for the run:
 
   **Null means "follow it", never `value`.** A check that needs a value must resolve a null row (by
   `local` in this file, or `imported` through `import`) or report it, so write `space IS NULL` as its
-  own case: `space <> 'type'` silently drops null rows. A name exported by two declarations
+  own case: `space <> 'type'` silently drops null rows. No column says whether an export is a function: that takes a map. A name exported by two declarations
   (`export const A` beside `export type A`) has a row for each, so read a name's rows together.
 
   `module.exports =` is `both` for a class expression and `value` only for a function, an array, a
@@ -620,6 +660,30 @@ two derived relations are computed for the run:
   constructor is `value`: a function with `this.x =` in its body or `@constructor`, and any function or variable export,
   whatever its initializer, when the file assigns to its `prototype` or to a member's
   (`export const C = make(); C.prototype.m = ...`, `export const C = {}; C.D.prototype.m = ...`).
+- **All that a module exports,** through `export *` as far as it goes. A `star` does not hand on `default`:
+
+  ```sql
+  WITH RECURSIVE
+    own AS MATERIALIZED (
+      SELECT root, path, name, kind, import AS ordinal FROM ts__exports JOIN ts__routes USING (blob, variant)
+      WHERE kind <> 'globalNamespace'),
+    stars AS MATERIALIZED (
+      SELECT DISTINCT o.root, o.path, i.specifier, t.target
+      FROM own o JOIN ts_imports i USING (root, path, ordinal) LEFT JOIN ts_import_targets t USING (root, path, ordinal)
+      WHERE o.kind = 'star'),
+    reached(root, path, at) AS (
+      SELECT root, path, path FROM ts__routes
+      UNION
+      SELECT r.root, r.path, s.target FROM reached r JOIN stars s ON s.root = r.root AND s.path = r.at WHERE s.target IS NOT NULL)
+  SELECT r.root, r.path, coalesce(o.name, o.kind) AS name FROM reached r JOIN own o ON o.root = r.root AND o.path = r.at
+  WHERE o.kind <> 'star' AND (r.at = r.path OR o.name IS NOT 'default')
+  UNION
+  SELECT r.root, r.path, '* from ' || s.specifier FROM reached r JOIN stars s ON s.root = r.root AND s.path = r.at
+  WHERE s.target IS NULL OR (s.root, s.target) NOT IN (SELECT root, path FROM ts__routes)
+  ```
+
+  A row `* from ...` is a `star` VAT cannot follow, such as one to a package, to a missing file or to a file that has no `ts` rows: its names are not in the list. `assignment` stands for `export =`.
+  A name that two stars bring from different modules is listed, though the language exports neither. Names of types are listed too.
 - **Positions.** `line` and `column` mean what they mean in `data__nodes`: 1-based, CR, LF and CRLF
   each one break (a lone CR included; U+2028 and U+2029 are not breaks, where TypeScript's own
   messages count them), columns in UTF-16 code units. An import row is placed at its specifier's
@@ -853,8 +917,9 @@ answer is over `git_content` only:
   `TSCONFIG_INVOKED_OUTSIDE_ROOT`), or a declared config under no root or not git content
   (`TSCONFIG_DECLARED_OUTSIDE_ROOT`, `TSCONFIG_DECLARED_MISSING`) refuses all eight relations, the code leading the message:
   `RUN_INCOMPLETE` when a file was refused this run or the parse was stopped by a limit of the run
-  (time, heap) or its worker died, `INPUT_UNREADABLE` otherwise. `git_content`
-  and the `data__*` relations still answer. Every code:
+  (time, heap) or its worker died, `INPUT_UNREADABLE` otherwise. One config is enough, such as one whose `include` matches no file
+  (TS18003), on which `tsc` itself fails: a relation that left its files out would let a check pass over them. The resolved import graph is
+  refused with it. `git_content`, `ts_imports` and the `data__*` relations still answer. Every code:
   [validation-codes.md](../../../docs/validation-codes.md#data-instance-codes).
 
 The configs each compiling script builds, and how many root files each has:
@@ -896,11 +961,12 @@ bundler loads. A package whose `exports` offers only `{ types, import }` resolve
   `memberUndeclared` (a bare specifier naming a workspace member that neither the file's owning
   manifest nor a workspace manifest above it declares, so no link exists); `external` (a bare
   specifier that is no workspace member and that no `paths` key matches: third-party code is never
-  git content, so only its name is known, never its files); `builtin` (unresolved, and `node:`
+  git content, so only its name is known, never its files; also a `file:` or `link:` dependency, a bundler's alias, and a name in
+  your own scope that no member has, such as a package since removed); `builtin` (unresolved, and `node:`
   prefixed or a builtin of the running Node); `lib` (a `/// <reference lib>`); `outputUnmapped`
   (resolved to a path under an emitting config's output directories, or its `outFile`, that no
-  demanded config's output map holds, such as a bundle); `unresolved` (resolution failed for a
-  relative, absolute, `#` or `paths`-matched specifier, or through a link). An unresolved reference
+  demanded config's output map holds, such as a bundle; `target` is that path when git has the file); `unresolved` (resolution failed for a
+  relative, absolute, `#` or `paths`-matched specifier, or through a link: the file is not there, or the compiler does not read it, as a stylesheet or an image). An unresolved reference
   is a row, never a refusal. `target` is the git-content path, or null.
 - **`mode`** is what TypeScript's mode selection answered (`import` or `require`; null for
   `/// <reference path>` and `lib`), so a dynamic `import()` in a CommonJS-format file is `import`
@@ -1023,16 +1089,22 @@ accepted and unused.
 - `data.lensPopulation` (`none` | `store` | `derived`) — the same tell for the
   lenses the statement named: `none` when it named no lensed relation, otherwise
   whether every lens population was a store hit
+- `data.maps`: for each [map](#maps-rows-of-your-own) the statement reaches, how many `files` it read and
+  how many it `dropped` for their kind, by extension. Absent when it reaches none.
+- `data.reduces`: for each [reduce](#reduces-rows-from-rows) the statement reaches, its `state` (`ran`), `rowsIn`, the rows it
+  was given, `rowsOut`, those it gave, and the `secs` it took. Absent when it reaches none.
 - `data.typescriptVersion`: the version of VAT's TypeScript that answered the
   `tsconfig_*` relations or the resolved import graph; present only when it ran
 
 **Exit Codes:** derived from the published document.
 - `0` - The statement ran over a populated tree — zero rows is an answer, `ok`
-- `1` - The population was empty (`RESOURCE_CHECK_BROKEN`)
+- `1` - The population was empty (`RESOURCE_CHECK_BROKEN`), or a routed `data` or `ts` file, or a file of a map the
+  statement reaches, has no rows (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`, `MAP_FILE_NO_ROWS`; the answer is still published)
 - `2` - The statement was refused (`USAGE_INVALID`: not a query, a second
   statement, an unbound `?`, a name the projection lacks), a derived relation it reads could not
-  be evaluated (under that relation's own refusal code, above), `[path]` names no directory, or
-  the crawl failed
+  be evaluated (under that relation's own refusal code, above), a map or [reduce](#reduces-rows-from-rows) it reaches has no
+  rows to give (under that one's code), or any map's or reduce's module file is not there (`CONFIG_INVALID`), `[path]` names no directory,
+  or the crawl failed
 
 **Example:**
 ```bash
@@ -1046,7 +1118,8 @@ vat resources query 'SELECT path FROM resource_realizations LIMIT 5' --format js
 
 **Options:**
 - `[path]` - Project root to check (defaults to the current directory)
-- `--check <name>` - Run only this check, by its built-in name or its key in `resources.checks`.
+- `--check <name>` - Run only this check, by its built-in name or its key in `resources.checks`. Repeat it to run
+  several in one run (`--check a --check b`).
   It costs what that check costs and answers as in a full run, but broken data and TypeScript files
   (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`) and routing problems are reported only for an instance the
   check reads. So a passing `--check` run does not say a full run passes, and stderr says so
@@ -1089,8 +1162,8 @@ each finding also as a `location:line: severity: message [code]` line on stderr.
 `RESOURCE_CHECK_BROKEN`), `2` the run could not do its job.
 
 **Reserved row columns.** A check's statement selects its violations, one finding per row. Four
-column names are reserved and matched exactly (case-sensitive); every other column is evidence, in
-the message and in the finding's `evidence`:
+column names are reserved and matched exactly (case-sensitive); every other column is the finding's `evidence`. The
+message lists all of them, the reserved ones too:
 
 - `path` — text, the finding's `location` when it is one: a non-empty relative path with `/`
   separators inside the root (not the root itself, no leading `/` or `\`, no drive, no UNC path,
@@ -1151,7 +1224,7 @@ resources:
   exactly one cell did. Its entry carries `broken: true` with `rows` and no `examined`.
 
 - Its count is published on the check's `data.checks` entry as `examined`. The key is present
-  exactly when the check declares `examined` and that statement completed — absent on a check that
+  exactly when the check declares `examined` and that statement completed, or reaches a map and declares none — absent on a check that
   declares none (and on every built-in), absent rather than `0` when it did not finish.
 - `examined: 0` fails the run as `RESOURCE_CHECK_EXAMINED_NOTHING` (error, exit 1, not overridable),
   naming the check in its `check`; the check's own violations are still reported beside it. The
@@ -1170,6 +1243,22 @@ resources:
   violations statement (the unfinished one cannot be charged) and its message says the run stopped.
 - A check that did not run at all is absent from `data.checks` (or `broken` without `rows`), so
   "examined 0" and "not run" never look alike.
+- **A check that reaches a [map](#maps-rows-of-your-own) and declares no `examined`** gets VAT's own count:
+  the files each of its maps gave an answer for, an empty one too, summed over the maps; a file a map failed on is not counted. A map it reaches only through a
+  [reduce](#reduces-rows-from-rows) counts too. Its entry then carries `examinedByMaps: true`. A declared `examined` wins.
+  VAT's own count does not see a `rows` statement that selects nothing: declare `examined` over the reduce's input, selected the same way. Its own table serves only if it holds what was looked at, not just what was found.
+  A check that reaches a reduce with no map below it gets no count, as any check that reaches no map.
+- **A null passes.** A row on which the `WHERE` is null is not selected, and `=`, `<>`, `NOT` and `IN` over a null are null. Over a column that can be null write
+  `IS NOT 'x'` or `(...) IS NOT TRUE`, and give `NOT IN` no list that can hold a null: with one it selects nothing.
+- **Files a rule should read and does not.** `examined` does not show them while other files are read. This check reports each: a name in another case (`up.JSON`), a symbolic link, a credentials
+  file, one that does not parse. For a map, read `<map>__routes` in place of `data__routes`:
+
+  ```sql
+  SELECT path FROM git_content
+  WHERE lower(path) GLOB 'schemas/*.json' AND (root, path) NOT IN (SELECT root, path FROM data__routes WHERE state = 'facts')
+  ```
+
+  Write the pattern in lower case; its `*` crosses folders. A file in a submodule is not in `git_content`, so it is not reported. A map that keeps no text is given credentials files, so they are not missing there.
 - ⚠️ `examined` is optional, so a check that declares none can pass over an empty population and
   nothing refuses it. Declare it on every check; a consumer that needs the guarantee can require an
   `examined` key on each `data.checks` entry that is neither `builtin` nor `broken`.
@@ -1248,9 +1337,10 @@ resources:
 ```
 
 One variant per path, decided in this order: `exclude` removes it; an `.npmrc` is `ini`; a
-`jsonc` glob makes it `jsonc`; a default names its variant; an `include` glob routes it by extension, case-insensitive
+`jsonc` glob makes it `jsonc`; a default names its variant; an `include` glob that matches it routes it by extension
 (`.json` as `json`, `.jsonc` as `jsonc`, `.yaml` and `.yml` as `yaml`, `.jsonl` and `.ndjson` as
-`jsonl`; any other extension is not routed). A `jsonc` glob that matches a `package.json` makes the workspace step read its `jsonc` rows,
+`jsonl`; any other extension is not routed). Every glob here is case-sensitive: `data/*.json` does not match `data/a.JSON`, and nothing reports that file. Only the extension's own case does not count, so `data/*`
+routes it as `json`. A check can list the [files a rule should read and does not](#vat-resources-check-path). A `jsonc` glob that matches a `package.json` makes the workspace step read its `jsonc` rows,
 with a `WORKSPACE_READ_AS_JSONC` condition, since package managers read it as strict JSON. Patterns are
 anchored at the project root and match dot directories; `**/node_modules/**` is never read. The
 block is strict: an unknown key is a config error. A declared block that routes no file in the tree
@@ -1264,11 +1354,17 @@ silences a mistyped `include` glob. Only `true` is accepted.
 
 **Credentials files of the named kinds are never stored as data rows**, whatever glob matches them,
 because the rows live in the projection store under the cache root, which CI caches. The rule is
-built in and runs after the order above. The list is closed and matches by file name,
-case-insensitively, at any depth; it is not a guarantee. A secret in a file under any other name
-(a `secrets.yml`, a `kubeconfig.yaml`), or a hard link to a listed file (a name check cannot see
+built in and runs after the order above. The list is closed and matches by the names of
+the file and of the folders it lies in, case-insensitively, at any depth; it is not a guarantee. A secret in a file under any other name
+(a `secrets.yml`), or a hard link to a listed file (a name check cannot see
 one), is routed like any ordinary file, so keep secrets out of files a glob routes. These kinds are
-not routed at all: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
+not routed at all, wherever they lie, so in a project that is itself in a folder named `.docker` its
+`config.json` is not. The folders are those of the project's real path and of the path given to the
+command as its argument. VAT does not see the name of a link in the middle of a chain, nor, except on Windows, of one reached by `cd` or `--cwd`: give the path
+as the argument where the command takes one, or list the file under `exclude` (for maps, `resources.unmapped`). Nothing else of a listed
+file's text is stored either: no reference, heading, frontmatter or TypeScript fact, of a `.env.md` or a `.env.ts` as of a `.env`. Its path and size are, its
+`contentKey` starts `withheld.`, and `blob_conditions` says so with one `BLOB_TEXT_WITHHELD` row, which is no finding. A document or script left unread is named by a warning (`DOCUMENT_WITHHELD`, `TS_CREDENTIAL_FILE_NOT_ROUTED`), and a listed file is refused as a schema. A link to it is still checked, an anchor into it is
+not, and an import of it resolves. A known limit: a URL's login or query in a file that is not on the list is stored as written, in the store and in the parse cache, because a link check needs the real URL to ask it (`https://user:token@host/`, `?sig=...`). Keep such URLs out of files VAT reads; after one is removed and its token revoked, `vat cache clear` removes what was stored. The kinds: `.yarnrc`, `.netrc`, `_netrc`, `.git-credentials`, `.pypirc`, `.env`, `.env.*`, `*.env`, `.envrc`, `.docker/config.json`, `.dockercfg`, `.config/gh/hosts.yml`, `.config/gh/hosts.yaml`, `.aws/credentials`, `.kube/config`, `kubeconfig`, `kubeconfig.yaml`, `kubeconfig.yml`, `*.kubeconfig`, `.pgpass`, `.cargo/credentials`, `.cargo/credentials.toml`, `.gem/credentials`, `.terraformrc`, `terraform.rc`, `*.tfvars`, `*.tfvars.json`, `*.tfstate`, `*.tfstate.backup`, `.ssh/**`, `auth.json`, `local.settings.json`, `credentials.json`, `client_secret*.json`, `*service-account*.json`, `application_default_credentials.json`, `.htpasswd`, `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.der`, `*.gpg`, `*.jks`, `*.keystore`, `*.ppk`, `*.crt`, `*.cer`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`. An `.npmrc` is always read as variant `ini` through its key allowlist. A
 `.yarnrc.yml` or `.yarnrc.yaml` is variant `yarnrc`: it is read as YAML and only these top-level
 keys are kept: `checksumBehavior`, `compressionLevel`, `defaultSemverRangePrefix`, `enableGlobalCache`, `enableImmutableInstalls`, `enableScripts`, `enableStrictSsl`, `enableTelemetry`, `nmHoistingLimits`, `nmMode`, `nodeLinker`, `npmPublishAccess`, `npmPublishRegistry`, `npmRegistries`, `npmRegistryServer`, `npmScopes`, `packageExtensions`, `plugins`, `pnpMode`, `supportedArchitectures`, `yarnPath`. Any other key answers zero rows, so a check about one (`enableHardenedMode`,
 `npmMinimalAgeGate`, `catalog`, `cacheFolder`) passes on nothing. Under a kept key every key starting
@@ -1288,6 +1384,445 @@ routed no file, the `CONFIG_INVALID` refusal says so.
 a CI cache. Rotate them, delete the CI `actions/cache` entries earlier releases saved (a `vat cache prune` cannot reach
 them), and run `vat cache clear` locally.
 
+#### Maps: rows of your own
+
+Take the first of these that can say the rule:
+
+1. **SQL over rows VAT has:** what data files say (`data__values`), what scripts import and export (`ts_imports`, `ts_import_targets`,
+   `ts__exports`), packages and files. An [allowance list](#an-allowance-list-whose-lines-must-still-be-needed) needs no more.
+2. **[`vat:text-search`](#searching-text-vattext-search):** where a pattern stands, in any text.
+3. **A map of your own:** the rule needs a file's structure, or a value out of its text.
+4. **A [reduce](#reduces-rows-from-rows):** the answer is a way through many files, or is put together from several.
+
+A map is a module of your repository that turns one file into rows, written with `defineMap` from
+`vibe-agent-toolkit/authoring`. The README of `vibe-agent-toolkit` has [one for each kind of file](../../vibe-agent-toolkit/README.md#writing-a-map).
+Name it in config, and `vat resources check` and `query` can read its tables:
+
+```yaml
+resources:
+  maps:
+    long_lines_raw:                      # lower snake case, two words or more, no `__`, not `vat_...`
+      module: ./tools/long-lines.ts      # relative to this file
+      include: ['src/**/*.{ts,tsx}']
+      exclude: ['src/generated/**']
+      parameters: { limit: 120 }
+  unmapped: ['vendor/**']                # files no map gets
+  checks:
+    no-long-lines:
+      description: Lines fit the limit
+      sql: SELECT path, line AS finding_line, length FROM long_lines_raw__long_lines
+```
+
+- **Tables.** Each table is `<map>__<table>`, with `root`, `path`, `variant` (the kind the module was
+  given) and `seq` (from 0) before the columns the module declares; a boolean is 0 or 1. A column is `integer`, `real`, `boolean`,
+  or `text` with a `max` of up to 1,024 UTF-16 units (`bounded(text, max)` cuts one) or a `oneOf` list; `nullable: true` lets it be null. `<map>__routes` has
+  a row for each file the map was given: `root`, `path`, `blob`, `variant`, `state`, `code`.
+  The map returns every table it declares, an empty one too.
+- **Parameters** are declared like columns, or as a list, `{ type: 'list', of: { type: 'text' } }`; a `nullable` one may be left out of config and is
+  then null. One error names every parameter that does not fit.
+- **Files.** Git content only, outside `**/node_modules/**`; a symbolic link is not followed. A file in a
+  submodule, or one git tracks that is not on disk, reaches no map, and no finding says so. `resources.extractors.*.exclude` does not reach maps, and
+  `unmapped` does not reach `data__*` or `ts__*`.
+  An `include` or `unmapped` glob that matches nothing is the
+  [`MAP_GLOB_INERT`](../../../docs/validation-codes.md#map_glob_inert) warning; an `exclude` glob that matches
+  nothing is not reported. Globs are case-sensitive, `exclude` and `unmapped` too: `data/*.json` does not match `data/a.JSON`, and nothing reports that file, so have a check list the [files a rule should read and does not](#vat-resources-check-path).
+  Globs start at the project root, `src/**` for a folder, and any one that matches is
+  enough, so one that starts with `!` is refused: use `exclude`. An `include` that lists packages misses the next one: the README has
+  [a check that finds it](../../vibe-agent-toolkit/README.md#using-it).
+- **Kinds.** The module's `input.kinds` says what it takes: `raw`, any file as text, or a file parsed: a data file, `json`, `jsonc`,
+  `jsonl` or `yaml`, a script, `ts`, `tsx`, `dts` or `js`, or `markdown`. A path has the kind `data` would read it as (`tsconfig.json` is `jsonc`), `resources.extractors.data.jsonc`
+  included. One thing differs: a collection's `mimeType` decides for a map, where `data` goes by the extension. So a `.json`
+  file typed `text/markdown` is `markdown`, and a `.conf` typed `application/json` is `json`. A type VAT has no name for
+  (`application/schema+json`, `text/yaml`) changes nothing, and neither does any type for a file on the `jsonc` list or one
+  `data` reads by a default of its own, as `package.json`, `tsconfig*.json` and `pnpm-workspace.yaml`. A script typed as any script (`text/x-typescript` or `text/javascript`) keeps the kind its name gives. A script has the kind `ts` reads it as, its extension in lower case (`a.TS` is no script, only `raw`): `.mts` and `.cts` are `ts`, a
+  declaration file is `dts` alone, and `.jsx`, `.mjs` and `.cjs` are `js`. `markdown` is every file VAT reads as Markdown,
+  so `.txt`, `README` and `LICENSE` too: `kinds: ['raw']` alone still gives their text. A file with a kind whose bytes are not text arrives as `raw`, if the map lists that. A map that lists a file's kind
+  gets it parsed, one that lists only `raw` gets its text, and a file of no kind it lists is counted and left out. The path
+  alone decides the kind, so a map cannot skip a script by its text before it is parsed: one that first looks for a word still has every script parsed,
+  and fails for one that does not parse. For the text alone, list `raw` alone. A kind this version does not have breaks the whole map (`CONFIG_INVALID`), also for the files it could read.
+- **A parsed data file** is `tree.documents`: one for JSON, one for each record or YAML document. A node has `type`, `start`, `end`
+  and `value`, its plain meaning; an object also has `entries` and an array `items`, as written, so a repeated key shows twice. An entry is `{ key, value }`, both nodes, and its line is `positionAt(key.start).line`. An alias is
+  an `alias` node. `nodeAt(node, 'a', 0)` finds a node by its path, `positionAt(node.start)` its line and column. The values are those
+  of `data__values`, and a file `data` could not parse fails its maps with the same code. The row caps of `data` do not apply, but a YAML
+  key that holds itself (`? &x [*x]`) is refused for a map, though `data` admits it.
+- **A parsed script** is `tree`, TypeScript's own `SourceFile` with each node's parent, and `ts`, the functions that read one, as
+  `ts.isCallExpression`. It is parsed as for `ts__imports`: by the TypeScript VAT ships, whatever version the project has, and a
+  file with an error or with newer syntax fails its maps with `TS_PARSE_ERROR`. All of it is frozen: a write throws, and so does `tree.update`.
+  `positionAt(node.getStart())` is a node's line and column. Take the types from `vibe-agent-toolkit/authoring`
+  (`import { type ts }`), so that they are those of the trees. Test a list of the tree's with `Array.isArray`, and an error a `ts` function throws by its `name`: neither is `instanceof` the `Array` or `Error` of your module. TypeScript is loaded only when a script has no stored rows. There is no type checker: a map sees one file.
+  `ts` has the tests of TypeScript 7.1, so not `isStringLiteralLike`, `isTypeAssertionExpression`, `isParameter`, `isPropertySignature` or `isMethodSignature`, among others:
+  compare the kind, `node.kind === ts.SyntaxKind.Parameter`. Walk with `node.forEachChild`; there is no `ts.forEachChild`.
+- **What a name in a script refers to.** `declarationsOf(name)` gives what the file declares for it, imports included (an `ImportSpecifier`, a `NamespaceImport`, an `ImportClause` for a default import, or an `ImportEqualsDeclaration`): an empty list when
+  it declares nothing the use needs (a type does not answer a value, nor `import type` a use that runs), and null where no scope decides.
+  Where a file declares a name twice against the rules (`const fetch = 1; class fetch {}`), only the first is given. Plain JavaScript is read
+  as strict code: a function in a block is not seen outside it. Of a `var` and a function with one name, only the function is given.
+  A rule about a global asks `globalStatus(name)`, and skips a null: that is no use of a name the file could declare, but a member (`api.fetch`), a key, a label,
+  a name in `export ... from`, or the name in a declaration (for that last one `declarationsOf` gives the declaration). A use gets one of three:
+  - `hidden`: the file's own declaration hides the global, though its value may still be the global's (`const { fetch } = globalThis`).
+  - `imported`: it is whatever the other module has under that name. Were that only a type or a `const enum` there, or a namespace
+    of nothing else, the global could be used after all: this one file cannot tell.
+  - `possiblyGlobal`: anything else and whatever is in doubt, so report it.
+
+  VAT says `hidden` or `imported` only where its own reading of the file and TypeScript's agree; otherwise the answer is `possiblyGlobal`.
+  Both are said of the file as written, and as TypeScript 6.0.3 emits it, for a program that compiles without errors, to CommonJS or ES modules for the
+  targets ES2015 to ESNext. They do not cover System, AMD or UMD output, another compiler's or another version's, or a script that holds
+  `<!--` or `-->`, which a browser takes for a comment. They rest on the forms of code VAT has tried, so they are no proof against code written to deceive.
+  In doubt are, among others:
+  - a use with a second declaration of the name near it that TypeScript could take for the one meant, as in
+    `import { fetch } from 'm'; function get(a = fetch) { function fetch() {} }`;
+  - a `declare`, a `const enum`, a class expression's own name, and any name inside `with`;
+  - a `var`, function or `enum` at the top level of a file with no `import` or `export`. So a use of `var fetch = require('node-fetch')` is
+    `possiblyGlobal`: a rule can allow it by the `require` in what `declarationsOf` gives ([an example](../../vibe-agent-toolkit/README.md#writing-a-map));
+  - a namespace used as a value or in `import a = N`, and an enum's member used as a type (`let a: E.A`);
+  - a name that TypeScript may move when it compiles for an older target: one that a pattern in a function's parameters declares, used
+    elsewhere in those parameters (`({ fetch }, get = fetch) => get`), one that a `for...of` declares, used in what it goes over, and one that a script's top-level `catch` takes apart;
+  - in a class with decorators, a type in a signature, unless a class or an `enum` of the file's own declares it;
+  - an import in the key of a `declare` or `abstract` member (`@d declare [fetch]: string`).
+
+  Compare the spelling first, then ask: the first question about a file parses it once more, and up to twice more when it is
+  plain JavaScript or has no `import` or `export`. For a very large file that takes memory too, out of what one file may use.
+  A use may lie inside its own declaration (`const next = () => next()`), so a map that follows `declarationsOf` into bodies puts them on a
+  list and reads each later, once: one that reads them at once, and skips those it is in, loses rows without a word.
+- **A parsed Markdown file** is `tree`, the standard `mdast` tree that VAT reads links and headings from: CommonMark with GitHub's extensions, and front matter
+  as a `yaml` node, its text not parsed. No text is broken Markdown, so only a file nested too deep, or too large to parse in the time and memory a file has, fails. All of it is
+  frozen. `node.position?.start.line` is where a node is written; a few nodes have no `position`, such as a link made of a bare `www.` address.
+  `Root` and `Fence` are its types, from `vibe-agent-toolkit/authoring`.
+- **`fences`** are its fenced blocks in order, those in lists and quotes too; an indented block is in `tree` alone. One never closed runs to the end of its list, quote or file. Each has `info`, the
+  words after its opening marks, or `''`; `text`, without its last line break or the marks of a list or quote around it; `positionAt(offset)`, where a place in that text
+  is in the FILE; and `parse(kind)`, which gives what a map of a file of that kind is given: `tree` and `nodeAt`, or `tree`, `ts`, `declarationsOf` and
+  `globalStatus`. A place in what it gives counts from the start of the fence's text, so the fence's own `positionAt` takes it. An empty fence's
+  `positionAt(0)` is the end of its opening line.
+  `parse` takes the kinds of data and scripts; any other word throws, and the file fails, so turn `yml` or `typescript` into a kind yourself. It gives null when VAT
+  could not read the text as that kind, as when it is nested too deep, not that the text is wrong: an excerpt is no whole file. An empty text is YAML without a document, and not null.
+  In a fence that names no language, an answer proves little: `npm install` and `let a = 1;` are YAML texts, and `name: a` is YAML and also a TypeScript label. Choose which reading to
+  trust, for one YAML only where the document is an object.
+  A fence nested so deep that the parser runs out of stack fails every map that asked for it, even one that catches the error; other maps keep their rows. TypeScript is loaded only when a fence asks for a script.
+- **Nothing runs that no statement reaches.** A map no check reaches, itself or through a reduce, is the
+  [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
+- **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
+  examined; `allowEmpty: true` on the map excuses it. So does a module that cannot be used, of a map or a reduce: the run says so
+  on stderr as that module ends its load, before it reads the tree. Other checks run. `vat resources query` ends there,
+  or once it has read the tree when its statement also reads what the tree may refuse: `ts_*`, `tsconfig_*`, `workspace_*`, `git_content` or `changed_files`.
+- **A file with no rows** fails the run as one `MAP_FILE_NO_ROWS`, naming every map it stopped, with the code in its message. Fix the map
+  or the file, or keep it out with `exclude` or `unmapped`
+  ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
+- **Credential files** never reach a map that keeps free text: the list above, and `.yarnrc.yml`, `.yarnrc.yaml`,
+  `.npmrc`, which only `data` reads. Exclude them, or have the map keep numbers, booleans and `oneOf` values only. A map of parsed files that
+  does not list `raw` is never given `.yarnrc.yml`, or a data file, script or Markdown file on that list (`.env.ts`, `.env.md`), whatever it keeps: the file fails it. For such a file VAT withholds what the module's own
+  error said.
+
+`data.maps` in the report says how many files each map gave an answer for (`files`: an empty answer counts and so does one from the store, so it does not show what this run mapped; a file it failed on does not count), and how many config chose whose kind the
+module does not take, by extension. A map's rows are kept in the projection store, as those of
+`data__*` are, so a later run maps only the files that changed, and compiles no map when none did. An edit to a map's module, to what it
+imports, to its tables or to its `parameters` maps that map's files again; so does another version of Node.
+
+##### What a map may keep and use
+
+Count before you design the tables. A file past a limit has no rows, and the error names it:
+
+| Limit, for one file | |
+|---|---|
+| Free text: `text` columns without a `oneOf`, a text repeated in one table counted once | half the file's size, less its indentation and line breaks, and 256 bytes |
+| Rows, all tables of the map together | 16,384, and 4 MiB as JSON |
+| The file | 8 MiB, and 1,000 levels of brackets, counted before a map is run |
+| Each file's run | 30 s, 1,024 MiB of heap, 4 MiB of stack |
+| Loading the module | 30 s; with a `--budget` shorter than that, one that does not finish ends the whole run with exit 2 |
+
+Two ways to stay below them: do not copy what VAT has rows of, such as imports (`ts_imports`) and re-exports (`ts__exports`); and write a set that many rows share
+once, in a table of its own, and have each row name it by a number. A plain list copied into rows fails past some 512 bytes: keep it as JSON or YAML and read `data__values`.
+A reduce has [its own limits](#reduces-rows-from-rows), 1,000,000 rows in among them.
+
+- **Check the types first.** A run takes the types out and does not check them: run `tsc` before it, with
+  [this `tsconfig.json`](../../vibe-agent-toolkit/README.md#check-its-types-first). It also finds a test that `ts` has not got.
+- **A module imports** scripts and JSON of your repository, by relative path with the extension the file has (`./shared.ts`, not `./shared.js`), so maps and reduces can share a module of helper
+  functions. From a package it imports types (`import type`), and `defineMap` and `defineReduce`; nothing else, so no `node:fs`. All of it must be git content of this repository, reached
+  through no symbolic link, and no credential file. To share a module between repositories, copy it.
+- **Its TypeScript** leaves only types to take out: no `enum`, no `namespace`, no `constructor(private name: string)`.
+- **It answers from what it is given.** It is synchronous. There is no `Date`, `Intl`, `Promise`, `process`, `fetch`, timer, `Math.random`, `localeCompare` or `toLocaleString`, and no `import()` or `import.meta`. What it is
+  given and the language's own objects are frozen, and its top level runs afresh for each file. `console` is there, and a run drops what it prints.
+- **A map that calls itself.** Brackets are counted before it runs, a chain without them is not: `a.b.c...` or `a + b + c...`, some thousands long, takes a map that calls itself for each
+  node out of its stack, and the file fails. A map that keeps its nodes in a list reads it. One thing is worse: on Node 22 a regular expression of the map's own that is first used when the stack is almost full can end the whole
+  run without naming the file (Node 24 fails the file alone). So where the function that calls itself uses one, or reads fences, write the expression at the top of the module and, before you start, use it twice on text of the file's
+  and read the fences. Made with `new RegExp`, or inside a function that has run only a few times, the engine may drop it again. Other maps need none of this. VAT prepares the expressions of the TypeScript
+  and YAML parsers, but the engine may drop two of the YAML parser's while a map uses much memory.
+
+With the store off, or in a tree git cannot key, a run holds 64 MiB of rows, as JSON: those of `data__*` and `ts__*` first, then the maps',
+file by file and in each file map by map, each text once however many files have it. From the first file and map that pass the 64 MiB on,
+that file and map and those after them have no rows. `<map>__routes` says `refused` with `PARSE_LIMIT_EXCEEDED` for each that
+would have had some, and with its own code for one refused for another reason; each such file is a `MAP_FILE_NO_ROWS` error, and the check run fails. Have the maps give fewer rows, or route files away.
+
+##### Searching text: `vat:text-search`
+
+A map VAT ships, for a rule that asks where a pattern stands. You write no module:
+
+```yaml
+resources:
+  maps:
+    repo_text:
+      module: vat:text-search
+      include: ['**']
+      exclude: [vibe-agent-toolkit.config.yaml, '**/*.zip']   # this file holds the patterns themselves
+      parameters:
+        patterns:
+          option_name: { match: 'ownNotesOnly|own-notes', flags: i }
+          home_path: { match: '/(Users|home)/[a-z]' }
+  checks:
+    no-home-paths:
+      description: No file names a person's home folder.
+      sql: SELECT path, line AS finding_line FROM repo_text__home_path
+```
+
+- Each pattern is the table `<map>__<pattern>`, with a row for every match: its `line` and `column`, from 1. The text that
+  matched is stored nowhere, so a search is given credential files too. To read a value out of a text, write a map of `raw`, with
+  `text.matchAll(/\.listen\((\d+)/g)`: each match has its groups, and an `index` for `positionAt`.
+- The pattern runs over the whole file, not line by line, so `\s` and `[^x]` cross line breaks. The line is the one where the match starts, and two matches
+  on a line are two rows.
+- `match` is a JavaScript regular expression; `flags` are any of `i`, `m`, `s` and `u`. A binary file is examined and has
+  no rows, unless the pattern sets `binary: true`.
+- Put patterns over the same files in one map: a pattern more costs little, and maps with different patterns each run on each file and keep
+  rows of their own. A pattern that matches very often can have a map of its own, because the limit on matches below is for each map.
+- A file larger than 8 MiB, or with more than 16,384 matches in one map, is a `MAP_FILE_NO_ROWS` error: exclude it, narrow
+  the pattern, or give that pattern a map of its own. So is one on which a pattern backtracks past the 30 seconds a file may take, and then no pattern of that map
+  has rows for it; nothing of that is stored, so the next run tries again. The error names the map and not the pattern: split the map to
+  find it. The search stops one match past the limit, so the count the error gives is not how many there are.
+- A rule that expects a pattern to be found somewhere says so in its SQL (`WHERE NOT EXISTS (...)`): else it still passes
+  once the name it looks for is gone.
+
+##### Testing a check, a map or a reduce
+
+`vibe-agent-toolkit/testing` has `runCheckOnFiles` for a check over files your test gives, `runMapOnText` for a map and `runReduceOnRows` for a reduce
+([one example of all three](../../vibe-agent-toolkit/README.md#from-a-file-to-a-finding)). Each takes your config file, so a piece runs with its real module and
+parameters. A project that writes a module or a test has `vibe-agent-toolkit` in its `devDependencies`. Prove both ways: files that break the rule fail, and files that keep it pass.
+
+- **Assert `outcome` first, then `rows` and `findings`.** The outcome is `broken` when the check gave no answer or examined nothing it may not, `failed` when an error is left, else `passed`, warnings or not.
+  A `broken` check mostly has no `rows`, just as one that found nothing. `rows` are what the SQL selected; `findings` are all else, such as a file no map could read. An error there means that `rows` may lack
+  some, or hold a false one: a rule about what is missing misses that file's rows too.
+- **A check that reads `ts_import_targets`** needs a `package.json` among its files whose script runs `tsc` over a `tsconfig.json` that includes the others. Without, the table has no rows, and
+  the check can pass on a file it should report. `printed` warns of it.
+- **A map, or a `data` or `ts` block of your config,** that the check reads and that gets none of the files breaks it, unless config says `allowEmpty`. Without such a block `printed` says so, as it does for an
+  `include` glob of `data` that meets none of them. Other misspelt paths are not noticed, so state `examined`.
+  A check reads the `data` block without naming `data__*` when it, its `examined` or a reduce below it names a `workspace_*` or `tsconfig_*` relation, `ts_import_targets`, `ts_program_files` or `ts_import_conditions`; the last three
+  read the `ts` block too. So give such a test a file for each `include` glob of `data`, or expect the warnings in `printed`.
+- `printed` holds what the modules print, and a warning when the SQL names a column nearly as VAT does (`line` for `finding_line`). What a map prints for a credential file is withheld, and what a reduce prints over rows of one.
+  `runMapOnText` and `runReduceOnRows` have no path and withhold nothing: test with made-up tokens.
+- Every file counts, one your `.gitignore` names too. A path is relative, with forward slashes. It needs git, and stores nothing. In one process the first call loads what the next ones use: 1.0 s, then 0.3 to 0.5 s, for a
+  check with a map and a reduce (Node 24.24 on a busy laptop), so keep cases in one test file.
+
+#### Reduces: rows from rows
+
+A reduce is a module of your repository that turns rows into rows. To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
+cannot build up. A rule that one map and SQL can say needs none. It is written with `defineReduce` from `vibe-agent-toolkit/authoring` and named in config:
+
+```yaml
+resources:
+  reduces:
+    package_reach:                       # named as a map is, and never as one of the maps
+      module: ./tools/package-reach.ts   # relative to this file
+      rows:                              # one statement for each list the module's `input.rows` declares
+        links: SELECT root, path, targetPath FROM workspace_dependencies WHERE targetPath IS NOT NULL
+      parameters: { from: packages/app/package.json }
+  checks:
+    app-reaches-no-lab:
+      description: The app depends on no lab package, however far away
+      sql: SELECT path, chain FROM package_reach__reached WHERE path GLOB 'packages/lab-*'
+      examined: SELECT count(*) FROM package_reach__reached
+```
+
+- **Tables.** Each table is `<reduce>__<table>`, with `root` and `seq` (from 0 in each root) before the columns the module declares.
+  A reduce has no `__routes`. A check, a query or another reduce names them; two reduces that read each other are refused.
+- **Its statements** may name every relation a check may, a map's tables and another reduce's included. Each selects exactly the
+  columns its list declares, and `root`; one that does not is refused, whether it gives a row or not. They take no `?`: write the value into
+  the statement. To read a date call from outside its subquery, name it: `date(v) AS day`.
+  A text that holds a NUL is an error.
+- **Roots.** The module is run once for each root, over the rows of that root alone, and is not told which it is. `root` may be left out when the run has one
+  root. A row whose `root` is null, or no root of the run, is an error.
+- **Only functions with a fixed answer.** A statement that calls `random()`, `floor()`, `CURRENT_TIME`, `changes()` or the like is refused.
+  `date()`, `datetime()`, `time()`, `julianday()`, `unixepoch()`, `strftime()` and `timediff()` work on the dates they are given. Written with
+  `'now'`, `'localtime'` or `'utc'`, or with no date, they are refused too; given one of those out of a column, they fail on that row. A `LIMIT` that is no whole number
+  counts as a value too, even written out (`LIMIT 'x'`). This holds for a reduce's statements only.
+- **Row order.** The module gets each list sorted by its columns, so an `ORDER BY` at the end of a statement with no `LIMIT` changes nothing. What a statement takes from the order SQLite reads rows in is not refused,
+  and can change with an edit of an unrelated file and with the projection store off: the rows a `LIMIT` keeps without an `ORDER BY`; `group_concat()`, `json_group_array()` and the like without an `ORDER BY` of their own;
+  `row_number()`, `first_value()` and the like over a window without one; a column that is neither grouped nor aggregated beside an aggregate (`SELECT path, count(*)`);
+  and a subquery in the place of one value that finds several rows, of which SQLite takes the first (`(SELECT path FROM resource_realizations)`).
+  The safe habit: give each of them its own `ORDER BY`, inside the brackets for a function (`group_concat(path, ',' ORDER BY path, line)`, `row_number() OVER (ORDER BY path, line)`), over columns that tell every row apart,
+  never `blob`, whose keys are others with the store off; give such a subquery an `ORDER BY` and `LIMIT 1`; and write `min(path)` for the lone column, or group by it.
+- **No `rowid`.** A column a relation declares by the name `rowid` or `oid` is read as any other. Where SQLite keeps the row, which `rowid`, `_rowid_` and `oid` are for every other relation, is refused for the same reason:
+  name the relation's own columns, or number the rows as above. VAT cannot see such a read where an alias or a relation around a subquery has the name, so
+  do not give an alias the name `rowid`, `_rowid_` or `oid`, and in a subquery write the table before the name (`l.oid`). A check's or a query's own SQL may read it.
+- **When it runs.** Once in a run, when a check or a query reaches it, after all it reads, and on every run: its rows are not
+  stored. One that nothing reaches is not loaded. The maps it reads run over the same files and fail the run with the same
+  `MAP_FILE_NO_ROWS`; one no check reaches, itself or through another reduce, is the [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
+- **One that fails breaks each check that reaches it,** through another reduce or not, and the others still run
+  ([its codes](../../../docs/validation-codes.md#codes-of-a-reduce)). A check broken with no `reason.refusal` has a fault in
+  its own SQL. Fix `MAP_FILE_NO_ROWS` first: a rule about what is missing may
+  report falsely without that file's rows.
+- **Its limits:** 1,000,000 rows in and 100,000 rows or 16 MiB out for each root, and 512 MiB of different texts in over all roots
+  ([the record of them](../../../docs/architecture/fact-extractors-limits.md#the-reduce-caps)).
+- **The module** is held to [the rules of a map's](#what-a-map-may-keep-and-use). Read what it prints in `printed`, from the testing functions. When a map below it was given a credential file, VAT withholds what the module's own error said and what it printed.
+- **To follow imports,** do not resolve them yourself: copy the `steps` statement of [the README's rule](../../vibe-agent-toolkit/README.md#a-rule-that-follows-imports), which also gives a row for each import VAT
+  could not follow. `ts_import_targets` alone has none for an import in a file no config compiles, or for `createRequire`, and with `target IS NOT NULL` it also hides those that did not resolve, so a rule over it can pass on them.
+  One import can have two targets, one for each config. `ts_*` relations are by path and `ts__*` by a file's text, so
+  use `ts_*`; only for what they lack, such as the names a file exports or imports, join `ts__routes` on `blob` and `variant` for the path.
+- **To check a list of packages** you keep in config or in a file, compare it with `workspace_packages` and `workspace_dependencies` in SQL.
+
+`data.reduces` in the report has an entry for each reduce that ran: its `state` (`ran`), `rowsIn`, `rowsOut` and `secs`, the time to load its
+module, run its statements and run it. In a run that maps no file, the first one also starts the thread and loads TypeScript in it, so its `secs` are the largest.
+Its module is loaded before the tree is read, but the time counts here: neither `populationSecs` nor `lensSecs` holds it, nor does the `durationSecs` of a check: add `populationSecs`, `lensSecs`, each reduce's
+`secs` and each check's `durationSecs` to account for `durationMs`. Each load of a map's or a reduce's module is a unit of `--budget`, and so is each reduce. A run killed in either names it, and says why each one before it was refused.
+
+#### Two rules to copy
+
+##### An allowance list whose lines must still be needed
+
+A list says who may do what, and a line nobody needs any more is a finding too. This needs no module: YAML is rows, and a pointer such as `/0/packages/1` leads to its entry's `/0/prefix`.
+
+```yaml
+# tools/allowed-imports.yaml
+- prefix: packages/db/
+  packages: [pg, sqlite3]
+- prefix: packages/jobs/
+  packages: [pg]
+```
+
+```yaml
+# vibe-agent-toolkit.config.yaml
+resources:
+  extractors:
+    data: { include: ['tools/allowed-imports.yaml'] }
+  checks:
+    driver-imports:
+      description: A database driver is imported only where tools/allowed-imports.yaml says, and each line there is still needed
+      with: |
+        allowed AS MATERIALIZED (
+          SELECT p.path AS list, p.line, p.value AS package, f.value AS prefix
+          FROM data__values p JOIN data__values f ON f.root = p.root AND f.path = p.path AND f.variant = p.variant AND f.doc = p.doc
+            AND f.pointer = substr(p.pointer, 1, instr(p.pointer, '/packages/')) || 'prefix'
+          WHERE p.path = 'tools/allowed-imports.yaml' AND p.pointer GLOB '/[0-9]*/packages/[0-9]*'),
+        used AS MATERIALIZED (SELECT path, line, package FROM ts_imports WHERE package IN ('pg', 'sqlite3'))
+      sql: |
+        SELECT path, line AS finding_line, package, 'not allowed here' AS problem FROM used u
+        WHERE NOT EXISTS (SELECT 1 FROM allowed a WHERE a.package = u.package AND instr(u.path, a.prefix) = 1)
+        UNION ALL
+        SELECT list, line, package, 'no longer needed: ' || prefix FROM allowed a
+        WHERE NOT EXISTS (SELECT 1 FROM used u WHERE u.package = a.package AND instr(u.path, a.prefix) = 1)
+      examined: SELECT count(*) FROM allowed
+```
+
+A line no longer needed is reported at its own line in the list. `examined` counts the list's lines, so a misspelt key or an empty list fails the run instead of allowing or forbidding all.
+A script that does not parse has no imports, so its line may be called unneeded: fix the `TS_FILE_NO_ROWS` beside it first.
+
+##### A map that leaves the last step to a reduce
+
+A map sees one file, so it cannot say what an imported name is. It can say what would settle it: here the pieces of a queue's name, in order, each a text, a constant of this file or one of another
+module. The reduce settles each piece in turn, through as many files as it takes. A piece the map does not know stays open, and the check reports it instead of passing over it.
+
+```ts
+// tools/queue-names.map.ts
+import { defineMap, type ts } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text', max: 200, nullable: true } as const;
+interface Piece { text: string | null; name: string | null; specifier: string | null }
+const OPEN: Piece = { text: null, name: null, specifier: null };
+
+/** Each text the file gives a constant or `openQueue`, and what would settle it, piece by piece. */
+export default defineMap({
+  input: { kinds: ['ts'] },
+  tables: {
+    texts: { id: { type: 'integer' }, constant: text, line: { type: 'integer' } },
+    pieces: { id: { type: 'integer' }, step: { type: 'integer' }, text, name: text, specifier: text },
+  },
+  map({ tree, ts, declarationsOf, positionAt }) {
+    const isConstant = (node: ts.Node): node is ts.VariableDeclaration =>
+      ts.isVariableDeclaration(node) && (node.parent.flags & ts.NodeFlags.Const) !== 0 && node.parent.parent.parent === tree;
+    /** A text as it is; a constant by its name, here or in the module it is imported from; else a piece that says nothing. */
+    const piecesOf = (node: ts.Expression): Piece[] => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [{ ...OPEN, text: node.text }];
+      if (ts.isTemplateExpression(node)) return [{ ...OPEN, text: node.head.text },
+        ...node.templateSpans.flatMap(({ expression, literal }) => [...piecesOf(expression), { ...OPEN, text: literal.text }])];
+      const made = ts.isIdentifier(node) ? declarationsOf(node)?.[0] : undefined;
+      if (made !== undefined && isConstant(made)) return [{ ...OPEN, name: made.name.getText() }];
+      if (made === undefined || !ts.isImportSpecifier(made)) return [OPEN];
+      const { moduleSpecifier } = made.parent.parent.parent;
+      return ts.isStringLiteral(moduleSpecifier) ? [{ ...OPEN, name: (made.propertyName ?? made.name).text, specifier: moduleSpecifier.text }] : [OPEN];
+    };
+    const texts: { id: number; constant: string | null; line: number }[] = [];
+    const pieces: (Piece & { id: number; step: number })[] = [];
+    const add = (at: ts.Node, constant: string | null, value: ts.Expression): void => {
+      const id = texts.length;
+      texts.push({ id, constant, line: positionAt(at.getStart()).line });
+      pieces.push(...piecesOf(value).map((piece, step) => ({ id, step, ...piece })));
+    };
+    const visit = (node: ts.Node): void => {
+      if (isConstant(node) && node.initializer !== undefined) add(node, node.name.getText(), node.initializer);
+      if (ts.isCallExpression(node) && node.expression.getText() === 'openQueue' && node.arguments[0] !== undefined) add(node, null, node.arguments[0]);
+      node.forEachChild(visit);
+    };
+    visit(tree);
+    return { texts, pieces };
+  },
+});
+```
+
+```ts
+// tools/queue-names.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text' } as const;
+const maybe = { type: 'text', nullable: true } as const;
+const number = { type: 'integer' } as const;
+
+/** Each queue that is opened, by its whole name, or null where a piece of it stays open. */
+export default defineReduce({
+  input: { rows: {
+    texts: { path: text, id: number, constant: maybe, line: number },
+    pieces: { path: text, id: number, step: number, text: maybe, name: maybe, target: maybe },
+  } },
+  tables: { opened: { path: { type: 'text', max: 1024 }, line: number, queue: { type: 'text', max: 1024, nullable: true } } },
+  reduce({ rows }) {
+    const piecesOf = Map.groupBy(rows.pieces, ({ path, id }) => `${path}#${id}`); // in the order of `step`: rows arrive sorted
+    const constants = new Map(rows.texts.filter(({ constant }) => constant !== null).map(({ path, constant, id }) => [`${path}#${constant}`, `${path}#${id}`]));
+    const settled = new Map<string, string | null>();
+    const settle = (key: string | undefined): string | null => {
+      if (key === undefined) return null;
+      const known = settled.get(key);
+      if (known !== undefined) return known;
+      settled.set(key, null); // so two constants that name each other stay open
+      const parts = (piecesOf.get(key) ?? []).map((piece) => piece.text ?? (piece.target === null ? null : settle(constants.get(`${piece.target}#${piece.name}`))));
+      const whole = parts.includes(null) ? null : parts.join('');
+      settled.set(key, whole);
+      return whole;
+    };
+    return { opened: rows.texts.filter(({ constant }) => constant === null).map(({ path, id, line }) => ({ path, line, queue: settle(`${path}#${id}`) })) };
+  },
+});
+```
+
+```yaml
+# vibe-agent-toolkit.config.yaml
+resources:
+  extractors:
+    data: { include: ['queues.json'] }
+  maps:
+    queue_names: { module: ./tools/queue-names.map.ts, include: ['src/**'] }
+  reduces:
+    queue_opens:
+      module: ./tools/queue-names.reduce.ts
+      rows:
+        texts: SELECT root, path, id, constant, line FROM queue_names__texts
+        pieces: |
+          SELECT DISTINCT p.root, p.path, p.id, p.step, p.text, p.name, CASE WHEN p.specifier IS NULL THEN p.path ELSE t.target END AS target
+          FROM queue_names__pieces p LEFT JOIN ts_import_targets t ON t.root = p.root AND t.path = p.path AND t.specifier = p.specifier
+  checks:
+    queues-are-listed:
+      description: Every queue the code opens is in queues.json
+      sql: |
+        SELECT path, line AS finding_line, coalesce(queue, 'a name VAT cannot follow') AS queue FROM queue_opens__opened
+        WHERE queue IS NULL OR queue NOT IN (SELECT value FROM data__values WHERE path = 'queues.json' AND type = 'string')
+      examined: SELECT count(*) FROM queue_opens__opened
+```
+
+With `export const PREFIX = 'eu-'` in one file, `` openQueue(`${PREFIX}bills`) `` in another is reported as `eu-bills` when `queues.json` has no such text. A parameter, a `let` and two constants that name each other are reported as names that cannot be followed.
+
 **Which files become TypeScript rows** (`resources.extractors.ts`). The extension decides, as the
 variant table under **TypeScript relations** (`vat resources query`, above) gives; the block can
 only route files away:
@@ -1299,7 +1834,7 @@ resources:
       exclude: ['**/test/fixtures/invalid/**'] # never read
 ```
 
-Patterns are anchored at the project root; `**/node_modules/**` is never read, and only git content
+Patterns are case-sensitive and anchored at the project root; `**/node_modules/**` is never read, and only git content
 is routed. The block is strict. A declared block that routes no file in the tree refuses a
 statement naming a `ts__*` relation or `ts_imports` (`CONFIG_INVALID`), unless it sets
 `allowEmpty: true` (only `true` is accepted).

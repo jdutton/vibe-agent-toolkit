@@ -7,19 +7,20 @@
  * would pass against a broken codec.
  */
 
-import { rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
   PROJECTION_TABLES,
+  ROW_SET_ID_FIELDS,
   isProjectionTable,
   parseContentKey,
   rowSetIdText,
   storedRelationSpecs,
-  rowSetIdOf,
+  storedRowBytes,
   type RowSetId,
   type RowSetIdText,
-  type RowSetTableEntry,
+  type StoredRowSetSpec,
   type BlobScopedRows,
   type ContentKey,
   type CrawlOptions,
@@ -27,10 +28,12 @@ import {
   type Projection,
   type RegistryCrawl,
   type ResourceRegistry,
+  storedRowSetSpecs,
 } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { vi } from 'vitest';
+import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { beforeAll, expect, it, vi } from 'vitest';
 
 import {
   hydrateRunDatabase,
@@ -38,6 +41,8 @@ import {
   type ProjectionCompileProbe,
   type RunDatabase,
 } from '../src/run-database.js';
+import { allSpecs } from '../src/schema-sql.js';
+import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '../src/store.js';
 import type { SqliteResultValue } from '../src/values.js';
 
 /** A `markdown` content key for a fixture, minted by the one test-key helper. */
@@ -45,20 +50,30 @@ export function contentKey(seed: string): ContentKey {
   return testContentKey('markdown', seed);
 }
 
+/** The row-set ledger as a statement reads it, every field of the identity a column. */
+export const ROW_SET_LEDGER = '"row_set_keys" JOIN "row_set_instances" USING ("instanceId")';
+
+/** Every field of a row set's identity, as the select list of a statement over the ledger. */
+export const LEDGER_IDENTITY = ROW_SET_ID_FIELDS.map((field) => `"${field}"`).join(', ');
+
 /**
- * A row set's text from the columns a stored row names it by, its content key parsed rather than
- * asserted: how a suite reading the file keys a ledger row or a row-set row.
+ * A row set's text from its ledger row, its content key parsed and every other field checked rather
+ * than asserted: how a suite reading the file keys a ledger row or a row-set row.
  *
- * @param blob - The stored content key (`blob`, or the ledger's `contentKey`)
- * @param instance - The row set's instance
- * @param variant - The stored variant
+ * @param ledger - The ledger row, every field of the identity in it
  * @returns `rowSetIdText` of the row set
- * @throws TypeError When `blob` is not a content key
+ * @throws TypeError When its content key is not one, or it holds a field that is not text
  */
-export function storedRowSetText(blob: unknown, instance: unknown, variant: unknown): RowSetIdText {
-  const parsed = typeof blob === 'string' ? parseContentKey(blob) : undefined;
-  if (parsed === undefined) throw new TypeError(`a stored row set names no content key: ${JSON.stringify(blob)}`);
-  return rowSetIdText(rowSetIdOf(parsed, instance as RowSetId['instance'], variant));
+export function storedRowSetText(ledger: Readonly<Record<string, unknown>>): RowSetIdText {
+  const field = (name: keyof RowSetId): string => {
+    const value = ledger[name];
+    if (typeof value !== 'string') throw new TypeError(`a stored row set names no ${name}: ${JSON.stringify(value)}`);
+    return value;
+  };
+  const contentKey = parseContentKey(field('contentKey'));
+  if (contentKey === undefined) throw new TypeError(`a stored row set names no content key: ${JSON.stringify(ledger['contentKey'])}`);
+  const others = Object.fromEntries(ROW_SET_ID_FIELDS.filter((name) => name !== 'contentKey').map((name) => [name, field(name)])) as unknown as Omit<RowSetId, 'contentKey'>;
+  return rowSetIdText({ ...others, contentKey });
 }
 
 /**
@@ -69,9 +84,20 @@ export function storedRowSetText(blob: unknown, instance: unknown, variant: unkn
  * @returns Each row's row set, as text, and the row as the file holds it, number included
  * @throws TypeError When a row's number names no ledger row of the table's instance: an orphan
  */
-export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry): StoredMemberRow<RowSetIdText>[] {
-  return storedRowsOf(database, spec.name, { ledger: 'row_set_keys', number: 'rowSetId', owner: `k."variant" AS "ledgerVariant"`, also: ` AND k."instance" = '${spec.instance}'` })
-    .map(({ ledgerKey, ledgerVariant, ...row }) => ({ text: storedRowSetText(ledgerKey, spec.instance, ledgerVariant), row }));
+export function storedRowSetRows(database: DatabaseSync, spec: StoredRowSetSpec): StoredMemberRow<RowSetIdText>[] {
+  const owned = ROW_SET_ID_FIELDS.map((field) => [field, `ledger.${field}`] as const);
+  return storedRowsOf(database, spec.name, {
+    ledger: `(SELECT * FROM ${ROW_SET_LEDGER})`, number: 'rowSetId', owner: owned.map(([field, as]) => `k."${field}" AS "${as}"`).join(', '), also: ` AND k."instance" = '${spec.instance}'`,
+  }).map(({ ledgerKey: _key, ...stored }) => ({
+    text: storedRowSetText(Object.fromEntries(owned.map(([field, as]) => [field, stored[as]]))),
+    row: Object.fromEntries(Object.entries(stored).filter(([column]) => !column.startsWith('ledger.'))),
+  }));
+}
+
+/** Each ledger row of the row-set tier as the file holds it, beside its row set. */
+function storedKeyRows(database: DatabaseSync): StoredMemberRow<RowSetIdText>[] {
+  const texts = new Map(database.prepare(`SELECT ${LEDGER_IDENTITY}, "rowSetId" FROM ${ROW_SET_LEDGER}`).all().map((row) => [row['rowSetId'], storedRowSetText(row)]));
+  return database.prepare('SELECT * FROM "row_set_keys"').all().map((row) => ({ text: texts.get(row['rowSetId']) as RowSetIdText, row }));
 }
 
 /**
@@ -83,12 +109,108 @@ export function storedRowSetRows(database: DatabaseSync, spec: RowSetTableEntry)
  * @throws TypeError When a row's number names no ledger row: an orphan
  */
 export function storedBlobRows(database: DatabaseSync, table: string): StoredMemberRow<ContentKey>[] {
-  return storedRowsOf(database, table, { ledger: 'blob_keys', number: 'blobId', owner: 'NULL AS "ledgerVariant"', also: '' })
+  return storedRowsOf(database, table, { ledger: '"blob_keys"', number: 'blobId', owner: 'NULL AS "ledgerVariant"', also: '' })
     .map(({ ledgerKey, ledgerVariant: _none, ...row }) => {
       const text = typeof ledgerKey === 'string' ? parseContentKey(ledgerKey) : undefined;
       if (text === undefined) throw new TypeError(`a stored row of ${table} names no content key: ${JSON.stringify(ledgerKey)}`);
       return { text, row };
     });
+}
+
+/** A second, read-only connection onto the store file in a directory. */
+export function openStoreFile(at: string): DatabaseSync {
+  return new DatabaseSync(safePath.join(at, 'projection.db'), { readOnly: true });
+}
+
+/** `storedRowBytes` summed over each member's stored rows, read from the file. */
+export function bytesByMember(at: string, rowsOf: (database: DatabaseSync) => readonly StoredMemberRow<string>[]): Record<string, number> {
+  const database = openStoreFile(at);
+  try {
+    const bytes: Record<string, number> = {};
+    for (const { text, row } of rowsOf(database)) bytes[text] = (bytes[text] ?? 0) + storedRowBytes(Object.values(row));
+    return bytes;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * The row-set ledger as the file holds it, keyed as `rowSetIdText` keys a row set.
+ *
+ * @param at - The store directory
+ * @returns Each tracked row set's text and its recorded bytes
+ */
+export function rowSetLedgerBytes(at: string): Record<string, number> {
+  const database = openStoreFile(at);
+  try {
+    const rows = database.prepare(`SELECT ${LEDGER_IDENTITY}, "bytes" FROM ${ROW_SET_LEDGER}`).all() as Record<string, string | number>[];
+    return Object.fromEntries(rows.map((row) => [storedRowSetText(row), Number(row['bytes'])]));
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * `storedRowBytes` over each row set's ledger row and its stored rows in every row-set table, read from the file.
+ *
+ * @param at - The store directory
+ * @returns Each row set's text and the bytes its key row and rows measure
+ */
+export function rowSetStoredBytes(at: string): Record<string, number> {
+  return bytesByMember(at, (database) => [...storedKeyRows(database), ...storedRowSetSpecs().flatMap((spec) => storedRowSetRows(database, spec))]);
+}
+
+/** Every blob-scoped table. */
+export function blobSpecs(): ReturnType<typeof allSpecs> {
+  return allSpecs().filter(({ scope }) => scope === 'blob');
+}
+
+/**
+ * The blob ledger as the file holds it.
+ *
+ * @param at - The store directory
+ * @returns Each tracked content key and its recorded bytes
+ */
+export function blobLedgerBytes(at: string): Record<string, number> {
+  const database = openStoreFile(at);
+  try {
+    const rows = database.prepare('SELECT "contentKey", "bytes" FROM "blob_keys"').all() as { contentKey: string; bytes: number }[];
+    return Object.fromEntries(rows.map((row) => [row.contentKey, Number(row.bytes)]));
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * The logical bytes of every key's STORED rows, read from the file rather than
+ * through the store: what the ledger must equal for every key.
+ *
+ * @param at - The store directory
+ * @returns Per content key, the `storedRowBytes` of its stored rows; a row no ledger row numbers throws
+ */
+export function blobStoredBytes(at: string): Record<string, number> {
+  return bytesByMember(at, (database) => blobSpecs().flatMap((spec) => storedBlobRows(database, spec.name)));
+}
+
+/**
+ * Makes an empty store once for the calling test file: each new store starts from its bytes, for less than making the
+ * schema again.
+ *
+ * @returns Makes a new directory holding an empty store, given under which directory and how it is named
+ */
+export function emptyStoreDirectories(): (prefix: string) => string {
+  let emptyStore: Buffer;
+  beforeAll(async () => {
+    const at = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-empty-'));
+    await openSqliteFactStore({ reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES, directory: at, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES }).close();
+    emptyStore = readFileSync(safePath.join(at, 'projection.db'));
+    rmSync(at, { recursive: true, force: true });
+  });
+  return (prefix) => {
+    const at = mkdtempSync(prefix);
+    writeFileSync(safePath.join(at, 'projection.db'), emptyStore);
+    return at;
+  };
 }
 
 /** One stored row as the file holds it, number included, with the ledger member its number names. */
@@ -105,7 +227,7 @@ function storedRowsOf(
 ): Record<string, SqliteResultValue>[] {
   return database.prepare(
     `SELECT k."contentKey" AS "ledgerKey", ${tier.owner}, r.* FROM "${table}" AS r`
-    + ` LEFT JOIN "${tier.ledger}" AS k ON k."${tier.number}" = r."${tier.number}"${tier.also}`,
+    + ` LEFT JOIN ${tier.ledger} AS k ON k."${tier.number}" = r."${tier.number}"${tier.also}`,
   ).all() as Record<string, SqliteResultValue>[];
 }
 
@@ -473,4 +595,18 @@ export function crawlWholeTree(registry: ResourceRegistry, root: string, populat
 export function teardownTreeSuite(...directories: readonly string[]): void {
   vi.unstubAllEnvs();
   for (const directory of directories) rmSync(directory, { recursive: true, force: true });
+}
+
+/**
+ * Registers a test for each case of a shared writer contract, run over the SQLite store.
+ *
+ * @param contract - The cases
+ * @param open - Opens the store a case runs over
+ */
+export function itKeepsContract<Factory>(contract: readonly { readonly name: string; readonly mutant: string; readonly run: (open: Factory) => Promise<void> }[], open: Factory): void {
+  for (const { name, mutant, run } of contract) {
+    it(name, async () => {
+      await expect(run(open), mutant).resolves.toBeUndefined();
+    });
+  }
 }

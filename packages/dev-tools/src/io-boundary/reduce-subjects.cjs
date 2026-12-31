@@ -20,6 +20,12 @@ const REDUCE_SUBJECTS = [
     subject: 'packages/resources/src/projection/ts-resolve-subject.ts',
     fn: 'resolveConfigSubject',
   },
+  {
+    reduce: 'mapDeclaration',
+    step: 'packages/resources/src/projection/map-declarations.ts',
+    subject: 'packages/resources/src/projection/map-declaration-subject.ts',
+    fn: 'declareMap',
+  },
 ];
 
 module.exports = { REDUCE_SUBJECTS };

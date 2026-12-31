@@ -54,6 +54,7 @@
 import { chmodSync, cpSync, existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { devNull } from 'node:os';
+import { basename } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 
@@ -76,6 +77,7 @@ import {
   readContentWithKey,
   uncoveredContentKeys,
 } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { FindingSchema, reportSchema } from '@vibe-agent-toolkit/schema';
 import { CRAWL_STORE_READ_ID, CRAWL_STORE_WRITE_ID, isPathAbsentError, relativeEscapesRoot, safePath, toForwardSlash, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { frameBatchRecord, runGitBytes, runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
@@ -3015,17 +3017,24 @@ export interface HydrationFacts {
   readonly refusedFromStore: number;
 }
 
+/** Whether skill discovery reads an evicted file. */
+const isSkill = ({ path }: ReadFile): boolean => basename(path) === 'SKILL.md';
+
+/** The distinct content keys of some evicted files. */
+const keysOf = (files: HydrationFacts['evicted']): ReadonlySet<string> => new Set(files.map((file) => file.contentKey));
+
 /**
  * What a hydrated resources phase spends. Every member is admitted. One whose key the
  * tier holds is admitted from the store: probed, never read, keyed or parsed. One whose
- * key was evicted is computed for that key alone: read (a git member from git once per distinct
- * key, however many paths hold its object, keyed by its OID and probed once on disk per path, the probe the store's admission uses, so an unreadable member
- * reads as unreadable store-on as store-off; any other file from disk, and hashed, its read its
- * own probe), and parsed once per distinct key whose bytes are
- * text (the dispatcher answers a second file of one key from its memo). The
- * phase's skill discovery (`computeDeferredArtifacts`) reads each SKILL.md's stored
- * facts, so it adds nothing: a fixture whose skills the store cannot serve declares
- * them, and holds their cost in its own suite.
+ * key was evicted is computed for that key alone: read (a git member from git once per
+ * distinct key, or more where {@link rereadsAllowed} says; keyed by its OID and probed once on disk
+ * per path, the probe the store's admission uses, so an unreadable member reads as unreadable
+ * store-on as store-off; any other file from disk, and hashed, its read its own probe), and parsed
+ * once per distinct key whose bytes are text. The phase's skill discovery
+ * (`computeDeferredArtifacts`), which runs once the members are admitted, reads each SKILL.md's
+ * stored facts, so it adds nothing for a skill the store holds, and reads and looks up each evicted
+ * one git holds again: a fixture whose skills the store cannot serve declares them, and holds their
+ * cost in its own suite.
  *
  * @param facts - The cell's facts
  * @returns The spend
@@ -3033,15 +3042,40 @@ export interface HydrationFacts {
 export function hydratedSpend(facts: HydrationFacts): ResourcesPhaseSpend {
   const bytes = (files: readonly ReadFile[]): number => files.reduce((sum, file) => sum + file.bytes, 0);
   const fromDisk = facts.evicted.filter((file) => !file.member);
-  const parsedKeys = new Set(facts.evicted.filter((file) => file.parsed).map((file) => file.contentKey));
+  const members = facts.evicted.filter((file) => file.member);
+  const discovered = members.filter(isSkill);
+  const parsed = (files: HydrationFacts['evicted']): number => keysOf(files.filter((file) => file.parsed)).size;
   return {
     read: fromDisk.length,
     hashedBytes: bytes(fromDisk),
-    gitRead: new Set(facts.evicted.filter((file) => file.member).map((file) => file.contentKey)).size,
-    parseLookups: parsedKeys.size,
+    gitRead: keysOf(members).size + keysOf(discovered).size,
+    parseLookups: parsed(facts.evicted) + parsed(discovered),
     admitted: facts.members,
     probed: facts.members - fromDisk.length + facts.refusedFromStore,
   };
+}
+
+/**
+ * How many reads and lookups past {@link hydratedSpend}'s a phase may make: one for each other path of
+ * one evicted git object, at its admission, and at its discovery too when it is a SKILL.md. The run
+ * holds no member's text or parse (`isHeldForRun`), so such a path shares the first one's read only
+ * when the two are asked for together, which timing decides.
+ *
+ * @param facts - The cell's facts
+ * @returns The most
+ */
+export function rereadsAllowed(facts: HydrationFacts): number {
+  const members = facts.evicted.filter((file) => file.member);
+  const skills = members.filter(isSkill);
+  return members.length - keysOf(members).size + skills.length - keysOf(skills).size;
+}
+
+/** A phase's spend with the rereads {@link rereadsAllowed} allows taken off, so what is left must be {@link hydratedSpend}'s. */
+function withoutRereads(spend: ResourcesPhaseSpend, facts: HydrationFacts): ResourcesPhaseSpend {
+  const least = hydratedSpend(facts);
+  const allowed = rereadsAllowed(facts);
+  const settled = (count: number, fewest: number): number => (count >= fewest && count <= fewest + allowed ? fewest : count);
+  return { ...spend, gitRead: settled(spend.gitRead, least.gitRead), parseLookups: settled(spend.parseLookups, least.parseLookups) };
 }
 
 /** The arms whose resources phase admits from the store. */
@@ -3074,7 +3108,7 @@ async function hydrationFactsOf(run: RunRecord, members: number, inView: (path: 
     const { contentKey } = row;
     if (contentKey === null || !evictedKeys.has(contentKey) || !inView(row.path)) return [];
     const absolute = safePath.join(corpus, row.path);
-    return [readContentWithKey(absolute, keyParserKind(contentKey), null).then((keyed) => ({
+    return [readContentWithKey(testDecision(absolute, keyParserKind(contentKey)), null).then((keyed) => ({
       path: row.path,
       bytes: statSync(absolute).size,
       member: gitMembers.has(row.path),
@@ -3111,7 +3145,7 @@ async function expectHydrated(result: DifferentialResult, inView: (path: string)
   expect(evicted, 'evicted view members').toBeGreaterThan(0);
   expect(evicted, 'evicted view members').toBeLessThan(members);
   expect(
-    Object.fromEntries(HYDRATING_ARMS.map((arm) => [arm, resourcesPhaseSpend(run(arm).work)])),
+    Object.fromEntries(HYDRATING_ARMS.map((arm) => [arm, withoutRereads(resourcesPhaseSpend(run(arm).work), facts[arm] as HydrationFacts)])),
     'resources phase spend: reads, keys and parses only the evicted view members; '
       + 'every other member admitted from the store (a probe each), none read',
   ).toEqual(Object.fromEntries(HYDRATING_ARMS.map((arm) => [arm, hydratedSpend(facts[arm] as HydrationFacts)])));

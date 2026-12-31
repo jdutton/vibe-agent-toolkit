@@ -7,6 +7,7 @@ import { expectAbsenceCause, type AbsenceRows } from '@vibe-agent-toolkit/utils/
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
+import { lookUpPlace } from '../src/projection/identity.js';
 import {
   COLLECTION_MIME_CONFLICT,
   collectionMimeConflictCondition,
@@ -103,6 +104,7 @@ function throwingCache(
   return {
     read: () => Promise.reject(thrown),
     key: () => Promise.reject(thrown),
+    placeOf: lookUpPlace,
     stats: { hits: 0, misses: 0, entries: 0, bytesHeld: 0 },
   } as unknown as RunContentCache;
 }
@@ -420,7 +422,7 @@ async function realizeUnder(
   relativePath: string,
   collections: Record<string, CollectionConfig>,
 ): Promise<{ row: ResourceRealizationRow; resolver: CollectionMimeResolver }> {
-  const resolver = createCollectionMimeResolver(collections);
+  const resolver = createCollectionMimeResolver(collections, undefined);
   const row = await realize(relativePath, { mimeResolver: resolver });
   return { row, resolver };
 }
@@ -561,7 +563,7 @@ describe('collection mime conflicts', () => {
     // first one and hide the rest.
     writeFixture(SOURCE_FILE, TS_SOURCE);
     writeFixture(OTHER_SOURCE_FILE, TS_SOURCE);
-    const resolver = createCollectionMimeResolver(disagreeing);
+    const resolver = createCollectionMimeResolver(disagreeing, undefined);
 
     const first = await realize(SOURCE_FILE, { mimeResolver: resolver });
     const second = await realize(OTHER_SOURCE_FILE, { mimeResolver: resolver });
@@ -576,7 +578,7 @@ describe('collection mime conflicts', () => {
     // A resolver outlives one extent, and the same file realized in three of
     // them is one config error, not three.
     writeFixture(SOURCE_FILE, TS_SOURCE);
-    const resolver = createCollectionMimeResolver(disagreeing);
+    const resolver = createCollectionMimeResolver(disagreeing, undefined);
 
     await realize(SOURCE_FILE, { mimeResolver: resolver });
     await realize(SOURCE_FILE, { mimeResolver: resolver });

@@ -12,12 +12,13 @@ import * as gitUtils from '../src/io/git/git-utils.js';
 import { safePath } from '../src/path-core.js';
 
 describe('GitTracker', () => {
-  const projectRoot = '/project';
-  const README_PATH = '/project/README.md';
-  const INDEX_PATH = '/project/src/index.ts';
-  const GUIDE_PATH = '/project/docs/guide.md';
-  const ENV_PATH = '/project/.env';
-  const NODE_MODULES_PATH = '/project/node_modules/foo.js';
+  // As git is asked and answers: absolute, so with a drive letter on Windows.
+  const projectRoot = safePath.resolve('/project');
+  const README_PATH = safePath.join(projectRoot, 'README.md');
+  const INDEX_PATH = safePath.join(projectRoot, 'src/index.ts');
+  const GUIDE_PATH = safePath.join(projectRoot, 'docs/guide.md');
+  const ENV_PATH = safePath.join(projectRoot, '.env');
+  const NODE_MODULES_PATH = safePath.join(projectRoot, 'node_modules/foo.js');
 
   beforeEach(() => {
     // Mock git-utils functions
@@ -456,7 +457,7 @@ describe('GitTracker', () => {
       const tracker = new GitTracker(projectRoot);
       await tracker.initialize();
 
-      const typo = '/project/docs/typo.md';
+      const typo = safePath.join(projectRoot, 'docs/typo.md');
       expect(tracker.isIgnoredByActiveSet(typo)).toBe(false);
       expect(gitUtils.isGitIgnored).toHaveBeenCalledWith(typo, projectRoot);
     });
@@ -479,7 +480,7 @@ describe('GitTracker', () => {
       const tracker = new GitTracker(projectRoot);
       await tracker.initialize();
 
-      const outsidePath = '/other/project/file.md';
+      const outsidePath = safePath.resolve('/other/project/file.md');
       const result = tracker.isIgnoredByActiveSet(outsidePath);
 
       expect(gitUtils.isGitIgnored).toHaveBeenCalledWith(outsidePath, projectRoot);

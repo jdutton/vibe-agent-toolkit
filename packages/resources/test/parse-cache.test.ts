@@ -6,7 +6,7 @@ import { ioBesideProject, removeScratchDir } from '@vibe-agent-toolkit/utils/tes
 import { decodeTextContent } from '@vibe-agent-toolkit/utils/text';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { computeContentKey, contentKeyParts, type KeyedContent, type ParserKind } from '../src/content-key.js';
+import { computeContentKey, contentKeyParts, hasParser, type KeyedContent, type ParserKind } from '../src/content-key.js';
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';
 import {
@@ -19,8 +19,10 @@ import {
   rehydrate,
   vatCacheNamespace,
   vatCacheNamespaceRoot,
+  withoutDiskCaches,
 } from '../src/parse-cache.js';
 import { parseContentCached } from '../src/parse-dispatcher.js';
+import { testDecision } from '../src/testing/test-content-key.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures — external constants, never derived from the code under test.
@@ -947,6 +949,12 @@ describe('ParseCache enable toggle', () => {
     },
   );
 
+  it('is disabled for the whole of `withoutDiskCaches`, however it is made, and not after', async () => {
+    const inside = await withoutDiskCaches(() => Promise.resolve([new ParseCache(), suite.makeCache({ enabled: true }), defaultParseCache()].map(({ enabled }) => enabled)));
+    expect(inside).toEqual([false, false, false]);
+    expect(suite.makeCache().enabled).toBe(true);
+  });
+
   it('is disabled by VAT_CACHE=0, and an explicit option still wins', () => {
     expect(suite.makeCache({ env: { VAT_CACHE: '0' } }).enabled).toBe(false);
     expect(suite.makeCache({ env: { VAT_CACHE: '1' } }).enabled).toBe(true);
@@ -1177,8 +1185,8 @@ describe('ParseCache stats', () => {
 
 /** One bounded parse of `keyed` through `cache` — the dispatcher's cache front. */
 function parseKeyedThrough(keyed: KeyedContent, cache: ParseCache): Promise<ParseResult> {
-  if (keyed.parserKind === 'none') throw new Error('test fixture: no parser routes a `none` document');
-  return parseContentCached(keyed.content, keyed.parserKind, { dispatcher: undefined, cache });
+  if (!hasParser(keyed.parserKind)) throw new Error(`test fixture: no parser routes a \`${keyed.parserKind}\` document`);
+  return parseContentCached(keyed.content, testDecision('in-memory', keyed.parserKind), { dispatcher: undefined, cache });
 }
 
 describe('the dispatcher\'s cache front (parseContentCached)', () => {

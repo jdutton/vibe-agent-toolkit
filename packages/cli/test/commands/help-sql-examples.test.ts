@@ -96,6 +96,15 @@ const KNOWLEDGE_SKILL = new URL(
   import.meta.url,
 );
 
+/** The maps and reduces guide, whose own tests run the statements it prints. */
+const MAPS_GUIDE = new URL('../../../vibe-agent-toolkit/README.md', import.meta.url);
+
+/** A table of a map or reduce of the reader's: only those have a name of two words or more before the `__`. */
+const AUTHORED_TABLE = /[a-z0-9]_[a-z0-9]+__\w/;
+
+/** One space for each run of whitespace, so that indentation does not count. */
+const squeezed = (text: string): string => text.replaceAll(/\s+/g, ' ').trim();
+
 /** Each help surface that shows SQL, and the fewest statements it must yield. */
 const SURFACES: ReadonlyArray<{ readonly label: string; readonly help: () => string; readonly atLeast: number }> = [
   { label: 'resources query', help: () => renderCommandHelp(subcommand(createResourcesCommand(), 'query')), atLeast: 7 },
@@ -109,7 +118,11 @@ describe('SQL shown in help text', () => {
 
   it.each(SURFACES)('$label: every statement compiles', ({ help, atLeast }) => {
     const text = help();
-    const statements = [...statementBlocks(text), ...queryExamples(text)];
+    const all = [...statementBlocks(text), ...queryExamples(text)];
+    // No such table exists here: the guide's tests run these, so it must print the same statement.
+    const statements = all.filter(({ sql }) => !AUTHORED_TABLE.test(sql));
+    const guide = squeezed(readFileSync(MAPS_GUIDE, 'utf8'));
+    for (const { sql } of all) if (AUTHORED_TABLE.test(sql)) expect(guide).toContain(squeezed(sql));
 
     // The extractor is the thing that can silently stop finding anything.
     expect(statements.length).toBeGreaterThanOrEqual(atLeast);

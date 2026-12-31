@@ -40,6 +40,7 @@ const CASES: RuleCases = {
     { code: 'await store.writeBlobFacts(write);', filename: FILE, errors: error('writeBlobFacts') },
     { code: 'await store.writeExtent(key, rows);', filename: FILE, errors: error('writeExtent') },
     { code: 'export const rows = await store.readRowSets(ids, request);', filename: FILE, errors: error('readRowSets') },
+    { code: 'export const held = await store.readMapRowSets(groups);', filename: FILE, errors: error('readMapRowSets') },
     { code: 'await store.writeRowSets(write);', filename: FILE, errors: error('writeRowSets') },
     { code: 'export const answer = await store.readReduces(subjects, 8);', filename: FILE, errors: error('readReduces') },
     { code: 'await store.writeReduces(writes, held);', filename: FILE, errors: error('writeReduces') },

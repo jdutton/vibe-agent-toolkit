@@ -50,6 +50,7 @@ vi.mock('@vibe-agent-toolkit/rag-lancedb', async () => {
         indexResources: async (resources: ResourceMetadata[]) => {
           const result: IndexResult = {
             resourcesIndexed: 0, resourcesSkipped: 0, resourcesUpdated: 0, resourcesEmpty: 0,
+            resourcesWithheld: 0,
             chunksCreated: 0, chunksDeleted: 0, durationMs: 0,
             errors: resources.map((resource) => ({ resourceId: resource.id, error: 'embedder refused' })),
             warnings: [

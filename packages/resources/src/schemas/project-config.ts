@@ -1,4 +1,5 @@
 import { keyedRecord, numberOrInfinity, ValidationConfigSchema, wholeNumber } from '@vibe-agent-toolkit/schema';
+import { AdopterNameSchema } from '@vibe-agent-toolkit/schema/module-parameters';
 import { globMagicRemainder, hasParentTraversalSegment, isAbsoluteAnyPlatform, isSingleFsSegment } from '@vibe-agent-toolkit/utils';
 import { NON_BARE_SPECIFIER_RE, NON_ABSOLUTE_ANY_PLATFORM_RE } from '@vibe-agent-toolkit/utils/io';
 import { z } from 'zod';
@@ -9,7 +10,9 @@ import {
   isArdNameSegment,
   isArdPublisherDomain,
 } from '../ard/entry-schema.js';
+import { searchParameterIssues, TEXT_SEARCH } from '../modules/text-search.js';
 import { NOT_ADMITTED_CODE_LIST } from '../not-admitted.js';
+import { reduceLoop } from '../projection/adopter-reach.js';
 import { BUILTIN_CHECK_NAMES } from '../projection/builtin-check-names.js';
 import { composeWithCtes } from '../projection/check-ctes.js';
 import { DEFAULT_DATA_ROUTE_GLOBS } from '../projection/data-default-routes.js';
@@ -342,6 +345,65 @@ const TypeScriptConfigSchema = z.strictObject({
     .describe('tsconfig files the `tsconfig_*` relations parse beside the ones the `package.json` scripts compile (a build config no script names), each relative to this config file\'s directory and written with `/` (`./...`, `../...` or a file name); an absolute path (POSIX, Windows drive or UNC) is refused because the config is committed, a package name because the demanded configs would then depend on what is installed, and a backslash because it separates only on Windows. An entry is read as a `tsc -p` argument is: one ending in `.json` or naming a git-content file is that file, anything else a directory holding `tsconfig.json` (so `.` is `./tsconfig.json`). Only the analysis root and this file\'s directory are compared by real path; the rest of the entry is kept as written, so a committed link is read by its own name, a case-only misspelling names no git content on any volume, and an entry through a `node_modules` link is under `node_modules`. Each joins level 0 of the walk of the analysis root that holds it, after the invoked configs, once, in this order, with its `references` closure. One under no analysis root refuses the family `TSCONFIG_DECLARED_OUTSIDE_ROOT`; one that is not git content (absent, gitignored, under `node_modules`) refuses it `TSCONFIG_DECLARED_MISSING`. A name the default `**/tsconfig*.json` route misses needs a `resources.extractors.data.jsonc` glob. Read only by a run that names a `tsconfig_*` or resolved import graph relation.'),
 }).describe('TypeScript module-resolution inputs');
 
+/** Why a map's or a reduce's module must be a path: it is git content of this repository, which an installed package never is. */
+const MODULE_RELATIVE_ONLY = 'a `module` is a path relative to this config file (`./...`, `../...` or a file name) written with `/`, never absolute, a package name or written with a backslash';
+const ONE_BUILTIN_MODULE = `the one module VAT ships is \`${TEXT_SEARCH}\`; any other is a path relative to this config file`;
+const ModuleSchema = z.string().min(1).regex(NON_ABSOLUTE_ANY_PLATFORM_RE, MODULE_RELATIVE_ONLY).regex(NON_BARE_SPECIFIER_RE, MODULE_RELATIVE_ONLY).regex(NO_BACKSLASH_RE, MODULE_RELATIVE_ONLY);
+const OF_THE_REPOSITORY = 'relative to this config file\'s directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file.';
+
+/**
+ * A glob of a map. The matcher takes a leading `!` for every path but those, and a list's globs are joined by "or", so one
+ * such glob would choose nearly the whole repository. `!(a|b)` is no negation: it stands for a part of a name.
+ */
+const MapGlobSchema = z.string().min(1).regex(/^(?!(?:\.\/)?!(?!\()|(?:\.\/)?!\(\?[!:<=])/, 'a glob that starts with `!` matches every file but the ones it names; name the files to leave out in `exclude`, without the `!`');
+
+const OWN_PARAMETER_WANTED = 'give text, a number, true or false, null, or a list of those';
+/** What a parameter may be, for one that is none of it. */
+const PARAMETER_WANTED = `${OWN_PARAMETER_WANTED}. \`patterns\` of \`${TEXT_SEARCH}\` is an object: \`patterns: { <name>: { match: '<regular expression>' } }\``;
+
+const scalarParameter = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const PARAMETER_OF_A_MODULE = 'A value for each parameter the module declares: a scalar or a list of them.';
+
+/** One map of the project. `config-issues.ts` refuses the run over a key none of these is. */
+const MapConfigSchema = z.strictObject({
+  module: ModuleSchema.regex(/^(?!vat:(?!text-search$))/, ONE_BUILTIN_MODULE)
+    .describe(`\`vat:text-search\`, VAT's own search for the patterns in \`parameters\`, or the TypeScript or JavaScript file whose default export is a \`defineMap({...})\`, ${OF_THE_REPOSITORY}`),
+  include: z.array(MapGlobSchema).min(1)
+    .describe('Globs, anchored at the project root, of the files this map gets; none may start with `!`. Only git content outside `**/node_modules/**` is ever one. A map that no file reaches breaks every check and query that reaches it; one glob that matches nothing while others match is the MAP_GLOB_INERT warning.'),
+  exclude: z.array(MapGlobSchema).optional()
+    .describe('Globs, anchored at the project root, of files this map never gets, which other maps still may. For a file no map may get, use `resources.unmapped`.'),
+  parameters: keyedRecord(AdopterNameSchema, z.union([scalarParameter, z.array(scalarParameter), keyedRecord(z.string(), z.unknown())], PARAMETER_WANTED)).optional()
+    .describe(PARAMETER_OF_A_MODULE + ' `vat:text-search` takes `patterns`, an object of one or more patterns by name, each the table `<map>__<pattern>` with a row, `line` and `column`, for every match: `match`, a JavaScript regular expression; `flags`, any of `i`, `m`, `s` and `u`; and `binary: true` to search binary files too.'),
+  allowEmpty: z.literal(true).optional()
+    .describe('This map may get no file. Only `true` is accepted: omit the key instead of writing `false`.'),
+}).superRefine((map, context) => {
+  if (map.module === TEXT_SEARCH) {
+    for (const issue of searchParameterIssues(map.parameters ?? {})) context.addIssue({ ...issue, path: ['parameters', ...issue.path] });
+    return;
+  }
+  for (const [name, value] of Object.entries(map.parameters ?? {})) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) context.addIssue({ code: 'custom', path: ['parameters', name], message: `only \`${TEXT_SEARCH}\` takes an object; a module of your own takes text, a number, true or false, null, or a list of those` });
+  }
+}).describe('One map: a module that turns one file into rows');
+
+export type MapConfig = z.infer<typeof MapConfigSchema>;
+
+/** One reduce of the project. Its keys are held as a map's are. */
+const ReduceConfigSchema = z.strictObject({
+  module: ModuleSchema.regex(/^(?!vat:)/, 'VAT ships no reduce: give the path of a module of your own, relative to this config file')
+    .describe(`The TypeScript or JavaScript file whose default export is a \`defineReduce({...})\`, ${OF_THE_REPOSITORY}`),
+  rows: keyedRecord(AdopterNameSchema, z.string().min(1)).refine((rows) => Object.keys(rows).length > 0, 'give a statement for each list of rows the module asks for')
+    .meta({ minProperties: 1 })
+    .describe('For each list of rows the module asks for, by its name, the SQL statement that gives them. It may read whatever a check may, another reduce\'s tables included, and calls only functions whose answer is fixed: nothing random, no clock or time zone, and none of SQLite\'s mathematical functions, `floor` and `mod` included. A date function takes a stored date, and not `now`. Its columns are those the module declares for the list, and `root`, by which VAT splits the rows, for a reduce runs once for each root; a run of one root may leave `root` out.'),
+  parameters: keyedRecord(AdopterNameSchema, z.union([scalarParameter, z.array(scalarParameter)], OWN_PARAMETER_WANTED)).optional()
+    .describe(PARAMETER_OF_A_MODULE),
+}).describe('One reduce: a module that turns the rows of many files into rows');
+
+export type ReduceConfig = z.infer<typeof ReduceConfigSchema>;
+
+/** A map's or a reduce's name. A built-in's is one word, so two words or more can never meet one. */
+const ModuleNameSchema = AdopterNameSchema.regex(/_/, 'Use at least two words joined by `_`: one word is a name VAT keeps for its own');
+
 /**
  * Resources section of project configuration.
  *
@@ -393,8 +455,22 @@ export const ResourcesConfigSchema = z.strictObject({
     .describe('Named SQL assertions over the resource projection, run by `vat resources check`. Each key becomes a CUSTOM:<name> validation code. A key may not be a built-in check\'s name.'),
   extractors: ExtractorsConfigSchema.optional()
     .describe('Structured-row extractors: which files become rows in which relations. Absent: every extractor runs on its defaults only.'),
+  maps: keyedRecord(ModuleNameSchema, MapConfigSchema).optional()
+    .describe('Maps this project wrote, by name. Each one\'s tables are `<map>__<table>` in a check or a query, beside `<map>__routes`, which says what became of each file. A map runs only when a check or query names one of its tables, or a reduce that runs does.'),
+  reduces: keyedRecord(ModuleNameSchema, ReduceConfigSchema).optional()
+    .describe('Reduces this project wrote, by name. Each one\'s tables are `<reduce>__<table>` in a check, a query or another reduce, with `root` and `seq` beside the columns it declares. A reduce runs, every time, only when a check or query names one of its tables, or another reduce that runs does. It shares no name with a map, and none may read itself through others.'),
+  unmapped: z.array(MapGlobSchema).optional()
+    .describe('Globs, anchored at the project root, of files that reach no map. They keep the `data__*` and `ts__*` rows `resources.extractors` gives them.'),
   typescript: TypeScriptConfigSchema.optional()
     .describe('TypeScript module-resolution inputs for the `tsconfig_*` relations'),
+}).superRefine(({ maps = {}, reduces = {} }, context) => {
+  for (const name of Object.keys(reduces).filter((each) => Object.hasOwn(maps, each))) {
+    context.addIssue({ code: 'custom', path: ['reduces', name], message: 'a map has this name, and its tables and the reduce\'s would share theirs: rename one' });
+  }
+  const loop = reduceLoop(reduces);
+  if (loop === undefined) return;
+  const readers = loop.map((name) => `\`${name}\``).join(' reads ');
+  context.addIssue({ code: 'custom', path: ['reduces', String(loop[0])], message: `no reduce may read itself, directly or through others: ${readers}` });
 }).describe('Resources section of project configuration');
 
 export type ResourcesConfig = z.infer<typeof ResourcesConfigSchema>;

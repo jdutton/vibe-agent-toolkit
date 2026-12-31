@@ -89,7 +89,7 @@ describe('the ts instance, counted', () => {
     // Red, seeded once and reverted: `data-stage.ts` `extractOne` reading each routed file a second time
     // through `readContentWithKey` (bypassing the run's content reader) before extracting: content.read 5
     // and content.hashed 5 against 0 and 0 (content.gitRead 8 on both), 1 failure.
-    it('cold: every pair extracted, each head decoded once and copied, and no byte read beside a run naming no ts relation', async () => {
+    it('cold: every pair extracted, each head decoded once and copied, and each file read again from git alone', async () => {
       expect(answeredRows(cold)).toHaveLength(TS_ROUTED_PAIRS);
       expect(countersOf(cold.counters, DATA_RUN_COUNTERS)).toEqual({
         'rowSet.extracted': TS_ROUTED_PAIRS,
@@ -109,11 +109,13 @@ describe('the ts instance, counted', () => {
         'rowSet.refused': 0,
         'rowSet.rows.decoded': 0,
       });
-      // Positive control: the population read every source file, so equal counts compare real reads. A
+      // Positive control: the population read every source file, so the counts compare real reads. A
       // committed file is a git member, read from git's object store (`content.gitRead`), not from disk.
       const reads = ['content.read', 'content.hashed', 'content.gitRead'] as const;
       expect(noRows.counters['content.read'] + noRows.counters['content.gitRead'], 'files the population read').toBeGreaterThanOrEqual(TS_ROUTED_PAIRS);
-      expect(countersOf(cold.counters, reads), 'bytes read beside a run naming no ts relation').toEqual(countersOf(noRows.counters, reads));
+      // No tracked text is held (`isHeldForRun`), so each routed file is read once more, by its object id.
+      expect(countersOf(cold.counters, reads), 'bytes read beside a run naming no ts relation')
+        .toEqual({ ...countersOf(noRows.counters, reads), 'content.gitRead': noRows.counters['content.gitRead'] + TS_ROUTED_PAIRS });
     });
 
     it('warm unchanged: nothing extracted or written, each head decoded once', async () => {

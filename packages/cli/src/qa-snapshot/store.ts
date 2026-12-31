@@ -25,6 +25,7 @@
 
 import { dirname } from 'node:path';
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, relativeEscapesRoot, safePath } from '@vibe-agent-toolkit/utils';
 import { followedKindSync, planTreeChanges, applyTreePlan, mkdir, readdirSync, readFileSync, writeFile } from '@vibe-agent-toolkit/utils/io';
 
@@ -194,8 +195,7 @@ function readManifest(root: string, manifestPath: string): SnapshotManifest {
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Unreadable snapshot manifest at ${manifestPath}: ${detail}`);
+    throw new Error(`Unreadable snapshot manifest at ${manifestPath}: ${quotableParserError(error, manifestPath).message}`);
   }
 
   if (typeof parsed !== 'object' || parsed === null) {

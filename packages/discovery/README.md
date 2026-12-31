@@ -65,7 +65,7 @@ const filter = createPatternFilter({
 });
 
 const filtered = summary.results.filter(result =>
-  filter.matches(result.relativePath)
+  filter(result.relativePath)
 );
 ```
 
@@ -104,6 +104,8 @@ interface ScanOptions {
 
 **Returns:**
 ```typescript
+import type { DetectedFormat } from '@vibe-agent-toolkit/discovery';
+
 interface ScanSummary {
   results: ScanResult[];           // All discovered files
   totalScanned: number;            // Total files found
@@ -135,24 +137,13 @@ for (const result of summary.sourceFiles) {
 }
 ```
 
-### createPatternFilter(options): PatternFilter
+### createPatternFilter(options): (filePath: string) => boolean
 
-Create a reusable pattern filter for matching file paths.
+Create a reusable filter: a function that says whether a path is kept.
 
 **Options:**
-```typescript
-interface PatternFilterOptions {
-  include?: string[];   // Glob patterns to include
-  exclude?: string[];   // Glob patterns to exclude
-}
-```
-
-**Returns:**
-```typescript
-interface PatternFilter {
-  matches(path: string): boolean;
-}
-```
+- `include?: string[]` - Glob patterns to include; with none, every path
+- `exclude?: string[]` - Glob patterns to exclude, of the paths included
 
 **Example:**
 ```typescript
@@ -161,7 +152,7 @@ const filter = createPatternFilter({
   exclude: ['**/test/**', '**/node_modules/**'],
 });
 
-if (filter.matches('docs/guide.md')) {
+if (filter('docs/guide.md')) {
   console.log('File matches filter');
 }
 ```
@@ -250,11 +241,11 @@ const docsFilter = createPatternFilter({
 });
 
 const skills = summary.results.filter(r =>
-  skillsFilter.matches(r.relativePath)
+  skillsFilter(r.relativePath)
 );
 
 const docs = summary.results.filter(r =>
-  docsFilter.matches(r.relativePath)
+  docsFilter(r.relativePath)
 );
 
 console.log(`Skills: ${skills.length}, Docs: ${docs.length}`);

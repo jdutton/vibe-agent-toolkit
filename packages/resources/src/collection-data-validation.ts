@@ -23,22 +23,25 @@
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { appendAll, countWork, issueLocation, mapWithConcurrency, VatError } from '@vibe-agent-toolkit/utils';
 
-import type { ContentKey } from './content-key.js';
+import { type ContentKey, isWithheldKey } from './content-key.js';
 import { type DataSchemaError, validateDataDocuments } from './data-schema-validator.js';
 import type { DataClaim } from './projection/data-claims.js';
 import { type DataDocumentValue, type ReassemblyNode, reassembleDocuments } from './projection/data-reassembly.js';
 import { pairFailureWords, type RoutedFaultClass } from './projection/data-stage.js';
+import type { RunRoot } from './projection/identity.js';
 import type { Position } from './projection/line-index.js';
 import type { BytesDecidedCause, NoRowsCause, PairFailureCode } from './projection/pair-failure-codes.js';
 import { type DataRouting, dataRouteDecision } from './projection/router.js';
-import { type RowSetId, rowSetIdOf, rowSetIdText } from './projection/row-set-id.js';
+import { type RowSetIdOf, rowSetIdOf, rowSetIdText } from './projection/row-set-id.js';
 import { schemaErrorMessage } from './schema-error-message.js';
 import type { CompiledSchema, LoadedSchema } from './schema-loader.js';
-import type { DataConditionRow, DataDocumentRow } from './schemas/projection-data.js';
+import type { DataConditionRow, DataDocumentRow, DataVariant } from './schemas/projection-data.js';
 
 /** A path one or more declaring collections claim, with its claims in collection order. */
 export interface ClaimedPath {
   readonly absolutePath: string;
+  /** The project's root, which claims and routing read paths under. */
+  readonly root: RunRoot;
   readonly relativePath: string;
   readonly claims: readonly DataClaim[];
 }
@@ -156,11 +159,11 @@ export type RowSetLoad = { readonly rows: ClaimRows } | { readonly defect: RowSe
  * seam lets that rejection through and never answers it, so a verdict is a function of the row set
  * id and the schema alone.
  */
-export type VerdictsFor = (rowSetId: RowSetId, compiled: CompiledSchema, loadRows: () => Promise<RowSetLoad>) => Promise<RowSetVerdict>;
+export type VerdictsFor = (rowSetId: RowSetIdOf<'data'>, compiled: CompiledSchema, loadRows: () => Promise<RowSetLoad>) => Promise<RowSetVerdict>;
 
 /** One (row set, compiled schema) pair a validation will ask its verdict seam about. */
 export interface PlannedVerdict {
-  readonly rowSetId: RowSetId;
+  readonly rowSetId: RowSetIdOf<'data'>;
   readonly compiled: CompiledSchema;
 }
 
@@ -198,7 +201,7 @@ function yamlKeyRepeatAt(conditions: readonly KeyCondition[]): KeyRepeat | undef
 }
 
 /** A row set's value: a repeated or indistinct YAML key as its reason, else its reassembled documents. */
-function valueOfRows(rows: ClaimRows, variant: RowSetId['variant']): RowSetValue {
+function valueOfRows(rows: ClaimRows, variant: DataVariant): RowSetValue {
   let value = VALUES.get(rows);
   if (value === undefined) {
     const repeat = variant === 'yaml' ? yamlKeyRepeatAt(rows.conditions) : undefined;
@@ -220,7 +223,7 @@ export const validateRowSet: VerdictsFor = async (rowSetId, compiled, loadRows) 
 };
 
 /** @returns The verdict of a row set's loaded rows, or of the defect that left it none, against `compiled` */
-function computedVerdictOf(rowSetId: RowSetId, compiled: CompiledSchema, loaded: RowSetLoad): RowSetVerdict {
+function computedVerdictOf(rowSetId: RowSetIdOf<'data'>, compiled: CompiledSchema, loaded: RowSetLoad): RowSetVerdict {
   if ('defect' in loaded) {
     const { state, ...defect } = loaded.defect;
     return { kind: 'unvalidated', reason: { kind: state, ...defect } };
@@ -260,7 +263,7 @@ type ExtractedVariant = 'json' | 'jsonc' | 'jsonl' | 'yaml';
 /** What {@link createClaimVerdicts} is built over. */
 interface ClaimSeams {
   readonly routing: DataRouting;
-  readonly extract: (file: ClaimedFile, rowSetId: RowSetId) => Promise<ClaimExtraction>;
+  readonly extract: (file: ClaimedFile, rowSetId: RowSetIdOf<'data'>) => Promise<ClaimExtraction>;
   readonly source: VerdictSource;
 }
 
@@ -286,9 +289,11 @@ class RunRefusal extends VatError {
  *   a path the router leaves unrouted
  */
 function routeOf(file: ClaimedFile, routing: DataRouting): { readonly variant: ExtractedVariant } | { readonly reason: UnvalidatedReason } {
-  const decision = dataRouteDecision(file.relativePath, routing);
+  const decision = dataRouteDecision({ root: file.root, path: file.relativePath }, routing);
   if ('variant' in decision) {
     if (decision.variant === 'ini' || decision.variant === 'yarnrc') return { reason: { kind: 'allowlist' } };
+    // A link to a listed file: its name routes it, and its key says what it is.
+    if (isWithheldKey(file.contentKey)) return { reason: { kind: 'credentials' } };
     return { variant: decision.variant };
   }
   switch (decision.unrouted) {
@@ -301,7 +306,7 @@ function routeOf(file: ClaimedFile, routing: DataRouting): { readonly variant: E
 }
 
 /** Where a claimed file is routed: its row set, or why it has none. */
-type ClaimRoute = { readonly rowSetId: RowSetId } | { readonly reason: UnvalidatedReason };
+type ClaimRoute = { readonly rowSetId: RowSetIdOf<'data'> } | { readonly reason: UnvalidatedReason };
 
 /** A (row set, schema set) pair's verdict as first asked, and the path that asked it. */
 interface PairVerdict {
@@ -336,7 +341,7 @@ export function createClaimVerdicts(seams: ClaimSeams): ClaimVerdicts {
     return route;
   };
 
-  const extractOnce = async (file: ClaimedFile, rowSetId: RowSetId): Promise<RowSetLoad> => {
+  const extractOnce = async (file: ClaimedFile, rowSetId: RowSetIdOf<'data'>): Promise<RowSetLoad> => {
     countWork('dataSchema.extracted', 1);
     const extraction = await seams.extract(file, rowSetId);
     if (!('failure' in extraction)) return extraction;
@@ -345,7 +350,7 @@ export function createClaimVerdicts(seams: ClaimSeams): ClaimVerdicts {
     return { defect: withoutDecider(failure) };
   };
 
-  const loaderOf = (file: ClaimedFile, rowSetId: RowSetId) => (): Promise<RowSetLoad> => {
+  const loaderOf = (file: ClaimedFile, rowSetId: RowSetIdOf<'data'>) => (): Promise<RowSetLoad> => {
     let load = loads.get(file.absolutePath);
     if (load === undefined) {
       load = extractOnce(file, rowSetId);
@@ -357,7 +362,7 @@ export function createClaimVerdicts(seams: ClaimSeams): ClaimVerdicts {
   const pairs = new Map<string, PairVerdict>();
 
   /** The pair's verdict: shared when another claim asked it, unless that was another path's refusal. */
-  const pairVerdict = async (verdictsFor: VerdictsFor, file: ClaimedFile, rowSetId: RowSetId, compiled: CompiledSchema): Promise<RowSetVerdict> => {
+  const pairVerdict = async (verdictsFor: VerdictsFor, file: ClaimedFile, rowSetId: RowSetIdOf<'data'>, compiled: CompiledSchema): Promise<RowSetVerdict> => {
     const key = `${rowSetIdText(rowSetId)}\0${compiled.schemaSetDigest}`;
     const shared = pairs.get(key);
     if (shared?.path === file.absolutePath) return shared.verdict;

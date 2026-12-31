@@ -39,14 +39,19 @@
  * exactly and automatically by the schema the reader compiles with.
  */
 
+import { dirname } from 'node:path';
+
 import { CHECK_REFUSAL_REASON_SCHEMA, POPULATION_ORIGINS } from '@vibe-agent-toolkit/resources';
 import { ExitCode, type ValidationIssue, ValidationIssueSchema } from '@vibe-agent-toolkit/schema';
 import { outside } from '@vibe-agent-toolkit/utils/io';
 import { whenStandardInputEnds } from '@vibe-agent-toolkit/utils/process';
 import { z } from 'zod';
 
+import { turnEventLoop } from '../../utils/event-loop.js';
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
-import type { PopulationExtent, ProjectionProvenance } from '../../utils/projection-query.js';
+import { mapsField, MapTallySchema } from '../../utils/projection-maps.js';
+import type { PopulatedProvenance, PopulationExtent, RowsWatch } from '../../utils/projection-query.js';
+import { type ReduceTallies, ReduceTallySchema } from '../../utils/projection-reduces.js';
 
 import { SUPERVISED_RUN_NOUN, type SupervisedChild, type SupervisedVerb } from './check-supervisor.js';
 
@@ -100,13 +105,60 @@ const PopulationEntrySchema = z.strictObject({
   // The TypeScript that answered a `tsconfig_*` relation, carried for the reason every field here
   // is: an interrupted run's document is rebuilt from these lines alone.
   typescriptVersion: z.string().optional(),
+  /** What each map read; absent when the run's statements reach none. */
+  maps: z.record(z.string(), MapTallySchema).optional(),
+});
+
+const MODULE_START = 'module-start';
+const MODULE_END = 'module-end';
+
+/**
+ * A module of the adopter's is ABOUT to be loaded, mostly before the tree is read: a kill from here on names it, and
+ * says nothing against the tree. A map whose stored rows still serve is loaded within the population, or never.
+ */
+const ModuleStartEntrySchema = z.strictObject({
+  kind: z.literal(MODULE_START),
+  of: z.enum(['maps', 'reduces']),
+  name: z.string(),
+});
+
+/** It is loaded, or it cannot be used, and why. */
+const ModuleEndEntrySchema = z.strictObject({
+  kind: z.literal(MODULE_END),
+  refused: z.string().nullable(),
+});
+
+const REDUCE_START = 'reduce-start';
+
+/** A reduce of the adopter's, its module loaded, is ABOUT to have its statements run: a kill from here on names it. */
+const ReduceStartEntrySchema = z.strictObject({
+  kind: z.literal(REDUCE_START),
+  name: z.string(),
+});
+
+/** It is done, and what it did, or why it has no rows. */
+const ReduceEntrySchema = z.strictObject({
+  kind: z.literal('reduce'),
+  name: z.string(),
+  did: z.discriminatedUnion('state', [ReduceTallySchema, z.strictObject({ state: z.literal('refused'), refused: z.string() })]),
+});
+
+/**
+ * An adopter's maps have run on one more file, or a run whose store failed, or is too full to keep its rows,
+ * has computed one more. The budget then bounds one file and not the whole: how long a first run over every file
+ * takes is the maps' to decide, and a run without a usable store may compute everything twice, or every time, and
+ * `vat validate`'s bound cannot be raised. In a run that maps no file, while the store has room without
+ * pushing rows out, the budget bounds the population as a whole.
+ */
+const MadeRowsEntrySchema = z.strictObject({
+  kind: z.literal('madeRows'),
 });
 
 /**
  * The files the population enumerated and did not admit, each routed data or ts file with no rows
  * (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`), each `resources.extractors.data` include glob that routes nothing
  * (`DATA_INCLUDE_GLOB_INERT`), and each credentials file a glob would route that the built-in rule
- * refuses (`DATA_CREDENTIAL_FILE_NOT_ROUTED`), as findings already resolved through `resources.validation` —
+ * refuses (`DATA_CREDENTIAL_FILE_NOT_ROUTED`, `TS_CREDENTIAL_FILE_NOT_ROUTED`), as findings already resolved through `resources.validation` —
  * computed before any check runs, so a run killed mid-check still fails on them
  * (`notAdmittedFindings`). Only `check` writes this line: a query publishes its `*_FILE_NO_ROWS`
  * findings in its own document, and an inert include glob or a refused credentials file only on stderr.
@@ -156,6 +208,7 @@ const CheckEntrySchema = z.strictObject({
   builtin: z.literal(true).optional(),
   // 🪤 Must be declared: the strict schema DROPS an unknown line, and the check vanishes.
   examined: z.int().nonnegative().optional(),
+  examinedByMaps: z.literal(true).optional(),
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
   // 🔑 A broken check's RESOURCE_CHECK_BROKEN as published, so a killed run rebuilds it word for word.
@@ -180,6 +233,7 @@ const ConvertingEntrySchema = z.strictObject({
   durationMs: z.number(),
   rows: z.number(),
   examined: z.int().nonnegative().optional(),
+  examinedByMaps: z.literal(true).optional(),
   allowEmpty: z.literal(true).optional(),
   nearMisses: z.array(z.string()).min(1).optional(),
 });
@@ -212,8 +266,13 @@ const StatementsCompleteEntrySchema = z.strictObject({
 
 const ProgressEntrySchema = z.discriminatedUnion('kind', [
   StartedEntrySchema,
+  MadeRowsEntrySchema,
   NotAdmittedEntrySchema,
   PopulationEntrySchema,
+  ModuleStartEntrySchema,
+  ModuleEndEntrySchema,
+  ReduceStartEntrySchema,
+  ReduceEntrySchema,
   StartEntrySchema,
   ExaminingEntrySchema,
   ConvertingEntrySchema,
@@ -239,6 +298,10 @@ export type ProgressEntry = z.infer<typeof ProgressEntrySchema>;
 export type UnitInFlight =
   | { readonly kind: 'startup' }
   | { readonly kind: 'population' }
+  /** `refused`: why each module before it cannot be used. */
+  | { readonly kind: 'module'; readonly of: 'maps' | 'reduces'; readonly name: string; readonly refused: readonly string[] }
+  /** `refused`: that, and why each reduce before it that has no rows has none. */
+  | { readonly kind: 'reduce'; readonly name: string; readonly refused: readonly string[] }
   | { readonly kind: 'check'; readonly name: string }
   | { readonly kind: 'examining'; readonly name: string; readonly rows: number }
   | { readonly kind: 'converting'; readonly name: string; readonly rows: number }
@@ -252,7 +315,7 @@ export type UnitInFlight =
  * @param extent - How much of the tree it covered
  * @returns The entry
  */
-export function populationEntry(provenance: ProjectionProvenance, extent: PopulationExtent): ProgressEntry {
+export function populationEntry(provenance: PopulatedProvenance, extent: PopulationExtent): ProgressEntry {
   return {
     kind: 'population',
     population: provenance.population,
@@ -262,7 +325,13 @@ export function populationEntry(provenance: ProjectionProvenance, extent: Popula
     lensesEvaluated: [...provenance.lensesEvaluated],
     membersEnumerated: extent.membersEnumerated,
     ...(provenance.typescriptVersion === undefined ? {} : { typescriptVersion: provenance.typescriptVersion }),
+    ...mapsField(provenance.maps),
   };
+}
+
+/** What each reduce that ran did, of those that ended before the log did. */
+export function reducesOf(entries: readonly ProgressEntry[]): ReduceTallies {
+  return Object.fromEntries(entries.flatMap((entry) => (entry.kind === 'reduce' && entry.did.state === 'ran' ? [[entry.name, entry.did]] : [])));
 }
 
 /**
@@ -307,6 +376,14 @@ function readLine(line: string): ProgressEntry | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+/** Why each module or reduce that was refused was, once each: a reduce whose module is refused is told of twice. */
+function refusedIn(entries: readonly ProgressEntry[]): readonly string[] {
+  return [...new Set(entries.flatMap((entry) => {
+    if (entry.kind === MODULE_END && entry.refused !== null) return [entry.refused];
+    return entry.kind === 'reduce' && entry.did.state === 'refused' ? [entry.did.refused] : [];
+  }))];
+}
+
 /**
  * Which unit was running when the log stopped growing.
  *
@@ -325,9 +402,17 @@ function readLine(line: string): ProgressEntry | undefined {
  */
 export function unitInFlight(entries: readonly ProgressEntry[]): UnitInFlight {
   if (!entries.some((entry) => entry.kind === 'population')) {
+    // One module loads at a time.
+    const module = entries.findLast((entry) => entry.kind === MODULE_START || entry.kind === MODULE_END);
+    if (module?.kind === MODULE_START) return { kind: 'module', of: module.of, name: module.name, refused: refusedIn(entries) };
     return entries.some((entry) => entry.kind === 'started')
       ? { kind: 'population' }
       : { kind: 'startup' };
+  }
+  // Every reduce runs before the first check, one after another.
+  const reduce = entries.findLast((entry) => entry.kind === REDUCE_START || entry.kind === 'reduce');
+  if (reduce !== undefined && reduce.kind !== 'reduce') {
+    return { kind: 'reduce', name: reduce.name, refused: refusedIn(entries) };
   }
 
   const completed = new Set(
@@ -386,6 +471,24 @@ export function createProgressWriter(
 }
 
 /**
+ * What a supervised child gives the query lane for rows it computes again, or by an adopter's maps, and for its modules and reduces.
+ *
+ * @param child - Where the supervisor is watching
+ * @returns The directory the supervisor removes, and a report into the progress log for each file, module and reduce
+ */
+export function rowsWatchOf(child: Pick<SupervisedChild, 'progressLog'>): RowsWatch {
+  const write = createProgressWriter(child);
+  return {
+    directory: dirname(child.progressLog),
+    madeRows: () => { write({ kind: 'madeRows' }); },
+    moduleStarts: (of, name) => { write({ kind: MODULE_START, of, name }); },
+    moduleEnds: (refused) => { write({ kind: MODULE_END, refused }); },
+    reduceStarts: (name) => { write({ kind: REDUCE_START, name }); },
+    reduceEnds: (name, did) => { write({ kind: 'reduce', name, did: 'refused' in did ? { state: 'refused', refused: did.refused } : did }); },
+  };
+}
+
+/**
  * End this supervised child the moment its supervisor is gone, however the supervisor ended.
  *
  * ## 🚨 Why: the bound lives in the supervisor
@@ -430,18 +533,15 @@ export function endWhenSupervisorGone(verb: SupervisedVerb, supervisorPid: numbe
 }
 
 /**
- * Let a supervisor's loss END this child before it publishes: turn the event loop twice, so an
+ * Let a supervisor's loss END this child before it publishes: turn the event loop, so an
  * end-of-file that has waited on stdin since the supervisor died — while the synchronous check loop
  * held the thread — is read, and {@link endWhenSupervisorGone} exits before any document is written.
  *
- * Twice, because the first turn may begin after this iteration's poll phase: the second always
- * crosses one. Without it, a child orphaned inside a check wrote its document to a pipe nobody
+ * Without it, a child orphaned inside a check wrote its document to a pipe nobody
  * reads and exited 0.
  *
- * @returns A promise that resolves after two turns — when the child is still supervised
+ * @returns A promise that resolves when the child is still supervised
  */
-export async function letSupervisorLossSurface(): Promise<void> {
-  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-  await turn();
-  await turn();
+export function letSupervisorLossSurface(): Promise<void> {
+  return turnEventLoop();
 }

@@ -10,8 +10,7 @@ import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
 import { generateJavaScript } from './javascript-generator.js';
-import { toMarkdownResource } from './markdown-parser.js';
-import { readMarkdownText } from './markdown-text.js';
+import { readMarkdownResource } from './markdown-text.js';
 import type { CompileOptions, CompileResult } from './types.js';
 
 const DEFAULT_PATTERN = '**/*.md';
@@ -88,15 +87,11 @@ function compileSingleFile(
       throw new Error(`it is outside the input directory ${inputDir}, so it is not compiled`);
     }
 
-    // Read markdown file
-    const markdownContent = readMarkdownText(sourcePath);
-
     if (verbose) {
       console.log(`  Processing ${relativeFilePath}...`);
     }
 
-    // Parse markdown
-    const resource = toMarkdownResource(markdownContent);
+    const { resource } = readMarkdownResource(sourcePath);
 
     // Generate JavaScript code
     const jsCode = generateJavaScript(resource);

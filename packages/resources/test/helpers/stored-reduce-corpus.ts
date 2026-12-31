@@ -29,10 +29,10 @@ import semver from 'semver';
 import { beforeAll, expect, vi } from 'vitest';
 
 import { resolveParseLimits } from '../../src/parse-limits.js';
-import type { RowSetDemand } from '../../src/projection/data-stage.js';
 import { runDataStage } from '../../src/projection/data-stage.js';
 import type { RootFacts } from '../../src/projection/root-answers.js';
 import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
+import type { RowSetDemand } from '../../src/projection/row-set-instances.js';
 import type { ReduceWrite } from '../../src/projection/store.js';
 import type * as StoredReduce from '../../src/projection/stored-reduce.js';
 import type { ResolveCall, TsconfigCall } from '../../src/projection/subject-handle.js';
@@ -43,11 +43,13 @@ import * as WorkspaceLinks from '../../src/projection/workspace-links.js';
 import type * as WorkspacePackages from '../../src/projection/workspace-packages.js';
 import type { ProjectConfig } from '../../src/schemas/project-config.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../../src/schemas/projection-tsconfig.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
 import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 
 import { extractorOf, stageInput, staged } from './data-stage-fixture.js';
+import { rootAt } from './run-root.js';
 import { seamState, sequence } from './stored-reduce-seam.js';
 
 // The three seams, installed by whoever imports this module first (vitest hoists these above the imports
@@ -772,10 +774,11 @@ function relocated(input: Parameters<typeof runDataStage>[0], rootPath: string):
   const home = (absolute: string): string => (absolute.startsWith(`${rootPath}/`) ? `${FIXTURE_ROOT_PATH}${absolute.slice(rootPath.length)}` : absolute);
   return {
     ...input,
-    projection: { ...input.projection, roots: input.projection.roots.map((root) => ({ ...root, path: rootPath })) },
+    projection: { ...input.projection, roots: input.projection.roots.map(({ id }) => rootAt(rootPath, { id })) },
     content: {
+      placeOf: () => 'look',
       read: (entry) => input.content.read({ ...entry, absolutePath: home(entry.absolutePath) }),
-      readUnkeyed: (absolutePath, parserKind) => input.content.readUnkeyed(home(absolutePath), parserKind),
+      readUnkeyed: (file) => input.content.readUnkeyed(testDecision(home(file.path), file.parserKind, file.filedAs)),
     },
   };
 }

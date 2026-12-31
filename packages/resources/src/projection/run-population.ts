@@ -1,24 +1,22 @@
 /**
- * The **run population**: each file read, keyed, parsed and admitted once per
- * VAT process run, whichever lane asks.
+ * The **run population**: what the lanes of one VAT process run share, so each
+ * file is keyed and admitted once, whichever lane asks.
  *
  * A run such as `vat validate` reaches the same files from several lanes: the
  * projection population that answers the store, the resources phase's registry,
  * and one skills view per project root. Each used to read, key, parse and admit
  * its files itself, so one file was read three times and admitted twice. The rule
- * this enforces is rule 4 of "Decision: content identity is per source"
- * (docs/architecture/content-keying-and-git.md): within one VAT process each file
- * is read, keyed and admitted once, and every lane shares that read, key and
- * admission. The supervised checks child is a separate process.
+ * this enforces, and which reads it lets a run make again, is rule 4 of
+ * "Decision: content identity is per source"
+ * (docs/architecture/content-keying-and-git.md).
  *
  * ## What it holds, and what it does not
  *
  * - ONE {@link RunContentCache}: every population of the run reads through it,
- *   and so does every registry admission ({@link RunPopulation.admit}), so a file
- *   the population keyed is admitted from memory.
- * - ONE {@link ParseDispatcher}, which parses each content key once
- *   (`ParseDispatcher.parse`), so the blob stage's parse of a file is the
- *   registry's.
+ *   and so does every registry admission ({@link RunPopulation.admit}), so both
+ *   answer for the same bytes.
+ * - ONE {@link ParseDispatcher}, so lanes that ask for one content together share
+ *   its parse (`ParseDispatcher.parse`).
  * - The **per-file admission facts** ({@link AdmittedFacts}): the content-addressed
  *   half of each resource (its content key included), by path. Nothing that depends
  *   on a view: the id, duplicate detection, link resolution, population conditions
@@ -57,7 +55,7 @@ import {
   openGitObjectReaders,
 } from '@vibe-agent-toolkit/utils/git';
 
-import { type ContentKey, contentKeyParts, type KeyedContent, type ParserKind } from '../content-key.js';
+import { type ContentKey, decisionId, type FileDecision, type KeyedContent, type ParserKind } from '../content-key.js';
 import { defaultParseCache } from '../parse-cache.js';
 import { ParseDispatcher } from '../parse-dispatcher.js';
 import type { CollectionConfig } from '../schemas/project-config.js';
@@ -67,6 +65,7 @@ import type { NotAdmittedEntry } from './blob-refusals.js';
 import type { BlobResourceFacts } from './blob-resource-facts.js';
 import { NO_GIT_MEMBERS, readKeyedContent, RunContentCache } from './content-cache.js';
 import { RootListing, type PopulationUnreadablePolicy } from './crawl-source.js';
+import { type RunRoot, tellingTyped } from './identity.js';
 import type { PopulationCache } from './merge.js';
 import type { PopulationMembers } from './population-members.js';
 import {
@@ -76,6 +75,7 @@ import {
   type ResourcePopulationSource,
   type StoredDocumentFacts,
 } from './resource-population.js';
+import { decideKeyed } from './router.js';
 import { hydratesUnder, readRoute, respelledContent, storedRoute, type StoredMember } from './stored-admission.js';
 import { runStoredReads, type RunStoredReads, type StoreReads } from './stored-reads.js';
 
@@ -178,13 +178,13 @@ export interface RunContentSource {
 
 /**
  * The run's source, through its content cache: the same bytes the base keyed, a git member's from
- * git and any other file's from disk, one read per file per run.
+ * git and any other file's from disk, read there once per run.
  *
  * @param cache - The run's content cache
  * @returns The source
  */
 export function runContentSource(cache: RunContentCache): RunContentSource {
-  return contentSourceOver((absolutePath, parserKind) => readKeyedContent(absolutePath, parserKind, cache));
+  return contentSourceOver((file) => readKeyedContent(file, cache));
 }
 
 /**
@@ -196,12 +196,11 @@ export function runContentSource(cache: RunContentCache): RunContentSource {
  * @param read - Reads and keys one path under a parser kind
  * @returns The source
  */
-export function contentSourceOver(read: (absolutePath: string, parserKind: ParserKind) => Promise<KeyedContent>): RunContentSource {
+export function contentSourceOver(read: (file: FileDecision) => Promise<KeyedContent>): RunContentSource {
   return {
     read: async ({ absolutePath, contentKey }) => {
-      const { parserKind } = contentKeyParts(contentKey);
       try {
-        return await read(absolutePath, parserKind);
+        return await read(decideKeyed(absolutePath, contentKey));
       } catch (error) {
         if (isPathAbsentError(error)) return null;
         throw error;
@@ -236,8 +235,8 @@ export async function withPopulationRun<T>(
   // SIGINT; see `handleTerminatingSignals`). The readers need none to end: each
   // `cat-file` child exits on stdin EOF when vat dies, and `finally` closes them.
   const objects = openGitObjectReaders({});
-  // The dispatcher parses through the run's content cache, so a file any lane
-  // parses by path is read once per run whichever lane read it first.
+  // The dispatcher parses through the run's content cache, so every lane that
+  // parses a file by path parses the same bytes.
   const content = new RunContentCache(
     membersOf === null ? NO_GIT_MEMBERS : { root: membersOf.root, resolve: () => membersOf.resolve(objects) },
   );
@@ -340,7 +339,7 @@ const WITHOUT_STORE: Pick<RunPopulationOptions, 'cacheOf' | 'questionCacheOf' | 
 
 /** One VAT process run's shared reads, parses, admissions and enumerations. */
 export class RunPopulation implements PopulationRun {
-  /** The run's home root, resolved. */
+  /** The run's home root, resolved, as the caller spelled it: what a user is shown. */
   readonly root: string;
   /** The home root's ignore oracle (see {@link RunPopulationOptions.gitTracker}). */
   readonly gitTracker: GitTracker;
@@ -405,9 +404,14 @@ export class RunPopulation implements PopulationRun {
     this.objects = run.objects;
     this.source = {
       enumerate: (root, outputs, unreadable, members) => this.#enumerate(root, outputs, unreadable, members),
-      storedDocument: (absolutePath, parserKind) => this.storedDocument(absolutePath, parserKind),
+      storedDocument: (file) => this.storedDocument(file),
       holdsStore: this.#options.holdsStore,
     };
+  }
+
+  /** The home root, settled: its population is found, keyed and read under its real path. */
+  get #home(): RunRoot {
+    return this.content.rootOf(this.root);
   }
 
   /**
@@ -422,19 +426,18 @@ export class RunPopulation implements PopulationRun {
    * see `stored-admission.ts`. Counted `registry.admitted` once whichever way it
    * was admitted; a stated refusal is not an admission.
    *
-   * @param absolutePath - The file, resolved
-   * @param parserKind - The parser its content routes to: part of the key, as in
+   * @param file - The router's decision for the file: part of the key, as in
    *   the content cache, since one path's reading under another kind is another fact
    * @param compute - Reads, keys and parses the file: the cold lane
    * @returns The run's one answer for the file
    */
-  admit(absolutePath: string, parserKind: string, compute: () => Promise<AdmittedFacts>): Promise<AdmittedFacts> {
-    const resolved = safePath.resolve(absolutePath);
-    return memoized(this.#admissions, `${parserKind} ${resolved}`, () => this.#admitted(resolved, parserKind, compute));
+  admit(file: FileDecision, compute: () => Promise<AdmittedFacts>): Promise<AdmittedFacts> {
+    const resolved = safePath.resolve(file.path);
+    return memoized(this.#admissions, `${decisionId(file)} ${resolved}`, () => this.#admitted(resolved, file.filedAs, compute));
   }
 
   /** The body of {@link admit}'s memo miss. */
-  async #admitted(absolutePath: string, parserKind: string, compute: () => Promise<AdmittedFacts>): Promise<AdmittedFacts> {
+  async #admitted(absolutePath: string, parserKind: ParserKind, compute: () => Promise<AdmittedFacts>): Promise<AdmittedFacts> {
     const stored = this.#stored.get(absolutePath);
     if (stored === undefined) return compute();
     const route = storedRoute(stored.realization, parserKind);
@@ -507,13 +510,11 @@ export class RunPopulation implements PopulationRun {
    * the admission does: the store's failure refuses the run. The answer is
    * decided once per `(parserKind, path)` per run.
    *
-   * @param absolutePath - The file
-   * @param parserKind - The parser its content routes to
    * @returns The facts, or `undefined`
    */
-  storedDocument(absolutePath: string, parserKind: ParserKind): Promise<StoredDocumentFacts | undefined> {
-    const resolved = safePath.resolve(absolutePath);
-    return memoized(this.#storedDocuments, `${parserKind} ${resolved}`, async () => {
+  storedDocument(file: FileDecision): Promise<StoredDocumentFacts | undefined> {
+    const resolved = safePath.resolve(file.path);
+    return memoized(this.#storedDocuments, `${decisionId(file)} ${resolved}`, async () => {
       // No member of the home population lives outside the home, so a file
       // there is answered nothing before anything is opened: building the home
       // to answer it would crawl the whole home for a guaranteed miss.
@@ -523,7 +524,7 @@ export class RunPopulation implements PopulationRun {
       }
       this.#homeOpening ??= this.#openHome();
       await this.#homeOpening;
-      return this.#storedFacts(resolved, parserKind);
+      return this.#storedFacts(resolved, file.filedAs);
     });
   }
 
@@ -559,7 +560,8 @@ export class RunPopulation implements PopulationRun {
       countWork('skillText.storeUnopened', 1);
       return undefined;
     });
-    if (recorded !== undefined) this.#recordStored(recorded);
+    // Asked by the run's own spelling of its root, so recorded by it.
+    if (recorded !== undefined) this.#recordStored(respelled(recorded, this.#home.real, this.root));
   }
 
   /**
@@ -697,18 +699,18 @@ export class RunPopulation implements PopulationRun {
   ): Promise<ResourceEnumeration> {
     const resolved = safePath.resolve(root);
     const home = sameDirectory(this.root, resolved);
-    if (unreadable !== 'refuse') return this.#list(resolved, home, outputs, unreadable, members);
+    if (unreadable !== 'refuse') return tellingTyped(this.content.rootOf(resolved), () => this.#list(resolved, home, outputs, unreadable, members));
     // The home's full population is one per run whatever the crawl's members;
     // a listing is of the members asked for.
     const key = `${JSON.stringify(outputs)} ${resolved} ${JSON.stringify(members)}`;
-    return memoized(this.#enumerations, key, async () => {
+    return memoized(this.#enumerations, key, () => tellingTyped(this.content.rootOf(resolved), async () => {
       const cache = home ? await this.#options.cacheOf() : undefined;
       if (cache === undefined) return this.#list(resolved, home, outputs, unreadable, members);
       const population = await this.#homePopulation(outputs, cache);
-      const enumeration = respelled(population, this.root, resolved);
+      const enumeration = respelled(population, this.#home.real, resolved);
       this.#recordStored(enumeration);
       return enumeration;
-    });
+    }));
   }
 
   /**
@@ -742,13 +744,13 @@ export class RunPopulation implements PopulationRun {
 
   /** The home root's full population, under the run's store. */
   async #populate(outputs: readonly string[], cache: PopulationCache): Promise<ResourceEnumeration> {
-    const { gitTracker, collectionsFor } = this.#options;
-    const collections = await collectionsFor(this.root);
+    const collections = await this.#options.collectionsFor(this.root);
+    const gitTracker = this.gitTracker;
     // The store is open: opening it took the snapshot that keys it, which the
     // tracker now reads rather than asking git again.
     await gitTracker.initialize();
     return buildResourcePopulation({
-      root: this.root,
+      root: this.#home.typed,
       outputs,
       run: this,
       gitTracker,
@@ -759,8 +761,9 @@ export class RunPopulation implements PopulationRun {
 
   /**
    * A root's members, listed with no store (see {@link buildResourceListing}).
-   * The home is listed under the run's spelling of it, which its tracker's
-   * names are spelled under, and handed back in the spelling asked.
+   * Listed under its real path, which its tracker's names are spelled under,
+   * populated under the one asked, which decides what is a credentials file,
+   * and handed back in the spelling asked.
    */
   async #list(
     root: string,
@@ -769,8 +772,8 @@ export class RunPopulation implements PopulationRun {
     unreadable: PopulationUnreadablePolicy,
     members: PopulationMembers,
   ): Promise<ResourceEnumeration> {
-    const listed = home ? this.root : root;
-    const collections = await this.#options.collectionsFor(listed);
+    const listed = home ? this.#home.real : this.content.rootOf(root).real;
+    const collections = await this.#options.collectionsFor(home ? this.root : root);
     const gitTracker = await this.#trackerOf(listed, home);
     const listing = await memoized(this.#listings, `${JSON.stringify(outputs)} ${listed}`, () =>
       RootListing.of(listed, outputs, {
@@ -778,7 +781,7 @@ export class RunPopulation implements PopulationRun {
         linksCheckedOutAsFiles: () => this.#linksAsFilesOf(listed),
       }));
     const population = await buildResourceListing({
-      root: listed,
+      root: home ? this.root : root,
       listing,
       unreadable,
       members,

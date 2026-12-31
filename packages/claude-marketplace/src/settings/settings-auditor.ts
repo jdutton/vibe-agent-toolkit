@@ -4,6 +4,7 @@
 
 import { platform } from 'node:os';
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import {
   summarizeIssues,
   type IssueSeverity,
@@ -328,7 +329,7 @@ export async function validateSettingsFile(
     raw = JSON.parse(content) as unknown;
   } catch (err) {
     return buildValidateResult(
-      [{ code: 'SETTINGS_FILE_INVALID', message: `Not valid JSON: ${err instanceof Error ? err.message : String(err)}`, severity: 'error', fix: INVALID_FILE_FIX }],
+      [{ code: 'SETTINGS_FILE_INVALID', message: `Not valid JSON: ${quotableParserError(err, filePath).message}`, severity: 'error', fix: INVALID_FILE_FIX }],
       'unknown',
       'undetermined',
       null,

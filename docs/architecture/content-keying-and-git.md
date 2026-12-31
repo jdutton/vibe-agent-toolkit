@@ -34,9 +34,13 @@ conflicting conclusion is marked superseded in place and its measurements are ke
    lockfile) and the extent key's root id, which is derived from the checkout path. The runtime
    tuple (the Node runtime and its Unicode version) is the one input that can change parse facts
    for the same bytes, so it belongs in the content-derived keys; it is not keyed yet.
-4. **One read and one key per file per run.** Within one VAT process run each file is read and
-   content-hashed at most once, and every lane (projection population, the resource registry, skills
-   validation, `check`, link resolution) shares that one read and key. The supervised checks child of
+4. **One key per file per run, and one read of a file on disk.** Within one VAT process run each file
+   is keyed at most once and read from disk and hashed at most once, and every lane (projection
+   population, the resource registry, skills validation, `check`, link resolution) shares that read
+   and key. A tracked file may be read again from git by its object id, never hashed or read from disk
+   again: git gives the same bytes for the same id, so the run holds its text and its parse only while
+   a lane waits for them (`isHeldForRun`, `packages/resources/src/content-key.ts`), and its memory does
+   not grow with the repository's text. The supervised checks child of
    `vat validate` is a separate process and holds the rule within itself; on a warm store with every
    member admitted from it, the child starts during the resources phase and its stderr is held until
    its turn ([the gate and its exceptions](resource-scanning-and-caching.md#37b-the-checks-child-starts-during-the-resources-phase-on-a-warm-store)). A warm projection-store hit
@@ -66,7 +70,8 @@ What is built:
   it (`packages/resources/src/projection/stored-admission.ts`); a member the store does not cover is
   admitted the cold way. `RunPopulation`
   (`packages/resources/src/projection/run-population.ts`) holds one content cache, one
-  `ParseDispatcher` that parses each content key once per run, the per-file admission facts (blob
+  `ParseDispatcher` that parses each content key once for the lanes that ask together and holds the
+  parse of a file read from disk for the run, the per-file admission facts (blob
   facts or a not-admitted entry, by content key) shared across views, and each root's enumeration, done once.
   `ResourceRegistry.forRun(population)` is the run's registry, built once; each phase crawls a
   `registry.view(...)` with its own base directory, config and include set, and computes its own
@@ -735,7 +740,7 @@ once per `(extent, path)` — so once for each extent a path belongs to — and 
 reads again on top. That multiplier, not a single read, is what §6.2's *read nothing* ruling attacks
 at the source, and it is what any read-elimination proposal would actually have to beat. Rule 4 of
 [the decision](#decision-content-identity-is-per-source) removes the multiplier on every lane: one
-read and one key per file per run.
+key per file per run, and one read of a file on disk.
 
 **Scale is not this repository, and it is not off by the file count.** Measured 2026-08: a large
 adopter monorepo at **20,671 paths / 1,188.8 MB** against this repository's **5,684 paths /

@@ -38,6 +38,8 @@
  * Nothing else is dropped. Meaning is a lens's job.
  */
 
+import { ownCopy } from '@vibe-agent-toolkit/utils';
+
 import { assertSpanKindHandled, type SourceSpan } from './parse-capabilities.js';
 import { forEachScannableLine } from './scan-lines.js';
 import type { LexicalReference } from './schemas/parse-facts.js';
@@ -398,11 +400,13 @@ function emitToken(
   out: LexicalReference[],
 ): void {
   const { token: undelimited, stripped } = stripLeadingDelimiters(token);
-  const raw = stripTrailingPunctuation(truncateAtBacktick(undelimited));
-  if (!isCandidate(raw)) return;
+  const cut = stripTrailingPunctuation(truncateAtBacktick(undelimited));
+  if (!isCandidate(cut)) return;
   const start = lineOffset + index + stripped;
-  const end = start + raw.length;
+  const end = start + cut.length;
   if (isWithin(start, end, ranges.excluded)) return;
+  // The row made of this outlives the text it is cut from.
+  const raw = ownCopy(cut);
   out.push({
     raw,
     line,

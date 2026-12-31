@@ -374,7 +374,7 @@ export {
 } from './projection/derived-table-registry.js';
 
 // The row-set tables: a stored tier of its own (ledger, budget, eviction), one row set per
-// (content key, instance, variant), the instance's head table holding one row per row set.
+// whole identity (`RowSetId`), the instance's head table holding one row per row set.
 export {
   ROW_SET_TABLES,
   type RowSetHeadTableName,
@@ -385,12 +385,18 @@ export {
   type RowSetTableSpec,
 } from './projection/row-set-table-registry.js';
 export {
+  BUILT_IN_DIGESTS,
   compareRowSetIds,
+  ROW_SET_ID_FIELDS,
+  ROW_SET_INSTANCE_FIELDS,
   rowSetIdOf,
   rowSetIdText,
+  type RowSetDigests,
   type RowSetId,
   type RowSetIdOf,
   type RowSetIdText,
+  type RowSetInstanceField,
+  type RowSetInstanceFields,
   type RowSetVariants,
 } from './projection/row-set-id.js';
 export type {
@@ -467,14 +473,19 @@ export {
   type HarnessPair,
   type ProjectionTableNamesOfScope,
   type RowSetRead,
+  type MapRowSetsRead,
+  type RowSetGroup,
   type RowSetRequest,
+  type RowSetTables,
   type RowSetWrite,
+  type WholeRowSet,
   type ReduceCandidate,
   type ReduceName,
   type ReduceSubjectId,
   type ReduceWrite,
   type StoredReduceName,
   type StoredReduceSpec,
+  assertWholeRowSet,
   isProjectionStoreDirectoryName,
   projectionShapeDigest,
   projectionStoreDirectoryName,
@@ -498,6 +509,7 @@ export {
   STORE_BOOKKEEPING_TABLES,
   STORED_ROW_LAYOUTS,
   type StoredRowLayout,
+  rowSetKeyRowBytes,
   storedRowBytes,
 } from './projection/store-bookkeeping.js';
 
@@ -580,7 +592,6 @@ export {
   contentKeyParts,
   ContentKeySchema,
   formatContentKey,
-  inMemoryContent,
   isParsableContent,
   keyContent,
   orderContentKeys,
@@ -588,19 +599,31 @@ export {
   readContentWithKey,
   type ContentKey,
   type ContentKeyParts,
+  type FileDecision,
   type KeyKind,
   type KeyedContent,
   type MeasuredContent,
   type ParsableContent,
+  type ParserDecision,
   type ParserKind,
 } from './content-key.js';
 export type { DocumentParserKind } from './mime-type.js';
+export { quotableParserError } from './parser-error.js';
 // The run's one parse routing (projection/router.ts): `parserKindForPath` by the built-in table
 // alone, `parserKindForResolvedPath` through the run's collection MIME resolver, so a declared
-// `mimeType` overrides the extension table. `MARKDOWN_BY_CONTRACT` is the kind of a document a
-// contract makes markdown (a `SKILL.md`, a frontmatter block).
+// `mimeType` overrides the extension table. Every read, key and parse takes a
+// `FileDecision`, which only this module makes: `decidePath` by the path alone, `decideMarkdown` for a
+// document a contract makes markdown (a `SKILL.md`), `decisionOfText` for a block cut from a read one.
 export {
-  MARKDOWN_BY_CONTRACT,
+  decideCopy,
+  decideDocument,
+  decideKeyed,
+  decideMarkdown,
+  decideUnrecorded,
+  decidePath,
+  decisionOfText,
+  isWithheld,
+  wayOffCredentialsList,
   parseRoutingFor,
   parserKindForPath,
   parserKindForResolvedPath,
@@ -613,8 +636,10 @@ export {
 // (`dataRoutingFor`, `tsRoutingFor`) is read from the same config the run's.
 export {
   dataStageContentOf,
+  gitContentPathsOf,
   instanceDemanded,
   NO_DATA_STAGE_SEAMS,
+  NO_INSTANCE_DEMANDED,
   rowSetDefectIssues,
   rowSetDemandOf,
   runDataStage,
@@ -622,9 +647,23 @@ export {
   type DataStageSeams,
   type DataValuesSource,
   type RowSetDefect,
-  type RowSetDemand,
   type RowSetSource,
 } from './projection/data-stage.js';
+export type { RowSetDemand } from './projection/row-set-instances.js';
+// The maps an adopter wrote (`resources.maps`): which of them a statement reaches, loading those, and
+// running them over the files each one gets. Their relations' specs are made in the run.
+export { ownerCtesOf, ownersNamedBy } from './projection/statement-relations.js';
+export { type Reach, reachOf } from './projection/adopter-reach.js';
+export { absentModule, filesOfModules, type LoadingOne, loadMaps, type MapRefusal, reduceLoader } from './projection/map-loading.js';
+export type { MapStore } from './projection/map-declarations.js';
+export { mapsRoutingFor, mapUnusedFindings } from './projection/map-routing.js';
+export type { MapRelations, SqlTable } from './projection/map-relations.js';
+export { type ReachedReduce, runReachedReduce } from './projection/reduce-in-a-run.js';
+export { MAP_ROW_SET_TABLES, type MapFailureRow, type MapRowRow, storedRowSetSpecs, type StoredRowSetSpec } from './projection/map-row-sets.js';
+export type { Printed, RunResult, SqlRow, SqlRows } from './projection/named-in-config.js';
+export { runMapOnText } from './projection/run-map-on-text.js';
+export { runReduceOnRows } from './projection/run-reduce-on-rows.js';
+export { MapStage, routeMaps, type RoutedMaps, type StagedMap } from './projection/map-stage.js';
 // The workspace resolve step's answer (`DataStageResult.workspace`).
 export type { WorkspaceAnswer } from './projection/workspace-packages.js';
 // The tsconfig resolve step's answer (`DataStageResult.tsconfig`) and the compiler set a project's
@@ -638,7 +677,10 @@ export { declaredTsconfigsOf } from './projection/tsconfig-declared.js';
 // The run's git content (`git_content`), from the snapshot the git crawl is built on, and whether the
 // statements demand it.
 export { gitContentDemanded, gitContentListing } from './projection/git-content.js';
-export { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRoutingFor, tsRoutingFor, type DataRouting, type TsRouting } from './projection/router.js';
+// The run's root, settled: what judges a credentials file, and what a run finds, keys and reads its files under.
+export { asTyped, type RunRoot, runRootOf, toldTyped } from './projection/identity.js';
+export { fileTextColumns } from './projection/withheld-rows.js';
+export { dataCredentialFileFindings, dataIncludeGlobInertFindings, dataRoutingFor, documentWithheldIssue, tsCredentialFileFindings, tsRoutingFor, withheldDocumentFindings, type DataRouting, type TsRouting } from './projection/router.js';
 
 // Parse cache: the disk-backed store `ResourceRegistry` files parse facts in,
 // and where it puts them. Exported for two callers only — an operator surface
@@ -688,9 +730,11 @@ export {
   defaultParseCache,
   isParserUnavailable,
   isVatCacheRootEntryName,
+  keepsNothing,
   parseCacheDirectory,
   vatCacheNamespace,
   vatCacheNamespaceRoot,
+  withoutDiskCaches,
   type ParseCacheOptions,
   type ParseCacheStats,
 } from './parse-cache.js';
@@ -1061,6 +1105,7 @@ export {
   type CrawlSource,
   type CrawlSourceKind,
   type EnumeratedPath,
+  type FilePlace,
 } from './projection/crawl-source.js';
 
 // The resources lane's population, sourced from that extent instead of from
@@ -1080,6 +1125,7 @@ export {
   issuesFromCheckRows,
   LENS_REFUSAL_CODES,
   nearMissesOf,
+  PROJECTION_ROWS_UNREADABLE_CODE,
   PROJECTION_STATEMENT_REFUSED_CODE,
   uninterpretableRowsReason,
 } from './projection/sql-checks.js';
@@ -1120,8 +1166,7 @@ export { dataClaimsFor, type DataClaims } from './projection/data-claims.js';
 // A crawl's members: what it admits, and what it claims (`NO_POPULATION_CLAIMS` for a crawl that claims nothing).
 export { type IgnoredRefusals, NO_POPULATION_CLAIMS, type PopulationClaims, type PopulationMembers } from './projection/population-members.js';
 
-// One read, key, parse and admission per file per VAT process run, whichever
-// lane asks (content-keying-and-git.md, rule 4).
+// What the lanes of one VAT process run share (content-keying-and-git.md, rule 4).
 export {
   IGNORE_HOME_SETTLEMENT,
   runContentSource,
@@ -1249,7 +1294,7 @@ export { resolveDialectRef } from './projection/contributors/reference-dialect.j
 // including the non-markdown ones, because the raw-source reference lexer is
 // what lets a skill's `.mjs` scripts be closure members at all.
 export { populateBlobs, type BlobPopulationOptions, type BlobPopulationResult } from './projection/blob-population.js';
-export { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_PARSE_FAILED, BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED, BLOB_UNREADABLE } from './projection/blob-condition-codes.js';
+export { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_PARSE_FAILED, BLOB_PARSE_LIMIT_EXCEEDED, BLOB_PARSE_WORKER_DIED, BLOB_TEXT_WITHHELD, BLOB_UNREADABLE } from './projection/blob-condition-codes.js';
 
 // A warm run's blob tier read failing is the store's refusal, by this code (the CLI's refusal table);
 // and what the stored admission reads of the tier, which the CLI's in-process cost arms damage table by table.
@@ -1397,7 +1442,7 @@ export {
   type SkillTextFamilyPatternId,
   type VariantId,
 } from './skill-text/declaration.js';
-export { skillTextFactsOf } from './skill-text/core.js';
+export { skillTextFactsOf } from './skill-text-facts.js';
 // The one frontmatter fence rule: agent-skills' `parseFrontmatter` and the core's body families both apply it.
 export { frontmatterFencesOf, type FrontmatterFences } from './skill-text/frontmatter-fences.js';
 export { type FrontmatterFence, type SkillTextFacts, SkillTextFactsSchema, type SkillTextMatch } from './schemas/skill-text-facts.js';

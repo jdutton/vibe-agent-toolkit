@@ -276,6 +276,7 @@
               "type": "string",
               "enum": [
                 "USAGE_INVALID",
+                "CONFIG_INVALID",
                 "BACKEND_UNAVAILABLE",
                 "INPUT_UNREADABLE",
                 "RUN_INCOMPLETE"

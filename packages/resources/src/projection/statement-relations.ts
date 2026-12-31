@@ -29,6 +29,21 @@ export function relationsNamedBy(sql: string, relations: Iterable<string>): stri
 }
 
 /**
+ * The maps and reduces among `owners` that one statement names itself: it names `<owner>__<table>`, for any table. The
+ * tables are known only once the module is loaded, so the owner's name alone decides, and too often at worst.
+ */
+export function ownersNamedBy(sql: string, owners: Iterable<string>): string[] {
+  const named = new Set([...namedIdentifiers(sqlTokens(sql))].flatMap((name) => (name.includes('__') ? [name.slice(0, name.indexOf('__'))] : [])));
+  return [...owners].filter((owner) => named.has(owner));
+}
+
+/** The CTEs a statement defines in the name of a table of one of `owners`, whether it has such a table or not. */
+export function ownerCtesOf(sql: string, owners: Iterable<string>): string[] {
+  const reserved = new Set(owners);
+  return [...namedIdentifiers(sqlTokens(sql))].filter((name) => name.includes('__') && reserved.has(name.slice(0, name.indexOf('__'))) && definesCteNamed(sql, name));
+}
+
+/**
  * Every identifier a statement spells, lower-cased, leaving out each alias directly after `AS`: a
  * column or table ALIAS is a name the statement gives, never a relation it reads, so `SELECT
  * COUNT(*) AS changed_files FROM resources` does not name `changed_files`. A statement that also

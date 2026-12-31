@@ -47,9 +47,8 @@ if (readEnv(REDUCE_OUTCOMES_ENV)) {
 // checks below read process.argv directly. Reaching through an internal Node
 // handle can fail silently, and a truncated report with no explanation is the
 // exact failure this reporting exists to make diagnosable.
-if (process.argv.includes('--debug')) {
-  process.stderr.write(`[DEBUG] ${describeStdioBlocking(stdioBlocking)}\n`);
-}
+const stdioProblem = describeStdioBlocking(stdioBlocking);
+if (stdioProblem !== undefined && process.argv.includes('--debug')) process.stderr.write(`[DEBUG] ${stdioProblem}\n`);
 
 const program = new Command();
 

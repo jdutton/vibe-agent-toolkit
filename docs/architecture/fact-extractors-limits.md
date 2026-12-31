@@ -97,7 +97,9 @@ The store holds a worst job: `vat resources query` over the one-job subject read
 across jobs, by the same figure, one data job's byte cap (64 MiB of rows' JSON). Its answers need
 every row set in memory at once only with the store off: store on, every relation is copied or read
 from the store, and the rows were held only for the one store write. So store on, the stage writes
-row sets in batches as their extractions settle, flushing once a batch reaches 64 MiB, each write
+row sets in batches as their extractions settle, flushing once a batch reaches 64 MiB, or
+sooner once it holds 16 row sets and as many as the run has already written, so a run learns early
+that its store is full, each write
 covering every earlier batch so none is rewritten or evicted by a later one; store off (outside a git
 repository, or with the projection store turned off), it holds at most 64 MiB of rows, and a file
 past that is `refused` with `PARSE_LIMIT_EXCEEDED`, naming the file (`InHandRows` and
@@ -118,6 +120,53 @@ load 20 to 56 by other work on the host), at `0bba077b` and with the batching:
 Peak RSS includes the workers, which each hold a job's rows while they serialise them; what the
 bound removed is the main thread's run-wide copy, which is what aborted. Which files a store-off run
 refuses depends on the order their extractions settle in.
+
+## The reduce caps
+
+A code reduce runs under every job's time, heap and stack, and under `REDUCE_CAPS` (`parse-limits.ts`). Its texts are capped
+over all the roots of a run together, the rest for each root:
+
+| Cap | Value | How it was set |
+|---|---|---|
+| rows in, over all its lists | 1,000,000 | By design, then measured below: it fits the default heap with room for the reduce's own work. |
+| different texts in, over all roots, UTF-8 bytes and 100 more for each text | 512 MiB | Half of `heapMb`. The run's own thread holds the texts of every root at once, and no limit stops that one, so VAT refuses them first. Two roots with one text hold it twice, and it counts twice. |
+| rows out | 100,000 | By design. |
+| bytes out, as JSON | 16 MiB | By design. |
+
+**What a text costs.** On Node 24.24.0, 200,000 to 4,200,000 different texts took 56 to 84 bytes of heap each beside their
+own length while VAT packed them. Each also has 8 bytes as its number and 8 in the list that is sent: 100 in all. So the cap
+lets through at most 5,368,709 texts, a third of the 16,777,216 entries at which V8 refuses a larger `Map`.
+
+**What the cap on texts does not cover:** the 8 bytes of each value, which are held for all roots at once while the rows are
+capped for each root; and a text with a character outside Latin-1, which V8 holds in two bytes a unit, so mostly ASCII text
+takes up to twice what is counted.
+
+**The caps out hold while the rows are copied,** for a map's as for a reduce's: too many rows are refused before any is copied,
+and the copy stops at the row with which even the shortest JSON of the rows so far would pass the cap of bytes. A list may name one long text
+any number of times at almost no cost, and only its JSON holds it as often.
+
+Measured with a one-off probe of the built pool on Node 24.24.0, an Apple laptop, not a lab facet: a reduce that reads five
+columns, three of them text, and returns one row. CPU is every thread's, without what making the rows cost. The million rows
+were measured twice.
+
+| Rows | Texts | CPU | Wall | Process peak |
+|---|---|---|---|---|
+| 100,000 | paths and names that repeat | 0.23 s | 0.19 s | 0.26 GB |
+| 300,000 | the same | 0.63 s | 0.56 s | 0.40 GB |
+| 1,000,000 | the same | 1.95 s, 1.99 s | 1.80 s, 1.79 s | 0.58 GB |
+| 300,000 | three long ones a row, none twice | 2.19 s | 2.05 s | 0.79 GB |
+
+**A whole cold run.** `vat resources check` over a made-up tree of 6,127 committed files, 6,060 of them mapped, with 746,168 rows into one
+reduce. Measured once for each line, with four parse threads on Node 26.7.0 and an Apple laptop, not a lab facet:
+
+| Run | Peak of the process | Wall | CPU |
+|---|---|---|---|
+| with the map and the reduce | 2.14 GB | 11.0 s | 30.3 s |
+| the same, with 1,024 MB of old space for the main thread | 1.95 GB | 11.8 s | not kept |
+| without either | 1.11 GB | 4.1 s | 11.7 s |
+
+What the peak held: about 0.8 GB of heap in the four parse threads, 0.34 GB of it in use; about 260 MB of map rows in the run's
+database; and on the main thread mostly garbage. A warm run, whose map rows come from the store, peaked at 1.34 to 1.49 GB.
 
 ## The `vat-lab parse run` arms
 
@@ -228,9 +277,11 @@ Peak RSS of the cold run was 1.17 GiB, worker threads included.
 
 ## The heap under a small flag
 
-One-off probes, not a lab facet (darwin/arm64, Node 26.7.0). The pool's sampler counts a worker's
-whole used heap, young generation included, so its applied bound must sit above what an ordinary
-parse holds in garbage alone.
+One-off probes, not a lab facet (darwin/arm64, Node 26.7.0), made when the pool's sampler counted
+used heap alone. It counts a worker's whole used heap, young generation included, and the buffers it
+keeps alive outside it, so its applied bound must sit above what an ordinary parse holds in garbage
+alone. At `heapMb` 64, the least a pool takes, counting the buffers can refuse a few more documents:
+of VAT's own files, 1, 1 and 1 were refused in three runs before, and 2, 3 and 1 since (Node 24.21.0).
 
 - **An ordinary document.** A cold worker that loads the parser and parses a 34,469-byte document
   of 400 headed sections peaks at 54 to 68 MiB of used heap, sampled every 5 ms (20 runs at each
@@ -301,10 +352,10 @@ before the job (`settleReusedHeap` in `parse-limits.ts`):
 
 - **The bound** is `reusedThreadHeapMb(appliedMb)` = `FRESH_THREAD_HEAP_MB` + B, with
   **B = ⌊appliedMb / 8⌋**, the thread's own applied bound read as the pool reads it. A fresh thread
-  holds 23.3 to 24.1 MiB of used heap once both parsers have loaded (Node 26.7.0), so
-  `FRESH_THREAD_HEAP_MB` is 24, and the bound is 152 MiB at the default applied 1,024 MiB, 88 under
-  a 1,024 MiB process flag (applied 512), 72 under 768 (applied 384) and 56 under 512 (applied
-  256). The worst-case difference between a job's verdict on a fresh and on a reused thread is B:
+  holds 48.2 to 48.6 MiB, in its heap and outside it, once every parser has loaded and a full
+  collection has run (Node 24.21.0 and 26.7.0; TypeScript alone is 42.3), so `FRESH_THREAD_HEAP_MB`
+  is 50, and the bound is 178 MiB at the default applied 1,024 MiB, 114 under a 1,024 MiB process
+  flag (applied 512), 98 under 768 (applied 384) and 82 under 512 (applied 256). The worst-case difference between a job's verdict on a fresh and on a reused thread is B:
   an eighth of the room, at every bound.
 - **Over the bound**, the thread forces a full collection of its own heap (V8's `gc`, taken once as
   the worker loads, under a lock, with `--expose-gc` cleared again — `parse-collector.ts` says why)
@@ -330,7 +381,8 @@ against the workers' `worker-job` time:
 | adopter | 1,024 | 512 | 64 | 3,175 | 13 (0.4%) | 4.3 ms | 58.9 / 27,697 ms (0.21%) | 0 | 39.2 / 86.2 MiB |
 | adopter | 768 | 384 | 48 | 3,175 | 35 (1.1%) | 4.7 ms | 166.7 / 30,846 ms (0.54%) | 0 | 35.8 / 71.9 MiB |
 
-Every settled maximum is within its bound, so the measured difference from a fresh thread (the
+These runs counted the used heap alone, against a fresh thread's 24 MiB. Every settled maximum is
+within its bound, so the measured difference from a fresh thread (the
 maximum less 24 MiB) is 63.5, 30.0, 62.2 and 47.9 MiB against B of 64, 32, 64 and 48.
 
 **Why an eighth.** What a job leaves behind is garbage of a size set by the document, not by the

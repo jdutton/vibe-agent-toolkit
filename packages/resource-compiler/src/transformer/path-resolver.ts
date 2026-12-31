@@ -6,6 +6,7 @@
 
 import { basename, dirname, isAbsolute } from 'node:path';
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { nodeModulesAbove, relativeEscapesRoot, safePath, toForwardSlashAnyPlatform, VatError } from '@vibe-agent-toolkit/utils';
 import { ASSET_REFERENCE_UNREADABLE_CODE, entryPresentIn, followedKindSync, outside } from '@vibe-agent-toolkit/utils/io';
 
@@ -123,6 +124,7 @@ function manifestOf(directory: string, modulePath: string): { name?: unknown; ex
   try {
     return (JSON.parse(textOf(manifest)) as { name?: unknown; exports?: unknown } | null) ?? undefined;
   } catch (cause) {
-    throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(cause)}). Fix or reinstall the package.`, { cause });
+    const quotable = quotableParserError(cause, manifest);
+    throw new VatError(ASSET_REFERENCE_UNREADABLE_CODE, `Cannot resolve '${modulePath}': ${manifest} cannot be read (${String(quotable)}). Fix or reinstall the package.`, { cause: quotable });
   }
 }

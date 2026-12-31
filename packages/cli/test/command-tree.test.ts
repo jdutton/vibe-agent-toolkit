@@ -1,6 +1,6 @@
 /**
  * The parse policy's rule on a repeated option (`src/command-tree.ts`): commander keeps the last
- * value of an option given twice and says nothing, so `--check a --check b` would run only `b`.
+ * value of an option given twice and says nothing, so `--name a --name b` would mean only `b`.
  * The whole real tree is held to it in `integration/excess-arguments.integration.test.ts`.
  */
 
@@ -14,7 +14,7 @@ import { collectRepeated } from '../src/utils/repeatable-option.js';
 function parse(argv: readonly string[]): { readonly options?: Record<string, unknown>; readonly error?: CommanderError } {
   const root = new Command('vat').configureOutput({ writeErr: () => {} });
   const run = new Command('run')
-    .option('-c, --check <name>', 'one value')
+    .option('-n, --name <name>', 'one value')
     .option('--level [n]', 'an optional value')
     .option('--format <format>', 'defaulted', 'yaml')
     .option('--param <value>', 'repeatable', collectRepeated)
@@ -33,9 +33,9 @@ function parse(argv: readonly string[]): { readonly options?: Record<string, unk
 
 describe('applyCommandTreePolicy on a repeated option', () => {
   it.each([
-    ['--check <name>', ['--check', 'a', '--check', 'b']],
-    ['--check <name>', ['--check=a', '-c', 'b']],
-    ['--check <name>', ['--check', 'a', '--check', 'a']],
+    ['--name <name>', ['--name', 'a', '--name', 'b']],
+    ['--name <name>', ['--name=a', '-n', 'b']],
+    ['--name <name>', ['--name', 'a', '--name', 'a']],
     ['--level [n]', ['--level', '--level', '2']],
     ['--format <format>', ['--format', 'json', '--format', 'yaml']],
   ])('refuses %s in %j, naming it', (flags, argv) => {
@@ -47,7 +47,7 @@ describe('applyCommandTreePolicy on a repeated option', () => {
   });
 
   it('accepts each option once, over a default', () => {
-    expect(parse(['--check', 'a', '--level', '1', '--format', 'json']).options).toMatchObject({ check: 'a', level: '1', format: 'json' });
+    expect(parse(['--name', 'a', '--level', '1', '--format', 'json']).options).toMatchObject({ name: 'a', level: '1', format: 'json' });
   });
 
   it('keeps every value of a repeatable option, and accepts a repeated switch', () => {

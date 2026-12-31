@@ -179,12 +179,12 @@ export function fakePool(
       Promise.reject(new Error('cache transport is not exercised by these suites')),
     // Never reached either: neither suite runs a harness read.
     harnessFacts: (): Promise<never> => Promise.reject(new Error('harness reads are not exercised by these suites')),
-    // Nor a data extraction.
-    dataRows: (): Promise<never> => Promise.reject(new Error('data extractions are not exercised by these suites')),
-    // Nor a ts extraction.
-    tsRows: (): Promise<never> => Promise.reject(new Error('ts extractions are not exercised by these suites')),
+    // Nor a row-set extraction.
+    rowSets: (): Promise<never> => Promise.reject(new Error('row-set extractions are not exercised by these suites')),
     // Nor a tsconfig parse.
     tsconfig: (): Promise<never> => Promise.reject(new Error('tsconfig parses are not exercised by these suites')),
+    // Nor an adopter's module.
+    runModuleJob: (): Promise<never> => Promise.reject(new Error('adopter modules are not exercised by these suites')),
     shutdown: (): Promise<void> => {
       record.shutdowns += 1;
       return Promise.resolve();

@@ -191,8 +191,7 @@ function mergedTables(bundles) {
 
 /**
  * One run's row-set write against a store other writers share: read the row sets it may serve,
- * call the present ones covered, barrier, then write the covered ones' head rows and the row sets
- * it extracted, whole.
+ * call the held ones covered, barrier, then write the rest and the row sets it extracted, whole.
  */
 async function coveringRowSetWrite() {
   const [, , , budget, barrier, peers, coverableRaw, extractedRaw] = process.argv.slice(2);
@@ -200,18 +199,12 @@ async function coveringRowSetWrite() {
   const extracted = extractedRaw.split(',').map((seed) => contractRowSetId(seed));
   const store = openSqliteFactStore({ directory, blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES, rowSetTierBudgetBytes: Number(budget), reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES });
   try {
-    const { present } = await store.readRowSets(coverable, { tables: ['dataFiles'] });
-    const covered = coverable.filter((id) => present.has(rowSetIdText(id)));
-    const absent = coverable.filter((id) => !present.has(rowSetIdText(id)));
+    const held = await store.readRowSets(coverable, { tables: ['dataFiles'] });
+    const covered = coverable.filter((id) => held.has(rowSetIdText(id)));
+    const absent = coverable.filter((id) => !held.has(rowSetIdText(id)));
     writeFileSync(safePath.join(barrier, `${writerId}.ready`), '');
     await awaitPeers(barrier, Number(peers));
-    await store.writeRowSets({
-      rows: mergedTables([
-        ...covered.map((id) => ({ ...contractRowSet(id), dataDocuments: [], dataNodes: [] })),
-        ...[...absent, ...extracted].map((id) => contractRowSet(id)),
-      ]),
-      coveredAtRead: covered,
-    });
+    await store.writeRowSets({ sets: [...absent, ...extracted].map((id) => contractRowSet(id)), coveredAtRead: covered, restampsCovered: true });
   } finally {
     await store.close();
   }
@@ -219,12 +212,15 @@ async function coveringRowSetWrite() {
 
 /** One row set of `nodes` string nodes: the contract row set, its one node repeated by ordinal. */
 function wideRowSet(id, nodes) {
-  const base = contractRowSet(id);
-  const [template] = base.dataNodes;
+  const { rows } = contractRowSet(id);
+  const [template] = rows.dataNodes;
   return {
-    ...base,
-    dataFiles: base.dataFiles.map((row) => ({ ...row, nodeCount: nodes })),
-    dataNodes: Array.from({ length: nodes }, (_, ordinal) => ({ ...template, ordinal })),
+    id,
+    rows: {
+      ...rows,
+      dataFiles: rows.dataFiles.map((row) => ({ ...row, nodeCount: nodes })),
+      dataNodes: Array.from({ length: nodes }, (_, ordinal) => ({ ...template, ordinal })),
+    },
   };
 }
 
@@ -281,7 +277,7 @@ async function membersKilled(write) {
 }
 
 const writeWideRowSets = (store, seeds) => store.writeRowSets({
-  rows: mergedTables(seeds.map((seed) => wideRowSet(contractRowSetId(seed), iterations))), coveredAtRead: [],
+  sets: seeds.map((seed) => wideRowSet(contractRowSetId(seed), iterations)), coveredAtRead: [], restampsCovered: true,
 });
 
 const writeWideBlobs = (store, seeds) => store.writeBlobFacts({

@@ -74,6 +74,8 @@ export interface SettingsConflict {
 export interface CompatibilityUnchecked {
   path: string;
   reason: string;
+  /** What has the file read, when making it readable would not. */
+  fix: string | undefined;
 }
 
 /**

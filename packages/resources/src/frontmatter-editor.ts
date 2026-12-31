@@ -12,7 +12,7 @@
  */
 
 import { VatError } from '@vibe-agent-toolkit/utils';
-import { Document, parseDocument } from 'yaml';
+import { Document, parseDocument } from '@vibe-agent-toolkit/utils/yaml';
 
 export class FrontmatterParseError extends VatError {
   public override readonly cause: unknown;

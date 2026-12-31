@@ -9,8 +9,8 @@ import {
 } from '@vibe-agent-toolkit/agent-skills';
 import {
 	classifyParseFailure,
+	decideMarkdown,
 	loadConfig,
-	MARKDOWN_BY_CONTRACT,
 	type ParseDispatcher,
 	type ParseRefusedResource,
 	parseRefusedEntryFor,
@@ -206,7 +206,7 @@ async function parseFrontmatterFields(
 	let description: string | undefined;
 	try {
 		const route = { dispatcher };
-		const read = await readContentForParse(absolute, MARKDOWN_BY_CONTRACT, route);
+		const read = await readContentForParse(decideMarkdown(absolute), route);
 		const parsed = await parseFrontmatter(read, route);
 		if (parsed.success) {
 			const fm = parsed.frontmatter;

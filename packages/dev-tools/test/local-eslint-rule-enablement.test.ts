@@ -58,6 +58,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import localRules from '@vibe-agent-toolkit/utils/eslint';
 import { resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
 import { toForwardSlash } from '@vibe-agent-toolkit/utils/path';
+import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
 import { ESLint } from 'eslint';
 import { beforeAll, describe, expect, inject, it } from 'vitest';
 import yaml from 'yaml';
@@ -167,13 +168,14 @@ const ERROR = 2;
  * One resolver for the whole file. Its first question imports `eslint.config.js` and every plugin
  * it names, about 1-2 s and the whole cost of this file (each later question is ~15 ms); that import is
  * paid once, in the hook below, rather than by whichever case happens to ask first, where on a
- * loaded runner it spent a single case's 15 s. The hook keeps the allowance a case had.
+ * loaded runner it spent a single case's 15 s. A loaded Node-floor runner spends more than that on the import
+ * alone, so the hook has the allowance `eslint-allowlist-ratchets.test.ts` has for the same slowness.
  */
 const eslint = new ESLint({ cwd: REPO_ROOT });
 
 beforeAll(async () => {
   await eslint.calculateConfigForFile(`${REPO_ROOT}/${REPO_WIDE_PROBE}`);
-}, inject('tierTestTimeout'));
+}, atLeastTierTimeout(inject('tierTestTimeout'), 60_000));
 
 /** Rule ids are `<namespace>/<name>`; the namespace is not a path. */
 function bareName(ruleId: string): string {

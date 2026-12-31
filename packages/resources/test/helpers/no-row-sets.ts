@@ -3,27 +3,32 @@
  * data rows answers the two row-set members with.
  */
 
-import type { RowSetId } from '../../src/projection/row-set-id.js';
-import type { RowSetRows, RowSetTableName } from '../../src/projection/row-set-table-registry.js';
-import type { RowSetRead, RowSetRequest } from '../../src/projection/store.js';
+import type { MapRowSetsRead, RowSetGroup, RowSetRead } from '../../src/projection/store.js';
 
 /**
- * A read of a store holding no row set: every requested table present and empty, every id absent.
+ * A read of a store holding no row set: every id absent.
  *
- * @param _ids - The row sets asked
- * @param request - The tables asked
  * @returns The empty answer
  */
-export function readNoRowSets<Table extends RowSetTableName>(_ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
-  const rows = Object.fromEntries(request.tables.map((table) => [table, []])) as unknown as Pick<RowSetRows, Table>;
-  return Promise.resolve({ rows, present: new Set() });
+export function readNoRowSets<Table extends string>(): Promise<RowSetRead<Table>> {
+  return Promise.resolve(new Map());
+}
+
+/**
+ * The same of a map's row sets.
+ *
+ * @param groups - What is asked
+ * @returns Every content key missing
+ */
+export function readNoMapRowSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]> {
+  return Promise.resolve(groups.map(({ contentKeys }) => ({ missing: contentKeys, failures: [] })));
 }
 
 /**
  * A write to a store that keeps no row set: nothing is filed.
  *
- * @returns Settles at once
+ * @returns None evicted
  */
-export function writeNoRowSets(): Promise<void> {
-  return Promise.resolve();
+export function writeNoRowSets(): Promise<number> {
+  return Promise.resolve(0);
 }

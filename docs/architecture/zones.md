@@ -963,7 +963,7 @@ file's bytes moved between enumeration and derivation. Quote these with the date
 them in a test.
 
 That last condition is now **unreachable inside `populate()`**, and deliberately so. The per-run
-content cache (`content-cache.ts`) reads and keys each path once and hands the same bytes to every
+content cache (`content-cache.ts`) keys each path once and hands the same bytes to every
 later stage, so a population describes one consistent instant rather than a smear across whichever
 contributor read first — a projection whose realization row names one blob while its `blobs` row
 describes different bytes is not more truthful, it is inconsistent. The guard remains for a

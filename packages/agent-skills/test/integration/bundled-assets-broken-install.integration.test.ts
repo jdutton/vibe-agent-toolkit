@@ -20,6 +20,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { isParserUnavailable, parseFileCached } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { EMPTY_WORKER_IO } from '@vibe-agent-toolkit/utils/testing';
@@ -58,7 +59,7 @@ describe('registerBundledAssets on a broken install', () => {
     const skillPath = safePath.join(dir, 'SKILL.md');
     const frontmatter = createFrontmatter({ name: 'broken-install', description: 'Uses its pages ' + nonce });
     writeFileSync(skillPath, `${frontmatter}\n\n# Pages\n\n${links}\n`, 'utf-8');
-    await parseFileCached(skillPath, 'markdown', { dispatcher: undefined });
+    await parseFileCached(testDecision(skillPath, 'markdown'), { dispatcher: undefined });
 
     const entry = safePath.join(dir, 'dying-worker.mjs');
     writeFileSync(

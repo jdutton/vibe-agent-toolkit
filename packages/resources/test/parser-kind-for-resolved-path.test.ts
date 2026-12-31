@@ -5,7 +5,7 @@ import { createCollectionMimeResolver, parserKindForResolvedPath } from '../src/
 const BASE = '/repo';
 
 describe('parserKindForResolvedPath', () => {
-  const builtIn = createCollectionMimeResolver(undefined);
+  const builtIn = createCollectionMimeResolver(undefined, undefined);
 
   it.each([
     { path: '/repo/docs/a.md', kind: 'markdown' },
@@ -13,14 +13,14 @@ describe('parserKindForResolvedPath', () => {
     { path: '/repo/data/a.json', kind: 'none' },
     { path: '/repo/data/a.yaml', kind: 'none' },
   ])('routes $path to $kind with no declarations', ({ path, kind }) => {
-    expect(parserKindForResolvedPath(path, builtIn, BASE)).toBe(kind);
+    expect(parserKindForResolvedPath(path, builtIn, BASE, 'look')).toBe(kind);
   });
 
   it('routes a path outside the base directory by its absolute path', () => {
-    expect(parserKindForResolvedPath('/elsewhere/a.md', builtIn, BASE)).toBe('markdown');
+    expect(parserKindForResolvedPath('/elsewhere/a.md', builtIn, BASE, 'look')).toBe('markdown');
   });
 
   it('routes with no base directory by the absolute path', () => {
-    expect(parserKindForResolvedPath('/repo/a.md', builtIn, undefined)).toBe('markdown');
+    expect(parserKindForResolvedPath('/repo/a.md', builtIn, undefined, 'look')).toBe('markdown');
   });
 });

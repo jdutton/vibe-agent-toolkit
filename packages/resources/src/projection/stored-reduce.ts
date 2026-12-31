@@ -19,7 +19,7 @@ import type { ZodType } from 'zod';
 import type { RootDependence, SubjectOutcome } from '../schemas/reduce-outcomes.js';
 import type { RootlessRows } from '../schemas/stored-reduce.js';
 
-import { reduceSubjectText, type ReduceCandidate, type ReduceName, type ReduceSubjectId, type ReduceWrite } from './store.js';
+import { reduceSubjectText, type ReduceCandidate, type ReduceSubjectId, type ReduceWrite, type StepReduceName } from './store.js';
 import type { StoreReads } from './stored-reads.js';
 
 /**
@@ -66,11 +66,11 @@ interface ServedReduce<Doc> {
 export type SubjectOutcomes = ReadonlyMap<string, 'served' | RecomputeReason>;
 
 /** The most candidates one lookup reads: the newest eight of a subject. The writer never prunes; only the tier's budget evicts. */
-const REDUCE_CANDIDATE_LIMIT = 8;
+export const REDUCE_CANDIDATE_LIMIT = 8;
 
 /** What {@link serveReduce} reads. */
 interface ServeReduceInput<Kind extends string, Doc> {
-  readonly reduce: ReduceName;
+  readonly reduce: StepReduceName;
   readonly kinds: readonly Kind[];
   /** Undefined: the store is off. */
   readonly reads: StoreReads | undefined;
@@ -119,7 +119,7 @@ export function isKeyedByItsCalls(id: ReduceSubjectId, candidate: ReduceCandidat
 }
 
 /** @returns A candidate's decoded calls and parsed document, or undefined when either is unreadable (a corrupt candidate serves nothing) */
-function replayable<Kind extends string, Doc>(candidate: ReduceCandidate, kinds: readonly Kind[], schema: ZodType<Doc>): Replayable<Kind, Doc> | undefined {
+function replayable<Kind extends string, Doc>(candidate: ReduceCandidate, kinds: readonly Kind[], schema: ZodType<Doc, unknown>): Replayable<Kind, Doc> | undefined {
   const calls = decodedCalls(candidate.calls, kinds);
   const document = parsedDocument(candidate.document, schema);
   return calls === undefined || document === undefined ? undefined : { candidate, calls, document };
@@ -152,6 +152,35 @@ export function parsedDocument<Doc>(text: string, schema: ZodType<Doc, unknown>)
   }
 }
 
+/** How a reduce's stored candidates are read back. */
+interface CandidateReading<Kind extends string, Doc> {
+  readonly kinds: readonly Kind[];
+  readonly document: ZodType<Doc, unknown>;
+  /** Gets the key of every candidate that cannot be read: a recomputed answer under it replaces it rather than re-stamping it. */
+  readonly unreadable: Set<string>;
+}
+
+/**
+ * The stored candidates of one subject that can be read back, in their order: the one loop every recorded reduce is
+ * served through, with {@link holdingCandidate}.
+ *
+ * The key covers the reduce, the subject, the anchor and the digest of the calls, and nothing else: a candidate whose key
+ * is not the key of its calls was altered since it was filed and serves nothing. The document and the rows are not under
+ * the key; strict decoding validates them.
+ */
+export function readableCandidates<Kind extends string, Doc>(id: ReduceSubjectId, stored: readonly ReduceCandidate[], { kinds, document, unreadable }: CandidateReading<Kind, Doc>): readonly Replayable<Kind, Doc>[] {
+  return stored.flatMap((candidate) => {
+    const read = isKeyedByItsCalls(id, candidate) ? replayable(candidate, kinds, document) : undefined;
+    if (read === undefined) unreadable.add(candidate.key);
+    return read ?? [];
+  });
+}
+
+/** The first candidate whose every recorded call still answers as it did. */
+export function holdingCandidate<Kind extends string, Doc>(candidates: readonly Replayable<Kind, Doc>[], answers: CallAnswers<Kind>): Replayable<Kind, Doc> | undefined {
+  return candidates.find(({ calls }) => firstChangedCall(calls, answers) === undefined);
+}
+
 /** @returns The answers wrapped so each replayed call is counted */
 function countingAnswers<Kind extends string>(kinds: readonly Kind[], answers: CallAnswers<Kind>, tally: { calls: number }): CallAnswers<Kind> {
   const counted = {} as Record<Kind, (question: string) => CallAnswer>;
@@ -180,21 +209,14 @@ export async function serveReduce<Kind extends string, Doc>(input: ServeReduceIn
   }
   const found = input.subjects.length === 0 ? new Map<string, readonly ReduceCandidate[]>() : await reads.reduces(input.subjects, REDUCE_CANDIDATE_LIMIT);
   const settled = await mapInOrder(input.subjects, async (id) => {
-    // The key covers the reduce, the subject, the anchor and the digest of the calls, and nothing else: a candidate whose
-    // key is not the key of its calls was altered since it was filed and serves nothing. The document and the rows are not
-    // under the key; `replayable` validates them by strict decoding.
-    const candidates = (found.get(reduceSubjectText(id)) ?? []).flatMap((candidate) => {
-      const read = isKeyedByItsCalls(id, candidate) ? replayable(candidate, kinds, input.document) : undefined;
-      // Unreadable: a recomputed answer under its key replaces it rather than re-stamping it.
-      if (read === undefined) input.unreadable.add(candidate.key);
-      return read ?? [];
-    });
+    const stored = found.get(reduceSubjectText(id)) ?? [];
+    const candidates = readableCandidates(id, stored, input);
     const answers = typeof input.answers === 'function' ? input.answers(id.subject) : input.answers;
     await answers.prepare(candidates.flatMap((each) => each.calls.calls));
     const tally = { calls: 0 };
     const counted = countingAnswers(kinds, answers.answers, tally);
-    const holding = candidates.find((each) => firstChangedCall(each.calls, counted) === undefined);
-    return { id, holding, calls: tally.calls, stored: (found.get(reduceSubjectText(id)) ?? []).length };
+    const holding = holdingCandidate(candidates, counted);
+    return { id, holding, calls: tally.calls, stored: stored.length };
   });
   let total = 0;
   for (const { id, holding, calls, stored } of settled) {
@@ -210,7 +232,7 @@ export async function serveReduce<Kind extends string, Doc>(input: ServeReduceIn
 
 /** What a step's write scan is handed: the document as stored and every row. */
 interface WriteScanItem {
-  readonly reduce: ReduceName;
+  readonly reduce: StepReduceName;
   readonly document: unknown;
   readonly rows: RootlessRows<string>;
 }
@@ -253,9 +275,9 @@ export interface ReduceStage {
   readonly reads: StoreReads | undefined;
   readonly scanFor: WriteScanFactory | undefined;
   /** Each step's outcomes by `<root id>:<subject>`. */
-  readonly outcomes: Readonly<Record<ReduceName, Map<string, SubjectOutcome>>>;
+  readonly outcomes: Readonly<Record<StepReduceName, Map<string, SubjectOutcome>>>;
   /** Each step's reports, root by root. */
-  readonly reports: Readonly<Record<ReduceName, RootReport[]>>;
+  readonly reports: Readonly<Record<StepReduceName, RootReport[]>>;
   /** Answers computed this run and storable, in the order the steps made them. */
   readonly writes: ReduceWrite[];
   /**
@@ -306,7 +328,7 @@ export interface SettledSubject {
  * Report one root's subjects: each one's outcome by `<root>:<subject>` on the stage, the report the
  * dump reads, and the step's counters.
  */
-export function reportSubjects(stage: ReduceStage, reduce: ReduceName, root: string, subjects: readonly SettledSubject[]): Map<string, SubjectOutcome> {
+export function reportSubjects(stage: ReduceStage, reduce: StepReduceName, root: string, subjects: readonly SettledSubject[]): Map<string, SubjectOutcome> {
   const outcomes = new Map<string, SubjectOutcome>();
   const reports: SubjectReport[] = [];
   const tally = { served: 0, recomputed: 0, reasons: Object.fromEntries(RECOMPUTE_REASONS.map((reason) => [reason, 0])) as Record<RecomputeReason, number>, dependence: new Map<string, number>() };
@@ -337,7 +359,7 @@ function outcomeOfSettled(settled: SettledSubject, firstReason: RootDependence |
 }
 
 /** Count one root's outcomes against the step's counters. */
-function countOutcomes(reduce: ReduceName, tally: { served: number; recomputed: number; reasons: Readonly<Record<RecomputeReason, number>>; dependence: ReadonlyMap<string, number> }): void {
+function countOutcomes(reduce: StepReduceName, tally: { served: number; recomputed: number; reasons: Readonly<Record<RecomputeReason, number>>; dependence: ReadonlyMap<string, number> }): void {
   const count = (name: Parameters<typeof countWork>[0], n: number): void => {
     if (n > 0) countWork(name, n);
   };
@@ -352,7 +374,7 @@ function countOutcomes(reduce: ReduceName, tally: { served: number; recomputed: 
 
 /** A computed answer, ready to file if it depends on nothing about the root. */
 interface ComputedAnswer {
-  readonly reduce: ReduceName;
+  readonly reduce: StepReduceName;
   readonly subject: string;
   readonly anchor: string;
   /** The subject's recorded calls, encoded. */

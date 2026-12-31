@@ -8,27 +8,30 @@
 import { WORK_COUNTER_NAMES, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { countersMoved } from '@vibe-agent-toolkit/utils/testing';
 
-import { keyContent, type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
-import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps, type OutputLimitName, type ParseLimits } from '../../src/parse-limits.js';
-import { extractDataRows } from '../../src/projection/data-extractor.js';
+import { type ContentKey, type KeyedContent, type ParserKind } from '../../src/content-key.js';
+import { DEFAULT_PARSE_LIMITS, ParseLimitError, resolveDataOutputCaps } from '../../src/parse-limits.js';
+import { DATA_CONSUMERS, extractDataRowSets } from '../../src/projection/data-extractor.js';
 import {
   NO_DATA_STAGE_SEAMS,
   runDataStage,
   runDataStageWithReads,
-  type RowSetDemand,
   type DataStageResult,
   type DataStageSeams,
 } from '../../src/projection/data-stage.js';
 import { dataRoutingFor, tsRoutingFor } from '../../src/projection/router.js';
 import type { RowSetId } from '../../src/projection/row-set-id.js';
+import { ROW_SET_INSTANCES, type RowSetDemand } from '../../src/projection/row-set-instances.js';
 import type { FactStore, RowSetWrite } from '../../src/projection/store.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
-import { extractTsRows } from '../../src/projection/ts-extractor.js';
+import { extractTsRowSets, TS_CONSUMERS } from '../../src/projection/ts-extractor.js';
 import { parseTsconfigs, type TsconfigJobAnswer, type TsconfigJobInput } from '../../src/projection/tsconfig-parse.js';
 import type { ContentState } from '../../src/schemas/projection-resources.js';
+import { testKeyed } from '../../src/testing/test-content-key.js';
 import { tsFacadeOver } from '../../src/ts-facade.js';
 import { loadVendoredTypeScript, type VendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS, type StoreBudgets } from '../fake-fact-store.js';
+
+import { rootAt } from './run-root.js';
 
 /** The stage's inputs, as `runDataStage` takes them. */
 type DataStageInput = Parameters<typeof runDataStage>[0];
@@ -73,11 +76,11 @@ function absoluteOf(file: Realized): string {
 export function projectionOf(files: readonly Realized[]): DataStageProjection {
   const ids = files.some((file) => file.root === 'root-2') ? (['root-1', 'root-2'] as const) : (['root-1'] as const);
   return {
-    roots: ids.map((id) => ({ id, path: ROOT_PATHS[id] })),
+    roots: ids.map((id) => rootAt(ROOT_PATHS[id], { id })),
     resolutionContexts: ids.map((id, index) => ({ contextId: `extent-${String(index + 1)}`, species: 'extent', kind: 'tree', rootId: id, extentContextId: null, role: 'primary' })),
     resourceRealizations: files.map((file) => {
       const state = file.state ?? 'keyed';
-      const keyed = state === 'keyed' ? file.recorded ?? keyContent(file.text ?? '', 'none').key : null;
+      const keyed = state === 'keyed' ? file.recorded ?? testKeyed(file.text ?? '', 'none').key : null;
       const contentFaultClass = state === 'unreadable' ? file.faultClass ?? 'absent' : null;
       return { extentId: file.root === 'root-2' ? 'extent-2' : 'extent-1', path: file.path, contentState: state, contentKey: keyed, contentFaultClass, mime: 'application/json' };
     }),
@@ -91,12 +94,13 @@ export function contentOf(files: readonly Realized[], reads: Map<string, number>
     reads.set(absolutePath, (reads.get(absolutePath) ?? 0) + 1);
     const file = byPath.get(absolutePath);
     if (file?.fault !== undefined) throw Object.assign(new Error(`${file.fault}: open '${absolutePath}'`), { code: file.fault, syscall: 'open', path: absolutePath });
-    return file?.text === undefined ? null : keyContent(file.text, parserKind);
+    return file?.text === undefined ? null : testKeyed(file.text, parserKind);
   };
   return {
+    placeOf: () => 'look',
     read: ({ absolutePath }) => settled(() => read(absolutePath, 'none')),
-    readUnkeyed: (absolutePath, parserKind) => settled(() => {
-      const keyed = read(absolutePath, parserKind);
+    readUnkeyed: ({ path, parserKind }) => settled(() => {
+      const keyed = read(path, parserKind);
       if (keyed === null) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
       return keyed;
     }),
@@ -112,33 +116,39 @@ function settled<T>(work: () => T): Promise<T> {
   }
 }
 
-/** The real extractors in-thread, throwing a limit as the pool does; `fail` replaces them for the paths it names an error for. */
-export function extractorOf(fail?: (variant: string, input: KeyedContent) => Error | undefined): DataStageInput['extractor'] {
-  return {
-    dataRows: (variant, input) => {
-      const failure = fail?.(variant, input as KeyedContent);
-      if (failure !== undefined) return Promise.reject(failure);
-      const caps = resolveDataOutputCaps(undefined);
-      return settledExtraction(extractDataRows({ text: input.content, variant, bom: input.decoding.encodingSource === 'bom' }, caps), caps);
-    },
-    tsRows: async (variant, input) => {
-      const failure = fail?.(variant, input as KeyedContent);
-      if (failure !== undefined) throw failure;
-      return settledExtraction(extractTsRows(await loadVendoredTypeScript(), { text: input.content, variant }, DEFAULT_PARSE_LIMITS), DEFAULT_PARSE_LIMITS);
-    },
-  };
+/** The consumers of each parser's rows an in-thread extractor runs; the production ones unless given. */
+export interface FixtureConsumers {
+  readonly data: Parameters<typeof extractDataRowSets>[3];
+  readonly ts: Parameters<typeof extractTsRowSets>[4];
 }
 
-/** An extraction as the pool settles it: a breach rejects as a limit error, anything else resolves. */
-function settledExtraction<Answer extends { readonly outcome: string }>(
-  extraction: Answer | { readonly outcome: 'breach'; readonly limit: OutputLimitName; readonly found: number },
-  caps: Pick<ParseLimits, OutputLimitName>,
-): Promise<Exclude<Answer, { readonly outcome: 'breach' }>> {
-  if (extraction.outcome === 'breach') {
-    const breach = extraction as { readonly limit: OutputLimitName; readonly found: number };
-    return Promise.reject(new ParseLimitError(breach.limit, caps[breach.limit], breach.found));
-  }
-  return Promise.resolve(extraction as Exclude<Answer, { readonly outcome: 'breach' }>);
+/** The consumers the parse worker runs. */
+const PRODUCTION_CONSUMERS: FixtureConsumers = { data: DATA_CONSUMERS, ts: TS_CONSUMERS };
+
+/**
+ * The real extractors in-thread, answering a breach as the pool does.
+ *
+ * @param fail - The error a job rejects with, for the jobs it names one for
+ * @param consumers - The consumers a job may name
+ * @returns The extractor
+ */
+export function extractorOf(
+  fail?: (variant: string, input: KeyedContent) => Error | undefined,
+  consumers: FixtureConsumers = PRODUCTION_CONSUMERS,
+): DataStageInput['extractor'] {
+  return {
+    rowSets: async (job, input) => {
+      const failure = fail?.(job.variant, input as KeyedContent);
+      if (failure !== undefined) throw failure;
+      const caps = job.parser === 'data' ? resolveDataOutputCaps(undefined) : DEFAULT_PARSE_LIMITS;
+      const extractions = job.parser === 'data'
+        ? extractDataRowSets({ text: input.content, variant: job.variant, bom: input.decoding.encodingSource === 'bom' }, caps, job.consumers, consumers.data)
+        : extractTsRowSets(await loadVendoredTypeScript(), { text: input.content, variant: job.variant }, DEFAULT_PARSE_LIMITS, job.consumers, consumers.ts);
+      return extractions.map((extraction) => (extraction.outcome === 'breach'
+        ? { outcome: 'refused', error: new ParseLimitError(extraction.limit, caps[extraction.limit], extraction.found) }
+        : extraction));
+    },
+  };
 }
 
 /** What {@link stage} takes beside the files. */
@@ -148,6 +158,8 @@ export interface StageOptions {
   readonly reads?: ReturnType<typeof runStoredReads>;
   readonly extractor?: DataStageInput['extractor'];
   readonly seams?: DataStageSeams;
+  /** The run's maps; none unless given. */
+  readonly maps?: DataStageInput['maps'];
   /** The `data` instance's routing; the default unless given. */
   readonly routing?: DataStageInput['routing']['data'];
   /** The `ts` instance's routing; the default unless given. */
@@ -176,6 +188,7 @@ export function stageInput(files: readonly Realized[], options: StageOptions): D
     extractor: options.extractor ?? extractorOf(),
     store: store === undefined ? undefined : { store, reads: (options.reads ?? runStoredReads()).of(store) },
     seams: options.seams ?? NO_DATA_STAGE_SEAMS,
+    maps: options.maps,
     repositoryTop: options.repositoryTop ?? (() => null),
     ...(options.tsconfig === undefined ? {} : { tsconfig: options.tsconfig }),
     ...(options.rowBytesHeld === undefined ? {} : { rowBytesHeld: options.rowBytesHeld }),
@@ -189,7 +202,7 @@ export function stage(files: readonly Realized[], options: StageOptions = {}): P
 
 /** The stage's answer and the declared-reads handle a resolve step reads through, failing on examined-nothing. */
 export async function stagedWithReads(files: readonly Realized[], options: StageOptions = {}): Promise<{ result: Extract<DataStageResult, { outcome: 'staged' }>; declaredReads: NonNullable<Awaited<ReturnType<typeof runDataStageWithReads>>['declaredReads']> }> {
-  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options));
+  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options), ROW_SET_INSTANCES);
   if (declaredReads === undefined) throw new Error('a staged answer carries a handle');
   return { result: staged(result), declaredReads };
 }
@@ -249,7 +262,7 @@ export function evictingFirstDeclaredRead(store: { forgetRowSet(id: RowSetId): v
 export function recordingStore(budgets: StoreBudgets = WIDE_STORE_BUDGETS): { store: FakeFactStore; writes: RowSetWrite[] } {
   const writes: RowSetWrite[] = [];
   const store = new (class extends FakeFactStore {
-    override writeRowSets(write: RowSetWrite): Promise<void> {
+    override writeRowSets(write: RowSetWrite): Promise<number> {
       writes.push(write);
       return super.writeRowSets(write);
     }

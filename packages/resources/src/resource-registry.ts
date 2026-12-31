@@ -14,7 +14,7 @@ import { CODE_REGISTRY, createRegistryIssue, type IssueCode, runSingleUnitValida
 import { CRAWL_REGISTRY_ADMIT_ID, CRAWL_REGISTRY_ENUMERATE_ID, classifyFsFault, compareCodeUnits, CRAWL_REGISTRY_RESOLVE_LINKS_ID, countWork, crawlTimingStart, everywhere, forEachInOrder, issueLocation, isVatError, recordRegistryPass, relativeEscapesRoot, safePath, toForwardSlash, toNfc, VatError, withOuterBracket, appendAll, type SideOfPath } from '@vibe-agent-toolkit/utils';
 import { onCrawlOutput } from '@vibe-agent-toolkit/utils/crawl';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { vatLinkCacheDirectory, requireFollowedStat, FsLookupCache, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
+import { vatLinkCacheDirectory, requireFollowedStat, statWalkedTo, FsLookupCache, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
 import type { NetErrorCode } from '@vibe-agent-toolkit/utils/net';
 
 import {
@@ -30,7 +30,7 @@ import {
   type VerdictSource,
 } from './collection-data-validation.js';
 import { compileCollectionMembership } from './collection-matcher.js';
-import { type ContentKey, type KeyedContent, NO_PARSER_KIND, type ParserKind, readContentWithKey } from './content-key.js';
+import { type ContentKey, type FileDecision, hasParser, isWithheldKey, type KeyedContent, readContentWithKey } from './content-key.js';
 import type { DeferredArtifacts } from './deferred-artifacts.js';
 import type { LinkValidationResult } from './external-link-validator.js';
 import {
@@ -50,10 +50,11 @@ import type { NotAdmittedEntry } from './projection/blob-refusals.js';
 import { blobResourceFactsOf, optionalParseFacts } from './projection/blob-resource-facts.js';
 import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
 import { isDeclinedSymlinkCode } from './projection/contributors/filesystem-extent.js';
-import { declinedLinkApplies, type PopulationUnreadablePolicy } from './projection/crawl-source.js';
+import { declinedLinkApplies, type FilePlace, type PopulationUnreadablePolicy } from './projection/crawl-source.js';
 import { dataClaimsFor, dataClaimSpecFor, type DataClaims, isClaimablePath, NO_DATA_CLAIMS_SPEC } from './projection/data-claims.js';
 import { extractOne } from './projection/data-stage.js';
 import { contentRoute } from './projection/document-facts.js';
+import { lookUpPlace, type RunRoot, runRootOf } from './projection/identity.js';
 import { isBytesDecided } from './projection/pair-failure-codes.js';
 import { parseFailedEntry, parseFailedMessage } from './projection/parse-failure.js';
 import {
@@ -73,9 +74,10 @@ import type {
   ResourceEnumeration,
   ResourcePopulationSource,
 } from './projection/resource-population.js';
-import { type CollectionMimeResolver, type DataRouting, dataRoutingFor, parseRoutingFor, parserKindForResolvedPath } from './projection/router.js';
-import type { RowSetId } from './projection/row-set-id.js';
-import type { RowSetExtractor } from './projection/row-set-instances.js';
+import { type CollectionMimeResolver, type DataRouting, dataRoutingFor, decideCopy, decidePath, decideResolvedPath, documentWithheldIssue, isDocumentByType, isWithheld, parseRoutingFor } from './projection/router.js';
+import type { RowSetIdOf } from './projection/row-set-id.js';
+import type { ExtractedRowsOf, RowSetExtractor } from './projection/row-set-instances.js';
+import type { RowSetTableName } from './projection/row-set-table-registry.js';
 import { contentSourceOver, type AdmittedFacts, type AdmittedStat, type RunContentSource, type RunPopulation } from './projection/run-population.js';
 import type { ResourceCollectionInterface } from './resource-collection-interface.js';
 import { DEFAULT_RESOURCE_EXCLUDE, DEFAULT_RESOURCE_INCLUDE } from './resource-defaults.js';
@@ -424,6 +426,8 @@ export interface ResourceRegistryOptions {
    * pool — the same lifetime `populateBlobs` has.
    */
   parsePool?: ParsePoolPolicy;
+  /** The file a packaged one is a copy of, for a registry of VAT's own output: a copy of a listed file is withheld whatever its name. */
+  copySourceOf?: (absolutePath: string) => string | undefined;
 }
 
 /**
@@ -435,18 +439,17 @@ export interface ResourceRegistryOptions {
  *   reads the file afresh, and each admission batch parses on a dispatcher it
  *   builds and shuts down. Re-adding a path is a refresh.
  * - A registry of a run (`ResourceRegistry.forRun`, and every `view` of it)
- *   admits through the run's population: one read, key, parse and stat per file
- *   for the whole run, on the run's dispatcher, which the run's owner shuts down.
+ *   admits through the run's population: each file is keyed, stat'ed and admitted
+ *   once for the whole run (content-keying-and-git.md, rule 4), on the run's
+ *   dispatcher, which the run's owner shuts down.
  */
 interface AdmissionRoute {
   /**
    * One file's admission facts.
    *
-   * @param absolutePath - The file, resolved
-   * @param parserKind - The parser its content routes to
    * @param compute - Computes the facts from a read
    */
-  admit(absolutePath: string, parserKind: ParserKind, compute: () => Promise<AdmittedFacts>): Promise<AdmittedFacts>;
+  admit(file: FileDecision, compute: () => Promise<AdmittedFacts>): Promise<AdmittedFacts>;
   /**
    * One file's stat, its link chain read beneath `statRoot`.
    *
@@ -456,7 +459,7 @@ interface AdmissionRoute {
    */
   stat(absolutePath: string, statRoot: string, compute: () => Promise<AdmittedStat>): Promise<AdmittedStat>;
   /** Read and key one file under the population's input cap. */
-  read<K extends ParserKind>(absolutePath: string, parserKind: K): Promise<KeyedContent<K>>;
+  read(file: FileDecision): Promise<KeyedContent>;
   /** Run one admission batch on a dispatcher. */
   withDispatcher<T>(work: (dispatcher: ParseDispatcher) => Promise<T>): Promise<T>;
   /**
@@ -464,14 +467,18 @@ interface AdmissionRoute {
    * run's one store when the run holds one. Asked only by a validation with a claimed file.
    */
   verdictSource(): Promise<VerdictSource>;
+  /** Where a file really lies: known to the run, or looked up. */
+  placeOf(absolutePath: string, root: RunRoot | undefined): Exclude<FilePlace, 'look'>;
+  /** A root, both its spellings: settled once per run, or here. */
+  rootOf(root: string): RunRoot;
 }
 
 /** The route of a registry of its own — see {@link AdmissionRoute}. */
 function directAdmission(dispatcherFor: () => ParseDispatcher): AdmissionRoute {
   return {
-    admit: (_absolutePath, _parserKind, compute) => compute(),
+    admit: (_file, compute) => compute(),
     stat: (_absolutePath, _statRoot, compute) => compute(),
-    read: (absolutePath, parserKind) => readContentWithKey(absolutePath, parserKind, POPULATION_PARSE_LIMITS.inputBytes),
+    read: (file) => readContentWithKey(file, POPULATION_PARSE_LIMITS.inputBytes),
     async withDispatcher(work) {
       const dispatcher = dispatcherFor();
       try {
@@ -487,21 +494,20 @@ function directAdmission(dispatcherFor: () => ParseDispatcher): AdmissionRoute {
       }
     },
     verdictSource: () => Promise.resolve(COMPUTED_VERDICTS),
+    placeOf: lookUpPlace,
+    rootOf: runRootOf,
   };
 }
 
 /** The route of a run's registry — see {@link AdmissionRoute}. */
 function runAdmission(population: RunPopulation): AdmissionRoute {
   return {
-    admit: (absolutePath, parserKind, compute) => population.admit(absolutePath, parserKind, compute),
+    admit: (file, compute) => population.admit(file, compute),
     stat: (absolutePath, statRoot, compute) => population.stat(absolutePath, statRoot, compute),
-    read: async (absolutePath, parserKind) => {
-      const keyed = await population.content.read(absolutePath, parserKind);
-      // The cache files an entry under its `(path, parserKind)` pair, so an entry
-      // found under this kind was read for this kind.
-      return keyed as KeyedContent<typeof parserKind>;
-    },
+    read: (file) => population.content.read(file),
     withDispatcher: (work) => work(population.dispatcher),
+    placeOf: (absolutePath, root) => population.content.placeOf(absolutePath, root),
+    rootOf: (root) => population.content.rootOf(root),
     verdictSource: async () => {
       const reads = await population.storeReads();
       return reads === undefined ? COMPUTED_VERDICTS : storedVerdictSource(reads);
@@ -616,16 +622,16 @@ const NO_CLAIMED_FILE_VERDICTS: ClaimVerdicts = {
 /**
  * Extract one claimed data file's documents and nodes through the data stage's own extraction
  * ({@link extractOne}): read through `content`, the admission route's one reader, as `rowSetId`, the
- * row set of the content key its admission recorded. In a run that is the run's one read and key of
- * the file (a git member keyed by its object ID, as the data stage keys it), its size refusal the
- * one the admission met; bytes that no longer key to the recorded key are refused
+ * row set of the content key its admission recorded. In a run the key is the run's one key of the
+ * file (a git member's its object ID, as the data stage keys it), and its size refusal the one the
+ * admission met; bytes that no longer key to the recorded key are refused
  * `BLOB_CONTENT_CHANGED`. Only the failure's state, code, position and whether the bytes or the run
  * decided it ({@link isBytesDecided}) are kept: the stage's prose can quote the file. Exported for
  * its unit test, which pins that wiring.
  */
 export async function extractClaimedFile(
   file: ClaimedFile,
-  rowSetId: RowSetId,
+  rowSetId: RowSetIdOf<'data'>,
   content: RunContentSource,
   extractor: RowSetExtractor,
 ): Promise<ClaimExtraction> {
@@ -637,7 +643,8 @@ export async function extractClaimedFile(
     if (isBytesDecided(cause) && state === 'defective' && fault === undefined) return { failure: { decidedBy: 'bytes', state, code, ...placed, cause } };
     return { failure: { decidedBy: 'run', state, code, ...placed, ...(fault !== undefined && { fault }), cause } };
   }
-  const { dataDocuments = [], dataNodes = [], dataConditions = [] } = outcome.rows.tables;
+  // The `data` instance's own tables, typed by it: the stage carries every instance's rows as objects.
+  const { dataDocuments, dataNodes, dataConditions } = outcome.rows.tables as { readonly [Table in RowSetTableName]: ExtractedRowsOf<Table> };
   return { rows: { documents: dataDocuments, nodes: dataNodes, conditions: dataConditions } };
 }
 
@@ -756,6 +763,9 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    */
   private mimeResolverInstance?: CollectionMimeResolver | undefined;
 
+  /** The base directory last settled as a root ({@link #rootOfBase}). */
+  #settledBase: { readonly baseDir: string; readonly root: RunRoot } | undefined;
+
   /**
    * Which of this registry's collections a file belongs to: its collections'
    * patterns compiled once, on the first admission, never once per file. The
@@ -768,6 +778,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
 
   /** This registry's data claims, built once on first use; {@link #dataRouting} is built over them. */
   #dataClaims: DataClaims | undefined;
+
+  readonly #copySourceOf: ResourceRegistryOptions['copySourceOf'];
 
   /**
    * This registry's parse-pool policy — see {@link ResourceRegistryOptions.parsePool}.
@@ -972,6 +984,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     if (options?.parseCache !== undefined) {
       this.parseCacheInstance = options.parseCache;
     }
+    this.#copySourceOf = options?.copySourceOf;
     if (options?.parsePool !== undefined) {
       this.parsePoolPolicy = options.parsePool;
     }
@@ -994,8 +1007,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   }
 
   /**
-   * The registry of a run: it admits through the run's population (one read, key,
-   * parse and stat per file for the whole run, on the run's dispatcher), and each
+   * The registry of a run: it admits through the run's population (each file keyed,
+   * stat'ed and admitted once for the whole run, on the run's dispatcher), and each
    * phase of the run reads a {@link view} of it. Counted once as a registry built.
    *
    * @param population - The run's population
@@ -1230,7 +1243,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       // `BLOB_PARSE_FAILED` row (`parseFailedEntry`, one rule for both lanes) -
       // never a failed run.
       if (isParserThrewError(error)) {
-        const entry = parseFailedEntry(parseFailedMessage(this.parserKindFor(safePath.resolve(filePath)), error));
+        const entry = parseFailedEntry(parseFailedMessage(this.decisionFor(safePath.resolve(filePath)).parserKind, error));
         return { outcome: 'unreadable', filePath, ...entry, error };
       }
       if (isReadFailure(error)) {
@@ -1262,12 +1275,15 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   }
 
   /**
-   * Which document parser, if any, this path routes to.
+   * Which document parser, if any, this path routes to, and what its key names.
    *
    * @param absolutePath - The resolved path to route
-   * @returns The parser kind, or `none` when nothing parses this type
+   * @returns The decision: `none` when nothing parses this type
    */
-  private parserKindFor(absolutePath: string): ParserKind {
+  private decisionFor(absolutePath: string, place: FilePlace = this.#placeOf(absolutePath)): FileDecision {
+    const source = this.#copySourceOf?.(absolutePath);
+    const copied = source === undefined ? undefined : decidePath(source);
+    if (copied !== undefined && isWithheld(copied)) return decideCopy(absolutePath, copied);
     // Routed through the run's resolver, never the path-only `parserKindForPath`,
     // so this lane reaches the projection lane's verdict.
     //
@@ -1278,8 +1294,25 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // component drift apart.
     // The resolver is kept (its conflict accumulator is this registry's); the base directory is read
     // per call, because a crawl may set it after an earlier `addResource` built the resolver.
-    this.mimeResolverInstance ??= parseRoutingFor(this.config, this.baseDir).resolver;
-    return parserKindForResolvedPath(absolutePath, this.mimeResolverInstance, this.baseDir);
+    // The root is settled when that directory changes, never per file.
+    const root = this.#root();
+    this.mimeResolverInstance ??= parseRoutingFor(this.config, this.baseDir, root).resolver;
+    if (this.mimeResolverInstance.root !== root) this.mimeResolverInstance = { ...this.mimeResolverInstance, root };
+    return decideResolvedPath(absolutePath, this.mimeResolverInstance, this.baseDir, place);
+  }
+
+  #root(): RunRoot | undefined {
+    return this.baseDir === undefined ? undefined : this.#rootOfBase(this.baseDir);
+  }
+
+  #placeOf(absolutePath: string): Exclude<FilePlace, 'look'> {
+    return this.#admission.placeOf(absolutePath, this.#root());
+  }
+
+  /** @returns The base directory as a root, both its spellings: a file's place is judged by each. */
+  #rootOfBase(baseDir: string): RunRoot {
+    if (this.#settledBase?.baseDir !== baseDir) this.#settledBase = { baseDir, root: this.#admission.rootOf(baseDir) };
+    return this.#settledBase.root;
   }
 
   /**
@@ -1312,13 +1345,14 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   ): Promise<ResourceMetadata | { readonly notAdmitted: NotAdmittedEntry }> {
     // Normalize path to absolute
     const absolutePath = safePath.resolve(filePath);
-    const parserKind = this.parserKindFor(absolutePath);
+    const place = this.#placeOf(absolutePath);
+    const file = this.decisionFor(absolutePath, place);
     const statRoot = locationRoot(this.baseDir);
     // The per-file facts: this run's, when it has already admitted the file in
     // another view or the store holds them, or computed here. See
     // {@link AdmissionRoute}.
-    const admitted = await this.#admission.admit(absolutePath, parserKind, () =>
-      this.admitFacts(absolutePath, parserKind, dispatcher),
+    const admitted = await this.#admission.admit(file, () =>
+      this.admitFacts(file, dispatcher),
     );
     if (admitted.kind === 'not-admitted') return { notAdmitted: admitted.entry };
     // The facts are shared, one frozen answer per content key, with every other
@@ -1337,7 +1371,9 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // read and parse, so a file that cannot be read costs no stat.
     const stats = await this.#admission.stat(absolutePath, statRoot, () => {
       countWork('fs.stat', 1);
-      return requireFollowedStat(absolutePath, statRoot);
+      // Links the lookup just read are not read again.
+      const walkedTo = 'walkedTo' in place ? place.walkedTo : undefined;
+      return walkedTo === undefined ? requireFollowedStat(absolutePath, statRoot) : statWalkedTo(absolutePath, walkedTo, statRoot);
     });
 
     // Generate ID using priority chain: frontmatter field → relative path → filename stem
@@ -1427,15 +1463,12 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * on the registry admitting it. Counted once per file admitted
    * (`registry.admitted`): a view that is handed the facts again admits nothing.
    *
-   * @param absolutePath - The resolved path
-   * @param parserKind - The parser its content routes to
    * @param dispatcher - Decides whether the parse runs here or on a worker
    * @returns The file's admission facts
    * @throws Whatever the read or the parse threw
    */
   private async admitFacts(
-    absolutePath: string,
-    parserKind: ParserKind,
+    file: FileDecision,
     dispatcher: ParseDispatcher,
   ): Promise<AdmittedFacts> {
     // THE read. Everything below is a function of these bytes, the content key
@@ -1446,11 +1479,11 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // and running the discriminator twice is how the parse route and the key's
     // parse-route component drift apart.
     //
-    // See {@link parserKindFor} for why the routing goes through the run's
+    // See {@link decisionFor} for why the routing goes through the run's
     // resolver rather than `parserKindForPath`.
     // Held to the run's parse input cap by its size, before it is read (a kind
     // nothing parses is never capped: see `readContentWithKey`).
-    const keyed = await this.#admission.read(absolutePath, parserKind);
+    const keyed = await this.#admission.read(file);
 
     // Parse from the bytes already in hand — or from a cache entry filed under
     // the key those bytes just produced. See `ParseDispatcher.parse`.
@@ -1602,10 +1635,9 @@ export class ResourceRegistry implements ResourceCollectionInterface {
             // First-added wins; skip conflicting file and continue crawling.
           }
         },
-        // ⭐ No I/O. The routing is a function of the path and this registry's
-        // collection declarations, both already in memory, so this answers
-        // without a `stat` and without a read.
-        tallyParsable(ordered, (filePath) => this.parserKindFor(safePath.resolve(filePath))),
+        // ⭐ No read. The routing is a function of the path, of where its links lead (the run's one
+        // memo of the walk, filled by the crawl) and of this registry's collection declarations.
+        tallyParsable(ordered, (filePath) => this.decisionFor(safePath.resolve(filePath)).parserKind),
       ));
     } finally {
       recordRegistryPass(CRAWL_REGISTRY_ADMIT_ID, startedAt);
@@ -1765,6 +1797,19 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     for (const row of links) {
       if (claimed(row.path)) this.#claimedLinks.add(safePath.resolve(base, row.path));
     }
+  }
+
+  /**
+   * One `DOCUMENT_WITHHELD` warning per document on the credentials list: it is counted as examined, and nothing in it is.
+   * A listed file no parser reads (a `.env`) is named by none: no document check would have read it.
+   *
+   * @param among - The resources a command reports on
+   */
+  withheldDocuments(among: Iterable<Pick<ResourceMetadata, 'filePath'>>): ValidationIssue[] {
+    const resolver = this.mimeResolverInstance ?? parseRoutingFor(this.config, this.baseDir, this.#root()).resolver;
+    return [...among]
+      .filter(({ filePath }) => isWithheld(this.decisionFor(filePath)) && isDocumentByType(filePath, resolver, this.baseDir))
+      .map(({ filePath }) => documentWithheldIssue(filePath, issueLocation(filePath, locationRoot(this.baseDir))));
   }
 
   /**
@@ -1994,7 +2039,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
    * parser (a data file, say) has no frontmatter, so a frontmatter schema says nothing about it.
    */
   private hasDocumentParser(resource: ResourceMetadata): boolean {
-    return this.parserKindFor(resource.filePath) !== NO_PARSER_KIND;
+    return hasParser(this.decisionFor(resource.filePath).parserKind);
   }
 
   /**
@@ -2247,10 +2292,11 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     const declared = claims.declared.filter(inScope);
     if (declared.length === 0) return Promise.resolve([]);
     const baseDir = this.#claimRoot();
+    const root = runRootOf(baseDir);
     const claimedPath = (absolutePath: string): ClaimedPath | undefined => {
       const relativePath = this.#claimRelative(absolutePath);
       const pathClaims = claims.claimsOf(relativePath).filter((claim) => inScope(claim.collection));
-      return pathClaims.length > 0 ? { absolutePath, relativePath, claims: pathClaims } : undefined;
+      return pathClaims.length > 0 ? { absolutePath, root, relativePath, claims: pathClaims } : undefined;
     };
     const files: ClaimedFile[] = [];
     for (const resource of this.resourcesByPath.values()) {
@@ -2271,7 +2317,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     if (files.length === 0) return validateWith(NO_CLAIMED_FILE_VERDICTS);
     const routing = this.#routing();
     // The admission route's one reader: a run's content cache, or a registry of its own's read.
-    const content = contentSourceOver((absolutePath, parserKind) => this.#admission.read(absolutePath, parserKind));
+    const content = contentSourceOver((file) => this.#admission.read(file));
     return this.#admission.withDispatcher(async (dispatcher) =>
       validateWith(createClaimVerdicts({
         routing,
@@ -2354,6 +2400,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // well-formedness, then dangling reference-style links, then duplicate-id
     // collisions. Combined into one push() call (SonarCloud S7778).
     appendAll(issues, [
+      ...this.withheldDocuments(this.resourcesByPath.values()),
       ...this.collectYamlErrors(),
       ...this.collectHtmlParseErrors(),
       ...this.collectUnresolvedReferenceIssues(),
@@ -3019,6 +3066,8 @@ export class ResourceRegistry implements ResourceCollectionInterface {
     // (case-sensitive ids vs folded slugs) is derived from the file type there.
     const entries: [string, Set<string>][] = [];
     for (const resource of this.resourcesByPath.values()) {
+      // A withheld file's anchors are not known, so a link to one is not judged; whether the file is there still is.
+      if (isWithheldKey(resource.contentKey)) continue;
       const fragments = new Set<string>();
       collectHeadingSlugs(resource.headings, fragments);
       for (const anchor of resource.anchors ?? []) {

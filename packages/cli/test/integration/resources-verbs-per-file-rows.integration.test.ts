@@ -54,7 +54,7 @@ describe('a verb whose statements name paths alone, over a store that lost its s
   });
 
   it('check --check is served from the store', async () => {
-    expect(await populationOf(() => checkCommand(tree, { check: CHECK_NAME, budget: '0' }))).toBe('store');
+    expect(await populationOf(() => checkCommand(tree, { check: [CHECK_NAME], budget: '0' }))).toBe('store');
   });
 
   it('a full check populates again', async () => {

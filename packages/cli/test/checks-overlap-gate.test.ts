@@ -65,7 +65,7 @@ function gateOf(overrides: {
     debug: overrides.debug ?? false,
     cores: () => overrides.cores ?? 4,
     childHomeKey: HOME_KEY,
-    routing: parseRoutingFor(undefined, ROOT),
+    routing: parseRoutingFor(undefined, ROOT, undefined),
     spawn: overrides.spawn,
   });
 }

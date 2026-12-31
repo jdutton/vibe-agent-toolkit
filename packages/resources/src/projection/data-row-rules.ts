@@ -53,6 +53,9 @@ export function placedDefect<Code extends string>(code: Code, what: string, offs
   return { outcome: 'defect', code, message: `${what} at line ${String(at.line)}, column ${String(at.column)}`, at };
 }
 
+/** A number as every reader of a value gives it: `-0` is 0. */
+export const plainNumber = (value: number): number => (value === 0 ? 0 : value);
+
 /** Where a key or string holds a lone surrogate. */
 export interface LoneSurrogate {
   readonly inKey: boolean;

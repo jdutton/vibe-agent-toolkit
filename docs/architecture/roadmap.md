@@ -72,16 +72,15 @@ lets a project delete, and a guard that needs a later item's part waits for it:
    guards that also need package entry points or a build's own configs, starting with the check
    that shipping code never imports a devDependency.
 8. **The adopter map contract.** A project names a map in config: its code, the kinds it consumes
-   (one or several) and the paths it applies to, which together are its routing, its parameters
-   (stated, or from a relation that needs no parse of a file of any kind the map consumes;
-   data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived from them) count
-   as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`)), and its declared tables.
+   (one or several) and the paths it applies to, which together are its routing, its parameters,
+   each stated in config, and its declared tables. Built for the `raw` kind, the data kinds (JSON, JSON Lines, YAML), TypeScript and JavaScript, where a map
+   may also ask what a name in the file refers to, and Markdown, whose fenced blocks a map may have parsed as data or a script, its rows stored.
    It runs on the one parse per file per kind, cached per map under its
    [row-set identity](./fact-extractors.md#row-set-identity), held to the purity guards, and
    demanded only by name. For a kind VAT does not parse, a parser map turns the bytes into a tree
    that any number of consumer maps share, each cached and failing alone; this replaces the
    custom-parser item. Proven on a string-literal map shared by two literal guards, and on a
-   text-pattern map over several kinds. With it, a project deletes its per-file syntax and
+   text-pattern map over several kinds. A text-pattern map is built in, `vat:text-search`. With it, a project deletes its per-file syntax and
    text-scan guards, and, with the resolved graph and SQL reachability, its import-boundary guards.
    - **Open: a map that builds on another map's rows for the same file.** Today's design shares only
      the parse, so a test-file map cannot read the imports the built-in map already found. It would
@@ -89,10 +88,10 @@ lets a project delete, and a guard that needs a later item's part waits for it:
      map's failure would fail it for that file. Same file only: a map that read another file's facts
      would be a reduce, and an edit there would leave its row stale. What would settle it: the
      built-output check below, whose map needs the import a name is bound to.
-9. **Code reduces.** A project's judge as code over named SQL inputs, returning findings in the
-   check finding format: for a rule SQL says badly (a worklist, a fixed point over names), with no
+9. **Code reduces.** A project's judge as code over named SQL inputs, returning rows that a
+   check reads: for a rule SQL says badly (a worklist, a fixed point over names), with no
    copy of the judge left in the project's scripts. It lets a project delete its data-flow guards
-   whose judge is a worklist. Per-file map documents are built here, and only if the proving reduce
+   whose judge is a worklist. Built, but for keeping what a slow one returned. Per-file map documents are built here, and only if the proving reduce
    needs them.
 
 ### The check language: rules a project can move out of its own scripts
@@ -208,18 +207,14 @@ the kind of rule it unblocks.
   in place of copying each named table into the run database. It would also cut the warm copy
   floor, and with it the per-run cost of copying whole map tables, which scales with the
   repository. What would bring it forward: a lab record where the copy dominates a warm run.
-- **A stage graph.** Its two-level case, a map parameter resolved from a relation no adopter
-  map produces, is part of the map contract (item 8). What remains: maps, then derived relations, then
+- **A stage graph.** Maps, then derived relations, then
   reduces, where a derived relation's input set comes from a map (for example, which configs a build compiles, read off a map over build
   files rather than a config list). What would bring it forward: a second case after
   `resources.typescript.configs`, the declared tsconfig list.
-- **A map parameter from the built-in `ts__*` rows.** In the map contract (item 8), a
-  relation-sourced parameter comes only from a relation that needs no parse of a file of any kind
-  the map consumes; data-instance relations (`data__*`, and `workspace_*` and `tsconfig_*` derived
-  from them) count as parsing every data kind (`json`, `jsonc`, `jsonl`, `yaml`, `ini`, `yarnrc`). A `ts__*` source needs every TypeScript file's built-in rows before a map of a TypeScript kind runs, so within the one per-file
-  job a file would be parsed twice, which the one-parse rule forbids, or every tree would be held
-  across the pass at a memory cost no one has bounded. What would bring it forward: a guard whose
-  vocabulary only `ts__*` rows hold, and a measured bound on holding the trees.
+- **A map parameter from a relation.** Every parameter is stated in config, and a map imports a vocabulary
+  held in source. A relation as a source would need every file it is derived from parsed before the map
+  runs, and a file of a kind the map consumes parsed twice. What would bring it forward: a guard whose
+  vocabulary only stored rows hold, and which a join in its reduce cannot express.
 - **Keying stored resolution on the `package.json` fields it reads.** A stored reduce records a
   `package.json` read by the whole text served to TypeScript, so an edit to a field resolution never
   reads (a script, a version) recomputes every subject that read the file; that was most of the
@@ -268,7 +263,7 @@ the kind of rule it unblocks.
   rows depend only on that file, and a checker's answer depends on build output that is not git
   content. Reopens if a needed fact cannot be derived without the checker.
 - **Storing raw file text.** No adopter map stores a file's text or lines, so a rule cannot regex a
-  file VAT has not turned into facts; it needs a map, which emits match rows. Reopens only with a
+  file VAT has not turned into facts; it needs a map, which emits match rows (`vat:text-search` is one). Reopens only with a
   kind-specific index (a lockfile, a Dockerfile) that stores derived facts, never the text.
 - **A "committed artifact equals generator output" primitive.** Render-and-compare rules (a
   committed file that a project script derives from other files) stay in the project. Porting the

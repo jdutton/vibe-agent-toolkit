@@ -28,11 +28,11 @@
  * order, so rows joined from several reads equal one whole read's.
  *
  * Row sets are held by the same engine, over a tier descriptor (`HeldTier`): a row set
- * (`RowSetId`) is held per table, each table one unit (row-set tables are never partitioned), and
- * every read of a row set also reads its instance's head table when it is not yet held, so its
- * ledger presence is read beside every table. A row set a read finds absent is forgotten whole,
- * sticky for the run, exactly as a key is. An answer is joined across ids and reads, so each table
- * is answered in primary-key order.
+ * (`RowSetId`, matched whole) is held per table, each table one unit (row-set tables are never
+ * partitioned), and every read of a row set answers its ledger presence beside its rows. A row set a
+ * read finds absent is forgotten whole, sticky for the run, exactly as a key is. The port answers
+ * each row set's rows under its id and the reader hands them on so: no row is ever filed by what the
+ * row says of itself.
  *
  * The harness tables are one unit per key, not per `(key, harness)` pair: a pair's facts and
  * imports must come from one read, and the pairs are derived lazily. A pair the store gains after
@@ -49,7 +49,7 @@
  * rows stays right for the run. What a run holds for a key that a write then fills (a key its read
  * did not cover, or one a harness pass added a pair to) is no longer what the store holds, so the
  * write forgets it, absence included, and the next ask reads it. A row-set write forgets every row
- * set it holds a head row of that its read did not cover. A read still in flight for a
+ * set it files. A read still in flight for a
  * forgotten key settles into what the run no longer holds. An extent write rewrites its tree, so it
  * forgets the tree.
  */
@@ -60,16 +60,13 @@ import { parseContentKey, type ContentKey } from '../content-key.js';
 import { ReferenceSyntacticFormSchema, type ReferenceSyntacticForm } from '../schemas/projection-blobs.js';
 import type { RootlessRows } from '../schemas/stored-reduce.js';
 
-import { isProjectionTable, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
+import { isProjectionTable, storedRelationSpecs } from './derived-table-registry.js';
 import { compareRows, type RowComparator } from './export.js';
 import { isStoredRowsEvicted } from './query-projection.js';
-import { rowSetIdOf, rowSetIdText, type RowSetId } from './row-set-id.js';
-import { ROW_SET_TABLES, type RowSetRows, type RowSetTableName } from './row-set-table-registry.js';
+import { rowSetIdText, type RowSetId } from './row-set-id.js';
 import {
   EMPTY_STORED_TIER,
   emptyBlobRows,
-  heldRowSetIds,
-  rowSetHeadTableOf,
   StoreRequestUnmetError,
   storedBlobTier,
   type StoredBlobTier,
@@ -88,6 +85,9 @@ import {
   type ReduceCandidate,
   type ReduceSubjectId,
   type ReduceWrite,
+  type MapRowSetsRead,
+  type RowSetGroup,
+  type RowSetRead,
   type RowSetRequest,
   type RowSetWrite,
 } from './store.js';
@@ -102,11 +102,11 @@ type HeldTierName = 'blob' | 'rowSet';
 /** Every stored tier a read can fail in: the held ones and the reduce tier, which holds nothing. */
 type ReadTierName = HeldTierName | 'reduce';
 
-/** What each held tier holds, and what it identifies its rows by, in a message. */
-const TIER_NOUNS: Readonly<Record<ReadTierName, { readonly facts: string; readonly ids: string }>> = {
-  blob: { facts: 'blob facts', ids: 'keys' },
-  rowSet: { facts: 'row sets', ids: 'row sets' },
-  reduce: { facts: 'stored reduce answers', ids: 'keys' },
+/** What each tier holds, in a message. */
+const TIER_NOUNS: Readonly<Record<ReadTierName, string>> = {
+  blob: 'blob facts',
+  rowSet: 'row sets',
+  reduce: 'stored reduce answers',
 };
 
 /**
@@ -122,7 +122,7 @@ class StoreTierReadError extends VatError {
   constructor(tier: ReadTierName, cause: unknown) {
     super(
       PROJECTION_STORE_READ_FAILED_CODE,
-      `The projection store's ${TIER_NOUNS[tier].facts} could not be read: ${cause instanceof Error ? cause.message : String(cause)}. `
+      `The projection store's ${TIER_NOUNS[tier]} could not be read: ${cause instanceof Error ? cause.message : String(cause)}. `
         + 'The store is a cache: clear it (`vat cache clear`) or point VAT_CACHE_DIR elsewhere.',
       { cause },
     );
@@ -145,11 +145,6 @@ const HARNESS_TABLES: readonly BlobScopedTableName[] = BLOB_SPECS
 
 /** `blobReferences` rows in primary-key order: how a key holds them, however many reads they came from. */
 const compareReferences = compareRows(PROJECTION_TABLES.blobReferences);
-
-/** Each row-set table's primary-key order: how an answer holds its rows, however many reads they came from. */
-const ROW_SET_ORDER: ReadonlyMap<string, RowComparator> = new Map(
-  storedRelationSpecs().filter(isRowSetTable).map((spec) => [spec.key, compareRows(spec)] as const),
-);
 
 /** One stored row, of any table. */
 type Row = Readonly<Record<string, unknown>>;
@@ -200,12 +195,20 @@ interface HeldTier<Id, Request> {
   missingFrom(held: HeldIdentity, request: Request): Request | undefined;
   /** @returns A request's identity, so the ids read under the same request are read together */
   requestId(request: Request): string;
-  /** @returns The port's answer for `ids` under `request` */
-  read(store: FactStore, ids: readonly Id[], request: Request): Promise<{ readonly rows: unknown; readonly present: unknown }>;
-  /** @returns The text of the identity a stored row is filed under @throws {StoreTierReadError} for a damaged row */
-  identityOfRow(table: string, row: Row): string;
+  /**
+   * @returns The port's answer for `ids` under `request`: its rows by identity, and the identities the ledger holds
+   * @throws What the store's read rejects with, {@link StoreTierReadError} for a damaged row, or
+   *   {@link StoreRequestUnmetError} when the answer lacks a requested table or its presence
+   */
+  read(store: FactStore, ids: readonly Id[], request: Request): Promise<TierRead>;
   /** @returns The order an identity holds a table's rows in when they may come from several reads, or `undefined` when they never do */
   heldOrder(table: string): RowComparator | undefined;
+}
+
+/** What one port read answered: each identity's rows, and which of the asked identities the ledger holds, as text. */
+interface TierRead {
+  readonly rows: GroupRead;
+  readonly present: ReadonlySet<string>;
 }
 
 /** One store's reads and writes for one run. */
@@ -219,16 +222,22 @@ export interface StoreReads {
    */
   blobs<Table extends BlobScopedTableName>(contentKeys: readonly ContentKey[], request: BlobRequest<Table>): Promise<Pick<BlobScopedRows, Table>>;
   /**
-   * The rows of `request` for some row sets: each table of a row set is held from one read, and a
-   * request reads only the tables the run does not already hold, always with the instance's head
-   * table, so a row set's presence is read beside every table read of it. A row set a read finds
-   * absent from the ledger is forgotten whole: it answers no rows in any table, for the rest of the
-   * run, until a write moves it.
+   * The rows of `request` for some row sets, by row set: each table of a row set is held from one
+   * read, and a request reads only the tables the run does not already hold. Exactly the row sets the
+   * ledger held at every read have an entry, each with every requested table: one a read finds absent
+   * is forgotten whole and answered by no request for the rest of the run, until a write moves it.
+   * The caller names a head table when it judges coverage on it; the reader adds none.
    *
    * @throws A {@link StoreTierReadError} when the store's read rejects
-   * @throws A {@link StoreRequestUnmetError} when its answer lacks a requested table or its presence
+   * @throws A {@link StoreRequestUnmetError} when its answer is no map or lacks a requested table
    */
-  rowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<Pick<RowSetRows, Table>>;
+  rowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>>;
+  /**
+   * {@link FactStore.readMapRowSets} through the reader. Never held: a run asks once for each staging of its maps.
+   *
+   * @throws A {@link StoreTierReadError} when the store's read rejects
+   */
+  mapSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]>;
   /** The rows of `request` for one tree, from one read, read only when the run does not already hold them. */
   extent<Table extends ExtentScopedTableName>(key: ExtentKey, request: ExtentRequest<Table>): Promise<Pick<ExtentScopedRows, Table> | undefined>;
   /**
@@ -241,10 +250,12 @@ export interface StoreReads {
   writeBlobs(write: BlobFactsWrite): Promise<readonly ContentKey[]>;
   /**
    * {@link FactStore.writeRowSets} through the reader, forgetting what the write moves: every row
-   * set it holds (a head row of) that was not covered at read. Not named `writeRowSets`: the access
+   * set it files. Not named `writeRowSets`: the access
    * boundary matches port members by spelling, and this is the reader's member, not the port's.
+   *
+   * @returns How many row sets the write evicted
    */
-  writeSets(write: RowSetWrite): Promise<void>;
+  writeSets(write: RowSetWrite): Promise<number>;
   /** {@link FactStore.writeExtent} through the reader, forgetting the tree. @param key - The tree @param rows - Its rows */
   writeTree(key: ExtentKey, rows: ExtentScopedRows): Promise<void>;
   /**
@@ -350,10 +361,10 @@ function keyColumnOf(table: BlobScopedTableName): string {
  *
  * @throws {StoreTierReadError} When the column holds no content key: a damaged store
  */
-function storedKeyOf(tier: HeldTierName, table: string, column: string, row: Row): ContentKey {
+function storedKeyOf(table: string, column: string, row: Row): ContentKey {
   const text = String(row[column]);
   const key = parseContentKey(text);
-  if (key === undefined) throw new StoreTierReadError(tier, new Error(`a stored ${table} row's ${column} is "${text}", not a content key`));
+  if (key === undefined) throw new StoreTierReadError('blob', new Error(`a stored ${table} row's ${column} is "${text}", not a content key`));
   return key;
 }
 
@@ -365,16 +376,19 @@ const BLOB_TIER: HeldTier<ContentKey, BlobRequest<BlobScopedTableName>> = {
   unitsOf: blobUnitsOf,
   missingFrom: blobsMissingFrom,
   requestId,
-  read: (store, keys, request) => store.readBlobFacts(keys, request),
-  identityOfRow: (table, row) => storedKeyOf('blob', table, keyColumnOf(table as BlobScopedTableName), row),
+  read: async (store, keys, request) => {
+    const { rows, present } = await store.readBlobFacts(keys, request);
+    // Typed as present, but a backend is code outside this module: hold it to the port.
+    if (!((present as unknown) instanceof Set)) {
+      throw new StoreRequestUnmetError('blob', 'present', 'is absent from the answer, which must name the requested content keys the ledger holds');
+    }
+    return { rows: blobRowsByKey(request.tables, rows), present };
+  },
   heldOrder: (table) => (table === REFERENCES ? compareReferences : undefined),
 };
 
-/** The column every row-set table names its content key in. */
-const ROW_SET_KEY_COLUMN = 'blob';
-
 /** The row-set tier: row sets, each table one unit (row-set tables are never partitioned). */
-const ROW_SET_TIER: HeldTier<RowSetId, RowSetRequest<RowSetTableName>> = {
+const ROW_SET_TIER: HeldTier<RowSetId, RowSetRequest<string>> = {
   name: 'rowSet',
   textOf: (id) => rowSetIdText(id),
   tablesOf: (request) => request.tables,
@@ -384,16 +398,48 @@ const ROW_SET_TIER: HeldTier<RowSetId, RowSetRequest<RowSetTableName>> = {
     return tables.length === 0 ? undefined : { tables };
   },
   requestId: (request) => [...request.tables].sort(compareCodeUnits).join(','),
-  read: (store, ids, request) => store.readRowSets(ids, request),
-  // The variant is read under the table's instance, and refused when it is not one of its own.
-  identityOfRow: (table, row) => rowSetIdText(rowSetIdOf(
-    storedKeyOf('rowSet', table, ROW_SET_KEY_COLUMN, row),
-    ROW_SET_TABLES[table as RowSetTableName].instance,
-    row['variant'],
-  )),
+  read: async (store, ids, request) => {
+    const read: unknown = await store.readRowSets(ids, request);
+    // As for the blob tier: a backend's answer is held to the port.
+    if (!(read instanceof Map)) throw new StoreRequestUnmetError('rowSet', 'a map', 'of the row sets the ledger holds, by id, is required and is not what the store answered');
+    return { rows: rowSetRowsByTable(request.tables, read as ReadonlyMap<string, TableRows>), present: new Set(read.keys() as Iterable<string>) };
+  },
   // Each table of a row set is one unit, so it comes from one read.
   heldOrder: () => undefined,
 };
+
+/** The refusal of an answer without a table the request named. */
+function tableUnmet(tier: HeldTierName, table: string): StoreRequestUnmetError {
+  return new StoreRequestUnmetError(tier, table, 'was requested and is absent from the stored rows');
+}
+
+/**
+ * One blob read's rows, split by content key.
+ *
+ * @throws {StoreRequestUnmetError} When a requested table is absent
+ * @throws {StoreTierReadError} When a stored row names no content key: a damaged store
+ */
+function blobRowsByKey(tables: readonly BlobScopedTableName[], answered: TableRows): GroupRead {
+  return new Map(tables.map((table) => {
+    const rows = answered[table];
+    if (rows === undefined) throw tableUnmet('blob', table);
+    const column = keyColumnOf(table);
+    return [table, Map.groupBy(rows, (row): string => storedKeyOf(table, column, row))] as const;
+  }));
+}
+
+/**
+ * One row-set read's rows by table, each row set's under the id it was read by.
+ *
+ * @throws {StoreRequestUnmetError} When a present row set lacks a requested table
+ */
+function rowSetRowsByTable(tables: readonly string[], read: ReadonlyMap<string, TableRows>): GroupRead {
+  return new Map(tables.map((table) => [table, new Map([...read].map(([text, rowSet]) => {
+    const rows = rowSet[table];
+    if (rows === undefined) throw tableUnmet('rowSet', table);
+    return [text, rows] as const;
+  }))] as const));
+}
 
 /**
  * One reduce-tier read, a failed one rejecting as the store's ({@link StoreTierReadError}). An
@@ -411,45 +457,14 @@ function reduceRead<T>(read: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Read a tier for `ids`, a failed read rejecting as the store's ({@link StoreTierReadError}), and
- * an answer lacking a requested table or its presence refused.
+ * Read a tier for `ids`, a failed read rejecting as the store's ({@link StoreTierReadError}); an
+ * answer the port does not allow is refused as itself.
  */
-async function readTier<Id, Request>(
-  tier: HeldTier<Id, Request>,
-  store: FactStore,
-  ids: readonly Id[],
-  request: Request,
-): Promise<{ readonly rows: TableRows; readonly present: ReadonlySet<string> }> {
-  const read = await tier.read(store, ids, request).catch((error: unknown) => {
+function readTier<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore, ids: readonly Id[], request: Request): Promise<TierRead> {
+  return tier.read(store, ids, request).catch((error: unknown) => {
+    if (error instanceof StoreRequestUnmetError || error instanceof StoreTierReadError) throw error;
     throw new StoreTierReadError(tier.name, error);
   });
-  // Typed as present, but a backend is code outside this module: hold it to the port.
-  const present = read.present;
-  if (!(present instanceof Set)) {
-    throw new StoreRequestUnmetError(tier.name, 'present', `is absent from the answer, which must name the requested ${TIER_NOUNS[tier.name].ids} the ledger holds`);
-  }
-  const answered = read.rows as TableRows;
-  const missing = tier.tablesOf(request).find((table) => answered[table] === undefined);
-  if (missing !== undefined) throw new StoreRequestUnmetError(tier.name, missing, 'was requested and is absent from the stored rows');
-  return { rows: answered, present: present as ReadonlySet<string> };
-}
-
-/**
- * One read's rows, split by identity.
- *
- * @throws {StoreTierReadError} When a stored row names no identity: a damaged store
- */
-function rowsByIdentity<Id, Request>(tier: HeldTier<Id, Request>, request: Request, rows: TableRows): GroupRead {
-  return new Map(tier.tablesOf(request).map((table) => {
-    const byIdentity = new Map<string, Row[]>();
-    for (const row of rows[table] ?? []) {
-      const text = tier.identityOfRow(table, row);
-      const identityRows = byIdentity.get(text);
-      if (identityRows === undefined) byIdentity.set(text, [row]);
-      else identityRows.push(row);
-    }
-    return [table, byIdentity] as const;
-  }));
 }
 
 /**
@@ -556,9 +571,8 @@ function readMissingUnits<Id, Request>(tier: HeldTier<Id, Request>, store: FactS
   }
   for (const group of groups.values()) {
     const read = readTier(tier, store, group.members.map(([, member]) => member.id), group.request).then(({ rows, present }) => {
-      const byIdentity = rowsByIdentity(tier, group.request, rows);
       for (const [text, member] of group.members) if (!present.has(text)) member.held.absent = true;
-      return byIdentity;
+      return rows;
     });
     const unitIds = tier.unitsOf(group.request).map((unit) => unit.id);
     for (const [, { held }] of group.members) for (const id of unitIds) held.units.set(id, read);
@@ -584,14 +598,14 @@ async function settledReads<Id>(tierName: HeldTierName, asked: Iterable<AskedIde
   return new Map(await Promise.all([...reads].map(async (read) => [read, await read] as const)));
 }
 
-/** One identity's rows of the units a caller asks for, out of the settled reads they are held from. */
+/** One identity's rows of the units a caller asks for, out of the settled reads they are held from; undefined for one a read found absent. */
 function identityRowsOf<Id, Request>(
   tier: HeldTier<Id, Request>,
   [text, { held }]: readonly [string, AskedIdentity<Id>],
   units: readonly HeldUnit[],
   settled: ReadonlyMap<Promise<GroupRead>, GroupRead>,
-): TableRows {
-  if (held.absent) return {};
+): TableRows | undefined {
+  if (held.absent) return undefined;
   const merged: Record<string, readonly Row[]> = {};
   for (const unit of units) {
     const read = settled.get(readHolding(tier.name, held, unit));
@@ -614,9 +628,9 @@ interface HeldReads<Id, Request> {
   /**
    * @param ids - The caller's ids
    * @param request - What the caller reads
-   * @returns Each distinct identity's rows of the request's units, in first-asked order
+   * @returns Each distinct identity the ledger held, by its text, with its rows of the request's units, in first-asked order
    */
-  rowsOf(ids: readonly Id[], request: Request): Promise<TableRows[]>;
+  rowsOf(ids: readonly Id[], request: Request): Promise<ReadonlyMap<string, TableRows>>;
   /** @param texts - Identities, as text, whose held state (absence included) to forget */
   forget(texts: Iterable<string>): void;
 }
@@ -642,31 +656,17 @@ function heldReads<Id, Request>(tier: HeldTier<Id, Request>, store: FactStore): 
       readMissingUnits(tier, store, asked, request);
       const units = tier.unitsOf(request);
       const settled = await settledReads(tier.name, asked.values(), units);
-      return [...asked].map((member) => identityRowsOf(tier, member, units, settled));
+      const answer = new Map<string, TableRows>();
+      for (const member of asked) {
+        const rows = identityRowsOf(tier, member, units, settled);
+        if (rows !== undefined) answer.set(member[0], rows);
+      }
+      return answer;
     },
     forget: (texts) => {
       for (const text of texts) held.delete(text);
     },
   };
-}
-
-/**
- * A row-set request as the reader reads it: the caller's tables, and the head table of every
- * instance it reads.
- */
-function withHeadTables(ids: readonly RowSetId[], request: RowSetRequest<RowSetTableName>): RowSetRequest<RowSetTableName> {
-  const heads = ids.map((id) => rowSetHeadTableOf(id.instance));
-  return { tables: [...new Set<RowSetTableName>([...heads, ...request.tables])] };
-}
-
-/** A row-set answer in primary-key order, table by table. */
-function inPrimaryKeyOrder(answer: Record<string, Row[]>): Record<string, Row[]> {
-  for (const [table, rows] of Object.entries(answer)) {
-    const order = ROW_SET_ORDER.get(table);
-    if (order === undefined) throw new TypeError(`${table} is not a row-set table`);
-    rows.sort(order);
-  }
-  return answer;
 }
 
 /** One store's reads and writes for one run. */
@@ -680,12 +680,13 @@ function storeReads(store: FactStore): StoreReads {
   return {
     blobs: async <Table extends BlobScopedTableName>(contentKeys: readonly ContentKey[], request: BlobRequest<Table>) => {
       const keyRows = await blobUnits.rowsOf(contentKeys, request);
-      return answerOf(keyRows, request.tables) as unknown as Pick<BlobScopedRows, Table>;
+      return answerOf([...keyRows.values()], request.tables) as unknown as Pick<BlobScopedRows, Table>;
     },
-    rowSets: async <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>) => {
-      const idRows = await rowSetUnits.rowsOf(ids, withHeadTables(ids, request));
-      return inPrimaryKeyOrder(answerOf(idRows, request.tables)) as unknown as Pick<RowSetRows, Table>;
-    },
+    rowSets: async <Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>) =>
+      (await rowSetUnits.rowsOf(ids, request)) as unknown as RowSetRead<Table>,
+    mapSets: (groups) => store.readMapRowSets(groups).catch((error: unknown) => {
+      throw new StoreTierReadError('rowSet', error);
+    }),
     extent: async <Table extends ExtentScopedTableName>(key: ExtentKey, request: ExtentRequest<Table>) => {
       const id = extentId(key);
       let held = extents.get(id);
@@ -703,9 +704,9 @@ function storeReads(store: FactStore): StoreReads {
       return keysNamedBy(write);
     },
     writeSets: async (write) => {
-      await store.writeRowSets(write);
-      const covered = new Set<string>(write.coveredAtRead.map((id) => rowSetIdText(id)));
-      rowSetUnits.forget([...heldRowSetIds(write.rows)].filter((text) => !covered.has(text)));
+      const evicted = await store.writeRowSets(write);
+      rowSetUnits.forget(write.sets.map(({ id }) => rowSetIdText(id)));
+      return evicted;
     },
     writeTree: async (key, rows) => {
       await store.writeExtent(key, rows);

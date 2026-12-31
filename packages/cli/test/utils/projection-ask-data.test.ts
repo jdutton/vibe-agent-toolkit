@@ -41,7 +41,7 @@ describe('the data stage in the query lane', () => {
   it('answers a statement naming data__nodes without the pairs that have no rows, and hands the caller one finding per pair', async () => {
     const nodes = 'SELECT COUNT(*) AS n FROM data__nodes';
     const routes = 'SELECT path, state FROM data__routes ORDER BY path';
-    const outcome = await askOver({ realized: OVERSIZE_AND_UNREADABLE, statements: [nodes, routes] }, (ask, _provenance, _extent, _projection, _columnsOf, rowSetFindings) => ({
+    const outcome = await askOver({ realized: OVERSIZE_AND_UNREADABLE, statements: [nodes, routes] }, (ask, rowSetFindings) => ({
       nodes: ask(nodes),
       routes: ask(routes),
       rowSetFindings,
@@ -64,7 +64,7 @@ describe('the data stage in the query lane', () => {
   });
 
   it('hands no data finding to a run whose statements name no data relation', async () => {
-    const findings = await askOver({ realized: UNREADABLE, statements: ['SELECT 1 AS x'] }, (_ask, _provenance, _extent, _projection, _columnsOf, rowSetFindings) => rowSetFindings);
+    const findings = await askOver({ realized: UNREADABLE, statements: ['SELECT 1 AS x'] }, (_ask, rowSetFindings) => rowSetFindings);
     expect(findings).toStrictEqual([]);
   });
 

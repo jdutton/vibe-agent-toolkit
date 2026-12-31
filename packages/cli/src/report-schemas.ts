@@ -577,7 +577,7 @@ const ARTIFACTS: readonly PublishedArtifactShape[] = [
 
 /** A library result type an adopter's code receives, from the package barrel or (`pkg` = `name/subpath`) a published subpath. */
 function exported(pkg: string, typeNames: readonly string[], reason: string): ExportedTypeShape[] {
-  return typeNames.map((typeName) => ({ kind: 'artifact', channel: 'export', package: `@vibe-agent-toolkit/${pkg}`, typeName, reason }));
+  return typeNames.map((typeName) => ({ kind: 'artifact', channel: 'export', package: pkg.startsWith('vibe-agent-toolkit/') ? pkg : `@vibe-agent-toolkit/${pkg}`, typeName, reason }));
 }
 
 const AGENT_SKILLS = 'agent-skills';
@@ -602,8 +602,11 @@ const EXPORTS: readonly ExportedTypeShape[] = [
   ...exported('resources', [
     'BlobPopulationResult', 'ContentFetchResult', 'DataStageResult', 'OkfBundleReport',
     'ParseResult', 'PopulateResult', 'ProjectionDocument', 'QueryPopulateResult', 'ResolveLocalHrefResult',
-    'ValidationResult',
+    'RunResult', 'ValidationResult',
   ], LIBRARY_RESULT),
+  ...exported('cli/testing', ['CheckResult'], 'What `runCheckOnFiles` gives a test of an adopter\'s check.'),
+  ...exported('vibe-agent-toolkit/testing', ['CheckResult'], 'What `runCheckOnFiles` gives a test of an adopter\'s check.'),
+  ...exported('vibe-agent-toolkit/testing', ['RunResult'], 'What `runMapOnText` gives a test of an adopter\'s map.'),
   ...exported('resource-compiler/compiler', ['CompileResult', 'ParseResult'], LIBRARY_RESULT),
   ...exported('resources/parse-conformance', ['ConformanceDocument', 'ConformanceReport'], 'What the parser conformance suite builds and reports; a parser author reads it.'),
   ...exported('utils/git', ['GitBytesRunResult', 'GitChangedFilesResult', 'GitRunResult'], LIBRARY_RESULT),

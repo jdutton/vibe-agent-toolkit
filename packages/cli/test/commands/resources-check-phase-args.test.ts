@@ -17,7 +17,7 @@
  * the root, so a dropped operand would go unnoticed there. This argv is the pin.
  */
 
-import type { Report, ValidationIssueCode } from '@vibe-agent-toolkit/schema';
+import type { Report, ValidationIssue, ValidationIssueCode } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -51,13 +51,16 @@ const { buildCheckOutputData, runProjectChecks, runResourcesCheckPhase } = await
 const { CHECK_REPORT_SCHEMA, RESOURCES_CHECK_EXAMINED } = await import('../../src/commands/resources/check-schema.js');
 const { runPhase } = await import('../../src/commands/phase-utils.js');
 
-forwarded.report = buildCheckOutputData({
+/** A run over one file that found `issues`. */
+const reportWith = (issues: ValidationIssue[]): ReturnType<typeof buildCheckOutputData> => buildCheckOutputData({
   root: '/corpus',
   durationMs: 200,
-  populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], membersEnumerated: 1 },
-  issues: [],
+  populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], maps: {}, reduces: {}, membersEnumerated: 1 },
+  issues,
   costs: [],
 });
+
+forwarded.report = reportWith([]);
 
 /** The checks turn's decision when no gate overlapped: the phase spawns its child itself. */
 const SEQUENTIAL = Promise.resolve({ mode: 'sequential', declinedBy: { condition: 'not-settled' } } as const);
@@ -129,13 +132,7 @@ const WARNED = {
 /** What the phase printed on stderr for a forwarded report carrying one warning, at `verbose`. */
 async function stderrAt(verbose: boolean): Promise<string> {
   const previous = forwarded.report;
-  forwarded.report = buildCheckOutputData({
-    root: '/corpus',
-    durationMs: 200,
-    populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], membersEnumerated: 1 },
-    issues: [WARNED],
-    costs: [],
-  });
+  forwarded.report = reportWith([WARNED]);
   try {
     const { stderr } = await captureProcessExit(async () => {
       await runResourcesCheckPhase({ root: ROOT, debug: false, verbose, base: undefined, decision: SEQUENTIAL });
@@ -175,6 +172,7 @@ async function phaseVerdictFor(check: { examined: string; allowEmpty?: true }, a
   const { issues, costs } = runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    filesReadFor: () => undefined,
     builtins: [],
     checks: { owned: { description: 'owned', sql: 'SELECT path FROM a', ...check } },
     only: undefined,
@@ -186,7 +184,7 @@ async function phaseVerdictFor(check: { examined: string; allowEmpty?: true }, a
   forwarded.report = buildCheckOutputData({
     root: '/corpus',
     durationMs: 1,
-    populated: { population: 'store', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], membersEnumerated: 3 },
+    populated: { population: 'store', lensPopulation: 'none', populationMs: 1, lensMs: 0, lensesEvaluated: [], maps: {}, reduces: {}, membersEnumerated: 3 },
     issues,
     costs,
   });

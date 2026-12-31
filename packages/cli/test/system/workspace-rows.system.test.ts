@@ -15,7 +15,7 @@
  *   `link-workspace-packages` alone. The workspace step never reads `.npmrc`; its data rows do.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { answeredRows, countedQuery, countersOf, DATA_CONFIG, freshDataArm, type CountedQuery, type DataArm } from '../helpers/data-rows.js';
 import { probedReads, readProbeEnv } from '../helpers/fs-read-probe.js';
+import { filesUnder } from '../helpers/projection-store-probe.js';
 import { layoutFiles, NPMRC_ON, PNPM, routedPairsOf } from '../helpers/workspace-rows.js';
 import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
@@ -218,11 +219,3 @@ describe('the workspace relations, counted', () => {
     expect(answeredRows(runs[1] as CountedQuery).find((row) => row['name'] === 'b' && row['range'] === '^1.0.0')?.['targetPath'], 'the workspace still answers').toBe('packages/b/package.json');
   });
 });
-
-/** Every file under a directory, recursively; a symbolic link is refused (nothing here makes one, and a byte scan must not skip one). */
-function filesUnder(root: string): string[] {
-  return readdirSync(root, { recursive: true, withFileTypes: true }).flatMap((entry) => {
-    if (entry.isSymbolicLink()) throw new Error(`a symbolic link under ${root}: ${entry.name}`);
-    return entry.isFile() ? [safePath.join(entry.parentPath, entry.name)] : [];
-  });
-}

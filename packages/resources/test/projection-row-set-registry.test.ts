@@ -16,12 +16,18 @@ import {
   isRowSetTable,
   projectionColumnTypes,
   queryableRelationSpecs,
+  ROW_SET_ID_FIELDS,
   ROW_SET_TABLES,
+  rowSetIdOf,
   rowSetIdText,
   storedRelationSpecs,
   type RowSetId,
+  type RowSetIdOf,
 } from '../src/index.js';
 import { ROOT_RELATIVE_PATH } from '../src/projection/column-kinds.js';
+import { STORE_BOOKKEEPING_TABLES } from '../src/projection/store-bookkeeping.js';
+import type { DataVariant } from '../src/schemas/projection-data.js';
+import type { TsVariant } from '../src/schemas/projection-ts.js';
 
 const DATA_ROW_SET_NAMES = ['data__files', 'data__documents', 'data__nodes', 'data__conditions'];
 const TS_ROW_SET_NAMES = ['ts__files', 'ts__imports', 'ts__import_names', 'ts__exports'];
@@ -181,21 +187,35 @@ describe('row-set ids', () => {
   const keyOf = (text: string): ContentKey => computeContentKey(new TextEncoder().encode(text), 'none');
   // Named in key order, so the expected order below is stated rather than computed by the subject.
   const [keyA, keyB] = [keyOf('a'), keyOf('b')].toSorted(orderContentKeys) as [ContentKey, ContentKey];
-  const id = (contentKey: ContentKey, variant: 'json' | 'jsonc'): RowSetId => ({ contentKey, instance: 'data', variant });
+  const id = (contentKey: ContentKey, variant: 'json' | 'jsonc'): RowSetId => rowSetIdOf(contentKey, 'data', variant);
 
-  it('gives equal text exactly to equal triples', () => {
-    expect(rowSetIdText(id(keyA, 'json'))).toBe(rowSetIdText(id(keyA, 'json')));
-    expect(rowSetIdText(id(keyA, 'json'))).not.toBe(rowSetIdText(id(keyA, 'jsonc')));
-    expect(rowSetIdText(id(keyA, 'json'))).not.toBe(rowSetIdText(id(keyB, 'json')));
+  it('gives equal text to equal ids, and other text and a strict order to ids that differ in any one field', () => {
+    const base = id(keyA, 'json');
+    expect(rowSetIdText({ ...base })).toBe(rowSetIdText(base));
+    expect(compareRowSetIds({ ...base }, base)).toBe(0);
+    for (const field of Object.keys(base) as (keyof RowSetId)[]) {
+      const twin = { ...base, [field]: field === 'contentKey' ? keyB : 'other' };
+      expect(rowSetIdText(twin), field).not.toBe(rowSetIdText(base));
+      expect(compareRowSetIds(base, twin), field).not.toBe(0);
+    }
+  });
+
+  it('keys the ledger and its instances on every field of an id between them', () => {
+    const { rowSetInstances, rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+    const every = Object.keys(id(keyA, 'json')).toSorted(compareCodeUnits);
+    expect([...ROW_SET_ID_FIELDS].toSorted(compareCodeUnits)).toStrictEqual(every);
+    expect([...rowSetInstances.unique, ...rowSetKeys.unique.filter((column) => column !== 'instanceId')].toSorted(compareCodeUnits)).toStrictEqual(every);
+  });
+
+  it('gives a built-in instance empty digests', () => {
+    expect(id(keyA, 'json')).toMatchObject({ parametersDigest: '', codeDigest: '', tablesDigest: '', runtimeDigest: '', mapsBelowDigest: '' });
   });
 
   it('pairs each instance with its own variants only', () => {
-    expectTypeOf<{ contentKey: ContentKey; instance: 'ts'; variant: 'dts' }>().toExtend<RowSetId>();
-    expectTypeOf<{ contentKey: ContentKey; instance: 'ts'; variant: 'json' }>().not.toExtend<RowSetId>();
-    expectTypeOf<{ contentKey: ContentKey; instance: 'data'; variant: 'tsx' }>().not.toExtend<RowSetId>();
-    // @ts-expect-error -- `json` is a data variant, not a ts one
-    const foreign: RowSetId = { contentKey: keyA, instance: 'ts', variant: 'json' };
-    expect(foreign.instance).toBe('ts');
+    expectTypeOf<RowSetIdOf<'ts'>['variant']>().toEqualTypeOf<TsVariant>();
+    expectTypeOf<RowSetIdOf<'data'>['variant']>().toEqualTypeOf<DataVariant>();
+    expect(() => rowSetIdOf(keyA, 'ts', 'json')).toThrow(TypeError);
+    expect(() => rowSetIdOf(keyA, 'data', 'tsx')).toThrow(TypeError);
   });
 
   it('orders by content key, then variant', () => {

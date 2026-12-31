@@ -50,6 +50,13 @@ const NOT_WRITABLE_HERE_RESULT_CODES: ReadonlySet<number> = new Set([8, 14]);
 const FULL_RESULT_CODE = 13;
 
 /**
+ * `SQLITE_IOERR_SHMSIZE`: the `-shm` file could not be enlarged, which is how a full disk refuses a
+ * store that is only being opened. The one extended I/O code SQLite documents as "out of space": a
+ * full disk makes a failed write `SQLITE_FULL`, never `SQLITE_IOERR_WRITE`.
+ */
+const SHM_FULL_RESULT_CODE = 4874;
+
+/**
  * The machine out of memory (7) or failing to read or write (10), or a race with another connection
  * that outlasted SQLite's own retries (15 `SQLITE_PROTOCOL`, 17 `SQLITE_SCHEMA`): not the file.
  */
@@ -173,9 +180,14 @@ export function storeFaultOf(error: unknown, databasePath: string): StoreFault |
     // Node refuses to read a stored integer no JavaScript number holds, and VAT stores none.
     if (current instanceof StoredRowUndecodableError || (current as { code?: unknown }).code === 'ERR_OUT_OF_RANGE') return 'damaged';
     const primary = sqlitePrimaryResultCode(current);
-    if (primary !== undefined) return NOT_WRITABLE_HERE_RESULT_CODES.has(primary) ? faultOfUnwritable(current, databasePath) : faultOfResultCode(primary, isSqliteContended(current));
+    if (primary !== undefined) return NOT_WRITABLE_HERE_RESULT_CODES.has(primary) ? faultOfUnwritable(current, databasePath) : faultOfResult(current, primary);
   }
   return faultOfFileSystem(error, databasePath);
+}
+
+/** SQLite's result code in full, its extended part included. */
+function resultCodeOf(error: Error): unknown {
+  return (error as { errcode?: unknown }).errcode;
 }
 
 /**
@@ -210,7 +222,7 @@ function writeRefusalAt(path: string): unknown {
  */
 function faultOfUnwritable(error: Error, databasePath: string): StoreFault {
   if (isWriteRefused(databasePath)) return 'readOnly';
-  return (error as { errcode?: unknown }).errcode === 8 ? 'suspect' : 'moment';
+  return resultCodeOf(error) === 8 ? 'suspect' : 'moment';
 }
 
 /** The directory could not be made, or a damaged file not deleted. */
@@ -221,9 +233,10 @@ function faultOfFileSystem(error: unknown, databasePath: string): StoreFault | u
   return fault.faultClass === 'exhausted' && !isRetryableShortageError(error) ? 'full' : 'moment';
 }
 
-function faultOfResultCode(primary: number, contended: boolean): StoreFault {
+/** What any other of SQLite's results says. */
+function faultOfResult(error: Error, primary: number): StoreFault {
   if (DAMAGED_DATABASE_RESULT_CODES.has(primary)) return 'damaged';
-  if (primary === FULL_RESULT_CODE) return 'full';
+  if (primary === FULL_RESULT_CODE || resultCodeOf(error) === SHM_FULL_RESULT_CODE) return 'full';
   if (VAT_DEFECT_RESULT_CODES.has(primary)) return 'defect';
-  return contended || MACHINE_RESULT_CODES.has(primary) ? 'moment' : 'suspect';
+  return isSqliteContended(error) || MACHINE_RESULT_CODES.has(primary) ? 'moment' : 'suspect';
 }

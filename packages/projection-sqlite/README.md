@@ -41,7 +41,7 @@ boundary, or every invocation prints it.
 ## Usage
 
 ```typescript
-import { ALL_EXTENT_REQUEST, splitProjectionByScope } from '@vibe-agent-toolkit/resources';
+import { ALL_EXTENT_REQUEST, type Projection, splitProjectionByScope } from '@vibe-agent-toolkit/resources';
 import {
   DEFAULT_BLOB_TIER_BUDGET_BYTES,
   DEFAULT_REDUCE_TIER_BUDGET_BYTES,
@@ -55,6 +55,11 @@ const store = openSqliteFactStore({
   rowSetTierBudgetBytes: DEFAULT_ROW_SET_TIER_BUDGET_BYTES,
   reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
 });
+
+// What your scan made, the id of its root, and the git tree it read.
+declare const projection: Projection;
+declare const rootId: string;
+declare const treeHash: string;
 
 const { blobs, extent } = splitProjectionByScope(projection);
 // Nothing was read first, so nothing is covered: every held key is written.
@@ -90,7 +95,7 @@ await database.close();
 
 The relations are a `Map`, so a whole `Projection` is not assignable: a relation
 absent from it is absent from the database, and a statement reaching one is
-refused. The database holds no `extents`, `blob_keys` or `row_set_keys`. Every statement passes
+refused. The database holds no `extents`, `blob_keys`, `row_set_instances` or `row_set_keys`. Every statement passes
 the gate in `sql-gate.ts` first: one statement, a query, every placeholder
 bound, nothing attached, and — read off its `EXPLAIN` program — no schema
 table, no virtual table but the four JSON walkers, and no connection-state
@@ -107,7 +112,7 @@ the third, and the stored reduce answers (`storedReduceSpecs()`) the fourth:
 |---|---|---|---|
 | `blob` | `blobs`, `blob_references`, `blob_sections`, `blob_conditions`, `harness_blob_facts`, `harness_blob_imports`, `skill_text_facts`, `skill_text_matches` | content key, held once in the `blob_keys` ledger: a stored row leads with that ledger row's number in place of the content key, and the number never leaves the store file. The two harness tables are additionally partitioned by `harness`: a write clears exactly the `(blob, harness)` pairs it carries, but a read selects by content key alone and returns every harness's rows for it, since these rows are derived only for what one tree's harness reaches; narrowing to one harness happens in memory (`harnessFactsIndex`), not in the SQL | bounded by the `blob_keys` ledger, a pure function of the bytes, shared by every tree containing them, and retained while its key is among the newest whose recorded bytes fit `blobTierBudgetBytes` |
 | `extent` | the other nine, `claude_rule_patterns` among them | `(storeRootId, storeTreeHash)`, through groups of rows that trees share (below) | while the tree is among the most recently used of its root |
-| row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant)`, held once in the `row_set_keys` ledger: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
+| row set | `data__files` (the `data` instance's head table: one row per stored row set), `data__documents`, `data__nodes`, `data__conditions`, and the `ts` instance's `ts__files` (its head), `ts__imports`, `ts__import_names`, `ts__exports` | a row set, `(contentKey, instance, variant, parametersDigest, codeDigest, tablesDigest, runtimeDigest, mapsBelowDigest)` (the digests are empty for `data` and `ts`), its content key and variant held once in the `row_set_keys` ledger and the rest once for each instance in `row_set_instances`: a stored row leads with that ledger row's number in place of `blob` and `variant`, and the instance is the table's own. The number never leaves the store file | bounded by the `row_set_keys` ledger — like a blob fact, a pure function of the bytes (read as that variant) and shared by every tree containing them, retained while its row set is among the newest whose recorded bytes fit `rowSetTierBudgetBytes` |
 | reduce | `stored_ts_import_targets`, `stored_ts_program_files`, `stored_ts_import_conditions`, and `reduce_documents` for the calls and document of every stored answer | an answer's `reduceKey`, then a row's place in the answer | bounded by the `reduce_keys` ledger: retained while its answer is among the newest whose recorded bytes (rows, calls and document) fit `reduceTierBudgetBytes` |
 
 A tree does not own its extent-scoped rows. Each table's rows are dealt into 256
@@ -186,14 +191,17 @@ ratio that is not a bound (it is on the constant). The budget is **global**, bec
 every repository on the machine shares it.
 
 **Row sets are evicted the same way, against a budget of their own.** The
-`row_set_keys` ledger records, for each row set (`contentKey`, `instance`,
-`variant`), when a write last held it and the `storedRowBytes` of its stored
-rows, their number included and the content key and variant not. A
+`row_set_keys` ledger records, for each row set (its content key,
+its variant and the number of its instance's row in `row_set_instances`), when a write last held it and
+the `storedRowBytes` of its stored rows and of the ledger row itself, so a row set with no rows is
+bounded too. A
 `writeRowSets` keeps the newest row sets whose bytes fit `rowSetTierBudgetBytes`
-and evicts the rest in the same transaction, never one the write holds; an
-evicted row set leaves every table of its instance together with its ledger row.
-Each tier runs the one eviction statement (`tierPastBudgetSql`) over its own
-ledger and identity columns. Row sets sharing one `writtenAt` go by identity, so
+and evicts the rest in the same transaction, never one the write holds, and
+answers how many it evicted; an
+evicted row set leaves every table of its instance together with its ledger row,
+and an instance's row leaves with its last one.
+Each tier sums its own ledger on every write and runs the one eviction statement
+(`tierPastBudgetSql`), which sorts the ledger, only when the sum is over its budget. Row sets sharing one `writtenAt` go by identity, so
 among those the order they were filed in decides nothing. The option is required:
 the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (190,000,000).
 
@@ -206,7 +214,7 @@ Every budget is global, and filling one tier evicts nothing from another.
 
 The file is therefore bounded by **three** byte budgets plus the extent tier's
 retention, not by one. The 130 MB figure is the blob tier's alone; a full
-row-set tier adds about 150 MB of pages beyond it, by a measured ratio that is not
+row-set tier adds about 135 MB of pages beyond it, by a measured ratio that is not
 a bound either. The reduce tier's 256,000,000 are logical bytes
 too, and their size on disk is not measured.
 
@@ -218,7 +226,8 @@ lock, or the machine), `readOnly` (a file or directory this user may not write),
 (the file's bytes), `suspect` (a lost table or a broken constraint, which a wrong
 statement raises too), `lock` (the lock file beside the store), or nothing for an
 error that is not the store's. This package throws; going on without the store is the caller's decision,
-and `vat` always takes it.
+and `vat` always takes it. For the rows it cannot do without a file, it opens a second store in a
+`directory` of its own, with every budget at `Number.MAX_SAFE_INTEGER`, and deletes the directory.
 
 `projection.db.lock` says who has the store open: every connection holds it shared
 from before its open until after its close. `markLostStore` leaves

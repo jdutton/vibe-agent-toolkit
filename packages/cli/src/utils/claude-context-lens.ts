@@ -36,8 +36,8 @@ import { populateAndReport } from './population-wiring.js';
  *   chain is a property of a position in the tree, and a population rooted at a
  *   subdirectory computes one against a corpus whose ancestors are missing
  * @param options.run - The query run's population run, which the resources
- *   population read through first: a file both populations hold is read and
- *   parsed once
+ *   population read through first: a file both populations hold is the same
+ *   bytes to both
  * @param options.cache - The run's projection store, or undefined to re-derive
  * @param options.logger - Where the lens population's refused content is reported
  * @returns The rows, ready for `writeDerived`, and the lens population's

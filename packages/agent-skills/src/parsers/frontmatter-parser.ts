@@ -1,9 +1,9 @@
 import {
+  decisionOfText,
   frontmatterFencesOf,
   type FrontmatterFence,
   isPerRunParseRefusal,
-  MARKDOWN_BY_CONTRACT,
-  type MeasuredContent,
+  type ParsableContent,
   parseContentCached,
   parseInputRefusal,
   parseRefusal,
@@ -106,8 +106,8 @@ function asParserReads(source: string): string {
  * next fence line; no closing fence, no frontmatter.
  *
  * @param input - Full SKILL.md content, measured in the bytes it came from: a file lane's own read
- *   (`readContentForParse`), so the cap is in the unit that read was held to; content never read,
- *   through `inMemoryContent`
+ *   (`readContentForParse`), so the cap is in the unit that read was held to. The block is filed as
+ *   its key says: nowhere, for a SKILL.md on the credentials list
  * @param route - Where the parse runs: the run's dispatcher when a run decodes many
  *   blocks, or `{ dispatcher: undefined }` for one read, whose cache miss builds a one-thread pool for this
  *   call. Required, so a caller holding a run's dispatcher cannot forget to pass it
@@ -115,7 +115,7 @@ function asParserReads(source: string): string {
  * @throws `ParserUnavailableError` for a broken install, and anything else the
  *   bounded route throws that is not a per-run refusal of this block
  */
-export function parseFrontmatter(input: MeasuredContent, route: ParseRoute): Promise<FrontmatterResult> {
+export function parseFrontmatter(input: ParsableContent, route: ParseRoute): Promise<FrontmatterResult> {
   // The whole content is held to the route's input cap, as a file read for a parse is
   // (`readContentForParse`): content past it is refused, never cut down to a block that fits.
   const tooLarge = parseInputRefusal(input.byteLength, route);
@@ -137,7 +137,7 @@ export function parseFrontmatter(input: MeasuredContent, route: ParseRoute): Pro
   // it is empty, never that it is not a mapping.
   if (source.trim() === '') return Promise.resolve(withBody(frontmatterVerdictOf('closed', NOTHING_DECODED), body));
 
-  return decodeBlock(source, body, route);
+  return decodeBlock(source, body, input, route);
 }
 
 /**
@@ -195,13 +195,14 @@ function refused(error: Parameters<typeof parseRefusal>[0]): FrontmatterError {
  *
  * @param source - The block's YAML, delimiters excluded
  * @param body - What follows the closing fence
+ * @param from - The read the block was cut from
  * @param route - Where the parse runs
  * @returns The frontmatter, or the refusal
  */
-async function decodeBlock(source: string, body: string, route: ParseRoute): Promise<FrontmatterResult> {
+async function decodeBlock(source: string, body: string, from: ParsableContent, route: ParseRoute): Promise<FrontmatterResult> {
   let parsed: Awaited<ReturnType<typeof parseContentCached>>;
   try {
-    parsed = await parseContentCached(`---\n${source}\n---\n`, MARKDOWN_BY_CONTRACT, route);
+    parsed = await parseContentCached(`---\n${source}\n---\n`, decisionOfText(from), route);
   } catch (error) {
     if (!isPerRunParseRefusal(error)) throw error;
     return refused(error);

@@ -108,7 +108,7 @@
  * bundled subdirectory and which carries no glob character.
  */
 
-import { parseFileCached, type ParseRoute, withParseDispatcher } from '@vibe-agent-toolkit/resources';
+import { decideMarkdown, parseFileCached, type ParseRoute, withParseDispatcher } from '@vibe-agent-toolkit/resources';
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { everywhere, mapConcurrentFailingInOrder, safePath, toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils';
 import { pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -212,7 +212,7 @@ export function isBundledSubdirPath(token: string): boolean {
  * @returns The bundle-relative path candidates it names
  */
 export async function bundledPathCandidates(filePath: string, route: ParseRoute): Promise<string[]> {
-  const parsed = await parseFileCached(filePath, 'markdown', { ...route, side: 'destination' });
+  const parsed = await parseFileCached(decideMarkdown(filePath), { ...route, side: 'destination' });
   const out = new Set<string>();
   for (const ref of parsed.lexicalReferences ?? []) {
     // NOT the markdown-link exclusion — see the module docstring. This drops

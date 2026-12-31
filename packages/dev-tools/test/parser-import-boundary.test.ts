@@ -63,12 +63,16 @@ const PARSER_MODULES: ReadonlySet<string> = new Set([
   'claude-memory',
   'data-extractor',
   'data-yaml',
+  'data-yaml-tree',
   'data-ini',
   'vendored-typescript',
   'tsconfig-parse',
   'ts-extractor',
   'ts-import-rows',
   'ts-export-rows',
+  'compile',
+  'closed-typescript',
+  'markdown-tree',
 ]);
 
 /** A module specifier's base name without its runtime extension (`.js` or `.cjs`). */
@@ -194,6 +198,9 @@ function valueLoadsOf(body: string, file: string): ValueLoads {
   return loads;
 }
 
+/** The library, and VAT's own entry to it, which is all that shipped code imports. */
+const YAML_SPECIFIERS: ReadonlySet<string> = new Set(['yaml', '@vibe-agent-toolkit/utils/yaml']);
+
 /**
  * The parser modules `body` value-imports, parsed by `file`'s extension (a
  * `.cjs` body as JavaScript). `yaml` counts only in a module that splits a
@@ -204,7 +211,7 @@ function valueLoadsOf(body: string, file: string): ValueLoads {
 function parserImports(body: string, file = 'module.ts'): string[] {
   const { specifiers, frontmatter } = valueLoadsOf(body, file);
   return specifiers
-    .filter((specifier) => isTypeScript(specifier, file) || isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && specifier === 'yaml'));
+    .filter((specifier) => isTypeScript(specifier, file) || isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && YAML_SPECIFIERS.has(specifier)));
 }
 
 /** Why the `resource-compiler` transformer may import the npm `typescript`. */
@@ -242,15 +249,17 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'packages/resources/src/projection/claude-memory.ts':
     'Claude Code\'s memory-file reader (`marked` lexer and its `gB` frontmatter split), the harness facts lane the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/data-extractor.ts':
-    'the `data` instance\'s extractor (`jsonc-parser`, the YAML variant\'s `data-yaml` and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
+    'the `data` instance\'s extractor (`jsonc-parser`, the YAML variant\'s `data-yaml` and `data-yaml-tree`, and the `.npmrc` variant\'s `data-ini`), the data job the worker runs (worker closure); imported by the parser loader alone.',
+  'packages/resources/src/projection/data-yaml-tree.ts':
+    'the tree a map of YAML is given (the YAML extractor\'s own compose and scalar rules), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/projection/data-ini.ts':
     'the `.npmrc` variant\'s extractor (npm\'s `ini`), reached only through the data extractor (worker closure); imported by the data extractor alone.',
   'packages/resources/src/vendored-typescript.ts':
-    'the one loader of the vendored TypeScript (`vendor/typescript.cjs`), deferred inside its load function; the only importer of that file, and imported by the two worker jobs that run TypeScript (the tsconfig parse and the ts extractor) by the resolve step, its one main-thread importer, by the TypeScript facade (for its refusal of a missing member), and by the tsconfig step (for `vendoredTypeScriptVersion`, which loads nothing), alone.',
+    'the one loader of the vendored TypeScript (`vendor/typescript.cjs`), deferred inside its load function; the only importer of that file, and imported by the two worker jobs that run TypeScript (the tsconfig parse and the ts extractor) by the resolve step, its one main-thread importer, by the TypeScript facade (for its refusal of a missing member), by the closed copy that maps of scripts are given, and by the tsconfig step (for `vendoredTypeScriptVersion`, which loads nothing), alone.',
   'packages/resources/src/projection/tsconfig-parse.ts':
     'the tsconfig parse (the vendored TypeScript through its loader, and the data extractor\'s nesting pre-scan), the tsconfig job the worker runs (worker closure); imported by the parser loader alone.',
   'packages/resources/src/projection/ts-extractor.ts':
-    'the `ts` instance\'s extractor (the vendored TypeScript through its loader, and its parser-side siblings `ts-import-rows` and `ts-export-rows`), the ts job the worker runs (worker closure); imported by the parser loader alone.',
+    'the `ts` instance\'s extractor (the vendored TypeScript through its loader, and its parser-side siblings `ts-import-rows` and `ts-export-rows`), the ts job the worker runs (worker closure); imported by the parser loader, and by the closed TypeScript for its parse and its refusals.',
   'packages/resources/src/projection/ts-resolve-step.ts':
     'NOT a parse of a document: the TypeScript resolve step, the one main-thread importer of the loader. It runs TypeScript\'s resolver over strings and options, and parses only stand-ins whose text is one of a closed template set (`ts-stand-ins.ts`), never a document\'s bytes.',
   'packages/resources/src/projection/tsconfig-step.ts':
@@ -259,6 +268,12 @@ const ALLOWED: Readonly<Record<string, string>> = {
     'NOT a parse: the frozen view of the vendored TypeScript the stored-reduce steps are given. It wraps a module its caller loaded and imports the loader only for the refusal of a member the module lacks (`vendoredTypeScriptLacks`); it loads nothing and imports the vendored file as a type alone.',
   'packages/resources/src/projection/ts-export-rows.ts':
     'the ts extractor\'s `ts__import_names` and `ts__exports` walk, which reads the import walk\'s rows from `ts-import-rows` (worker closure); imported by the ts extractor alone.',
+  'packages/resources/src/modules/compile.ts':
+    'compiles one module an adopter wrote, on a parse thread (worker closure); imported by the parser loader alone.',
+  'packages/resources/src/modules/closed-typescript.ts':
+    'the tree a map of scripts is given: the vendored TypeScript run once more, in a context of its own, and the ts extractor\'s parse (worker closure); imported by the parser loader alone.',
+  'packages/resources/src/modules/markdown-tree.ts':
+    'the tree and the fences a map of Markdown is given, by the same unified/remark processor (worker closure); imported by the parser loader alone.',
   'packages/resource-compiler/src/transformer/ast-helpers.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/import-detector.ts': PROJECT_TYPESCRIPT,
   'packages/resource-compiler/src/transformer/module-generator.ts': PROJECT_TYPESCRIPT,
@@ -315,21 +330,31 @@ describe('only the parse worker\'s closure imports a parser', () => {
     expect(readers).toEqual(['packages/resources/src/parser-loader.ts']);
   });
 
+  it('no shipped src imports the Markdown reader of maps but the parser loader', () => {
+    expect(importersOf(/markdown-tree(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
+  });
+
   it('no shipped src imports the data extractor but the parser loader and the tsconfig parse, nor jsonc-parser or the YAML or .npmrc extractor but the extractor, nor ini but the .npmrc extractor', () => {
     expect(importersOf(/data-extractor(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
       'packages/resources/src/parser-loader.ts',
       'packages/resources/src/projection/tsconfig-parse.ts',
     ]);
     expect(importersOf(/^jsonc-parser$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
-    expect(importersOf(/data-yaml(?:\.js)?$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
+    expect(importersOf(/data-yaml(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
+      'packages/resources/src/projection/data-extractor.ts',
+      'packages/resources/src/projection/data-yaml-tree.ts',
+    ]);
+    expect(importersOf(/data-yaml-tree(?:\.js)?$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
     expect(importersOf(/data-ini(?:\.js)?$/)).toEqual(['packages/resources/src/projection/data-extractor.ts']);
     expect(importersOf(/^ini$/)).toEqual(['packages/resources/src/projection/data-ini.ts']);
   });
 
-  it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the tsconfig parse, the ts extractor, the resolve step, the tsconfig step (for the version alone) and the TypeScript facade, nor either job but the parser loader, nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
+  it('no shipped src imports the vendored TypeScript but its loader, nor the loader but the compiler of an adopter\'s module, the closed TypeScript of maps, the tsconfig parse, the ts extractor, the resolve step, the tsconfig step (for the version alone) and the TypeScript facade, nor any of those jobs but the parser loader (and the ts extractor by the closed TypeScript), nor the ts extractor\'s siblings but the extractor (and the export walk, which reads the import walk)', () => {
     const vendored = [...importers].filter(([file, found]) => found.some((specifier) => isVendoredTypeScript(specifier, file)));
     expect(vendored.map(([file]) => file)).toEqual(['packages/resources/src/vendored-typescript.ts']);
     expect(importersOf(/vendored-typescript(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
+      CLOSED_TYPESCRIPT,
+      'packages/resources/src/modules/compile.ts',
       'packages/resources/src/projection/ts-extractor.ts',
       RESOLVE_STEP,
       'packages/resources/src/projection/tsconfig-parse.ts',
@@ -337,7 +362,9 @@ describe('only the parse worker\'s closure imports a parser', () => {
       'packages/resources/src/ts-facade.ts',
     ]);
     expect(importersOf(/tsconfig-parse(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
-    expect(importersOf(/ts-extractor(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
+    expect(importersOf(/ts-extractor(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([CLOSED_TYPESCRIPT, 'packages/resources/src/parser-loader.ts']);
+    expect(importersOf(/closed-typescript(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
+    expect(importersOf(/modules\/compile(?:\.js)?$/)).toEqual(['packages/resources/src/parser-loader.ts']);
     expect(importersOf(/ts-import-rows(?:\.js)?$/).sort((left, right) => left.localeCompare(right))).toEqual([
       'packages/resources/src/projection/ts-export-rows.ts',
       'packages/resources/src/projection/ts-extractor.ts',
@@ -345,6 +372,9 @@ describe('only the parse worker\'s closure imports a parser', () => {
     expect(importersOf(/ts-export-rows(?:\.js)?$/)).toEqual(['packages/resources/src/projection/ts-extractor.ts']);
   });
 });
+
+/** TypeScript as a map of scripts is given it. */
+const CLOSED_TYPESCRIPT = 'packages/resources/src/modules/closed-typescript.ts';
 
 /** The resolve step: the one main-thread importer of the vendored TypeScript's loader. */
 const RESOLVE_STEP = 'packages/resources/src/projection/ts-resolve-step.ts';
@@ -508,5 +538,6 @@ describe('the detector', () => {
     expect(parserImports("import yaml from 'yaml';\nwrite(`---\\n${yaml.stringify(x)}`);")).toEqual([]);
     expect(parserImports("import yaml from 'yaml';\nconst FENCE = /^---\\r?\\n/;")).toEqual(['yaml']);
     expect(parserImports("import yaml from 'yaml';\nif (s.startsWith('---\\n')) yaml.parse(s);")).toEqual(['yaml']);
+    expect(parserImports("import * as yaml from '@vibe-agent-toolkit/utils/yaml';\nif (s.startsWith('---\\n')) yaml.parse(s);")).toEqual(['@vibe-agent-toolkit/utils/yaml']);
   });
 });

@@ -687,12 +687,13 @@ arm: cold 6,140 / 4,961 ms → 5,228 / 4,281 ms, warm 3,509–3,812 ms → 3,354
 `git-tracker:initialize` falling from 132–159 ms to 57–64 ms as the second surface reads the first's
 snapshot instead of taking its own.
 
-**One admission per run.** Each file is read, keyed, parsed and admitted once per VAT process run,
-whichever phase asks. The verb opens the run (`withRunContext()` in
+**One admission per run.** Each file is keyed and admitted once per VAT process run, whichever
+phase asks; what is held and what is read again from git is
+[rule 4](./content-keying-and-git.md#decision-content-identity-is-per-source). The verb opens the run (`withRunContext()` in
 `packages/cli/src/utils/resource-loader.ts`, a `RunContext { population, registry, dispatcher }`),
 and every phase runner requires it; there is no ambient context. `RunPopulation`
 (`packages/resources/src/projection/run-population.ts`) holds one content cache, one
-`ParseDispatcher` memoized by content key (each key parsed once per run), the per-file admission
+`ParseDispatcher` shared by content key ([rule 4](./content-keying-and-git.md#decision-content-identity-is-per-source)), the per-file admission
 facts (blob facts or a not-admitted entry, by content key) shared across views, and each root's enumeration, done
 once. On a warm store hit a member is admitted from what the store holds (hydration):
 `packages/resources/src/projection/stored-admission.ts` decides per file between the stored blob
@@ -773,15 +774,16 @@ miss is a cold scan, never a wrong answer. The store itself is held to the same 
 
 **Trouble with the store slows a run and never fails it.** The first time the store fails (it is
 locked past its 5 s busy timeout, damaged, read-only, or the disk is full), the run says so once on
-stderr, naming the path, SQLite's error and what the operator can do, and goes on with the store off: every read misses and
-every write does nothing, so the answer and the exit code are a store-off run's, with one exception:
-files keep the content keys the run started with, so the `blob` column matches a healthy run with the
+stderr, naming the path, SQLite's error and what the operator can do, and goes on without it: every read misses and
+every write does nothing, so the answer and the exit code are a healthy run's. Files keep the content keys the run started with, so the `blob` column matches a healthy run with the
 store on (a git object name), not a store-off run's (a checksum of the bytes). Every use of the
 store goes through one wrapper (`forgivingStore` in
 [`forgiving-store.ts`](../../packages/cli/src/utils/forgiving-store.ts)), put on where the store is
 opened (`openCacheWith` in [`projection-store.ts`](../../packages/cli/src/utils/projection-store.ts)).
-`resources query` and `resources check` may have copied half their tables when it happens, so they
-populate once more with no store, before any of the caller's SQL has run. `vat validate` can say it
+`resources query` and `resources check` keep their row sets in a file, so they put them in a private
+one instead, computing them again if need be, before any of the caller's SQL has run (or in hand, up to
+64 MiB, when that file fails too)
+([the projection's design](./resource-projection.md), "A store that cannot keep the run's row sets"). `vat validate` can say it
 twice: its checks run in a process of their own.
 
 - **What counts as the store failing** is decided by `storeFaultOf`
@@ -989,12 +991,12 @@ job's parser has loaded; a cold worker's load runs on a clock of its own, `loadM
 from. A file is refused by its size before it is read (`readContentWithKey`; a lane parsing for
 a route reads through `readContentForParse`, under its dispatcher's cap), and the read hands on a
 `MeasuredContent` carrying that size, so nothing downstream re-measures it; content never read is
-measured as its UTF-8 bytes (`inMemoryContent`), and a ZIP entry by its declared size
+measured as its UTF-8 bytes (`keyContent`), and a ZIP entry by its declared size
 (`parseInputRefusal`). `ParseDispatcher.parse` refuses in-memory content before the cache is
 consulted, and `parseFrontmatter` refuses the whole content before it cuts out the block, so no
 lane parses part of an oversize document. A cache hit is held to the dispatcher's own output caps.)
-Time and heap breaches kill and replace the worker; stack and output breaches are reported by it.
-Either way the job rejects with `ParseLimitError`. A projection realization refused at the input cap
+Time and heap breaches kill and replace the worker; stack and output breaches are reported by it, and after a
+stack breach it is then ended and replaced, because its parser may keep what the overflow left. Either way the job rejects with `ParseLimitError`. A projection realization refused at the input cap
 is `contentState: 'oversize'` with no blob, reported as `RESOURCE_PARSE_LIMIT_EXCEEDED` like the
 registry lane's refusal of the same file. The projection lane refuses that one blob
 (`BLOB_PARSE_LIMIT_EXCEEDED`, a per-run code `storableBlobFacts` never stores); the registry lane
@@ -1070,8 +1072,8 @@ side (tree-shape caching vs. the blob-keyed tables).
 The cache stays lane-agnostic in shape, but its key is per source: in a run git keyed (the
 projection store on), each snapshot member is keyed by its git blob object id and read from git's
 object store, any other file by VAT's content key over its disk bytes, and the two need not agree for
-identical bytes. Each file is read and keyed at most once per run, shared by every lane. Caches are
-per machine kind.
+identical bytes. Each file is keyed at most once per run and read from disk at most once, shared by
+every lane; a snapshot member may be read again from git. Caches are per machine kind.
 
 ## 6. Follow-up work this document surfaces
 

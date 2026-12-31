@@ -34,17 +34,15 @@ export function packageSkillInRun(skillPath: string, options: Omit<PackageSkillO
  * @param skillPath - The SKILL.md
  * @param resourcesValidation - The resources validation config
  * @param packagingConfig - The skill's packaging config
- * @param context - Source or built
  * @returns The validation result
  */
 export function validateForPackagingInRun(
   skillPath: string,
   resourcesValidation: Parameters<typeof validateSkillForPackaging>[1],
   packagingConfig?: SkillPackagingConfig,
-  context: 'source' | 'built' = 'source',
 ): Promise<PackagingValidationResult> {
   return withSkillRegistries(safePath.resolve(skillPath, '..'), (registries) =>
-    validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, context, {
+    validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, 'source', {
       unreadable: 'refuse',
       outputs: [],
       checkUnreferencedFiles: false,

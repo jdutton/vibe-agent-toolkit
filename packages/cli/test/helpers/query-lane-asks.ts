@@ -5,10 +5,15 @@
 
 import { DatabaseSync } from 'node:sqlite';
 
+import type { ResourceCheck } from '@vibe-agent-toolkit/resources';
+import { safePath } from '@vibe-agent-toolkit/utils';
 import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
-import { vi } from 'vitest';
+import { afterAll, beforeAll, vi } from 'vitest';
 
+import { createProgressWriter, rowsWatchOf } from '../../src/commands/resources/check-progress.js';
+import { runOutcome } from '../../src/commands/resources/check.js';
+import { loadConfigCached } from '../../src/utils/config-loader.js';
 import { withQueriedProjection } from '../../src/utils/projection-query.js';
 import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
@@ -16,8 +21,8 @@ import { storeFilesUnder } from './projection-store-probe.js';
 
 /** The directories one owner (a test, or a suite) makes, removed together. */
 interface QueryLaneDirs {
-  /** A committed tree of files (root-relative path to content) in a fresh directory: its root. */
-  readonly plantTree: (files: Readonly<Record<string, string | Uint8Array>>) => string;
+  /** A committed tree of files (root-relative path to content) in a fresh directory, or in a `folder` of one: its root. */
+  readonly plantTree: (files: Readonly<Record<string, string | Uint8Array>>, folder?: string) => string;
   /** Point the lane at a fresh, empty store directory, until the environment is unstubbed. */
   readonly freshCache: () => string;
   /** Remove every directory made so far. */
@@ -33,8 +38,8 @@ export function queryLaneDirs(): QueryLaneDirs {
     return dir;
   };
   return {
-    plantTree: (files) => {
-      const root = writeCorpus(make('vat-stored-copy-tree-'), files);
+    plantTree: (files, folder = '.') => {
+      const root = writeCorpus(safePath.join(make('vat-stored-copy-tree-'), folder), files);
       commitTestFixture(root);
       return root;
     },
@@ -47,9 +52,25 @@ export function queryLaneDirs(): QueryLaneDirs {
   };
 }
 
-/** One answered run: what each statement returned, where the population came from, and whether it held every per-file row. */
+/** One tree for a whole suite, and its own store: both are made before its first test and removed after its last. */
+export function suiteTree(files: Readonly<Record<string, string>>): { readonly dirs: QueryLaneDirs; readonly root: () => string } {
+  const dirs = queryLaneDirs();
+  let root = '';
+  beforeAll(() => {
+    dirs.freshCache();
+    root = dirs.plantTree(files);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    dirs.removeAll();
+  });
+  return { dirs, root: () => root };
+}
+
+/** One answered run: what each statement returned, the findings of the routed files with no rows, where the population came from, and whether it held every per-file row. */
 interface Answered {
   readonly rows: readonly unknown[];
+  readonly findings: readonly unknown[];
   readonly population: string;
   readonly whole: boolean;
 }
@@ -59,12 +80,13 @@ interface Answered {
  *
  * @param root - The tree
  * @param statements - The SQL
- * @param options - Where the lane's warnings go, and which per-file rows the run reads
+ * @param options - Where the lane's warnings go, which per-file rows the run reads, what supervises it, and what is called before the first statement runs
  * @returns What the run answered, statement by statement
  */
-export async function askAll(root: string, statements: readonly string[], options: { warnings?: string[]; perFileRows?: 'all' | 'as-named' } = {}): Promise<Answered> {
+export async function askAll(root: string, statements: readonly string[], options: { warnings?: string[]; perFileRows?: 'all' | 'as-named'; watched?: Parameters<typeof withQueriedProjection>[0]['watched']; asking?: (projection: Parameters<Parameters<typeof withQueriedProjection>[1]>[3]) => void } = {}): Promise<Answered> {
   const noop = (): void => undefined;
   let answer: Answered | undefined;
+  let findings: Answered['findings'] = [];
   await withQueriedProjection(
     {
       root,
@@ -73,9 +95,11 @@ export async function askAll(root: string, statements: readonly string[], option
       logger: { info: noop, warn: (message) => options.warnings?.push(message), error: noop, debug: noop },
       statements,
       base: undefined,
+      watched: options.watched, onPopulated: ({ rowSetFindings }) => { findings = rowSetFindings; }, modulesPrinted: undefined,
     },
     (query, provenance, _extent, projection) => {
-      answer = { rows: statements.map((statement) => query(statement)), population: provenance.population, whole: 'astReferences' in projection };
+      options.asking?.(projection);
+      answer = { rows: statements.map((statement) => query(statement)), findings, population: provenance.population, whole: 'astReferences' in projection };
     },
   );
   if (answer === undefined) throw new Error('the query lane never ran its work');
@@ -107,4 +131,20 @@ export function onStore(cache: string, body: (database: DatabaseSync) => void): 
   } finally {
     database.close();
   }
+}
+
+type CheckRun = Awaited<ReturnType<typeof runOutcome>>;
+
+/** What a supervised run is told of its modules and its reduces, which a test that counts files looks past. */
+export const NO_MODULES = { moduleStarts: (): void => undefined, moduleEnds: (): void => undefined, reduceStarts: (): void => undefined, reduceEnds: (): void => undefined };
+
+/** What `vat resources check` finds at `root`, the logger's lines pushed on `shown`: its progress written to `progressLog`, and what its modules print kept in `printed`, where they are given. */
+export function checkRun(root: string, checks: Readonly<Record<string, ResourceCheck>>, shown: string[], only?: readonly string[], { progressLog, printed }: { readonly progressLog?: string; readonly printed?: string[] } = {}): Promise<CheckRun> {
+  const noop = (): void => undefined;
+  const show = (message: string): void => { shown.push(message); };
+  return runOutcome({
+    root, checks, only, base: undefined, logger: { info: show, warn: show, error: noop, debug: noop },
+    validation: loadConfigCached(root, 'source')?.resources?.validation, observed: printed === undefined ? undefined : { selected: noop, printed: (lines) => { printed.push(...lines); } },
+    onProgress: progressLog === undefined ? undefined : createProgressWriter({ progressLog }), watched: progressLog === undefined ? undefined : rowsWatchOf({ progressLog }),
+  });
 }

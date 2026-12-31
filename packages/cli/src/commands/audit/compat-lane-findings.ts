@@ -17,6 +17,8 @@ import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 interface UncheckedPath {
   readonly path: string;
   readonly reason: string;
+  /** The fix that works for this path, when it is not {@link NOT_CHECKED_FIX}. */
+  readonly fix?: string | undefined;
 }
 
 /** As much of the two rendered blocks as a finding is derived from. */
@@ -33,8 +35,8 @@ export interface CompatLaneAnswer {
 
 const NOT_CHECKED_FIX = 'Make the path readable and well-formed, then re-run; until then the compatibility and settings answers for this plugin do not cover it.';
 
-function notChecked(location: string, message: string): ValidationIssue {
-  return { code: 'COMPAT_NOT_CHECKED', severity: 'warning', message, location, fix: NOT_CHECKED_FIX };
+function notChecked(location: string, message: string, fix: string = NOT_CHECKED_FIX): ValidationIssue {
+  return { code: 'COMPAT_NOT_CHECKED', severity: 'warning', message, location, fix };
 }
 
 /** Every path either lane could not examine, once for each reason that was given for it. */
@@ -68,8 +70,8 @@ export function compatLaneIssues(pluginLocation: string, answer: CompatLaneAnswe
   }));
   const failed = 'analyzed' in answer.compatibility ? answer.compatibility.reason : undefined;
   // One reason that neither lane could run for the plugin is said once.
-  const unchecked = uncheckedPaths(answer).filter(({ path, reason }) => path !== pluginLocation || reason !== failed).map(({ path, reason }) =>
-    notChecked(path, `The compatibility and settings checks could not examine this path, so their answers for the plugin do not cover it: ${reason}`));
+  const unchecked = uncheckedPaths(answer).filter(({ path, reason }) => path !== pluginLocation || reason !== failed).map(({ path, reason, fix }) =>
+    notChecked(path, `The compatibility and settings checks could not examine this path, so their answers for the plugin do not cover it: ${reason}`, fix));
   if (failed === undefined) return [...conflicts, ...unchecked];
   return [...conflicts, notChecked(pluginLocation, `The compatibility analysis could not run for this plugin, so the run has no compatibility answer for it: ${failed}`), ...unchecked];
 }

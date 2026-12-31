@@ -5,8 +5,6 @@
  */
 
 import { DEFAULT_PARSE_LIMITS } from '../../src/parse-limits.js';
-import type { ParsePool } from '../../src/parse-pool.js';
-import type { TsRowsAnswer } from '../../src/projection/ts-extractor.js';
 import type { TsVariant } from '../../src/schemas/projection-ts.js';
 
 /**
@@ -45,16 +43,6 @@ export const JSX_NESTING: Nesting = { variant: 'tsx', open: '<i>', inner: 'x', c
  */
 export function nested({ open, inner, close }: Nesting, depth: number): string {
   return `export const v = ${open.repeat(depth)}${inner}${close.repeat(depth)};\n`;
-}
-
-/**
- * @param pool - The pool
- * @param text - One file
- * @param variant - Its variant
- * @returns Its extraction on the pool
- */
-export function tsOnPool(pool: ParsePool, text: string, variant: TsVariant = 'ts'): Promise<TsRowsAnswer> {
-  return pool.tsRows(variant, text, Buffer.byteLength(text, 'utf8'));
 }
 
 /**

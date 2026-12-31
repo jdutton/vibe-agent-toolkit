@@ -338,6 +338,27 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ## Packaging and build
 
+### A plugin whose `source` is a symbolic link fails the build when one of its skills links to its own file
+
+- **Severity:** Minor (loud: the build stops) · **Effort:** M · **User-visible:** yes
+- **Mechanism:** the project's registry does not follow a linked folder, so the skills of such a plugin are
+  not in it. They are copied without their links rewritten and without the files they link to.
+- **Reproduce:** `ln -s real plug`, a plugin with `source: plug`, and `real/skills/one/SKILL.md` linking to
+  `ref.md` beside it: `vat claude plugin build` reports `PACKAGED_BROKEN_LINK`. With `source: real` it passes.
+- **Where:** [`build.ts`](../../packages/cli/src/commands/claude/plugin/build.ts)
+- **Fix:** register a plugin's files under its folder's real path. Until then, name the real folder.
+
+### `vat claude marketplace validate` refuses a sound marketplace named through a symbolic link
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes (`RESOURCE_CHECK_BROKEN`, exit 1)
+- **Mechanism:** the walk compares each file's real path with the marketplace's. A file that is not there
+  (`hooks/hooks.json`, `.mcp.json`) has none, so it keeps the path typed and is taken to lie outside.
+- **Reproduce:** `ln -s project link`, then `vat claude marketplace validate link/dist/.claude/plugins/marketplaces/<name>`.
+- **Where:** `WalkBoundary.resolvesInside` in
+  [`validate.ts`](../../packages/cli/src/commands/claude/marketplace/validate.ts). `vat verify` gives the
+  phase a path relative to the folder it runs in, which has no link in it.
+- **Fix:** resolve the nearest parent that is there.
+
 ### `resource-compiler` imports `typescript` and does not declare it
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes, as a failed install in a strict layout
@@ -1069,6 +1090,25 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ## Git and crawl
 
+### With no config file, a folder opened through a link is its own project root
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (`data.root`, and every location)
+- **Mechanism:** with no config file the root is the top of the repository, found by the folders of the path
+  typed. The folders above a link are not in the repository, so the root is the link itself.
+- **Reproduce:** `ln -s repo/in link`, no config: `vat resources validate repo/in` has the root `repo` and names
+  `in/docs/a.md`; `vat resources validate link` has the root `link` and names `docs/a.md`.
+- **Where:** `findProjectRoot` in [`project-utils.ts`](../../packages/utils/src/io/fs/project-utils.ts)
+- **Fix:** find the top as `gitFindRoot` does. Until then, name the folder's own path, or add a config file.
+
+### A `!` glob in the `data` or `ts` routes chooses nearly every file
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, as rows of files nobody chose
+- **Mechanism:** the matcher takes a leading `!` for every path but those, and the globs of a list are joined by
+  "or". `include: ['src/**', '!src/a.json']` therefore routes every file of the kinds `data` reads, `src/a.json`
+  too; in `exclude` it routes nearly every file away. `resources.maps` and `unmapped` refuse such a glob.
+- **Where:** [`router.ts`](../../packages/resources/src/projection/router.ts) (`compileGlobs`)
+- **Fix:** refuse it in every glob list of `resources.extractors`, as `MapGlobSchema` does.
+
 ### A real repository with no `git` on `PATH` fails the whole scan
 
 - **Severity:** Important · **Effort:** M · **User-visible:** yes (exit 2, zero findings)
@@ -1115,7 +1155,8 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   by name inside it, leave git's snapshot, and so the tree key, unchanged; the warm hit serves the
   extent without the file. A run whose statements name `git_content` or a `tsconfig_*` relation
   is checked (`GitCrawlSource.assertListable`, one counted `git.listings`) and refuses as the cold
-  crawl would. Every other store-served run is not, and the check runs only on the git crawl
+  crawl would. Every other store-served run is not (a run whose statements name a map's tables, or only
+  `data__*` or `ts__*` relations, is among them: the file reaches no map and no routes table names it), and the check runs only on the git crawl
   source, so a forced filesystem crawl is not checked either.
 - **Reproduce:** reproduced for the checked relations by `git-content.system.test.ts` with the
   check removed (POSIX). For any other statement: run `vat resources query 'SELECT path FROM
@@ -1254,6 +1295,20 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   written with the rows and checked when they are read or copied; one that does not match is damage, and
   takes the path damage takes today. Measure what checking it adds to a warm run first.
 
+### A SIGKILL or a crash of an unsupervised query leaves its private file behind
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes (disk space in the temporary directory, not answers)
+- **Mechanism:** a run whose store pushed its rows out, or failed, keeps them in a
+  `vat-private-store-*` directory under the temporary directory, and deletes it as it ends. A SIGKILL,
+  the kernel's out-of-memory killer included, runs none of its code, nor does a crash of the process,
+  such as Node running out of heap. A supervised run's directory lies
+  in its supervisor's, which removes it; `vat resources query` with no `--budget`, and `--budget 0`,
+  have no supervisor. Neither `vat cache clear` nor `vat cache prune` looks there.
+- **Reproduce:** SIGKILL the run in `private-store-ended.system.test.ts` in place of the SIGTERM.
+- **Where:** `withPrivateStore` in
+  [`private-store.ts`](../../packages/cli/src/utils/private-store.ts)
+- **Fix:** have `vat cache prune` remove the directories no process holds the store lock of.
+
 ### A cache root inside the scanned tree can make a store in use look free
 
 - **Severity:** Minor · **Effort:** M · **User-visible:** yes (a run can lose its store; the answer stands)
@@ -1325,23 +1380,29 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** `gitTreeKey` in [`git-tree-key.ts`](../../packages/utils/src/git-tree-key.ts)
 - **Fix:** closed when each submodule is read as its own repository, its own snapshot and tree key folded into the superproject's key. The hazard-register row stays accepted until then.
 
-### A cold membership or build run holds every non-ignored file's bytes in memory
+### A run that reads files from disk holds every one's text until it ends
 
 - **Blocks:** the stable tag
 - **Severity:** Important · **Effort:** M · **User-visible:** yes (memory, not answers)
-- **Mechanism:** `RunContentCache` holds every entry for the whole run and evicts nothing; what
-  bounded it was not keying bytes nobody reads. Membership now asks the query lane's question, so a
-  cold `vat resources scan`/`validate`, `vat skills validate`/`build`, `vat claude plugin build` or
-  `vat rag index` keys, and therefore holds, the decoded bytes of every non-ignored file in the
-  tree. Peak memory grows with the corpus, not with what the verb reads.
-- **Reproduce:** on a large committed tree, run `vat resources validate` with an empty store and
-  watch peak RSS; it scales with the tree's total text size.
-- **Where:** the "Memory" paragraph of
-  [`content-cache.ts`](../../packages/resources/src/projection/content-cache.ts);
-  `resourceContributors` in
-  [`resource-population.ts`](../../packages/resources/src/projection/resource-population.ts)
-- **Fix:** release an entry's bytes once its blob facts are derived (the key stays), or derive
-  blob facts streaming per file. Measure with the lab before and after.
+- **Mechanism:** a file read from disk may be rewritten during the run, so `RunContentCache` and
+  `ParseDispatcher` hold its text and its parse for the whole run (`isHeldForRun`). A run over a
+  repository with the store on reads tracked files from git and holds neither. A run that reads from
+  disk still holds all it reads, and it keys every file that is not ignored: `vat skills build`,
+  `vat skills package`, `vat claude plugin build`, `vat skill test run`, `vat rag index` and `vat audit`
+  (the verbs `RUN_MEMBER_BYTES` in [`run-lanes.ts`](../../packages/cli/src/utils/run-lanes.ts) reads from
+  disk), and any verb with the store off or outside a repository. Its peak memory grows with the tree's text. So does what any run holds of a
+  tree's untracked files whose keys do not come from git.
+- **Also:** a cold run holds the rows of every file until it writes them, on every lane, so its peak
+  still grows with the number of references and sections in the tree, far more slowly than its text.
+- **Reproduce:** on a large committed tree, run `vat resources validate` with
+  `VAT_PROJECTION_STORE=off` and an empty cache and watch peak RSS; it scales with the tree's total
+  text size.
+- **Where:** `isHeldForRun` in [`content-key.ts`](../../packages/resources/src/content-key.ts); the
+  "Memory" paragraph of
+  [`content-cache.ts`](../../packages/resources/src/projection/content-cache.ts); `runBlobStage` in
+  [`merge.ts`](../../packages/resources/src/projection/merge.ts)
+- **Fix:** for the text, a second read from disk that is hashed and refused when the file changed. For
+  the rows, file them in batches as they are derived. Neither is designed.
 
 ### `vat inventory` and the resources verbs evict each other's stored population
 
@@ -1533,6 +1594,14 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   not only `lfs`) from members, so it is read and keyed from disk.
 
 ## Windows
+
+### A project on a `subst` or mapped drive, trusted by a `safe.directory` entry, is untested
+
+- **Severity:** Unknown (no test host has one) · **Effort:** S · **User-visible:** on Windows only
+- **Mechanism:** git is asked about a folder by its real path, which on such a drive is another drive or a
+  share. An entry that names the drive letter may not match it, and git would then refuse the repository.
+- **Where:** `gitFolderOf` in [`git-root.ts`](../../packages/utils/src/io/git/git-root.ts)
+- **Fix:** run it on Windows with an entry of each spelling.
 
 ### A schema bare specifier behind a junction to a share is resolved by Node before VAT refuses it
 
@@ -1854,6 +1923,39 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Fix:** upstream, collect the merges and apply them in one pass, as 4.0.3 already does for line
   suffixes (`micromark-util-edit-map`); then raise the `micromark` range. A `patchedDependencies`
   entry would fix this repository's own tree only, never an adopter's install.
+
+## Queries and checks
+
+### On Node 22 a check or a query is given a text only up to its first NUL
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes, a text shorter than it is, with no error
+- **Mechanism:** `node:sqlite` of Node 22 ends a text it returns at the first NUL; Node 24 returns it whole. The rows
+  of a reduce's statements are judged in SQL and refused (`refusingNuls`); those of a check or a query are not.
+- **Reproduce:** `vat resources query "SELECT 'a' || char(0) || 'b' AS x"` gives `a` on Node 22.
+- **Where:** [`sql-gate.ts`](../../packages/projection-sqlite/src/sql-gate.ts) (`runGated`)
+- **Fix:** judge the columns of those statements too, or require a Node that returns such a text whole.
+
+## Maps
+
+### A file whose path holds a line break reaches no map
+
+- **Severity:** Minor · **Effort:** M · **User-visible:** yes
+- **Mechanism:** the listing of a tree leaves such a path out, and a glob's `**` crosses no line break. The
+  credentials rule replaces line breaks before it matches; `include`, `exclude` and `unmapped` do not.
+- **Reproduce:** commit a file whose name holds a line break, under a map with `include: ['**']`: the map's
+  routes table does not name it, and no finding does.
+- **Where:** [`router.ts`](../../packages/resources/src/projection/router.ts) (`compileGlobs`)
+- **Fix:** list such paths, and have every path glob match across a line break.
+
+### Tracked files under `.claude/worktrees` reach no map
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** the population leaves `.claude/worktrees` out as other checkouts of the repository, whether
+  git tracks a file there or not, and maps are given only what the population holds.
+- **Reproduce:** `git add -f .claude/worktrees/a.txt` under a map with `include: ['**']`: the map's routes
+  table does not name it, and no finding does.
+- **Where:** [`file-crawler.ts`](../../packages/utils/src/io/fs/file-crawler.ts) (the paths no crawl enters)
+- **Fix:** leave out only what git does not track there, or report each tracked file left out.
 
 ## Docs
 

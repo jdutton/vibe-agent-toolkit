@@ -14,6 +14,7 @@
     { "path": "./packages/resource-compiler" },
     { "path": "./packages/resources" },
     { "path": "./packages/schema" },
-    { "path": "./packages/utils" }
+    { "path": "./packages/utils" },
+    { "path": "./packages/vibe-agent-toolkit" }
   ]
 }

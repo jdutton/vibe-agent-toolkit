@@ -33,6 +33,7 @@ const RagIndexDataSchema = z.strictObject({
   resourcesSkipped: count,
   resourcesEmpty: count,
   resourcesUpdated: count,
+  resourcesWithheld: count,
   chunksCreated: count,
   chunksDeleted: count,
 });

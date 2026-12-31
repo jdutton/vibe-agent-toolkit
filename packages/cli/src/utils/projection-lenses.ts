@@ -16,6 +16,7 @@
 import {
   DERIVED_TABLES,
   gitContentDemanded,
+  fileTextColumns,
   isProjectionTable,
   queryableRelationNames,
   relationsNamedBy,
@@ -70,6 +71,16 @@ export interface LensRefusal {
   readonly path?: string;
 }
 
+/** Why one statement is not run. */
+export interface StatementRefusal {
+  readonly refusal: LensRefusalCode;
+  readonly message: string;
+  /** The file it is about, relative to its root; undefined when it is about no one file. */
+  readonly path?: string | undefined;
+  /** Whether the statement is wrong as it is written, and not over what it reads. */
+  readonly isStatementsFault: boolean;
+}
+
 /** What evaluating one lens produced: its rows, or why it has none. */
 export type LensOutcome = LensEvaluation | LensRefusal;
 
@@ -113,6 +124,8 @@ export interface ProjectionLens {
    * CLEAR the first's rows — `writeDerived` replaces a relation's contents.
    */
   readonly relations: readonly DerivedTableName[];
+  /** Whether its rows are made of what documents say: a listed document, which nothing reads, is missing from them. */
+  readonly readsDocuments: boolean;
   /**
    * Produce the rows.
    *
@@ -128,6 +141,7 @@ export interface ProjectionLens {
 export const AUTHORED_LINK_LENS: ProjectionLens = {
   name: 'authored-link',
   relations: ['lensContexts', 'edges', 'edgeResolutions'],
+  readsDocuments: true,
   evaluate: ({ projection }) => ({ rows: evaluateAuthoredLenses(projection), population: null }),
 };
 
@@ -135,6 +149,7 @@ export const AUTHORED_LINK_LENS: ProjectionLens = {
 export const CLAUDE_CONTEXT_LENS: ProjectionLens = {
   name: 'claude-context',
   relations: ['claudeContextChains', 'claudeContextLoads'],
+  readsDocuments: true,
   evaluate: ({ root, populationRun, cache, logger }) => evaluateClaudeContextLens({ root, run: populationRun, cache, logger }),
 };
 
@@ -142,7 +157,8 @@ export const CLAUDE_CONTEXT_LENS: ProjectionLens = {
 export const CHANGED_FILES_LENS: ProjectionLens = {
   name: 'changed-files',
   relations: ['changedFiles'],
-  evaluate: ({ root, base }) => evaluateChangedFilesLens(root, base),
+  readsDocuments: false,
+  evaluate: ({ root, base, populationRun }) => evaluateChangedFilesLens(populationRun.content.rootOf(root), base),
 };
 
 /** Every lens the query lane can evaluate, in evaluation order. */
@@ -268,6 +284,17 @@ const PATH_RELATIONS: ReadonlySet<string> = new Set(
  */
 export function readsPathsOnly(statements: readonly string[]): boolean {
   return [...namedRelations(statements)].every((name) => PATH_RELATIONS.has(name));
+}
+
+/** The relations whose rows are made of what documents say, by SQL name: every table that declares a column of a file's text, whatever its rows are keyed on, and the lenses that read them. */
+const DOCUMENT_RELATIONS: ReadonlySet<string> = new Set([
+  ...storedRelationSpecs().filter(isProjectionTable).filter((spec) => fileTextColumns(spec).length > 0).map((spec) => spec.name),
+  ...PROJECTION_LENSES.filter((lens) => lens.readsDocuments).flatMap(lensRelationNames),
+]);
+
+/** Whether a statement's answer can lack a listed document's part: it names a relation made of what documents say. */
+export function readsDocuments(statements: readonly string[]): boolean {
+  return [...namedRelations(statements)].some((name) => DOCUMENT_RELATIONS.has(name));
 }
 
 /**

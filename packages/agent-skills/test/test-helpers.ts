@@ -8,6 +8,7 @@ import { registerScratchTmpdir, setupSyncTempDirSuite } from '@vibe-agent-toolki
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { z } from 'zod';
 
+import { PackagedOutput } from '../src/post-build-checks.js';
 import { packageSkill, packageSkillInto, type PackageSkillOptions, type PackageSkillResult } from '../src/skill-packager.js';
 import type { SkillTextRun } from '../src/skill-text-lane.js';
 import {
@@ -141,7 +142,7 @@ export function validateForPackagingInRun(
   shared: Partial<Omit<SkillValidationSharedContext, 'registries'>> = {},
 ): Promise<PackagingValidationResult> {
   return withSkillRegistries(path.dirname(skillPath), (registries) =>
-    validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, context, {
+    validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, context === 'source' ? context : new PackagedOutput(path.dirname(skillPath), registries.dispatcher, new Map()), {
       unreadable: 'refuse',
       outputs: [],
       checkUnreferencedFiles: false,

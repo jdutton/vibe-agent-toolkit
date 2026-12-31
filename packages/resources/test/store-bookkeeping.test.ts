@@ -4,9 +4,11 @@
  * measures what the row written measured. And the bookkeeping declaration: one ledger per tier.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { STORE_BOOKKEEPING_TABLES, storedRowBytes } from '../src/projection/store-bookkeeping.js';
+import { rowSetIdOf } from '../src/projection/row-set-id.js';
+import { STORE_BOOKKEEPING_TABLES, rowSetKeyRowBytes, storedRowBytes } from '../src/projection/store-bookkeeping.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 describe('storedRowBytes', () => {
   it('counts a string by its UTF-8 bytes, not its code units', () => {
@@ -33,6 +35,28 @@ describe('storedRowBytes', () => {
   });
 });
 
+describe('rowSetKeyRowBytes', () => {
+  const { rowSetKeys } = STORE_BOOKKEEPING_TABLES;
+  const { columns } = rowSetKeys;
+  const [ID, STAMP] = [rowSetIdOf(testKeyed('a', 'none').key, 'data', 'json'), '2026-01-01T00:00:00.000Z'];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('counts every column the ledger declares, one added later included', () => {
+    const bytes = rowSetKeyRowBytes(ID, STAMP);
+    expect(bytes).toBe(storedRowBytes([1, 2, ID.contentKey, ID.variant, STAMP, 3]));
+    vi.spyOn(rowSetKeys, 'columns', 'get').mockReturnValue([...columns, { name: 'later', type: 'INTEGER' }]);
+    expect(rowSetKeyRowBytes(ID, STAMP)).toBe(bytes + 8);
+  });
+
+  it('refuses a text column it has no value for', () => {
+    vi.spyOn(rowSetKeys, 'columns', 'get').mockReturnValue([...columns, { name: 'later', type: 'TEXT' }]);
+    expect(() => rowSetKeyRowBytes(ID, STAMP)).toThrow(/"later"/u);
+  });
+});
+
 describe('STORE_BOOKKEEPING_TABLES', () => {
   it('declares the blob ledger, numbered by SQLite and unique by content key', () => {
     expect(STORE_BOOKKEEPING_TABLES.blobKeys).toStrictEqual({
@@ -49,20 +73,38 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
     });
   });
 
-  it('declares the row-set ledger, numbered by SQLite and unique by the three fields of a row-set id', () => {
+  it('declares the instances apart from the row-set ledger, one row for each whole set of an instance\'s fields', () => {
+    expect(STORE_BOOKKEEPING_TABLES.rowSetInstances).toStrictEqual({
+      name: 'row_set_instances',
+      columns: [
+        { name: 'instanceId', type: 'INTEGER' },
+        { name: 'instance', type: 'TEXT' },
+        { name: 'parametersDigest', type: 'TEXT' },
+        { name: 'codeDigest', type: 'TEXT' },
+        { name: 'tablesDigest', type: 'TEXT' },
+        { name: 'runtimeDigest', type: 'TEXT' },
+        { name: 'mapsBelowDigest', type: 'TEXT' },
+      ],
+      primaryKey: ['instanceId'],
+      autoIncrement: true,
+      unique: ['instance', 'parametersDigest', 'codeDigest', 'tablesDigest', 'runtimeDigest', 'mapsBelowDigest'],
+    });
+  });
+
+  it('declares the row-set ledger, numbered by SQLite and unique by its instance\'s number and the rest of a row-set id', () => {
     expect(STORE_BOOKKEEPING_TABLES.rowSetKeys).toStrictEqual({
       name: 'row_set_keys',
       columns: [
         { name: 'rowSetId', type: 'INTEGER' },
+        { name: 'instanceId', type: 'INTEGER' },
         { name: 'contentKey', type: 'TEXT' },
-        { name: 'instance', type: 'TEXT' },
         { name: 'variant', type: 'TEXT' },
         { name: 'writtenAt', type: 'TEXT' },
         { name: 'bytes', type: 'INTEGER' },
       ],
       primaryKey: ['rowSetId'],
       autoIncrement: true,
-      unique: ['contentKey', 'instance', 'variant'],
+      unique: ['instanceId', 'contentKey', 'variant'],
     });
   });
 
@@ -92,6 +134,6 @@ describe('STORE_BOOKKEEPING_TABLES', () => {
   });
 
   it('holds exactly the ledgers, the extent groups and the reduce documents', () => {
-    expect(Object.keys(STORE_BOOKKEEPING_TABLES)).toStrictEqual(['extents', 'extentGroups', 'extentTreeGroups', 'blobKeys', 'rowSetKeys', 'reduceKeys', 'reduceDocuments']);
+    expect(Object.keys(STORE_BOOKKEEPING_TABLES)).toStrictEqual(['extents', 'extentGroups', 'extentTreeGroups', 'blobKeys', 'rowSetInstances', 'rowSetKeys', 'reduceKeys', 'reduceDocuments']);
   });
 });

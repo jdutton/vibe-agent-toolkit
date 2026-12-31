@@ -7,16 +7,17 @@
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { keyContent } from '../src/content-key.js';
-import { NO_DATA_STAGE_SEAMS, runDataStageWithReads, type RowSetDemand, type DataStageSeams } from '../src/projection/data-stage.js';
+import { NO_DATA_STAGE_SEAMS, runDataStageWithReads, type DataStageSeams } from '../src/projection/data-stage.js';
 import type { DeclaredAnswer, DeclaredPair, DeclaredReads } from '../src/projection/declared-reads.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor, tsRoutingFor } from '../src/projection/router.js';
-import type { RowSetId } from '../src/projection/row-set-id.js';
+import { BUILT_IN_DIGESTS, type RowSetId } from '../src/projection/row-set-id.js';
+import { ROW_SET_INSTANCES, type RowSetDemand } from '../src/projection/row-set-instances.js';
 import type { RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
 import type { TsVariant } from '../src/schemas/projection-ts.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
@@ -24,7 +25,7 @@ import { stage, staged, stageInput, type Realized, type StageOptions } from './h
 
 /** The declared-reads handle of a stage run over `files`, failing when the stage did not stage. */
 async function stageReads(files: readonly Realized[], options: StageOptions = {}): Promise<(declared: readonly DeclaredPair[]) => DeclaredReads> {
-  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options));
+  const { result, declaredReads } = await runDataStageWithReads(stageInput(files, options), ROW_SET_INSTANCES);
   staged(result);
   if (declaredReads === undefined) throw new Error('a staged answer carries a handle');
   return declaredReads;
@@ -125,7 +126,7 @@ describe.each(ARMS)('declared reads ($name)', ({ handle }) => {
     for (const [answer, path] of [[root, PACKAGE], [member, MEMBER], [tsconfig, TSCONFIG]] as const) {
       if (answer?.state !== 'present') throw new Error(`expected ${path} present, got ${JSON.stringify(answer)}`);
       expect(Object.keys(answer.rows).sort((a, b) => a.localeCompare(b))).toStrictEqual(['dataDocuments', 'dataNodes']);
-      const blob = keyContent(FILES.find((file) => file.path === path)?.text ?? '', 'none').key;
+      const blob = testKeyed(FILES.find((file) => file.path === path)?.text ?? '', 'none').key;
       expect(answer.rows.dataNodes.length).toBeGreaterThan(0);
       expect(answer.rows.dataNodes.every((row) => row.blob === blob && row.variant === answer.pair.variant)).toBe(true);
     }
@@ -248,7 +249,7 @@ describe.each(TS_ARMS)('declared reads over ts pairs ($name)', ({ store }) => {
     const declared = [tsPair(TS_OK)];
     const [answer] = await (await handle(declared)).read(declared, { tables: ['tsFiles', 'tsImports'] });
     if (answer?.state !== 'present') throw new Error(`expected present, got ${JSON.stringify(answer)}`);
-    const blob = keyContent(TS_FILES[0]?.text ?? '', 'none').key;
+    const blob = testKeyed(TS_FILES[0]?.text ?? '', 'none').key;
     expect(answer.rows.tsFiles).toHaveLength(1);
     expect(answer.rows.tsImports.map((row) => row.specifier)).toStrictEqual(['./b']);
     expect(answer.rows.tsImports.every((row) => row.blob === blob && row.variant === 'ts')).toBe(true);
@@ -348,5 +349,36 @@ describe('declared reads: a file a collection claims', () => {
     const declared = [pair(CLAIMED)];
     const [answer] = await (await stageReads(claimFiles, { routing: claiming(false) }))(declared).read(declared, { tables: ['dataNodes'] });
     expect(answer).toMatchObject({ state: 'absent', code: 'DATA_REQUEST_UNROUTED' });
+  });
+});
+
+/** A `ts` file and a second of the same bytes, beside {@link FILES}: what `ts_imports` and a `ts` pair are read from. */
+const WITH_TS: readonly Realized[] = [...FILES, { path: 'src/a.ts', text: 'import \'./b.js\';\n' }, { path: 'src/deep/a.ts', text: 'import \'./b.js\';\n' }];
+
+/** The digests of the one run below whose instances are not the built-in ones. */
+const OTHER_DIGESTS = { parametersDigest: 'p', codeDigest: 'c', tablesDigest: 't', runtimeDigest: 'r', mapsBelowDigest: 'm' };
+
+describe.each([
+  ['store off', () => ({})],
+  ['store on', () => ({ store: new FakeFactStore(WIDE_STORE_BUDGETS) })],
+] as const)('an instance\'s row sets are read by the ids the stage gave them (%s)', (_name, backing) => {
+  it('whatever their digests: ts_imports, a declared read and a declared identity', async () => {
+    const declared = [pair(PACKAGE), pair(TSCONFIG), { root: ROOT_ID, path: 'src/a.ts', instance: 'ts', variant: 'ts' }] as const;
+    /** What a run whose instances carry `digests` answers of the three. */
+    const answersUnder = async (digests: typeof OTHER_DIGESTS) => {
+      const descriptors = ROW_SET_INSTANCES.map((descriptor) => ({ ...descriptor, ...digests }));
+      const run = await runDataStageWithReads(stageInput(WITH_TS, { ...backing(), demand: { ...ROUTES_ONLY, tsRoutes: true, tsImports: true } }), descriptors);
+      const handle = run.declaredReads?.(declared);
+      return {
+        imports: staged(run.result).derived.tsImports,
+        read: await handle?.read(declared, { tables: ['dataFiles', 'tsFiles'] }),
+        identities: [...await handle?.identify(declared) ?? []].map(([, identity]) => identity.split('\0').slice(2, -1)),
+      };
+    };
+    const [builtIn, other] = [await answersUnder(BUILT_IN_DIGESTS), await answersUnder(OTHER_DIGESTS)];
+    expect(builtIn.imports?.map(({ path, lexicalTarget }) => [path, lexicalTarget])).toStrictEqual([['src/a.ts', 'src/b.js'], ['src/deep/a.ts', 'src/deep/b.js']]);
+    expect(other.imports).toStrictEqual(builtIn.imports);
+    expect(other.read).toStrictEqual(builtIn.read);
+    expect(other.identities).toStrictEqual(declared.map(() => Object.values(OTHER_DIGESTS)));
   });
 });

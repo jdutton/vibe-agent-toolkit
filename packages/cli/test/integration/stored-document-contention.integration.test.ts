@@ -28,6 +28,7 @@ import { chmodSync, writeFileSync } from 'node:fs';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, defaultStoreDirectory, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
 import { NO_POPULATION_CLAIMS } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { detachGitEnv } from '@vibe-agent-toolkit/utils/testing';
@@ -120,7 +121,7 @@ async function askUnderLock(root: string): Promise<{ answer: unknown; unopened: 
     const holder = await holdWriteLock();
     let answer: unknown;
     try {
-      answer = await run.population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
+      answer = await run.population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown'));
     } finally {
       await holder.release();
     }
@@ -185,7 +186,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a sto
     const unopenedBefore = readWorkCounters()['skillText.storeUnopened'];
 
     const answer = await withRunContext({ verb: 'resources validate', projectionStore: 'on-demand', root, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
-      run.population.source.storedDocument(safePath.join(root, SKILL), 'markdown'));
+      run.population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown')));
 
     expect(answer).toBeUndefined();
     expect(readWorkCounters()['skillText.storeUnopened'] - unopenedBefore, 'the question counted its failed opening').toBe(1);

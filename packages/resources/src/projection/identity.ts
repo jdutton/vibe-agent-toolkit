@@ -7,28 +7,16 @@
  */
 
 import { createHash } from 'node:crypto';
+import { basename, dirname } from 'node:path';
+
 
 import { linkResolutionFault, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { type GitTracker } from '@vibe-agent-toolkit/utils/git';
-import { realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
+import { realpathNativeSync, walkedPlaceSync } from '@vibe-agent-toolkit/utils/io';
+import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
 /** Hex characters kept from a SHA-256 digest. 128 bits — collision-free at any corpus size. */
 const ID_HEX_LENGTH = 32;
-
-/**
- * Stable identifier for a corpus root.
- *
- * A hash rather than the path itself: `roots.path` already carries the absolute
- * path for anyone who needs it, and an id derived from the real path stays
- * stable across two runs that spell the same root differently (a trailing
- * separator, a symlinked home).
- *
- * @param absoluteRootPath - Absolute path the corpus was crawled from
- * @returns Opaque root id, `root-` prefixed
- */
-export function rootIdFor(absoluteRootPath: string): string {
-  return rootIdForReal(resolveRootPath(absoluteRootPath));
-}
 
 /**
  * A corpus root reduced to the one spelling everything else is derived from.
@@ -50,6 +38,161 @@ export function resolveRootPath(absoluteRootPath: string): string {
   const root = safePath.resolve(absoluteRootPath);
   // The root is the operator's own input: its own `within`.
   return realPathOrSelf(root, root);
+}
+
+/**
+ * Where a file really lies: links followed, or as near to it as the filesystem says. Read off the run's one walk of the
+ * tree, at a fifth of a `realpath`; that is asked when the walk fails, and of a spelling the disk may hold another way.
+ */
+export function realPlaceOf(absolutePath: string, root: RunRoot | undefined): string {
+  const path = safePath.resolve(absolutePath);
+  return walkOf(path, root) ?? realPathOrSelf(path, treeOf(path, root));
+}
+
+/** The tree a path's links are read beneath: its root, or its own folder outside that. */
+function treeOf(path: string, root: RunRoot | undefined): string {
+  return root === undefined || relativeEscapesRoot(safePath.relative(root.real, path)) ? safePath.resolve(path, '..') : root.real;
+}
+
+/** Where the walk of a path's links ends, unless it fails or only the disk can say what that place is called. */
+function walkOf(absolutePath: string, root: RunRoot | undefined): string | undefined {
+  const path = safePath.resolve(absolutePath);
+  if (mayBeSpeltAnotherWay(path, root)) return undefined;
+  const end = tryWalk(path, treeOf(path, root));
+  return end === undefined || mayBeSpeltAnotherWay(end, root) ? undefined : end;
+}
+
+/**
+ * Whether the disk may hold a path by another spelling than a change of case: a name Windows cut short (`ENV~1.MD`), or a
+ * letter a Mac's disk takes for others (a sharp s for `ss`). The root is not looked at: its spelling is the disk's own.
+ */
+function mayBeSpeltAnotherWay(path: string, root: RunRoot | undefined): boolean {
+  return /[~\u0080-\uFFFF]/.test(root === undefined ? path : safePath.relative(root.real, path));
+}
+
+/** Where one path really lies, as {@link lookUpPlace} found it: only that makes one, so holding one is having looked. */
+class LookedUpPlace {
+  readonly #absolutePath: string;
+  readonly #real: string;
+  /** Where the walk of its links ended, for a later call that would walk them again; nothing when it did not end at a file. */
+  readonly walkedTo: string | undefined;
+
+  constructor(absolutePath: string, root: RunRoot | undefined) {
+    this.#absolutePath = absolutePath;
+    this.walkedTo = walkOf(absolutePath, root);
+    this.#real = this.walkedTo ?? realPlaceOf(absolutePath, root);
+  }
+
+  /** Where `absolutePath` really lies, or nothing when this is said of another path. */
+  realPlaceOf(absolutePath: string): string | undefined {
+    return absolutePath === this.#absolutePath ? this.#real : undefined;
+  }
+}
+export type { LookedUpPlace };
+
+/** {@link realPlaceOf}, kept: for a run that asks about one file more than once. */
+export function lookUpPlace(absolutePath: string, root: RunRoot | undefined): LookedUpPlace {
+  return new LookedUpPlace(absolutePath, root);
+}
+
+/**
+ * Where one path really lies by the OS's own word, for a lane that reads the file there: making one is asking, so holding
+ * one is having asked, and what is read is what was judged. A path that names nothing, or a link refused, throws.
+ */
+class ResolvedPlace {
+  readonly path: string;
+  readonly real: string;
+
+  constructor(path: string, within: string) {
+    this.path = path;
+    this.real = realpathNativeSync(path, within);
+  }
+
+  /** Where `absolutePath` really lies, or nothing when this is said of another path. */
+  realPlaceOf(absolutePath: string): string | undefined {
+    return absolutePath === this.path ? this.real : undefined;
+  }
+}
+export type { ResolvedPlace };
+
+export function resolvePlace(path: string, within: string): ResolvedPlace {
+  return new ResolvedPlace(path, within);
+}
+
+/** {@link walkedPlaceSync}, or nothing when the OS refuses: as {@link tryRealPath} has it. */
+function tryWalk(path: string, within: string): string | undefined {
+  try {
+    return walkedPlaceSync(path, within);
+  } catch (error) {
+    linkResolutionFault(error);
+    return undefined;
+  }
+}
+
+declare const SETTLED: unique symbol;
+
+/** A path as {@link resolveRootPath} gave it: links followed, one spelling whichever way it was reached. */
+export type RealPath = string & { readonly [SETTLED]: true };
+
+/**
+ * A root as the run was asked for it, before `RunContentCache.rootOf` settles it. A {@link RealPath} is
+ * refused: it has lost the path typed, which can be what makes a file under it a credentials file.
+ */
+export type AskedRoot = string & { readonly [SETTLED]?: never };
+
+/**
+ * A root as a run holds it. Files are found, keyed and read under {@link real}. {@link typed} is for what a user reads,
+ * and for a rule that judges a file by the folders above it, which a link can hide in either spelling.
+ */
+export interface RunRoot {
+  /** The id its projection rows carry. */
+  readonly id: string;
+  readonly real: RealPath;
+  /** Absolute, as the caller spelled it. */
+  readonly typed: string;
+}
+
+/** The one maker of a {@link RunRoot}. A `realpath`: a run asks through `RunContentCache.rootOf`, or before it has one through the CLI's `settledRoot`, and each asks once. */
+export function runRootOf(typed: string): RunRoot {
+  const real = resolveRootPath(typed) as RealPath;
+  return { id: rootIdForReal(real), real, typed: safePath.resolve(typed) };
+}
+
+/** Whether the path at `start` to `end` is a whole one, and not part of a longer folder name or of a longer path. */
+function isWholePath(text: string, start: number, end: number): boolean {
+  return !/[\p{L}\p{N}._/-]$/u.test(text.slice(0, start)) && !/^\.*[\p{L}\p{N}_+~@-]/u.test(text.slice(end));
+}
+
+/** A message about the run's root with the path the user typed in place of the real one, whichever separator it uses. */
+export function asTyped({ real, typed }: RunRoot, message: string): string {
+  if (real === typed) return message;
+  const text = toForwardSlashAnyPlatform(message);
+  // The longer first: a link may lie inside the folder it leads to, and its own path is left as it is.
+  const spellings = [real, typed].sort((a, b) => b.length - a.length);
+  let told = '';
+  for (let at = 0; at < message.length;) {
+    const found = spellings.find((path) => text.startsWith(path, at) && isWholePath(text, at, at + path.length)) ?? '';
+    const written = message.slice(at, at + Math.max(found.length, 1));
+    if (found === real) told += written.includes('\\') ? typed.replaceAll('/', '\\') : typed;
+    else told += written;
+    at += written.length;
+  }
+  return told;
+}
+
+/** {@link asTyped} for what `work` throws: an error's words, never its code or class. */
+export async function tellingTyped<T>(root: RunRoot, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    throw toldTyped(root, error);
+  }
+}
+
+/** `error` itself, its message in the words of {@link asTyped}. */
+export function toldTyped(root: RunRoot, error: unknown): unknown {
+  if (error instanceof Error) error.message = asTyped(root, error.message);
+  return error;
 }
 
 /**
@@ -173,7 +316,7 @@ export function canonicalPathFor(absolutePath: string, context: CanonicalPathCon
  * no work while creating two failure modes. Origin is an attribute on
  * `resources.origin` instead.
  *
- * @param rootId - From {@link rootIdFor}
+ * @param rootId - A {@link RunRoot}'s id
  * @param canonicalPath - From {@link canonicalPathFor}
  * @returns Opaque resource id, `res-` prefixed
  */
@@ -270,11 +413,9 @@ function realPathOrSelf(absolutePath: string, within: string): string {
     return direct;
   }
 
-  const lastSlash = forward.lastIndexOf('/');
-  if (lastSlash <= 0) {
-    return forward;
-  }
-  return `${realPathOrSelf(forward.slice(0, lastSlash), within)}/${forward.slice(lastSlash + 1)}`;
+  // `dirname`, as a drive cut at its slash (`D:`) names that drive's current folder.
+  const parent = toForwardSlash(dirname(forward));
+  return parent === forward ? forward : safePath.join(realPathOrSelf(parent, within), basename(forward));
 }
 
 /**

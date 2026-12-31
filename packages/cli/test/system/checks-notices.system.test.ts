@@ -101,20 +101,21 @@ describe('a finding prints once across the parent/child boundary', () => {
 });
 
 /** What a run narrowed by `--check` says it left out. */
-const NARROWED = 'This run was asked for one check';
+const NARROWED = 'This run was asked for ';
 
 describe('a run narrowed by --check says a full run judges more, once, on stderr alone', () => {
   it.each(SURFACES.filter(([, args]) => args.includes('check')))('%s', (_surface, args) => {
     const root = configOnlyRoot();
     const tagged = { NODE_OPTIONS: preload('child-only-tag-stderr.mjs') };
-    const narrowed = vat(root, [...args, '--check', 'quick'], tagged);
+    const narrowed = vat(root, [...args, '--check', 'quick', '--check=claude-rule-glob-inert', '--check=quick'], tagged);
 
-    expect(narrowed.data['checksRun'], narrowed.stderr).toBe(1);
+    expect(narrowed.data['checksRun'], narrowed.stderr).toBe(2);
+    expect(narrowed.stderr).toContain(`${NARROWED}quick, claude-rule-glob-inert alone.`);
     expect(count(narrowed.stderr, NARROWED)).toBe(1);
     expect(printedBy(narrowed.stderr, NARROWED), narrowed.stderr).toBe('invoked');
     expect(JSON.stringify(narrowed.document)).not.toContain(NARROWED);
     expect(count(vat(root, args, tagged).stderr, NARROWED)).toBe(0);
     // A refused name ran no check.
-    expect(count(vat(root, [...args, '--check', 'nope'], tagged).stderr, NARROWED)).toBe(0);
+    expect(count(vat(root, [...args, '--check', 'quick', '--check', 'nope'], tagged).stderr, NARROWED)).toBe(0);
   });
 });

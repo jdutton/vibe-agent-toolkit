@@ -141,6 +141,15 @@ describe('vat-compile-resources entry point', () => {
     expect(result.stderr).toEqual([true]);
   });
 
+  it('says nothing of it under VAT_DEBUG when both streams were made blocking', async () => {
+    vi.stubEnv('VAT_DEBUG', '1');
+    try {
+      expect((await runInstrumentedCLI(['node', 'vat-compile-resources'])).errorOutput).not.toContain('blocking');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('warns under VAT_DEBUG when a stream could NOT be made blocking', async () => {
     vi.stubEnv('VAT_DEBUG', '1');
     try {

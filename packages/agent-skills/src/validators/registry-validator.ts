@@ -1,5 +1,6 @@
 import { dirname } from 'node:path';
 
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { CODE_REGISTRY, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, promised } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
@@ -70,7 +71,7 @@ function validateRegistryFile(
 		issues.push({
 			severity: 'error',
 			code: 'REGISTRY_INVALID_JSON',
-			message: `Failed to parse registry file: ${error instanceof Error ? error.message : 'Unknown error'}`,
+			message: `Failed to parse registry file: ${quotableParserError(error, filePath).message}`,
 			location,
 			fix: 'Fix JSON syntax errors in the registry file',
 		});

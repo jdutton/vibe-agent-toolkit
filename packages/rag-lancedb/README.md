@@ -61,9 +61,10 @@ const MyMetadataSchema = z.object({
   category: z.string().optional(),
   priority: z.number(),
   keywords: z.array(z.string()),
+  contentType: z.string().optional(),
 });
 
-const provider = await LanceDBRAGProvider.create({
+const provider = await LanceDBRAGProvider.create<z.infer<typeof MyMetadataSchema>>({
   dbPath: './rag-db',
   metadataSchema: MyMetadataSchema,
 });
@@ -96,12 +97,14 @@ import { DefaultRAGMetadataSchema } from '@vibe-agent-toolkit/rag';
 const ExtendedSchema = DefaultRAGMetadataSchema.extend({
   domain: z.string(),
   priority: z.number().optional(),
+  keywords: z.array(z.string()).optional(),
 });
 
-const provider = await LanceDBRAGProvider.create({
+const provider = await LanceDBRAGProvider.create<z.infer<typeof ExtendedSchema>>({
   dbPath: './rag-db',
   metadataSchema: ExtendedSchema,
 });
+const result = await provider.query({ text: 'authentication' });
 
 // Chunks have both default and custom fields
 result.chunks[0].filePath; // ✅ Default field
@@ -206,7 +209,7 @@ import { NO_GIT_MEMBERS, ResourceRegistry, RunContentCache } from '@vibe-agent-t
 
 // 1. Scan resources
 const registry = new ResourceRegistry();
-await registry.crawl({ outputs: [], baseDir: './docs' });
+await registry.addResources(['./docs/guide.md', './docs/api.md']);
 
 // 2. Create admin provider
 const admin = await LanceDBRAGProvider.create({
@@ -281,7 +284,7 @@ The lowercase names follow SQL convention and prevent case-sensitivity issues. S
 import { LanceDBRAGProvider } from '@vibe-agent-toolkit/rag-lancedb';
 
 // 1. Create provider (will open existing index)
-const provider = await LanceDBRAGProvider.create({
+const provider = await LanceDBRAGProvider.create<z.infer<typeof MyMetadataSchema>>({
   dbPath: './rag-db',
   metadataSchema: MyMetadataSchema,  // Your custom schema
 });
@@ -290,7 +293,7 @@ const provider = await LanceDBRAGProvider.create({
 await provider.clear();
 
 // 3. Re-index all resources with new schema
-const resources = await loadYourResources();
+const resources = registry.getAllResources(); // the registry of "Building a RAG Database"
 await provider.indexResources(resources, new RunContentCache(NO_GIT_MEMBERS));
 
 console.log('Migration complete!');
@@ -300,7 +303,7 @@ console.log('Migration complete!');
 
 ```typescript
 // Keep old index as backup
-const provider = await LanceDBRAGProvider.create({
+const provider = await LanceDBRAGProvider.create<z.infer<typeof MyMetadataSchema>>({
   dbPath: './rag-db-v0.2.0',  // New path
   metadataSchema: MyMetadataSchema,
 });
@@ -349,7 +352,7 @@ The change is **internal only** - you still use camelCase in your code, but colu
 import { LanceDBRAGProvider } from '@vibe-agent-toolkit/rag-lancedb';
 
 // 1. Create provider (will open existing index)
-const provider = await LanceDBRAGProvider.create({
+const provider = await LanceDBRAGProvider.create<z.infer<typeof MyMetadataSchema>>({
   dbPath: './rag-db',
   metadataSchema: MyMetadataSchema,  // Your custom schema
 });
@@ -358,7 +361,7 @@ const provider = await LanceDBRAGProvider.create({
 await provider.clear();
 
 // 3. Re-index all resources with new schema
-const resources = await loadYourResources();
+const resources = registry.getAllResources(); // the registry of "Building a RAG Database"
 await provider.indexResources(resources, new RunContentCache(NO_GIT_MEMBERS));
 
 console.log('Migration complete!');
@@ -368,7 +371,7 @@ console.log('Migration complete!');
 
 ```typescript
 // Keep old index as backup
-const provider = await LanceDBRAGProvider.create({
+const provider = await LanceDBRAGProvider.create<z.infer<typeof MyMetadataSchema>>({
   dbPath: './rag-db-v0.1.8',  // New path
   metadataSchema: MyMetadataSchema,
 });

@@ -8,8 +8,9 @@
  * pool then parses an ordinary document, so a breach costs one job and never
  * the pool.
  *
- * Time and heap breaches kill and replace the worker; stack and output breaches
- * are reported by it; input size is refused before dispatch.
+ * Time and heap breaches kill and replace the worker; a stack breach is reported
+ * by it, and the pool then ends and replaces it; an output breach is reported by
+ * it; input size is refused before dispatch.
  *
  * Every real pool in this file runs in a child process (`parse-pool-child.ts`), so this is
  * the system tier. A kill is proved BEFORE the pool is asked again, by the breached thread's
@@ -64,17 +65,17 @@ describe('a parse job stopped at its limit', () => {
     expect(outcome.links).toBe(1);
   });
 
-  it('reports a job that recurses past its stack, and keeps its worker', () => {
+  it('reports a job that recurses past its stack, and replaces its worker', () => {
     // A clock roomy enough that a starved host's recursion meets the stack before the clock.
     // A heap roomy enough that the stack, not the heap, is what the recursion meets first.
     const outcome = poolInChild(NO_FLAGS, [
       `const pool = openPool(${tight({ timeMs: 30_000, heapMb: 512 })});`,
       'const { limit } = await breach(pool, docs.quote);',
-      'return { limit, links: await stillParses(pool), exited: threads.exited };',
+      'return { limit, links: await stillParses(pool), exited: threads.exited, startedAfterExits: threads.startedAfterExits };',
     ], { quote: deeplyNestedQuote() });
 
-    // The worker reported the breach itself, so it is the pool's one thread, still alive.
-    expect(outcome).toStrictEqual({ limit: 'stackMb', links: 1, exited: [false] });
+    // A parser that overflowed may have left state in its module, which the next document must not meet.
+    expect(outcome).toStrictEqual({ limit: 'stackMb', links: 1, exited: [true, false], startedAfterExits: [true, true] });
   });
 
   it('kills a job whose allocation outgrows its heap, and replaces the worker', () => {

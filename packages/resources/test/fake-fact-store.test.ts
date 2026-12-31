@@ -6,11 +6,14 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { rowSetIdText, type RowSetId } from '../src/projection/row-set-id.js';
+import { ROW_SET_TABLES } from '../src/projection/row-set-table-registry.js';
 import {
   BLOB_WRITER_CONTRACT,
   EXTENT_WRITER_CONTRACT,
   REDUCE_WRITER_CONTRACT,
   ROW_SET_WRITER_CONTRACT,
+  contractRowSetId,
   type BlobWriterContractFactory,
   type ExtentWriterContractFactory,
   type ReduceWriterContractFactory,
@@ -102,6 +105,17 @@ describe('the store double keeps the row-set writer contract', () => {
       await expect(contractCase.run(openFakeForRowSets), contractCase.mutant).resolves.toBeUndefined();
     });
   }
+});
+
+it('the store double refuses to copy a row set it does not hold', () => {
+  expect(() => new FakeFactStore(WIDE_STORE_BUDGETS).copyRowSets([contractRowSetId('never-filed')], 'dataFiles')).toThrow(/holds no row set/u);
+});
+
+it('the store double evicts a row set with no rows once key rows alone pass the budget', async () => {
+  const store = new FakeFactStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes: 1 }, [{ instance: 'found-nothing', tables: [ROW_SET_TABLES.dataConditions] }]);
+  const [older, newer] = ['older', 'newer'].map((seed) => ({ ...contractRowSetId(seed), instance: 'found-nothing' })) as [RowSetId, RowSetId];
+  for (const id of [older, newer]) await store.writeRowSets({ sets: [{ id, keepsText: true, rows: { dataConditions: [] } }], coveredAtRead: [], restampsCovered: true });
+  expect([...(await store.readRowSets([older, newer], { tables: [] })).keys()]).toEqual([rowSetIdText(newer)]);
 });
 
 describe('the store double keeps the reduce writer contract', () => {

@@ -24,14 +24,8 @@ import type { SeverityCounts } from './validation-issue.js';
  *   mistake, an unreadable input, a missing dependency, an internal failure.
  *   Which fault it was is said in the document's `error.code` — a registered
  *   refusal code (`RefusalCode`), the same vocabulary for every verb — and its
- *   `error.message`; never in a fourth exit code, because 3 and 4 meant
- *   different things in different verbs and a wrapper cannot read a number it
- *   has to look up per command.
- *
- * Why the finer distinctions were folded rather than kept: the five vocabularies
- * this replaced disagreed on what `1` meant, and the orchestrator that runs
- * verbs as phases read all five as one. A code is only a contract when every
- * producer means the same thing by it.
+ *   `error.message`; never in a fourth exit code, which a wrapper would have
+ *   to look up per command.
  */
 export const ExitCode = Object.freeze({
   /** The command ran; nothing at error severity. */

@@ -49,9 +49,8 @@ export async function runCLI(argv?: string[]): Promise<void> {
   // to truncating with nothing to distinguish it from a working run. Read from
   // the environment rather than a parsed flag because this has to happen before
   // Commander sees the arguments, and this CLI declares no global `--debug`.
-  if (readEnv('VAT_DEBUG') === '1') {
-    console.error(`[vat debug] ${describeStdioBlocking(stdioBlocking)}`);
-  }
+  const stdioProblem = describeStdioBlocking(stdioBlocking);
+  if (stdioProblem !== undefined && readEnv('VAT_DEBUG') === '1') console.error(`[vat debug] ${stdioProblem}`);
 
   const program = createCLIProgram();
   await program.parseAsync(argv);

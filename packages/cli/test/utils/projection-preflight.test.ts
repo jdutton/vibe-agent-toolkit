@@ -43,7 +43,7 @@ describe('assertQueriesCompile', () => {
   it('accepts a statement the schema can answer, with no corpus anywhere in sight', async () => {
     // The function takes no root, which is the point: nothing has been
     // populated, and the schema alone decides.
-    await expect(assertQueriesCompile([unbound('SELECT path FROM resource_realizations')])).resolves.toBeUndefined();
+    await expect(assertQueriesCompile([unbound('SELECT path FROM resource_realizations')], [])).resolves.toBeUndefined();
   });
 
   it('accepts a statement over a DERIVED relation, though no lens has run yet', async () => {
@@ -54,11 +54,11 @@ describe('assertQueriesCompile', () => {
     await expect(assertQueriesCompile([
       unbound('SELECT COUNT(*) FROM edges'),
       unbound('SELECT chainId FROM claude_context_loads'),
-    ])).resolves.toBeUndefined();
+    ], [])).resolves.toBeUndefined();
   });
 
   it('refuses an unknown column and lists the columns the table DOES have', async () => {
-    await expect(assertQueriesCompile([unbound(TYPO_STATEMENT)])).rejects.toThrow(/contentKey/);
+    await expect(assertQueriesCompile([unbound(TYPO_STATEMENT)], [])).rejects.toThrow(/contentKey/);
   });
 
   it('refuses the FIRST bad statement when given several', async () => {
@@ -66,7 +66,7 @@ describe('assertQueriesCompile', () => {
       unbound('SELECT path FROM resource_realizations'),
       unbound('SELECT * FROM no_such_table'),
       unbound(TYPO_STATEMENT),
-    ])).rejects.toThrow(/no such table: no_such_table/);
+    ], [])).rejects.toThrow(/no such table: no_such_table/);
   });
 
   it('refuses an UNDER-bound statement here, before any population is paid for', async () => {
@@ -74,14 +74,14 @@ describe('assertQueriesCompile', () => {
     // answers "nothing matched" at exit 0. Through `vat resources query` that
     // was `n: 0, status: success` for a forgotten `--param`. The refusal names
     // both counts so the operator can see which side is short.
-    await expect(assertQueriesCompile([unbound(UNBOUND_STATEMENT)]))
+    await expect(assertQueriesCompile([unbound(UNBOUND_STATEMENT)], []))
       .rejects.toThrow(/1 placeholder and 0 values were bound/);
-    await expect(assertQueriesCompile([{ sql: UNBOUND_STATEMENT, parameters: ['.md'] }]))
+    await expect(assertQueriesCompile([{ sql: UNBOUND_STATEMENT, parameters: ['.md'] }], []))
       .resolves.toBeUndefined();
   });
 
   it('does nothing at all for an empty list, so a verb that declares none pays nothing', async () => {
-    await expect(assertQueriesCompile([])).resolves.toBeUndefined();
+    await expect(assertQueriesCompile([], [])).resolves.toBeUndefined();
   });
 });
 
@@ -105,7 +105,7 @@ describe('withQueriedProjection preflight', () => {
 
     await expect(
       withQueriedProjection(
-        { root: missingRoot, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [unbound(TYPO_STATEMENT)], statements: [TYPO_STATEMENT], base: undefined },
+        { root: missingRoot, verb: 'resources query', perFileRows: 'as-named', logger, preflight: [unbound(TYPO_STATEMENT)], statements: [TYPO_STATEMENT], base: undefined, watched: undefined , onPopulated: undefined, modulesPrinted: undefined},
         () => undefined,
       ),
     ).rejects.toThrow(/contentKey/);

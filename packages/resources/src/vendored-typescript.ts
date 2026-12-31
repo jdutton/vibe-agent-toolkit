@@ -28,10 +28,11 @@
  * ## Deferred
  *
  * Importing this module loads no TypeScript (it imports only `cache-namespace.js`,
- * `memoized-load.js`, `parse-cache.js` and `node:url`): the `import()` is inside
+ * `memoized-load.js`, `parse-cache.js`, `parse-limits.js`, the utilities that read a file, and `node:url`): the `import()` is inside
  * {@link loadVendoredTypeScript}, so a run that needs no TypeScript never pays its load. Its importers are the worker's job modules, the
- * tsconfig parse (`projection/tsconfig-parse.ts`) and the `ts` extractor (`projection/ts-extractor.ts`),
- * which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
+ * tsconfig parse (`projection/tsconfig-parse.ts`), the `ts` extractor (`projection/ts-extractor.ts`) and the compile
+ * of an adopter's module (`modules/compile.ts`) and the TypeScript maps are given trees by (`modules/closed-typescript.ts`,
+ * which evaluates the file in a context of its own), which the parse worker loads through `parser-loader.ts`; and the main thread's resolve step
  * (`projection/ts-resolve-step.ts`), which loads it only when a statement names a resolved-graph
  * relation; and the TypeScript facade (`ts-facade.ts`), which takes its refusal for a missing member from here.
  * `parser-import-boundary.test.ts` holds that list, both ways.
@@ -39,9 +40,13 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { decodeTextContent } from '@vibe-agent-toolkit/utils';
+import { outside } from '@vibe-agent-toolkit/utils/io';
+
 import { ownManifest } from './cache-namespace.js';
 import { memoizedLoad } from './memoized-load.js';
 import { ParserUnavailableError } from './parse-cache.js';
+import { isStackOverflow } from './parse-limits.js';
 import type ts from './vendor/typescript.cjs';
 
 /**
@@ -72,8 +77,11 @@ const VENDORED_TYPESCRIPT_SPECIFIER = './vendor/typescript.cjs';
  * @returns The error to throw
  */
 function vendoredTypeScriptUnavailable(loaderError: unknown): ParserUnavailableError {
-  const file = fileURLToPath(new URL(VENDORED_TYPESCRIPT_SPECIFIER, import.meta.url));
-  return new ParserUnavailableError('typescript', file, loaderError);
+  return new ParserUnavailableError('typescript', vendoredFile(), loaderError);
+}
+
+function vendoredFile(): string {
+  return fileURLToPath(new URL(VENDORED_TYPESCRIPT_SPECIFIER, import.meta.url));
 }
 
 /**
@@ -144,14 +152,49 @@ async function importVendoredTypeScript(): Promise<VendoredTypeScript> {
   } catch (error) {
     throw vendoredTypeScriptUnavailable(error);
   }
+  return checkedShape(loaded);
+}
+
+/**
+ * The same file evaluated by `evaluate`, for a caller that needs its values to be of a context of its own.
+ *
+ * @param evaluate - Runs the file's code as the CommonJS module it is, and returns its `module.exports`
+ * @throws {ParserUnavailableError} As {@link loadVendoredTypeScript}. A full stack is thrown as it is: a map may ask from deep in its own calls
+ */
+export function evaluateVendoredTypeScript(evaluate: (code: string) => unknown): VendoredTypeScript {
+  let evaluated: unknown;
+  try {
+    evaluated = evaluate(decodeTextContent(outside.readFileSync('vatAsset', vendoredFile())).text);
+  } catch (error) {
+    throw isStackOverflow(error) ? error : vendoredTypeScriptUnavailable(error);
+  }
+  return checkedShape(evaluated as Partial<VendoredTypeScript> | undefined);
+}
+
+/** @throws {ParserUnavailableError} If what the file held is not TypeScript */
+function checkedShape(loaded: Partial<VendoredTypeScript> | undefined): VendoredTypeScript {
   if (!isTypeScriptModule(loaded)) {
     const shapeError = new Error(
-      'the file imported, but its default export has no createSourceFile function and string version ' +
+      'the file imported, but its default export has no createSourceFile function, string version, ScriptTarget and JSDocParsingMode ' +
         '(an empty, truncated or wrong-format file)',
     );
     throw vendoredTypeScriptUnavailable(shapeError);
   }
+  useExpressions(loaded);
   return loaded;
+}
+
+/**
+ * Has TypeScript use its regular expressions before it reads a file. The engine compiles one at its first use and at its
+ * second, for one-byte and for wider text apart, and Node 22 ends the process if the stack is then full: a comment deep
+ * in a file could do it. `typescript-expressions.test.ts` holds the script to each one in the scanner and the parser.
+ */
+export function useExpressions(typescript: Pick<VendoredTypeScript, 'createSourceFile' | 'ScriptTarget' | 'JSDocParsingMode'>): void {
+  const options = { languageVersion: typescript.ScriptTarget.Latest, jsDocParsingMode: typescript.JSDocParsingMode.ParseForTypeErrors };
+  for (const word of ['a', 'a', '\u65E5', '\u65E5']) {
+    // The bracket left open has it word an error, which takes one more.
+    typescript.createSourceFile('a.ts', `#!${word}\n/// <reference path="${word}"/>\n/// <amd-dependency path="${word}" name="${word}"/>\n// ${word}\n/** @jsx ${word} */\n(a`, options);
+  }
 }
 
 /**
@@ -159,8 +202,9 @@ async function importVendoredTypeScript(): Promise<VendoredTypeScript> {
  * relies on first.
  *
  * @param loaded - The module's `default`
- * @returns True when it has a `createSourceFile` function and a string `version`
+ * @returns True when it has what {@link useExpressions} reads, and a string `version`
  */
 function isTypeScriptModule(loaded: Partial<VendoredTypeScript> | undefined): loaded is VendoredTypeScript {
-  return typeof loaded?.createSourceFile === 'function' && typeof loaded.version === 'string';
+  return typeof loaded?.createSourceFile === 'function' && typeof loaded.version === 'string'
+    && typeof loaded.ScriptTarget === 'object' && typeof loaded.JSDocParsingMode === 'object';
 }

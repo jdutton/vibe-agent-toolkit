@@ -56,7 +56,7 @@ import type { ResolutionContextRow, ZoneProvenanceRow } from '../schemas/project
 import { isSizeRefusal, type RunContentCache } from './content-cache.js';
 import { errorLabel } from './error-label.js';
 import { ResourceIdentityMap } from './identity.js';
-import { type CollectionMimeResolver, parserKindForMime } from './router.js';
+import { type CollectionMimeResolver, decideFile } from './router.js';
 
 /**
  * Condition code for a second identity offered at an already-realized
@@ -610,7 +610,6 @@ export class ProjectionBuilder {
       // The key only: a git member is keyed by its object name with no read, and
       // the blob stage reads its bytes later through the same cache.
       contentKey = await this.#contentCache.key(
-        absolutePath,
         // The ROW's own type, never the path-only `parserKindForPath`, as
         // `realizations.ts`'s `keyOrState` does on the eager path.
         //
@@ -621,7 +620,7 @@ export class ProjectionBuilder {
         // resolvers, and that population is already broken one layer up: this
         // method writes ONE key onto every row it promotes, so a per-row kind
         // would have nothing to write.
-        parserKindForMime(routing.mime),
+        decideFile(absolutePath, routing.mime, this.#mimeResolver?.root, this.#contentCache.placeOf(absolutePath, this.#mimeResolver?.root)),
       );
     } catch (error) {
       // Refused by its size: the same `oversize` the eager path (`keyOrState`)

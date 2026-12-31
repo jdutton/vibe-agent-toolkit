@@ -9,20 +9,33 @@
  * dropped. A file that holds nothing but credentials (`.netrc`, `.env`, `.git-credentials` and the
  * rest) is never routed, and each one a glob would have routed is a `DATA_CREDENTIAL_FILE_NOT_ROUTED`
  * warning naming its path, so a check author learns why its rows are absent.
+ *
+ * The second half is the rest of a run: every lane that looks inside a file of any kind (links, paths,
+ * headings, frontmatter, imports, a memory file's `@`-imports) stores nothing of a listed file's
+ * text, while what other files say about it still answers: an import of it resolves, and a link to it
+ * is checked for existence.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
-import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { gitExecutable } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseAllDocuments, stringify } from 'yaml';
 
+import { filesUnder } from '../helpers/projection-store-probe.js';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
+import { piecesOf, tellingText } from '../helpers/telling-text.js';
 import { commitTestFixture, writeCorpus } from '../test-helpers.js';
 
 import { cleanupTestTempDir, createTestTempDir, getBinPath } from './test-common.js';
-import { executeCli } from './test-helpers/index.js';
+import { executeCli, reportFindings } from './test-helpers/index.js';
+
+/** The findings of a report as code, severity and place, in the order of the place. */
+const findingsByPlace = (printed: string): readonly (readonly unknown[])[] =>
+  reportFindings(printed).toSorted((left, right) => compareCodeUnits(left.location ?? '', right.location ?? '')).map(({ code, severity, location }) => [code, severity, location]);
 
 /** Each secret distinct, so a leak names the key it came from. */
 const SECRETS = {
@@ -145,15 +158,9 @@ function rowsOf(stdout: string): Array<Record<string, unknown>> {
   return document.data?.rows ?? [];
 }
 
-/** Every file under a directory, recursively. */
-function filesUnder(directory: string): string[] {
-  return readdirSync(directory, { recursive: true, withFileTypes: true })
-    .filter((entry) => {
-      // A run writes no link here; one would hide what it points at from the scan, so it fails loudly.
-      if (entry.isSymbolicLink()) throw new Error(`unexpected symlink ${safePath.join(entry.parentPath, entry.name)}`);
-      return entry.isFile();
-    })
-    .map((entry) => safePath.join(entry.parentPath, entry.name));
+/** Whether one line names both a path and a code. */
+function isNamed(text: string, path: string, code: string): boolean {
+  return text.split('\n').some((line) => line.includes(path) && line.includes(code));
 }
 
 /** Each secret, and where it was found: a file under the cache or timing directory, or a run's output. */
@@ -200,14 +207,14 @@ describe('an untracked credentials file a data glob matches', () => {
   it('check: runs the check over the allowlisted rows and warns once per refused file', () => {
     const result = run(['resources', 'check']);
     outputs.push(result.stdout, result.stderr);
-    const document = parseAllDocuments(result.stdout)[0]?.toJSON() as { findings?: Array<{ code: string; severity: string; message: string }> };
-    const refused = (document.findings ?? []).filter((finding) => finding.code === 'DATA_CREDENTIAL_FILE_NOT_ROUTED');
+    const findings = reportFindings(result.stdout);
+    const refused = findings.filter((finding) => finding.code === 'DATA_CREDENTIAL_FILE_NOT_ROUTED');
 
     expect(refused.map((finding) => finding.severity)).toEqual(Object.keys(REFUSED_FILES).map(() => 'warning'));
     for (const path of Object.keys(REFUSED_FILES)) expect(refused.some((finding) => finding.message.includes(`"${path}"`))).toBe(true);
-    expect((document.findings ?? []).map((finding) => finding.code)).not.toContain('RESOURCE_CHECK_BROKEN');
+    expect(findings.map((finding) => finding.code)).not.toContain('RESOURCE_CHECK_BROKEN');
     // The row-exists check reports a violation when the allowlisted row is missing, so it fails on an unrouted file.
-    expect((document.findings ?? []).filter((finding) => !finding.code.startsWith('DATA_CREDENTIAL'))).toEqual([]);
+    expect(findings.filter((finding) => !finding.code.startsWith('DATA_CREDENTIAL'))).toEqual([]);
   });
 
   it('no secret reaches the store, the parse cache, a timing dump or any output', () => {
@@ -215,5 +222,186 @@ describe('an untracked credentials file a data glob matches', () => {
     expect(filesUnder(cacheDir).some((file) => file.endsWith('projection.db'))).toBe(true);
     expect(filesUnder(timingDir).length).toBeGreaterThan(0);
     expect(leaksIn(outputs)).toEqual([]);
+  });
+});
+const LISTED_PREFIX = 'vatListedFileSecret';
+
+/** Listed files, each routed to a different lane by its extension. */
+const LISTED_FILES: Readonly<Record<string, string>> = {
+  '.env': tellingText(`${LISTED_PREFIX}Env`),
+  '.npmrc': `//registry.example/:_authToken=aa/${LISTED_PREFIX}Npmrc.x\ncafile=./certs/${LISTED_PREFIX}Ca.pem\n`,
+  'conf/.env.md': tellingText(`${LISTED_PREFIX}Markdown`) + '\n@../docs/imported.md\n',
+  '.claude/rules/.env.md': `---\npaths: ["never/**"]\n---\n# ${LISTED_PREFIX}Rule\n`,
+  'conf/.env.txt': tellingText(`${LISTED_PREFIX}Txt`),
+  'conf/.env.html': `<a id="${LISTED_PREFIX}Id" href="./${LISTED_PREFIX}Page.html">t</a>\n`,
+  '.ssh/notes.md': tellingText(`${LISTED_PREFIX}Ssh`),
+  'src/.env.js': `import "${LISTED_PREFIX}Specifier";\nexport const ${LISTED_PREFIX}Name = 1;\n`,
+};
+
+/** The anchor README.md itself writes: README.md's text, not the listed file's, and in a store file it touches the column beside it. */
+const OWN_ANCHOR = `${LISTED_PREFIX}MarkdownHead`.toLowerCase();
+
+const SOUND_FILES: Readonly<Record<string, string>> = {
+  'package.json': '{"name": "a", "private": true, "scripts": {"typecheck": "tsc -p tsconfig.json"}, "devDependencies": {"typescript": "5.9.3"}}\n',
+  'tsconfig.json': '{"compilerOptions": {"module": "nodenext", "allowJs": true, "noEmit": true}, "include": ["src"]}\n',
+  'src/main.ts': "import * as env from './.env.js';\nexport const all = env;\n",
+  'CLAUDE.md': '# Memory\n\n@conf/.env.md\n',
+  'docs/imported.md': '# Imported\n',
+  'README.md': `# Read me\n\n[here](conf/.env.md) [head](conf/.env.md#${OWN_ANCHOR})\n`,
+  'vibe-agent-toolkit.config.yaml': stringify({ resources: { include: ['**/*.md', '**/*.txt', '**/*.html'] } }),
+};
+
+/** The documents among them: what `.env` and `.npmrc` hold no parser reads, and `.env.js` is a script. */
+const LISTED_DOCUMENTS = ['.claude/rules/.env.md', '.ssh/notes.md', 'conf/.env.html', 'conf/.env.md', 'conf/.env.txt'];
+
+describe('the text of a listed file, in every lane of a run', () => {
+  let tree: string;
+  let cache: string;
+  const outputs: string[] = [];
+
+  const vat = (args: string[]): { status: number | null; stdout: string; stderr: string } => {
+    const result = executeCli(binPath, args, { cwd: tree, env: { ...process.env, [VAT_CACHE_DIR_ENV]: cache } });
+    outputs.push(result.stdout, result.stderr);
+    return result;
+  };
+  const query = (sql: string, says?: RegExp): Array<Record<string, unknown>> => {
+    const result = vat(['resources', 'query', sql]);
+    expect(result.status, result.stderr).toBe(0);
+    if (says !== undefined) expect(result.stderr).toMatch(says);
+    return rowsOf(result.stdout);
+  };
+
+  beforeAll(() => {
+    tree = createTestTempDir('vat-listed-files-');
+    cache = createTestTempDir('vat-listed-files-cache-');
+    writeCorpus(tree, { ...SOUND_FILES, ...LISTED_FILES });
+    commitTestFixture(tree);
+  });
+
+  afterAll(() => {
+    for (const dir of [tree, cache]) cleanupTestTempDir(dir);
+  });
+
+  it.each(['first run', 'a later one'])('keeps an import of a listed script resolved, reads none as TypeScript, and names each, %s', () => {
+    expect(query("SELECT path, specifier, targetKind, target FROM ts_import_targets UNION ALL SELECT path, NULL, 'routed', NULL FROM ts__routes", /"src\/\.env\.js" is a credentials file.*TS_CREDENTIAL_FILE_NOT_ROUTED/)).toEqual([
+      { path: 'src/main.ts', specifier: './.env.js', targetKind: 'file', target: 'src/.env.js' },
+      { path: 'src/main.ts', specifier: null, targetKind: 'routed', target: null },
+    ]);
+  });
+
+  it.each(['with the links not asked before', 'served from the store'])('finds a linked listed file there, judges no anchor into it, and names each document it did not read, %s', () => {
+    const result = vat(['resources', 'validate']);
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(findingsByPlace(result.stdout)).toEqual(
+      LISTED_DOCUMENTS.map((path) => ['DOCUMENT_WITHHELD', 'warning', path]),
+    );
+  });
+
+  it.each(['first run', 'an unchanged one'])('names in a check, whatever its checks read, each document and script it did not read, and no other listed file, %s', () => {
+    const result = vat(['resources', 'check']);
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(findingsByPlace(result.stdout)).toEqual([
+      ...LISTED_DOCUMENTS.map((path) => ['DOCUMENT_WITHHELD', 'warning', path]),
+      ['TS_CREDENTIAL_FILE_NOT_ROUTED', 'warning', 'src/.env.js'],
+    ]);
+  });
+
+  it.each(['claude-rule-glob-inert', 'claude-rule-frontmatter-invalid', 'claude-rule-link-unchecked'])('names each when %s is the only check run', (name) => {
+    const result = vat(['resources', 'check', '--check', name]);
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+    expect(findingsByPlace(result.stdout)).toEqual(LISTED_DOCUMENTS.map((path) => ['DOCUMENT_WITHHELD', 'warning', path]));
+  });
+
+  it.each([
+    'SELECT blob, rawRef FROM blob_references LIMIT 1', 'SELECT src FROM edges LIMIT 1',
+    'SELECT pattern FROM claude_rule_patterns LIMIT 1', 'SELECT code FROM realization_conditions LIMIT 1',
+  ])('names each on standard error for a query of what documents say: %s', (sql) => {
+    const { stderr } = vat(['resources', 'query', sql]);
+    for (const path of LISTED_DOCUMENTS) expect(isNamed(stderr, path, 'DOCUMENT_WITHHELD'), path).toBe(true);
+  });
+
+  it('names none for a query of paths alone', () => {
+    expect(vat(['resources', 'query', 'SELECT path FROM resource_realizations LIMIT 1']).stderr).not.toContain('DOCUMENT_WITHHELD');
+  });
+
+  it('still fails a link to a listed file that is not there', () => {
+    writeCorpus(tree, { 'gone.md': '# Gone\n\n[gone](conf/.env.gone.md)\n' });
+    const result = vat(['resources', 'validate']);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('LINK_BROKEN_FILE');
+    expect(result.stdout).toContain('.env.gone.md');
+  });
+
+  it('charges a listed memory import and rule by size, follows nothing inside one, and says so', () => {
+    const result = vat(['claude', 'context', 'src/main.ts']);
+    expect(result.status, result.stderr).toBe(0);
+    for (const path of ['conf/.env.md', '.claude/rules/.env.md']) {
+      expect(result.stdout.split('\n').find((line) => line.trim().startsWith(path)), path).toContain('not read, because it is on the list of files that hold credentials');
+    }
+    expect(result.stdout).not.toContain('docs/imported.md');
+    expect(result.stdout).toContain('credentials-list-unread');
+  });
+
+  it('says as a row, not a finding, that each listed text was withheld', () => {
+    const rows = query("SELECT DISTINCT r.path, c.severity FROM blob_conditions c JOIN resource_realizations r ON r.contentKey = c.blob WHERE c.code = 'BLOB_TEXT_WITHHELD' ORDER BY r.path");
+    expect(rows).toEqual(Object.keys(LISTED_FILES).toSorted(compareCodeUnits).map((path) => ({ path, severity: 'info' })));
+  });
+
+  it('leaves no piece of a listed text in the store, its write-ahead file, the parse cache or an output', () => {
+    const files = filesUnder(cache);
+    expect(files.some((file) => file.endsWith('projection.db'))).toBe(true);
+    // README.md's own anchor is README.md's text: a store file holds it beside the column it touches.
+    const pieces = piecesOf(LISTED_PREFIX, [cache], outputs).filter(({ piece }) => !piece.startsWith(OWN_ANCHOR));
+    expect(pieces).toEqual([]);
+  });
+});
+
+const LINKS = symlinkCapability();
+
+// Git's word that a file is unchanged is what makes the crawl call a link a file, so a name alone is not enough.
+describe.skipIf(LINKS === null)('a data file and a script replaced by links to listed files behind a file monitor that saw nothing', () => {
+  const secret = 'vatMonitoredSecret0009';
+  let tree: string;
+  let cache: string;
+
+  const git = (...args: string[]): string => spawnSync(gitExecutable(), args, { cwd: tree, encoding: 'utf8' }).stdout;
+  const vat = (...args: string[]): { status: number | null; stdout: string; stderr: string } =>
+    executeCli(binPath, args, { cwd: tree, env: { ...process.env, [VAT_CACHE_DIR_ENV]: cache, VAT_CACHE: '0' } });
+
+  beforeAll(() => {
+    tree = createTestTempDir('vat-monitored-');
+    cache = createTestTempDir('vat-monitored-cache-');
+    writeCorpus(tree, {
+      'conf/a.json': '{"a": 1}\n', 'src/a.ts': "import './plain.js';\n", 'package.json': '{"name": "a"}\n',
+      'credentials.json': `{"token": "${secret}"}\n`, 'src/.env.ts': `import '${secret}';\n`,
+      'vibe-agent-toolkit.config.yaml': stringify({ resources: { include: ['**/*.md'], extractors: { data: { include: ['conf/*.json'] } } } }),
+    });
+    commitTestFixture(tree);
+    writeFileSync(safePath.join(tree, '.git/monitor.sh'), '#!/bin/sh\nprintf "same\\0"\n', { mode: 0o755 });
+    git('config', 'core.fsmonitor', '.git/monitor.sh');
+    git('status');
+    git('status');
+    for (const [name, target] of [['conf/a.json', 'credentials.json'], ['src/a.ts', 'src/.env.ts']] as const) {
+      rmSync(safePath.join(tree, name));
+      if (LINKS !== null) createSymlink(LINKS, safePath.join(tree, target), safePath.join(tree, name), 'file');
+    }
+    // `h`: git will not look at the file. Without that the case could not leak, and would prove nothing.
+    expect(git('ls-files', '-f', 'conf/a.json', 'src/a.ts')).toBe('h conf/a.json\nh src/a.ts\n');
+  });
+
+  afterAll(() => {
+    for (const dir of [tree, cache]) cleanupTestTempDir(dir);
+  });
+
+  it.each([
+    ['data', 'conf/a.json', "SELECT r.path, n.value FROM data__routes r JOIN data__nodes n USING (blob, variant)", 'DATA_CREDENTIAL_FILE_NOT_ROUTED'],
+    ['ts', 'src/a.ts', 'SELECT path, specifier FROM ts_imports UNION ALL SELECT path, NULL FROM ts__routes', 'TS_CREDENTIAL_FILE_NOT_ROUTED'],
+  ])('are read by no %s instance, and named', (_instance, path, sql, code) => {
+    const { status, stdout, stderr } = vat('resources', 'query', sql);
+
+    expect(status, stderr).toBe(0);
+    expect(rowsOf(stdout).filter((row) => row['path'] === path)).toEqual([]);
+    expect(`${stdout}${stderr}`).not.toContain(secret);
+    expect(isNamed(stderr, `"${path}"`, code)).toBe(true);
   });
 });

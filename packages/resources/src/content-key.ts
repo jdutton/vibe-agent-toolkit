@@ -13,11 +13,11 @@
  * `projection/router.ts`), so editing that config invalidates the entries whose
  * type moved. Given the same bytes AND the same kind, the key is the same everywhere.
  *
- * ## Three kinds, and why "no parser" is one of them
+ * ## Why "no parser" and "withheld" are kinds
  *
- * {@link ParserKind} is `markdown | html | none`. The third names the **absence
- * of a document parser**: nothing is handed to remark or parse5, and the only
- * facts a `none` blob carries are the ones derivable from its bytes.
+ * Two of the {@link PARSER_KINDS} name no parser. {@link WITHHELD_KIND} is a file on the credentials list.
+ * `none` is the **absence of a document parser**: nothing is handed to remark or parse5, and the only
+ * facts such a blob carries are the ones derivable from its bytes.
  *
  * It is a VALUE rather than a `null`, and `parserKindForPath` stays
  * non-nullable, because a file nothing parses still earns a `blobs` row —
@@ -148,6 +148,15 @@ import { inputBytesBreach } from './parse-limits.js';
 export const NO_PARSER_KIND = 'none';
 
 /**
+ * The kind of a file on the credentials list (`projection/data-credential-files.ts`), whatever its
+ * type: its place, size and content identity are kept and nothing of its text is. A kind, so the
+ * decision is in the content key: every lane that reads by key obeys it, the same bytes under an
+ * ordinary name are another blob, and what was stored before the file was listed answers no later
+ * run: the list is in the fingerprint a stored population is asked by (`CollectionMimeResolver`).
+ */
+export const WITHHELD_KIND = 'withheld';
+
+/**
  * Every parser kind, as values — and the ONE place they are enumerated.
  *
  * {@link ParserKind} and {@link CONTENT_KEY_PATTERN} are both derived from this
@@ -161,19 +170,27 @@ export const NO_PARSER_KIND = 'none';
  * The values are bare identifier words, which is why they can be spliced into a
  * regex below without escaping. Keep them that way.
  */
-export const PARSER_KINDS = ['markdown', 'html', NO_PARSER_KIND] as const;
+export const PARSER_KINDS = ['markdown', 'html', NO_PARSER_KIND, WITHHELD_KIND] as const;
 
 /**
  * Which parser a document is routed to. This is part of a document's identity,
  * not an incidental property of it — see the module docstring.
  *
  * `none` is the absence of a parser, not a parser. It is a member because a blob
- * nothing parses still needs a key, and a key needs a kind.
+ * nothing parses still needs a key, and a key needs a kind. `withheld` ({@link WITHHELD_KIND})
+ * is a parser refused, and needs a key for the same reason.
  */
 export type ParserKind = (typeof PARSER_KINDS)[number];
 
 /**
- * Every kind that routes to a real parser — {@link PARSER_KINDS} without `none`.
+ * Whether a document parser runs on a kind: neither `none` nor `withheld`.
+ */
+export function hasParser(kind: ParserKind): kind is DocumentParserKind {
+  return kind !== NO_PARSER_KIND && kind !== WITHHELD_KIND;
+}
+
+/**
+ * Every kind that routes to a real parser: the {@link PARSER_KINDS} that {@link hasParser}.
  *
  * Derived rather than written out, in that direction for the same reason
  * {@link ParserKind} is: a caller that has to enumerate the document kinds — the
@@ -181,9 +198,7 @@ export type ParserKind = (typeof PARSER_KINDS)[number];
  * list, and a kind added to `PARSER_KINDS` alone would be silently unweighted
  * there while every type still checked.
  */
-export const DOCUMENT_PARSER_KINDS: readonly DocumentParserKind[] = PARSER_KINDS.filter(
-  (kind): kind is DocumentParserKind => kind !== NO_PARSER_KIND,
-);
+export const DOCUMENT_PARSER_KINDS: readonly DocumentParserKind[] = PARSER_KINDS.filter((kind) => hasParser(kind));
 
 /**
  * Every key kind, as values, and how many lowercase hex characters each carries.
@@ -298,6 +313,23 @@ export function contentKeyParts(key: ContentKey): ContentKeyParts {
 }
 
 /**
+ * Whether a run holds what it read or parsed under a key until it ends, or only while someone waits
+ * for it: the one answer, for the text a run reads and for its parses alike.
+ *
+ * A key made from a file's bytes on disk is held: the file may be rewritten during the run, so what
+ * was read first is the only copy of what the key names. Text made in memory is keyed the same way,
+ * and held. A key git gave is not: git gives the same bytes for its object id whenever it is asked, so
+ * holding them would only fill memory with the tree. The price: an object pruned while a run works
+ * refuses the run at any later read of it, not only at the first (`GitObjectMissingError`).
+ *
+ * @param key - The key something was read or parsed under
+ * @returns Whether to hold it for the whole run
+ */
+export function isHeldForRun(key: ContentKey): boolean {
+  return contentKeyParts(key).keyKind === 'sha256';
+}
+
+/**
  * The one order over keys: code-unit order of the text, which is the tuple order (parserKind,
  * keyKind, hex) because no kind word is a proper prefix of another. It is also SQLite's `BINARY`
  * collation over the stored text, so an `ORDER BY` and this order agree.
@@ -334,6 +366,38 @@ export function computeContentKey(bytes: Uint8Array, parserKind: ParserKind): Co
   countWork('content.hashedBytes', bytes.byteLength);
   const hex = createHash('sha256').update(bytes).digest('hex');
   return formatContentKey({ parserKind, keyKind: 'sha256', hex });
+}
+
+declare const DECIDED: unique symbol;
+
+/**
+ * Which parser reads a text, and which kind its key names: the two are one, except for a text that is
+ * withheld and that a contract still parses for the run (a `SKILL.md` in a `.ssh` folder), whose key
+ * says `withheld` whatever read it. So a key alone says whether anything made from it may be filed.
+ *
+ * Only the router (`projection/router.ts`) makes one, and every read, key and parse takes one: a lane
+ * cannot name a parser itself. The mark is of a type nothing exports, and a dev-tools test refuses a
+ * cast to it anywhere else.
+ */
+export interface ParserDecision<K extends ParserKind = ParserKind> {
+  readonly [DECIDED]: true;
+  readonly parserKind: K;
+  readonly filedAs: ParserKind;
+}
+
+/** The {@link ParserDecision} of a file, with the path it was taken for: a read reads that path and no other. */
+export interface FileDecision<K extends ParserKind = ParserKind> extends ParserDecision<K> {
+  readonly path: string;
+}
+
+/** A decision as part of a memo's key: one path read by another parser, or filed under another kind, is another reading. */
+export function decisionId({ parserKind, filedAs }: ParserDecision): string {
+  return `${parserKind} ${filedAs}`;
+}
+
+/** Whether a key is of a text on the credentials list: nothing made from it is filed in any cache or store. */
+export function isWithheldKey(key: ContentKey): boolean {
+  return contentKeyParts(key).parserKind === WITHHELD_KIND;
 }
 
 /**
@@ -373,7 +437,7 @@ export interface KeyedContent<K extends ParserKind = ParserKind> {
   decoding: TextProvenance;
   /** The key computed over the RAW BYTES this content was decoded from. */
   key: ContentKey;
-  /** The parser this content routes to. */
+  /** The parser this content routes to: the kind {@link key} names, or a contract's when the key says `withheld`. */
   parserKind: K;
   /**
    * Length of the raw bytes.
@@ -390,22 +454,10 @@ export interface KeyedContent<K extends ParserKind = ParserKind> {
 
 /**
  * Content and the size of the bytes it came from — what a lane holds content to the parse input
- * cap by. A read's {@link KeyedContent} is one, measured in its raw bytes; content that was never
- * read is one through {@link inMemoryContent}. Required wherever content is held to the cap, so a
- * lane holding a read cannot re-measure its text in another unit.
+ * cap by. A read's {@link KeyedContent} is one, measured in its raw bytes. Required wherever content
+ * is held to the cap, so a lane holding a read cannot re-measure its text in another unit.
  */
 export type MeasuredContent = Pick<KeyedContent, 'content' | 'byteLength'>;
-
-/**
- * Content that was never read from bytes (a string built or handed over in memory), measured as
- * its UTF-8 bytes, the unit a key over it is computed in.
- *
- * @param content - The text
- * @returns The text, measured
- */
-export function inMemoryContent(content: string): MeasuredContent {
-  return { content, byteLength: Buffer.byteLength(content, 'utf8') };
-}
 
 /**
  * Content that routes to a real document parser — i.e. not `none`.
@@ -430,7 +482,7 @@ export type ParsableContent = KeyedContent<DocumentParserKind>;
  * @returns `true` when a document parser is defined for its kind
  */
 export function isParsableContent(keyed: KeyedContent): keyed is ParsableContent {
-  return keyed.parserKind !== NO_PARSER_KIND;
+  return hasParser(keyed.parserKind);
 }
 
 /**
@@ -440,14 +492,14 @@ export function isParsableContent(keyed: KeyedContent): keyed is ParsableContent
  * the gap between "derive the key" and "read what gets parsed" is the window in
  * which a save produces a valid entry filed under the wrong key.
  *
- * ## Why `parserKind` is a REQUIRED argument and not defaulted to the extension
+ * ## Why it takes a decision and not a path
  *
  * The key must name the parser that will actually run, and a collection's
  * declared `mimeType` can route a file to a parser its extension does not name.
- * Defaulting to the path-only `parserKindForPath` would file one parser's facts
- * under the other's key: a well-formed entry with the wrong contents, which
- * fail-soft does not cover (see parse-cache.ts). A default is silent at every
- * call site that gets it wrong.
+ * A kind guessed from the path would file one parser's facts under the other's
+ * key: a well-formed entry with the wrong contents, which fail-soft does not
+ * cover (see parse-cache.ts). And a kind a lane names itself files the text of a
+ * credentials file, so only the router's decision will do.
  *
  * ## Why `inputBytes` is REQUIRED too
  *
@@ -460,9 +512,6 @@ export function isParsableContent(keyed: KeyedContent): keyed is ParsableContent
  * parsed, so it is never capped. Accepted: re-reads that hand nothing to a parser read the file
  * directly and are not held to the cap — the compat detectors' re-read of a linked file the skill validator already parsed under the cap, its implicit-reference scan, the packager's read-back of a packaged markdown file for its links, and the compatibility analyzer's Python import scan.
  *
- * @param filePath - Absolute path to read
- * @param parserKind - The parser this content will actually be handed to.
- *   Callers that route by extension pass `parserKindForPath(filePath)`.
  * @param inputBytes - The run's parse input cap, or `null` when the read is for the bytes themselves
  * @returns The content, its key, and the parser it routes to
  * @throws Whatever `readFile` throws — callers decide whether a read failure is
@@ -471,11 +520,10 @@ export function isParsableContent(keyed: KeyedContent): keyed is ParsableContent
  *   string — and a `ParseLimitError` (`inputBytes`) for a parsed kind past `inputBytes`
  */
 export async function readContentWithKey<K extends ParserKind>(
-  filePath: string,
-  parserKind: K,
+  file: FileDecision<K>,
   inputBytes: number | null,
 ): Promise<KeyedContent<K>> {
-  return (await readKeyedBytes(filePath, parserKind, inputBytes)).keyed;
+  return (await readKeyedBytes(file, inputBytes)).keyed;
 }
 
 /**
@@ -483,15 +531,12 @@ export async function readContentWithKey<K extends ParserKind>(
  * cache, which keeps the plain UTF-8 reading of a file whose decode is not one
  * (`RunContentCache.rawText`) without reading it a second time.
  *
- * @param filePath - Absolute path to read
- * @param parserKind - The parser this content will actually be handed to
  * @param inputBytes - The run's parse input cap, or `null` when the read is for the bytes themselves
  * @returns The keyed content and the bytes it was decoded from
  * @throws What {@link readContentWithKey} throws
  */
 export async function readKeyedBytes<K extends ParserKind>(
-  filePath: string,
-  parserKind: K,
+  file: FileDecision<K>,
   inputBytes: number | null,
 ): Promise<{ readonly keyed: KeyedContent<K>; readonly bytes: Uint8Array }> {
   // Read as bytes and decode here, rather than letting readFile decode: the key
@@ -502,8 +547,8 @@ export async function readKeyedBytes<K extends ParserKind>(
   // by `fstat` on the handle it reads, so a rename cannot substitute another file): a file past the
   // input cap, or too large to become a string at all (`TextTooLargeError`), is refused before a
   // byte is read, rather than read whole (up to 2 GiB) only for the parse or the decode to refuse it.
-  const bytes = await readDecodableBytes(filePath, (size) => {
-    refuseContentBySize(size, parserKind, inputBytes);
+  const bytes = await readDecodableBytes(file.path, (size) => {
+    refuseContentBySize(size, file.parserKind, inputBytes);
   });
   countWork('content.read', 1);
   // `decodeTextContent` is the ONE decoder — see `utils`' text-content.ts. The
@@ -514,7 +559,7 @@ export async function readKeyedBytes<K extends ParserKind>(
   // `TextProvenance` holds. A decoder that learns to report a fourth fact about
   // its input then reaches the projection without an edit here — and, more to the
   // point, cannot be silently dropped here either.
-  return { keyed: keyBytes(bytes, parserKind), bytes };
+  return { keyed: keyBytes(bytes, file), bytes };
 }
 
 /**
@@ -528,12 +573,12 @@ export async function readKeyedBytes<K extends ParserKind>(
  * `ParseDispatcher.parse`, so the refusal is never counted twice.
  *
  * @param size - The content's size in bytes
- * @param parserKind - The parser the content routes to; `none` is never held to the cap
+ * @param parserKind - The parser the content routes to; one no parser reads is never held to the cap
  * @param inputBytes - The run's parse input cap, or `null` when the read is for the bytes themselves
  * @throws A `ParseLimitError` (`inputBytes`) past the cap, and `TextTooLargeError` past what decodes
  */
 export function refuseContentBySize(size: number, parserKind: ParserKind, inputBytes: number | null): void {
-  const breach = inputBytes === null || parserKind === NO_PARSER_KIND ? undefined : inputBytesBreach(size, inputBytes);
+  const breach = inputBytes === null || !hasParser(parserKind) ? undefined : inputBytesBreach(size, inputBytes);
   if (breach !== undefined) {
     countWork('parse.refused.inputCap.read', 1);
     throw breach;
@@ -550,23 +595,25 @@ export function refuseContentBySize(size: number, parserKind: ParserKind, inputB
  * leading U+FEFF is stripped as a BOM and a lone surrogate becomes U+FFFD, the
  * same as for those bytes read from disk.
  *
+ * It believes the decision it is handed: a caller that took it for another place than the text came
+ * from files the text by that place. Its callers are a list a dev-tools test holds both ways.
+ *
  * @param text - The document
- * @param parserKind - The parser this content will actually be handed to
+ * @param decided - The router's decision for where the text came from
  * @returns The content, its key, and the parser it routes to
  */
-export function keyContent<K extends ParserKind>(text: string, parserKind: K): KeyedContent<K> {
-  return keyBytes(Buffer.from(text, 'utf-8'), parserKind);
+export function keyContent<K extends ParserKind>(text: string, decided: ParserDecision<K>): KeyedContent<K> {
+  return keyBytes(Buffer.from(text, 'utf-8'), decided);
 }
 
 /**
  * Hash and key one buffer of raw bytes: the composition the disk read and {@link keyContent} share.
  *
  * @param bytes - The raw bytes
- * @param parserKind - The parser they route to
  * @returns The keyed content
  */
-function keyBytes<K extends ParserKind>(bytes: Uint8Array, parserKind: K): KeyedContent<K> {
-  return keyedFromBytes(bytes, parserKind, computeContentKey(bytes, parserKind));
+function keyBytes<K extends ParserKind>(bytes: Uint8Array, decided: ParserDecision<K>): KeyedContent<K> {
+  return keyedFromBytes(bytes, decided, computeContentKey(bytes, decided.filedAs));
 }
 
 /**
@@ -575,14 +622,14 @@ function keyBytes<K extends ParserKind>(bytes: Uint8Array, parserKind: K): Keyed
  * were read by.
  *
  * @param bytes - The raw bytes
- * @param parserKind - The parser they route to
- * @param key - Their key, whose parser kind is `parserKind`
+ * @param key - Their key, which names the kind the decision files them as
  * @returns The keyed content
- * @throws {Error} When `key` names another parser kind: a key must name the parser its content goes to
+ * @throws {Error} When `key` names another kind than the decision files it as
  */
-export function keyedFromBytes<K extends ParserKind>(bytes: Uint8Array, parserKind: K, key: ContentKey): KeyedContent<K> {
+export function keyedFromBytes<K extends ParserKind>(bytes: Uint8Array, decided: ParserDecision<K>, key: ContentKey): KeyedContent<K> {
+  const { parserKind, filedAs } = decided;
   const named = contentKeyParts(key).parserKind;
-  if (named !== parserKind) throw new Error(`${key} names the ${named} parser, not ${parserKind}`);
+  if (named !== filedAs) throw new Error(`${key} names the ${named} kind, not ${filedAs}`);
   const { text, ...decoding } = decodeTextContent(bytes);
   return {
     content: text,

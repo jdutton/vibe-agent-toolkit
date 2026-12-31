@@ -20,6 +20,7 @@ import {
   normalizeDocument,
   PER_RUN_FIELDS,
   RELATION_NAMES,
+  rereadsAllowed,
   resourcesPhaseSpend,
   runEveryStep,
   VERB_NAMES,
@@ -449,6 +450,21 @@ describe('the hydration tell', () => {
     const hydrated = hydratedSpend({ members: 2, evicted: [], refusedFromStore: 0 });
     expect(hydrated).toEqual({ read: 0, hashedBytes: 0, gitRead: 0, parseLookups: 0, admitted: 2, probed: 2 });
     expect(resourcesPhaseSpend([residual])).not.toEqual(hydrated);
+  });
+
+  const member = (path: string, contentKey: string): HydrationFacts['evicted'][number] => ({ path, bytes: 5, contentKey, member: true, parsed: true });
+
+  it('charges a second read and lookup of each evicted SKILL.md git holds, and of no other evicted file', () => {
+    const evicted = [member('docs/a.md', 'k1'), member('s/SKILL.md', 'k2'), { ...member('lfs/SKILL.md', 'k3'), member: false }];
+    expect(hydratedSpend({ members: 9, evicted, refusedFromStore: 0 })).toMatchObject({ read: 1, gitRead: 3, parseLookups: 4 });
+    expect(rereadsAllowed({ members: 9, evicted, refusedFromStore: 0 })).toBe(0);
+  });
+
+  it('allows a reread for each other path of one evicted object, and for a SKILL.md\'s once more', () => {
+    const of = (...evicted: HydrationFacts['evicted']): number => rereadsAllowed({ members: 9, evicted, refusedFromStore: 0 });
+    expect(of(member('a.md', 'k1'), member('b.md', 'k1'))).toBe(1);
+    expect(of(member('a/SKILL.md', 'k1'), member('b/SKILL.md', 'k1'))).toBe(2);
+    expect(of()).toBe(0);
   });
 
   it('reads only the one dump that carries the resources phase', () => {

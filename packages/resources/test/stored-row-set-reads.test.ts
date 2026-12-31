@@ -1,19 +1,18 @@
 /**
  * The row-set tier through the run's one reader: each table of a row set is held from one read,
  * a later request reads only the tables not yet held, an id a read finds absent from the ledger is
- * forgotten whole and answered uncovered, rows joined from several reads equal one whole read's in
- * primary-key order, and a write forgets the ids it moves.
+ * forgotten whole and answered uncovered, rows joined from several reads equal one whole read's,
+ * each row set's under its own id, and a write forgets the ids it files.
  */
 
 import { createHook } from 'node:async_hooks';
 
-import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import { orderContentKeys, type ContentKey } from '../src/content-key.js';
 import { emptyRowSetRows } from '../src/projection/derived-table-registry.js';
-import { rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projection/row-set-id.js';
-import type { RowSetRows, RowSetTableName } from '../src/projection/row-set-table-registry.js';
+import { ROW_SET_ID_FIELDS, rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdText } from '../src/projection/row-set-id.js';
+import type { RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import { rowSetCoverage, STORE_REQUEST_UNMET } from '../src/projection/store-hydration.js';
 import type { FactStore, RowSetRead, RowSetRequest, RowSetWrite } from '../src/projection/store.js';
 import { PROJECTION_STORE_READ_FAILED_CODE, runStoredReads, type StoreReads } from '../src/projection/stored-reads.js';
@@ -28,12 +27,13 @@ const emptyRowSets = emptyRowSetRows;
 /** One stored row set: its id, and its rows by table. */
 interface StoredRowSet {
   readonly id: RowSetId;
+  readonly keepsText: boolean;
   readonly rows: ReturnType<typeof emptyRowSets>;
 }
 
 /** A row set of `key` read as `json`: its head row, one document, and `nodes` node rows. */
 function rowSetOf(key: ContentKey, nodes: number): StoredRowSet {
-  const id: RowSetId = { contentKey: key, instance: 'data', variant: 'json' };
+  const id = rowSetIdOf(key, 'data', 'json');
   const rows = emptyRowSets();
   rows.dataFiles.push({ blob: key, variant: 'json', documents: 1, bom: false, nodeCount: nodes, maxDepth: 1 } satisfies DataFileRow);
   rows.dataDocuments.push({ blob: key, variant: 'json', doc: 0, rootType: 'object', nodeCount: nodes, maxDepth: 1 });
@@ -45,19 +45,19 @@ function rowSetOf(key: ContentKey, nodes: number): StoredRowSet {
       shadowed: false, line: ordinal + 1, column: 1,
     } satisfies DataNodeRow);
   }
-  return { id, rows };
+  return { id, keepsText: true, rows };
 }
 
 /** What one port read was asked: the ids, as text, and the tables. */
 interface AskedRead {
   readonly ids: readonly RowSetIdText[];
-  readonly tables: readonly RowSetTableName[];
+  readonly tables: readonly string[];
 }
 
 /**
  * The row-set members of a store, held in memory, recording every read: the rest of the port is
- * not the row-set tier's and throws. Rows are answered in the order they were filed, which the
- * fixtures file in primary-key order, so a whole read is the oracle of the order a join must keep.
+ * not the row-set tier's and throws. A row set's rows are answered in the order they were filed, which
+ * the fixtures file in primary-key order, so a whole read is the oracle a join must equal.
  */
 class RowSetStore implements FactStore {
   readonly asked: AskedRead[] = [];
@@ -66,7 +66,7 @@ class RowSetStore implements FactStore {
   readonly failure = new Error('disk I/O error');
   /** Set to answer every requested id present, whatever the ledger holds: the presence-blind mutant. */
   presenceBlind = false;
-  /** Set to answer without `present`: a backend that ignores the port. */
+  /** Set to answer an object of the rows by table, naming no row set: a backend that ignores the port. */
   withoutPresence = false;
   /** Set to answer without the tables of a request: a backend that ignores the port. */
   withoutTables = false;
@@ -91,34 +91,24 @@ class RowSetStore implements FactStore {
     return this.asked.filter((read) => read.ids.includes(rowSetIdText(id)) && read.tables.includes(table)).length;
   }
 
-  readRowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
+  readRowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
     const texts = new Set(ids.map((id) => rowSetIdText(id)));
     this.asked.push({ ids: [...texts], tables: [...request.tables] });
     if (this.failing) return Promise.reject(this.failure);
-    const rows: Partial<Record<RowSetTableName, unknown[]>> = {};
-    if (!this.withoutTables) for (const table of request.tables) rows[table] = [];
-    for (const [text, rowSet] of this.held) {
-      if (!texts.has(text)) continue;
-      for (const table of request.tables) rows[table]?.push(...rowSet.rows[table]);
-    }
-    const present = new Set(this.presenceBlind ? texts : [...texts].filter((text) => this.held.has(text)));
-    const answer = { rows: rows as unknown as Pick<RowSetRows, Table>, present };
-    return Promise.resolve(this.withoutPresence ? ({ rows: answer.rows } as RowSetRead<Table>) : answer);
+    if (this.withoutPresence) return Promise.resolve({ rows: {} } as unknown as RowSetRead<Table>);
+    const present = [...texts].filter((text) => this.presenceBlind || this.held.has(text));
+    const read = present.map((text) => {
+      const rows: Partial<Record<string, readonly object[]>> = this.held.get(text)?.rows ?? {};
+      return [text, Object.fromEntries((this.withoutTables ? [] : request.tables).map((table) => [table, rows[table] ?? []]))] as const;
+    });
+    return Promise.resolve(new Map(read) as unknown as RowSetRead<Table>);
   }
 
-  writeRowSets(write: RowSetWrite): Promise<void> {
-    const covered = new Set(write.coveredAtRead.map((id) => rowSetIdText(id)));
-    for (const head of write.rows.dataFiles ?? []) {
-      const id: RowSetId = { contentKey: head.blob, instance: 'data', variant: head.variant };
-      if (covered.has(rowSetIdText(id))) continue;
-      const rows = emptyRowSets();
-      for (const table of Object.keys(rows) as RowSetTableName[]) {
-        const written = (write.rows[table] ?? []) as readonly { readonly blob: ContentKey; readonly variant: string }[];
-        (rows[table] as unknown[]).push(...written.filter((row) => row.blob === head.blob && row.variant === head.variant));
-      }
-      this.held.set(rowSetIdText(id), { id, rows });
-    }
-    return Promise.resolve();
+  readMapRowSets(): Promise<never> { return Promise.reject(this.failure); }
+
+  writeRowSets(write: RowSetWrite): Promise<number> {
+    for (const { id, keepsText, rows } of write.sets) this.held.set(rowSetIdText(id), { id, keepsText, rows: { ...emptyRowSets(), ...rows } });
+    return Promise.resolve(0);
   }
 
   writeBlobFacts(): Promise<void> { return Promise.reject(new Error('not the row-set tier')); }
@@ -144,19 +134,18 @@ function twoRowSets(): { a: StoredRowSet; b: StoredRowSet; store: RowSetStore; r
 
 /** The ids a head read of `ids` covers, through `reads`. */
 async function coveredBy(reads: StoreReads, ids: readonly RowSetId[]): Promise<RowSetIdText[]> {
-  const { covered } = rowSetCoverage(await reads.rowSets(ids, { tables: ['dataFiles'] }), ids);
+  const { covered } = rowSetCoverage(await reads.rowSets(ids, { tables: ['dataFiles'] }), ids, () => 'dataFiles');
   return covered.map((id) => rowSetIdText(id));
 }
 
 describe('a row set read through the run\'s reader', () => {
-  it('always reads the head table, and answers exactly the requested tables', async () => {
+  it('reads and answers exactly the requested tables, under the row set\'s id', async () => {
     const { a, store, reads } = twoRowSets();
 
     const answer = await reads.rowSets([a.id], { tables: ['dataNodes'] });
 
-    expect(Object.keys(answer)).toEqual(['dataNodes']);
-    expect(answer.dataNodes).toEqual(a.rows.dataNodes);
-    expect(store.asked.map((read) => [...read.tables].sort(compareCodeUnits))).toEqual([['dataFiles', 'dataNodes']]);
+    expect(answer).toStrictEqual(new Map([[rowSetIdText(a.id), { dataNodes: a.rows.dataNodes }]]));
+    expect(store.asked.map((read) => read.tables)).toEqual([['dataNodes']]);
   });
 
   it('reads under a wider request only the tables it does not hold, each table once', async () => {
@@ -170,10 +159,10 @@ describe('a row set read through the run\'s reader', () => {
     for (const id of [a.id, b.id]) {
       for (const table of ['dataFiles', 'dataNodes'] as const) expect(store.readsOf(id, table), `${table} read once`).toBe(1);
     }
-    expect(wider.dataNodes).toEqual([...a.rows.dataNodes, ...b.rows.dataNodes]);
+    expect([a, b].map(({ id }) => wider.get(rowSetIdText(id))?.dataNodes)).toEqual([a.rows.dataNodes, b.rows.dataNodes]);
   });
 
-  it('joins rows from several reads into one whole read\'s rows, in primary-key order', async () => {
+  it('joins rows from several reads into one whole read\'s rows', async () => {
     const { a, b, store } = twoRowSets();
     const whole = await store.readRowSets([a.id, b.id], { tables: ['dataFiles', 'dataDocuments', 'dataNodes', 'dataConditions'] });
     const reads = runStoredReads().of(store);
@@ -184,7 +173,7 @@ describe('a row set read through the run\'s reader', () => {
     const joined = await reads.rowSets([b.id, a.id], { tables: ['dataFiles', 'dataDocuments', 'dataNodes', 'dataConditions'] });
 
     expect(store.asked.length - 1, 'the premise: two reads joined').toBe(3);
-    expect(joined).toEqual(whole.rows);
+    expect(joined).toEqual(whole);
   });
 
   it('shares one read per table between overlapping requests', async () => {
@@ -198,7 +187,7 @@ describe('a row set read through the run\'s reader', () => {
 
     expect(store.readsOf(a.id, 'dataFiles')).toBe(1);
     expect(store.readsOf(a.id, 'dataNodes')).toBe(1);
-    expect(answers[2].dataNodes).toEqual(a.rows.dataNodes);
+    expect(answers[2].get(rowSetIdText(a.id))?.dataNodes).toEqual(a.rows.dataNodes);
   });
 });
 
@@ -235,7 +224,7 @@ describe('what a read costs', () => {
 });
 
 /** A head read of A and B, A evicted, then a read of their nodes, and a coverage read after. */
-async function evictedBetweenReads(store: RowSetStore, a: StoredRowSet, b: StoredRowSet): Promise<{ before: RowSetIdText[]; nodes: Pick<RowSetRows, 'dataNodes'>; after: RowSetIdText[] }> {
+async function evictedBetweenReads(store: RowSetStore, a: StoredRowSet, b: StoredRowSet): Promise<{ before: RowSetIdText[]; nodes: RowSetRead<'dataNodes'>; after: RowSetIdText[] }> {
   const reads = runStoredReads().of(store);
   const before = await coveredBy(reads, [a.id, b.id]);
   store.evict(a.id);
@@ -255,7 +244,7 @@ describe('a row set evicted between a head read and a later read', () => {
 
     expect(before, 'the premise: both covered at the head read').toEqual([rowSetIdText(a.id), rowSetIdText(b.id)]);
     expect(after, 'the mutant covers the evicted id').toContain(rowSetIdText(a.id));
-    expect(nodes.dataNodes.filter((row) => row.blob === a.id.contentKey), 'with none of its nodes').toEqual([]);
+    expect(nodes.get(rowSetIdText(a.id))?.dataNodes, 'with none of its nodes').toEqual([]);
   });
 
   it('is forgotten whole: uncovered, and none of its rows held', async () => {
@@ -266,8 +255,8 @@ describe('a row set evicted between a head read and a later read', () => {
     const heads = await reads.rowSets([a.id, b.id], { tables: ['dataFiles'] });
 
     expect(after).toEqual([rowSetIdText(b.id)]);
-    expect(nodes.dataNodes).toEqual(b.rows.dataNodes);
-    expect(heads.dataFiles.some((row) => row.blob === a.id.contentKey)).toBe(false);
+    expect(nodes).toStrictEqual(new Map([[rowSetIdText(b.id), { dataNodes: b.rows.dataNodes }]]));
+    expect([...heads.keys()]).toStrictEqual([rowSetIdText(b.id)]);
   });
 
   it('stays absent for the run, reading nothing more', async () => {
@@ -276,7 +265,7 @@ describe('a row set evicted between a head read and a later read', () => {
     store.evict(a.id);
     await reads.rowSets([a.id], { tables: ['dataNodes'] });
     // Another process files it again: the run still holds it absent.
-    await store.writeRowSets({ rows: a.rows, coveredAtRead: [] });
+    await store.writeRowSets({ sets: [a], coveredAtRead: [], restampsCovered: true });
     const asked = store.asked.length;
 
     expect(await coveredBy(reads, [a.id]), 'absent for the run').toEqual([]);
@@ -285,15 +274,11 @@ describe('a row set evicted between a head read and a later read', () => {
 });
 
 describe('a row-set write through the reader', () => {
-  it('forgets the ids it moved and keeps the ids covered at read', async () => {
+  it('forgets the ids it files and keeps the ids covered at read', async () => {
     const { a, b, store, reads } = twoRowSets();
     await reads.rowSets([a.id, b.id], { tables: ['dataFiles'] });
 
-    // A was covered at read and is carried by its head row; B is written whole.
-    const rows = emptyRowSets();
-    rows.dataFiles.push(...a.rows.dataFiles, ...b.rows.dataFiles);
-    rows.dataNodes.push(...b.rows.dataNodes);
-    await reads.writeSets({ rows, coveredAtRead: [a.id] });
+    await reads.writeSets({ sets: [b], coveredAtRead: [a.id], restampsCovered: true });
     await reads.rowSets([a.id, b.id], { tables: ['dataFiles'] });
 
     expect(store.readsOf(a.id, 'dataFiles'), 'a covered id is not read again').toBe(1);
@@ -310,14 +295,19 @@ describe('the reader holds the port to its answer', () => {
     store.failing = false;
     const retried = await reads.rowSets([a.id], { tables: ['dataNodes'] });
 
-    expect(retried.dataNodes).toEqual(a.rows.dataNodes);
+    expect(retried.get(rowSetIdText(a.id))?.dataNodes).toEqual(a.rows.dataNodes);
+  });
+
+  it('codes a rejected read of the maps\' row sets as the store\'s too', async () => {
+    const { store, reads } = twoRowSets();
+    await expect(reads.mapSets([])).rejects.toMatchObject({ code: PROJECTION_STORE_READ_FAILED_CODE, cause: store.failure });
   });
 
   it('refuses an answer without presence', async () => {
     const { a, store } = twoRowSets();
     store.withoutPresence = true;
 
-    await expect(runStoredReads().of(store).rowSets([a.id], { tables: ['dataFiles'] })).rejects.toMatchObject({ code: STORE_REQUEST_UNMET, tier: 'rowSet', table: 'present' });
+    await expect(runStoredReads().of(store).rowSets([a.id], { tables: ['dataFiles'] })).rejects.toMatchObject({ code: STORE_REQUEST_UNMET, tier: 'rowSet', table: 'a map' });
   });
 
   it('refuses an answer lacking a requested table', async () => {
@@ -329,13 +319,14 @@ describe('the reader holds the port to its answer', () => {
 });
 
 describe('row-set coverage', () => {
-  it('covers exactly the ids whose head row the rows hold, in the ids\' order', () => {
+  it('covers exactly the ids answered with their head row, in the ids\' order, matched whole', () => {
     const { a, b } = twoRowSets();
-    const unread: RowSetId = { contentKey: a.id.contentKey, instance: 'data', variant: 'jsonc' };
+    const twins = ROW_SET_ID_FIELDS.map((field) => ({ ...b.id, [field]: 'other' }) as RowSetId);
+    const read = new Map([[rowSetIdText(b.id), { dataFiles: b.rows.dataFiles }], [rowSetIdText(a.id), { dataFiles: [] }]]);
 
-    const coverage = rowSetCoverage({ dataFiles: b.rows.dataFiles }, [unread, b.id, a.id]);
+    const coverage = rowSetCoverage(read, [...twins, b.id, a.id], () => 'dataFiles');
 
     expect(coverage.covered).toEqual([b.id]);
-    expect(coverage.uncovered).toEqual([unread, a.id]);
+    expect(coverage.uncovered).toEqual([...twins, a.id]);
   });
 });

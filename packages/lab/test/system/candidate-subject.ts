@@ -36,6 +36,40 @@ const CONFIG = [
   '',
 ].join('\n');
 
+/** What the sequences that count a map's rows read: ten searches, a map of the parsed data files and one of the scripts. */
+const MAPS = [
+  '  maps:',
+  ...Array.from({ length: 10 }, (_, at) => [
+    `    search_${String(at)}:`,
+    '      module: vat:text-search',
+    '      include: ["docs/**"]',
+    '      parameters: { patterns: { hits: { match: guide } } }',
+  ]).flat(),
+  '    public_marks:',
+  '      module: ./tools/marks.ts',
+  '      include: ["data/**"]',
+  '    env_reads:',
+  '      module: ./tools/env-reads.ts',
+  '      include: ["tools/**"]',
+  '',
+].join('\n');
+
+const MARKS_MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({
+  input: { kinds: ['json'] },
+  tables: { sites: { documents: { type: 'integer' } } },
+  map: ({ tree }) => ({ sites: [{ documents: tree.documents.length }] }),
+});
+`;
+
+const ENV_READS_MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
+export default defineMap({
+  input: { kinds: ['ts'] },
+  tables: { reads: { statements: { type: 'integer' } } },
+  map: ({ tree }) => ({ reads: [{ statements: tree.statements.length }] }),
+});
+`;
+
 const SKILL = [
   '---',
   'name: sample-skill',
@@ -53,6 +87,20 @@ const SKILL = [
  */
 export function cleanSubject(): string {
   return candidateSubject({});
+}
+
+/**
+ * The clean subject plus every map a registered sequence reads.
+ *
+ * @returns The root of a fresh committed subject (removed by `cleanupVerdictFixtures`)
+ */
+export function sequencesSubject(): string {
+  return candidateSubject({
+    'vibe-agent-toolkit.config.yaml': CONFIG.replace('resources:\n', `resources:\n${MAPS}`),
+    'tools/marks.ts': MARKS_MAP,
+    'tools/env-reads.ts': ENV_READS_MAP,
+    'data/mark.json': '{}\n',
+  });
 }
 
 /**

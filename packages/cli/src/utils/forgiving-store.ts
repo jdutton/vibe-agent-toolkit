@@ -3,15 +3,16 @@
  *
  * The store is a cache, so the first failure of the store itself (a lock it waited out, a damaged
  * file, a full disk) ends its use for the run ({@link StoreLoss}): the operator is told once, and
- * from then on every read answers "not held" and every write does nothing, which is a run with the
- * store off. Whether an error is the store's is the backend's to say; any other error is a defect
- * in VAT, and surfaces.
+ * from then on every read answers "not held" and every write does nothing. The run's row sets are the
+ * exception: they are too many to do without a file, so a call for them says the store is lost and
+ * the query lane keeps them in a private one (`private-store.ts`). Whether an error is the store's is
+ * the backend's to say; any other error is a defect in VAT, and surfaces.
  *
  * Only calls to the store come through here. A caller's own SQL runs on the run database, so an
  * error in it is reported as it always was.
  */
 
-import { StoredRowsEvictedError, StoreQuestionUnavailableError, type FactStore, type StoreFault } from '@vibe-agent-toolkit/resources';
+import { PROJECTION_STORE_READ_FAILED_CODE, StoredRowsEvictedError, StoreQuestionUnavailableError, type FactStore, type StoreFault } from '@vibe-agent-toolkit/resources';
 import { VatError, isVatError } from '@vibe-agent-toolkit/utils';
 import { readEnv, TEST_STORE_FAULT_ENV, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 
@@ -116,20 +117,32 @@ function inTestProcess(): boolean {
 }
 
 /**
- * The error of a copy from a store the run lost: the query lane asks again without a store.
+ * The error of a call for the run's own rows on a store the run lost: the query lane asks again,
+ * keeping them in a private file.
  *
  * @returns The error to throw
  */
 function storeLostError(): VatError {
-  return new VatError(PROJECTION_STORE_LOST_CODE, 'The projection store failed while its rows were being copied.');
+  return new VatError(PROJECTION_STORE_LOST_CODE, "The projection store failed while it held this run's rows.");
 }
 
 /**
  * @param error - Anything thrown
- * @returns Whether it is {@link storeLostError}
+ * @returns Whether it is {@link storeLostError}, or a run's reader's refusal of a tier for it
  */
 export function isStoreLost(error: unknown): boolean {
-  return isVatError(error, PROJECTION_STORE_LOST_CODE);
+  return isVatError(behindTierRead(error), PROJECTION_STORE_LOST_CODE);
+}
+
+/**
+ * What a store said, from an error of the run's reader over it: the reader codes any failed read of
+ * a tier in its own error, whose remedy (clear the cache) is for the machine's store.
+ *
+ * @param error - Anything thrown
+ * @returns The store's own error, or `error` when it is not the reader's
+ */
+export function behindTierRead(error: unknown): unknown {
+  return isVatError(error, PROJECTION_STORE_READ_FAILED_CODE) ? (error as Error).cause : error;
 }
 
 /** The store each {@link forgivingStore} stands in front of, for {@link storeBehindForTest}. */
@@ -149,8 +162,8 @@ export function storeBehindForTest(store: FactStore): FactStore {
 /**
  * `store`, answering as an empty store from its first failure on.
  *
- * Two calls have no empty answer, and throw what the query lane already asks again on: the rows of
- * a stored answer the run has admitted, and a copy of rows it has counted on.
+ * The calls with no empty answer throw what the query lane asks again on: the run's row sets, the
+ * rows of a stored answer it has admitted, and a copy of rows it has counted on.
  *
  * @param store - An open store
  * @param loss - The run's loss, shared by its connections
@@ -164,13 +177,17 @@ export function forgivingStore(store: FactStore, loss: StoreLoss, file: StoreFil
     if (!loss.endsWith(error, file)) throw error;
     return missed();
   };
+  const elseLost = elseMissed<never>(() => {
+    throw storeLostError();
+  });
   const forgiving: FactStore = {
     writeBlobFacts: (write) => held().writeBlobFacts(write).catch(elseMissed(nothing)),
     readBlobFacts: (contentKeys, request) => held().readBlobFacts(contentKeys, request).catch(elseMissed(() => noneHeld(request))),
     writeExtent: (key, rows) => held().writeExtent(key, rows).catch(elseMissed(nothing)),
     readExtent: (key, request) => held().readExtent(key, request).catch(elseMissed(nothing)),
-    writeRowSets: (write) => held().writeRowSets(write).catch(elseMissed(nothing)),
-    readRowSets: (ids, request) => held().readRowSets(ids, request).catch(elseMissed(() => noneHeld(request))),
+    writeRowSets: (write) => held().writeRowSets(write).catch(elseLost),
+    readRowSets: (ids, request) => held().readRowSets(ids, request).catch(elseLost),
+    readMapRowSets: (groups) => held().readMapRowSets(groups).catch(elseLost),
     readReduces: (subjects, limit) => held().readReduces(subjects, limit).catch(elseMissed(() => new Map())),
     writeReduces: (writes, answers) => held().writeReduces(writes, answers).catch(elseMissed(() => false)),
     readReducedRows: (keys, relation) => held().readReducedRows(keys, relation).catch(elseMissed(() => {
@@ -189,14 +206,15 @@ export function forgivingStore(store: FactStore, loss: StoreLoss, file: StoreFil
   return forgiving;
 }
 
-/** What a run that lost its store reads and writes: no row, and nowhere to file one. */
+/** What a run that lost its store reads and writes: no row, and nowhere to file one, its row sets included. */
 const EMPTY_STORE: FactStore = {
   writeBlobFacts: () => Promise.resolve(),
   readBlobFacts: (_contentKeys, request) => Promise.resolve(noneHeld(request)),
   writeExtent: () => Promise.resolve(),
   readExtent: () => Promise.resolve(undefined),
-  writeRowSets: () => Promise.resolve(),
-  readRowSets: (_ids, request) => Promise.resolve(noneHeld(request)),
+  writeRowSets: () => Promise.reject(storeLostError()),
+  readRowSets: () => Promise.reject(storeLostError()),
+  readMapRowSets: () => Promise.reject(storeLostError()),
   readReduces: () => Promise.resolve(new Map()),
   writeReduces: () => Promise.resolve(false),
   readReducedRows: (keys, relation) => Promise.reject(reducedRowsGone(keys, relation)),

@@ -1042,7 +1042,7 @@ export function stubParkingMachine(machine: ParkingMachine = {}): void {
     return {
       ...heap,
       heap_size_limit: (youngMb + ceilingMb) * MIB,
-      ...(machine.usedBytes === undefined ? {} : { used_heap_size: machine.usedBytes }),
+      ...(machine.usedBytes === undefined ? {} : { used_heap_size: machine.usedBytes, external_memory: 0 }),
     };
   });
 }

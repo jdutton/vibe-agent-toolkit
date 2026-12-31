@@ -30,7 +30,7 @@ describe('CONTENT_KEY_PATTERN', () => {
     // If this fails because a kind was added, update `ALL_KINDS` and revisit the
     // rejection table below — do not just re-copy the new source in.
     expect(CONTENT_KEY_PATTERN.source).toBe(
-      String.raw`^(?:markdown|html|none)\.(?:sha256\.[0-9a-f]{64}|git-sha1\.[0-9a-f]{40}|git-sha256\.[0-9a-f]{64})$`,
+      String.raw`^(?:markdown|html|none|withheld)\.(?:sha256\.[0-9a-f]{64}|git-sha1\.[0-9a-f]{40}|git-sha256\.[0-9a-f]{64})$`,
     );
   });
 

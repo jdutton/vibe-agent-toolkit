@@ -123,6 +123,7 @@ export const REDUCE_ZONES: Readonly<Record<string, readonly string[]>> = {
     UTILS_PATH_CORE,
     UTILS_PATH,
   ],
+  [`${PROJECTION}/map-declaration-subject.ts`]: [`${PROJECTION}/map-declaration-subject.ts`],
 };
 
 type Load = ts.ImportDeclaration | ts.ExportDeclaration | ts.CallExpression;

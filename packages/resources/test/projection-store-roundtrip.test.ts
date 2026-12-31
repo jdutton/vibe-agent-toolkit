@@ -54,7 +54,6 @@ import { CONTENT_PARSING_SKIP, describeStoreMiss, populate, type PopulationOutco
 import type { Projection } from '../src/projection/projection.js';
 import type { ContentDemand } from '../src/projection/realizations.js';
 import type { RowSetId } from '../src/projection/row-set-id.js';
-import type { RowSetTableName } from '../src/projection/row-set-table-registry.js';
 import type {
   BlobFactsRead,
   BlobFactsWrite,
@@ -66,9 +65,11 @@ import type {
   ExtentScopedRows,
   ExtentScopedTableName,
   FactStore,
+  MapRowSetsRead,
   ReduceSubjectId,
   ReduceWrite,
   RowSetRead,
+  RowSetGroup,
   RowSetRequest,
   RowSetWrite,
   StoreAttachTarget,
@@ -175,12 +176,17 @@ class BrokenFactStore implements FactStore {
   }
 
   /** @returns Never */
-  async writeRowSets(): Promise<void> {
+  async writeRowSets(): Promise<never> {
     throw new Error(STORE_FAILURE);
   }
 
   /** @returns Never */
-  async readRowSets(): Promise<RowSetRead<RowSetTableName>> {
+  async readRowSets(): Promise<never> {
+    throw new Error(STORE_FAILURE);
+  }
+
+  /** @returns Never */
+  async readMapRowSets(): Promise<never> {
     throw new Error(STORE_FAILURE);
   }
 
@@ -254,7 +260,7 @@ class HarnesslessFactStore implements FactStore {
   }
 
   /** @param write - Passed through */
-  writeRowSets(write: RowSetWrite): Promise<void> {
+  writeRowSets(write: RowSetWrite): Promise<number> {
     return this.inner.writeRowSets(write);
   }
 
@@ -263,8 +269,16 @@ class HarnesslessFactStore implements FactStore {
    * @param request - Passed through
    * @returns The inner store's row sets
    */
-  readRowSets<Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
+  readRowSets<Table extends string>(ids: readonly RowSetId[], request: RowSetRequest<Table>): Promise<RowSetRead<Table>> {
     return this.inner.readRowSets(ids, request);
+  }
+
+  /**
+   * @param groups - Passed through
+   * @returns What the inner store holds of them
+   */
+  readMapRowSets(groups: readonly RowSetGroup[]): Promise<readonly MapRowSetsRead[]> {
+    return this.inner.readMapRowSets(groups);
   }
 
   /**

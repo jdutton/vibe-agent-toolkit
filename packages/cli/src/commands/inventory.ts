@@ -194,7 +194,7 @@ function routeInventoryNow(
 		// Read here: a SKILL.md the OS will not open is the subject unread, and a pipe gives its content
 		// once, so the extractor is answered from this read.
 		const skillMd = readOperatorFile(absolute, absentSkillMd(absolute));
-		const content: ParsePoolPolicy['content'] = { read: (_path, parserKind) => Promise.resolve(keyContent(skillMd, parserKind)) };
+		const content: ParsePoolPolicy['content'] = { read: (file) => Promise.resolve(keyContent(skillMd, file)) };
 		// No shared registry: there is nothing to share it WITH. The extractor derives the
 		// same root from the same skill path and crawls it exactly once, so handing it a
 		// registry here would only duplicate that derivation — and get it wrong the moment
@@ -312,7 +312,7 @@ function populationProviderFor(
 	if (!projectionCrawlSelected()) return undefined;
 	if (projectRoot === null) return undefined;
 	// The extractor memoizes this provider, so it runs once per inventory: one
-	// population run, each file read and parsed once, however many skills it answers.
+	// population run, however many skills it answers.
 	const membersOf = storeMembersOf(projectRoot, 'inventory');
 	return (skillMdPaths) => withPopulationRun(membersOf, (run) => populateAndReport(
 		{ root: projectRoot, run, cache, logger, population: 'inventory' },

@@ -23,6 +23,8 @@
  * No filesystem access — these are pure string transforms.
  */
 
+import { VatError } from '../errors/vat-error.js';
+
 import {
   Document,
   isCollection,
@@ -33,9 +35,7 @@ import {
   type Node,
   type Pair,
   type YAMLMap,
-} from 'yaml';
-
-import { VatError } from '../errors/vat-error.js';
+} from './library.js';
 
 /**
  * The code {@link updateYamlIn} throws when the INPUT document cannot take the

@@ -30,7 +30,7 @@ import { parseRefusedEntry } from '../not-admitted.js';
 import { type ParseDispatcher, parseFileCached, withParseDispatcher } from '../parse-dispatcher.js';
 import { classifyParseFailure } from '../parse-failure.js';
 import type { PerRunParseRefusal } from '../parse-limits.js';
-import { MARKDOWN_BY_CONTRACT } from '../projection/router.js';
+import { decideMarkdown, isWithheld } from '../projection/router.js';
 import type { ParseRefusedResource } from '../resource-registry.js';
 
 import {
@@ -174,22 +174,40 @@ function notAssessedFinding(document: string, why: string, remedy = ''): OkfFind
   };
 }
 
-/** Read one document and judge it, by whichever rules its filename selects. */
-async function inspectDocument(
-  root: string,
-  document: string,
-  reserved: boolean,
-  specVersion: string | undefined,
-  index: BundleDirectoryIndex,
-  dispatcher: ParseDispatcher,
-): Promise<DocumentInspection> {
-  const absolutePath = safePath.join(root, document);
+/**
+ * A finding of a document on the credentials list: its rule and its line. Every document of a bundle
+ * is judged, and a message may quote what it judged, such as a value, a link or a YAML error's excerpt.
+ */
+function unquoted(draft: OkfFindingDraft): OkfFindingDraft {
+  const { code, document, line } = draft;
+  // The one message with nothing of the document in it.
+  if (code === 'OKF_FRONTMATTER_MISSING') return draft;
+  return {
+    code,
+    document,
+    ...(line !== undefined && { line }),
+    message: `This document breaks the rule of ${code}. What it says is not shown, because it is on the list of files that hold credentials.`,
+  };
+}
+
+/** Read one document and judge it; of one on the credentials list the findings quote nothing. */
+async function inspectDocument(root: string, document: string, ...how: JudgedBy): Promise<DocumentInspection> {
+  const file = decideMarkdown(safePath.join(root, document));
+  const inspection = await judgeDocument(file, root, document, ...how);
+  return isWithheld(file) ? { ...inspection, drafts: inspection.drafts.map(unquoted) } : inspection;
+}
+
+type JudgedBy = [reserved: boolean, specVersion: string | undefined, index: BundleDirectoryIndex, dispatcher: ParseDispatcher];
+
+async function judgeDocument(file: ReturnType<typeof decideMarkdown>, root: string, document: string, ...how: JudgedBy): Promise<DocumentInspection> {
+  const [reserved, specVersion, index, dispatcher] = how;
+  const absolutePath = file.path;
 
   let parsed: ParseResult;
   try {
     // The bounded route, on the bundle's one dispatcher: a miss parses in the
     // worker pool under its limits, a hit loads no parser at all.
-    parsed = await parseFileCached(absolutePath, MARKDOWN_BY_CONTRACT, { dispatcher });
+    parsed = await parseFileCached(file, { dispatcher });
   } catch (error) {
     // ⛔ Only the allowlist is the document's: a broken parser install, or any
     // other VAT defect, is rethrown untouched by the classifier — reported as a

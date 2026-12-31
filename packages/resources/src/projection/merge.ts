@@ -102,7 +102,7 @@ import {
   type StoredHarnessRows,
 } from './harness/harness-pass.js';
 import { HARNESS_PROFILES, type HarnessProfile } from './harness/profile.js';
-import { rootIdFor } from './identity.js';
+import type { AskedRoot, RunRoot } from './identity.js';
 import { ProjectionBuilder, type Projection } from './projection.js';
 import { PATH_BLOB_REQUEST, type PathProjection, QUERY_BLOB_REQUEST, type QueryBlobRows, type QueryPopulateResults, queryProjectionOf } from './query-projection.js';
 import { collectionMimeConflictCondition } from './realizations.js';
@@ -190,8 +190,8 @@ export type ContentParsing = typeof CONTENT_PARSING_DERIVE | typeof CONTENT_PARS
 
 /** What a population run needs to know. */
 export interface PopulateOptions {
-  /** Absolute corpus root every contributor's paths are relative to. */
-  root: string;
+  /** Absolute corpus root every contributor's paths are relative to, in the spelling the run was asked for. */
+  root: AskedRoot;
   /**
    * The run this population reads and parses through: its content cache and its
    * dispatcher. Required, because a population that read through its own would
@@ -368,7 +368,7 @@ export function populationOracles(options: {
  * to ask.
  *
  * The `rootId` half of {@link ExtentKey} is deliberately **not** here.
- * `populate()` derives it from `root` with the same `rootIdFor` the identity map
+ * `populate()` derives it from `root` with the same `runRootOf` the identity map
  * uses, so a caller cannot hand the store one root's hash filed under another
  * root's id — which would be a silent cross-corpus hit, the one failure a cache
  * key exists to make impossible.
@@ -553,7 +553,7 @@ export interface PopulateResult {
  * field means to it.
  */
 export interface TreePopulationOptions {
-  root: string;
+  root: AskedRoot;
   /** The run this population reads and parses through — see {@link PopulateOptions.run}. */
   run: PopulationRun;
   gitTracker?: GitTracker | undefined;
@@ -718,13 +718,18 @@ export async function populateForQuery<Rows extends QueryBlobRows>(options: Popu
  * @returns The projection, the outcome, and with a store whose blob tier was read the content keys
  *   the store holds whole for it
  */
-async function populateReading<Hit extends PathProjection>(
+function populateReading<Hit extends PathProjection>(options: PopulateOptions, request: BlobRequest<BlobScopedTableName>, readHit: HitReader<Hit>): Promise<Populated<Hit>> {
+  return populateUnder(options.run.content.rootOf(options.root), options, request, readHit);
+}
+
+interface Populated<Hit> { readonly projection: Hit | Projection; readonly outcome: PopulationOutcome; readonly served: StoredKeys | undefined }
+
+async function populateUnder<Hit extends PathProjection>(
+  root: RunRoot,
   options: PopulateOptions,
   request: BlobRequest<BlobScopedTableName>,
   readHit: HitReader<Hit>,
-): Promise<{ readonly projection: Hit | Projection; readonly outcome: PopulationOutcome; readonly served: StoredKeys | undefined }> {
-  const { root } = options;
-
+): Promise<Populated<Hit>> {
   // Resolved BEFORE anything else, and deliberately before the cache is asked:
   // it refuses an unsound `'skip'` request by throwing, and a run that would
   // have been refused must not be silently served from a store instead. The
@@ -737,11 +742,11 @@ async function populateReading<Hit extends PathProjection>(
   // in to prevent. Built here and nowhere else so its lifetime is this run's —
   // it accumulates conflicts, and a second instance would report one authoring
   // mistake twice.
-  const routing = createCollectionMimeResolver(options.collections);
+  const routing = createCollectionMimeResolver(options.collections, root);
 
-  // Same `rootIdFor` the identity map mints `roots.id` with — see
+  // The id the identity map mints `roots.id` as — see
   // {@link PopulationCache} on why the caller does not supply it.
-  const rootId = rootIdFor(root);
+  const rootId = root.id;
   // The run's one reader of the stored blob tier: the hit reads through it, and a hit that turns
   // into a miss (a key uncovered, a pair unsettled) hands the derivation what it already decoded.
   const tier = storedTierReads(parseContent ? storeReadsOf(options) : undefined);
@@ -756,10 +761,10 @@ async function populateReading<Hit extends PathProjection>(
   // run share its one pool, which the run's owner shuts down. Built lazily: a
   // run whose store holds every member a parser reads starts no worker.
   // After a store miss only: with no store, nothing before this asked which files git holds.
-  const stopOpening = parseContent && options.cache !== undefined ? options.run.content.startOpening(root) : undefined;
+  const stopOpening = parseContent && options.cache !== undefined ? options.run.content.startOpening(root.real) : undefined;
   let derived: Derivation;
   try {
-    derived = await deriveProjection(options, { parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
+    derived = await deriveProjection(options, { root, parseContent, routing, dispatcher: options.run.dispatcher, tier, request });
   } finally {
     // However the derivation ended: one that threw leaves the helper with files still to open.
     await stopOpening?.();
@@ -821,6 +826,7 @@ function storeReadsOf(options: PopulateOptions): StoreReads | undefined {
 
 /** What {@link populate} decided before deriving, and the run's one dispatcher. */
 interface DerivationRun {
+  readonly root: RunRoot;
   /** Whether this run reads and parses content. */
   readonly parseContent: boolean;
   /** The run's parse routing. */
@@ -876,15 +882,15 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // Full derivation, every time it runs, until the incremental extent lands (ADR
   // register: full extent derivation is a counted cost).
   countWork('extent.derived', 1);
-  const { root, registry, parameters, maxIterations = DEFAULT_MAX_ITERATIONS } = options;
-  const { parseContent, routing, dispatcher, tier, request } = run;
+  const { registry, parameters, maxIterations = DEFAULT_MAX_ITERATIONS } = options;
+  const { root, parseContent, routing, dispatcher, tier, request } = run;
   // The RUN's content cache, never a module-level one: a module-level cache would
   // leak bytes across two runs in one process — including two runs over a tree
   // that changed in between, which would describe the wrong corpus with complete
-  // confidence. Shared with the run's other lanes, so a file this population keys
-  // is admitted from memory.
+  // confidence. Shared with the run's other lanes, so every
+  // lane answers for the bytes this population keyed.
   const builder = new ProjectionBuilder({
-    root,
+    root: root.real,
     gitTracker: options.gitTracker,
     // Held to POPULATION_PARSE_LIMITS, the cap the dispatcher runs under, so a file a parser would
     // refuse by size is refused before it is read.
@@ -896,7 +902,7 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
   // `roots` table, yet every `resolution_contexts.rootId` is a foreign key into
   // one. The driver is the only participant that knows both the path and the id
   // the shared identity map minted from it.
-  builder.addRoot({ id: builder.identities.rootId, path: safePath.resolve(root) });
+  builder.addRoot({ id: builder.identities.rootId, path: root.real });
 
   // The thread loads while git lists and every member is keyed, where the first parse waited for it.
   if ((await learnStoredSizes(options)) && parseContent) dispatcher.warm();
@@ -1002,12 +1008,14 @@ async function deriveProjection(options: PopulateOptions, run: DerivationRun): P
  * @returns Whether the store lacks a member a parser reads; false with no store, which is asked nothing
  */
 async function learnStoredSizes(options: PopulateOptions): Promise<boolean> {
+  const root = options.run.content.rootOf(options.root);
+  const { real } = root;
   const reads = storeReadsOf(options);
   if (reads === undefined) return false;
-  const routing = createCollectionMimeResolver(options.collections);
+  const routing = createCollectionMimeResolver(options.collections, root);
   return await options.run.content.learnSizes(
-    options.root,
-    (absolutePath) => parserKindForResolvedPath(absolutePath, routing, options.root),
+    real,
+    (absolutePath, place) => parserKindForResolvedPath(absolutePath, routing, real, place),
     async (keys) => {
       const { blobs } = await reads.blobs(keys, { tables: ['blobs'], referenceForms: 'all' });
       return new Map(blobs.map((row) => [row.contentKey, row.bytes]));
@@ -1334,6 +1342,7 @@ async function readStoredExtent<Table extends ExtentScopedTableName>(
     // The gate tables are in every request (the parameter's type refuses one
     // without them), which the compiler cannot carry through the generic.
     const read = request as unknown as ExtentRequest<Table | StoredExtentGateTable>;
+    const { real } = options.run.content.rootOf(options.root);
     const stored = await options.run.stored.of(cache.store).extent(storeKeyFor(options, rootId, cache, routing), read);
     if (stored === undefined) return undefined;
 
@@ -1346,12 +1355,12 @@ async function readStoredExtent<Table extends ExtentScopedTableName>(
     // an ignored directory's mode bit is in no tree hash — so the rows say
     // what they claimed and the tree is asked whether it is still so. See
     // `unlistableRowStillHolds` for the staleness this closes.
-    if (!unlistableRowsStillHold(extent.realizationConditions, options.root)) return undefined;
+    if (!unlistableRowsStillHold(extent.realizationConditions, real)) return undefined;
     // Same shape for a declined link: its row — code and message — is where
     // the HOST resolves it, through targets no tree hash covers (a gitignored
     // `build/gen.md`, an out-of-root hop), so a changed row is a miss. See
     // `declinedSymlinkRowsStillHold`.
-    if (!declinedSymlinkRowsStillHold(extent.realizationConditions, extent.resourceRealizations, options.root)) {
+    if (!declinedSymlinkRowsStillHold(extent.realizationConditions, extent.resourceRealizations, real)) {
       return undefined;
     }
     return extent;
@@ -1453,8 +1462,9 @@ export async function readStoredMembership<Table extends ExtentScopedTableName>(
   // way. The resolver is built and discarded here: only its `fingerprint` is
   // read, and the conflicts it would accumulate belong to the run's own
   // instance, which `populate` builds for itself.
-  const routing = createCollectionMimeResolver(options.collections);
-  const extent = await readStoredExtent(options, rootIdFor(options.root), routing, requested, request);
+  const root = options.run.content.rootOf(options.root);
+  const routing = createCollectionMimeResolver(options.collections, root);
+  const extent = await readStoredExtent(options, root.id, routing, requested, request);
   if (extent === undefined) return undefined;
   countWork('extent.served', 1);
   return {
@@ -1550,7 +1560,7 @@ async function writeCachedProjection(
   const heldKeys = parseContent
     ? await reads.writeBlobs({ rows: storableBlobFacts(blobs), coveredAtRead, narrowAtRead, settledAtRead })
     : undefined;
-  const unchanged = cache.treeUnchanged(realizedContentKeysOf(options.root, extent.resourceRealizations));
+  const unchanged = cache.treeUnchanged(realizedContentKeysOf(options.run.content.rootOf(options.root).real, extent.resourceRealizations));
   if (unchanged) {
     await reads.writeTree(storeKeyFor(options, rootId, cache, routing), extent);
   }

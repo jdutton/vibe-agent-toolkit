@@ -22,8 +22,8 @@ function stubCreateSourceFile(): undefined {
   return undefined;
 }
 
-/** A module with the two members the loader requires: a `createSourceFile` function and a string `version`. */
-const STUB = { version: 'stub', createSourceFile: stubCreateSourceFile };
+/** A module with the two members the loader requires, a `createSourceFile` function and a string `version`, and the enums it calls the first with. */
+const STUB = { version: 'stub', createSourceFile: stubCreateSourceFile, ScriptTarget: {}, JSDocParsingMode: {} };
 
 const loader = vi.hoisted(() => ({
   failure: undefined as Error | undefined,
@@ -107,13 +107,25 @@ describe('loadVendoredTypeScript when the vendored file cannot be imported', () 
   });
 });
 
+describe('evaluateVendoredTypeScript, by which maps get a TypeScript of their own', () => {
+  it.each([['throws', () => { throw new Error('/x is cut short'); }], ['is no TypeScript', () => ({})]])('blames the installation when what the file holds %s', async (_what, evaluate) => {
+    const mod = await freshLoader();
+    let thrown: unknown;
+    try { mod.evaluateVendoredTypeScript(evaluate); } catch (error) { thrown = error; }
+    expect(thrown).toBeInstanceOf(mod.ParserUnavailableError);
+    expectNamesVendoredFileByAbsolutePath(thrown);
+  });
+});
+
 describe('loadVendoredTypeScript when the vendored file imports but is not TypeScript', () => {
   it.each([
     ['an empty module (a 0-byte or wrong-format file)', {}],
-    ['a module with createSourceFile but no version', { createSourceFile: stubCreateSourceFile }],
-    ['a module with a version but no createSourceFile', { version: 'stub' }],
+    ['a module with createSourceFile but no version', { ...STUB, version: undefined }],
+    ['a module with a version but no createSourceFile', { ...STUB, createSourceFile: undefined }],
     ['a module whose version is not a string', { ...STUB, version: 6 }],
     ['a module whose createSourceFile is not a function', { ...STUB, createSourceFile: 'stub' }],
+    ['a module without the script targets', { ...STUB, ScriptTarget: undefined }],
+    ['a module without the JSDoc modes', { ...STUB, JSDocParsingMode: undefined }],
     ['a module that is null', null],
   ])('rejects %s with ParserUnavailableError, never handing callers a module that cannot parse', async (_name, shape) => {
     loader.shape = shape;
@@ -127,7 +139,7 @@ describe('loadVendoredTypeScript when the vendored file imports but is not TypeS
     expect(thrown).toBeInstanceOf(mod.ParserUnavailableError);
     expectNamesVendoredFileByAbsolutePath(thrown);
     expect((thrown as InstanceType<typeof mod.ParserUnavailableError>).loaderError).toEqual(new Error(
-      'the file imported, but its default export has no createSourceFile function and string version (an empty, truncated or wrong-format file)',
+      'the file imported, but its default export has no createSourceFile function, string version, ScriptTarget and JSDocParsingMode (an empty, truncated or wrong-format file)',
     ));
   });
 

@@ -35,6 +35,7 @@ const BARREL_EXPORTS = [
   'storeLockPath',
   'storedColumns',
   'storedPrimaryKey',
+  'thisRuntimeDigest',
 ];
 
 describe('@vibe-agent-toolkit/projection-sqlite — the `.` barrel export surface', () => {

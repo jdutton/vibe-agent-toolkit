@@ -5,7 +5,7 @@
 import { basename } from 'node:path';
 
 import { allowedToolsOf, parseFrontmatter } from '@vibe-agent-toolkit/agent-skills';
-import { MARKDOWN_BY_CONTRACT, type MeasuredContent, type ParseDispatcher, parseRefusedEntryFor, readContentForParse } from '@vibe-agent-toolkit/resources';
+import { decideMarkdown, type ParsableContent, type ParseDispatcher, parseRefusedEntryFor, readContentForParse } from '@vibe-agent-toolkit/resources';
 import { mapWithConcurrency, safePath } from '@vibe-agent-toolkit/utils';
 
 import type { SettingsConflict } from '../types.js';
@@ -79,9 +79,9 @@ async function parseSkillFrontmatter(
   skillPath: string,
   dispatcher: ParseDispatcher,
 ): Promise<{ frontmatter: SkillFrontmatter } | { reason: string }> {
-  let read: MeasuredContent;
+  let read: ParsableContent;
   try {
-    read = await readContentForParse(skillPath, MARKDOWN_BY_CONTRACT, { dispatcher });
+    read = await readContentForParse(decideMarkdown(skillPath), { dispatcher });
   } catch (error) {
     return { reason: reasonOf(error) };
   }

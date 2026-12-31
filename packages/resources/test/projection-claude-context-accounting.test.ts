@@ -76,7 +76,7 @@ const PRUNED = 'pruned-by-oversize';
 
 function row(overrides: Partial<LoadedRow> & Pick<LoadedRow, 'path'>): LoadedRow {
   return {
-    resourceId: `id:${overrides.path}`, tokens: 100, bytes: 400, loadClass: 'always',
+    resourceId: `id:${overrides.path}`, tokens: 100, bytes: 400, isUnread: false, loadClass: 'always',
     admissions: [{ kind: 'ancestry', dir: '', local: false }], headerTokens: 0, ...overrides,
   };
 }
@@ -379,6 +379,7 @@ describe('the stated limits', () => {
       'auto-memory',
       'managed-claude-md-key',
       'user-and-managed-scope',
+      'credentials-list-unread',
       'add-dir',
       'unresolved-conditions-collapse',
       'gitignored-not-realized',

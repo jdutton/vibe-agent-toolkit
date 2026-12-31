@@ -1,7 +1,7 @@
 /**
  * The row-set stage over two instances: the `ts` instance beside the `data` instance, through one
  * route, coverage, extract, write and read-back path. One writer serves both, and each write lists
- * every held head of both, so one instance's batch never evicts the other's row sets; a defective
+ * every row set held of both, so one instance's batch never evicts the other's row sets; a defective
  * `ts` pair is its own `TS_FILE_NO_ROWS`; a run naming no `ts` relation touches nothing of it; a `ts`
  * route is git content; `ts_imports` joins the routes to the imports through the one read.
  */
@@ -11,10 +11,10 @@ import { GIT_NO_ANSWER_CODE } from '@vibe-agent-toolkit/utils/git';
 import { describe, expect, it } from 'vitest';
 
 import type { KeyedContent } from '../src/content-key.js';
-import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, type RowSetDemand } from '../src/projection/data-stage.js';
+import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf } from '../src/projection/data-stage.js';
 import { tsRoutingFor } from '../src/projection/router.js';
 import { rowSetIdText } from '../src/projection/row-set-id.js';
-import type { RowSetWrite } from '../src/projection/store.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { countersMovedBy, EVERYTHING, EVERYTHING_TS, extractorOf, recordingStore, stage, staged, type Realized } from './helpers/data-stage-fixture.js';
@@ -38,13 +38,6 @@ function byText(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-/** Every head row id a write lists, as text. */
-function headTexts(write: RowSetWrite): string[] {
-  const data = (write.rows.dataFiles ?? []).map((row) => rowSetIdText({ contentKey: row.blob, instance: 'data', variant: row.variant }));
-  const ts = (write.rows.tsFiles ?? []).map((row) => rowSetIdText({ contentKey: row.blob, instance: 'ts', variant: row.variant }));
-  return [...data, ...ts];
-}
-
 describe('rowSetDemandOf over two instances', () => {
   it('demands the ts instance exactly for its tables, ts__routes and ts_imports, and nothing of data for them', () => {
     const ts = rowSetDemandOf(new Set(['ts__exports', 'ts_imports']));
@@ -58,23 +51,23 @@ describe('rowSetDemandOf over two instances', () => {
 });
 
 describe('runDataStage over two instances: one writer', () => {
-  it('makes every write list the held heads of both instances, each later write covering every earlier one', async () => {
+  it('makes every write list what the run holds of both instances, each later write covering every earlier one', async () => {
     const { store, writes } = recordingStore();
     const result = staged(await stage(MIXED, { store, demand: BOTH, rowBytesHeld: 1 }));
     expect(result.defects).toStrictEqual([]);
     // One row set per write: four writes, across both instances.
     expect(writes).toHaveLength(4);
     const written: string[] = [];
-    for (const [index, write] of writes.entries()) {
+    for (const write of writes) {
       expect(write.coveredAtRead.map((id) => rowSetIdText(id)).toSorted(byText)).toStrictEqual(written.toSorted(byText));
-      written.push(...headTexts(write).filter((text) => !written.includes(text)));
-      expect(headTexts(write)).toHaveLength(index + 1);
+      expect(write.sets).toHaveLength(1);
+      written.push(...write.sets.map(({ id }) => rowSetIdText(id)));
     }
-    expect(new Set(writes.flatMap((write) => [...(write.rows.dataFiles ?? []).map(() => 'data'), ...(write.rows.tsFiles ?? []).map(() => 'ts')]))).toStrictEqual(new Set(['data', 'ts']));
+    expect(new Set(writes.flatMap((write) => write.sets.map(({ id }) => id.instance)))).toStrictEqual(new Set(['data', 'ts']));
   });
 
   // Red, seeded once and reverted: `BatchedRowSetWriter.#write` listing only the written batch's own
-  // instance's heads (one write per instance): the second instance's write evicts the first's row sets
+  // instance's ids (one write per instance): the second instance's write evicts the first's row sets
   // past the budget, and the read-back refuses the attempt with a row-set eviction.
   it('keeps both instances\' row sets under a budget below one row set, since no write leaves the other unlisted', async () => {
     const { store } = recordingStore({ ...WIDE_STORE_BUDGETS, rowSetTierBudgetBytes: 1 });
@@ -136,23 +129,23 @@ describe('runDataStage: the ts instance', () => {
   });
 });
 
-/** An extractor that fails the test the moment one instance's job is dispatched. */
-function refusing(instance: 'dataRows' | 'tsRows'): ReturnType<typeof extractorOf> {
+/** An extractor that fails the test the moment one parser's job is dispatched. */
+function refusing(parser: 'data' | 'ts'): ReturnType<typeof extractorOf> {
   const real = extractorOf();
-  return { ...real, [instance]: () => Promise.reject(new Error(`a ${instance} job was dispatched`)) };
+  return { rowSets: (job, input) => (job.parser === parser ? Promise.reject(new Error(`a ${parser} job was dispatched`)) : real.rowSets(job, input)) };
 }
 
 describe('runDataStage: a run demanding one instance touches nothing of the other', () => {
   it('routes no ts path and dispatches no ts job for a run naming only data__* relations, asking no git content', async () => {
     let asked = 0;
-    const result = staged(await stage(MIXED, { demand: EVERYTHING, extractor: refusing('tsRows'), gitContentPaths: () => { asked++; return undefined; } }));
+    const result = staged(await stage(MIXED, { demand: EVERYTHING, extractor: refusing('ts'), gitContentPaths: () => { asked++; return undefined; } }));
     expect(result.derived.tsRoutes).toBeUndefined();
     expect(result.derived.dataRoutes?.map((row) => row.state)).toStrictEqual(['facts', 'facts']);
     expect(asked).toBe(0);
   });
 
   it('routes no data path and dispatches no data job for a run naming only ts relations', async () => {
-    const result = staged(await stage(MIXED, { demand: EVERYTHING_TS, extractor: refusing('dataRows') }));
+    const result = staged(await stage(MIXED, { demand: EVERYTHING_TS, extractor: refusing('data') }));
     expect(result.derived.dataRoutes).toBeUndefined();
     expect(result.derived.tsRoutes?.map((row) => row.state)).toStrictEqual(['facts', 'facts']);
   });

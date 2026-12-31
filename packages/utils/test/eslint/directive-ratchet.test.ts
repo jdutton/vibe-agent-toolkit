@@ -90,6 +90,9 @@ const CEILINGS: Readonly<Record<string, number>> = {
   'sonarjs/no-nested-functions': 1,
   'sonarjs/regex-complexity': 1,
   'sonarjs/void-use': 1,
+  // `authoring.ts` publishes TypeScript's types: the form the rule asks for does not compile
+  // for an `export =` module.
+  'unicorn/prefer-export-from': 1,
   'unicorn/prefer-structured-clone': 1,
 };
 

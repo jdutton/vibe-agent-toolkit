@@ -30,7 +30,8 @@
 - **Work counters `rowSet.extracted`, `rowSet.storeServed`, `rowSet.refused` and
   `rowSet.rows.decoded`**, all zero in a run that names no `data__*` relation.
 - **Library (`@vibe-agent-toolkit/resources`): the row-set tier.** `ROW_SET_TABLES`,
-  `storedRelationSpecs()`, `isRowSetTable`, `RowSetId` (`rowSetIdText`, `compareRowSetIds`), the
+  `storedRelationSpecs()`, `isRowSetTable`, `RowSetId` (`rowSetIdText`,
+  `compareRowSetIds`, `ROW_SET_ID_FIELDS`; its digests are `BUILT_IN_DIGESTS` for `data` and `ts`), the
   `data__*` row types, `StoredRowsEvictedError` with `isStoredRowsEvicted`, and in
   `@vibe-agent-toolkit/resources/testing` the row-set writer contract (`ROW_SET_WRITER_CONTRACT`).
 - **Library (`@vibe-agent-toolkit/resources`): the row-set stage.** `runDataStage`,
@@ -53,14 +54,23 @@
 
 - **The projection store rebuilds once.** Its shape now covers the row-set tables and their ledger
   (`row_set_keys`), so the first run after upgrading starts cold in a new store directory.
-- **Library (`@vibe-agent-toolkit/resources`): `FactStore` requires `readRowSets` and
-  `writeRowSets`**; every implementation and wrapper must provide or forward them.
+- **Library (`@vibe-agent-toolkit/resources`): `FactStore` requires `readRowSets`,
+  `readMapRowSets` and `writeRowSets`**; every implementation and wrapper must provide or forward them.
+  `writeRowSets` takes `{ sets, coveredAtRead, restampsCovered }`: whole row sets, the ids alone of those the
+  store already covers, and whether to re-stamp those; `readRowSets` answers a map by `rowSetIdText` that holds an entry for exactly
+  the row sets the store has, with the tables asked for and no other.
+  An implementation matches a row set by every field in `ROW_SET_ID_FIELDS`, and refuses what `assertWholeRowSet` refuses.
   `blobRowBytes` is renamed `storedRowBytes`. `ProjectionColumnKind` gains `'scalar'` and
   `ProjectionColumnType` is a union: a `scalar` column also carries `companions`. A
   `QueryableRelationSpec` carries a required `kind` (`projection`, `rowSet`, `derived`), and
   `queryableRelationSpecs()` includes the row-set tables. A `DerivedTableSpec` also requires
   `producer` (`lens` or `data`). `QueryReferenceSource`'s stored lane requires `tier: 'blob'`:
   `{ stored: { tier: 'blob', store, contentKeys } }`.
+- **Library (`@vibe-agent-toolkit/resources`): `ParseDispatcher.rowSets(job, input)` replaces
+  `ParseDispatcher.dataRows` and `ParseDispatcher.tsRows`.** It parses a file once for every consumer
+  the job names and answers each in turn. Pass `{ parser: 'data', variant, consumers: ['data'] }`, or
+  `parser: 'ts'` with `consumers: ['ts']`, and read the first answer. Rows past an output cap are now
+  an answer whose `outcome` is `refused`, carrying the limit's error; the old methods rejected.
 - **`packages/resources/schemas/projection-lens-entry-points.json` is removed.** No statement can
   name `lens_entry_points`, so it is not a published relation; `LensEntryPointRowSchema` is still
   exported.

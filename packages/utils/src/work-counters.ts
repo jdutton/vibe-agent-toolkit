@@ -200,8 +200,7 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * sees is the skills lane's `readFileSync` of a file it scans
  * (`skill-text-lane.ts`), whose own `fstat` happens inside Node, uncounted.
  * Together they let a test pin rule 4 of "Decision: content identity is per
- * source" (docs/architecture/content-keying-and-git.md): one read, one key and
- * one admission per file per run.
+ * source" (docs/architecture/content-keying-and-git.md).
  *
  * `skillText.*` counts the skills lane's scans, once per (run, file) however many skills reach
  * the file. `storeMiss`: scanned from its text in a run with a store
@@ -262,13 +261,20 @@ export type IoTally = Readonly<Partial<Record<IoCounter, number>>>;
  * compiled): once per collection per holder of the config (a registry, a MIME resolver, a scoped
  * filter), never once per file matched.
  *
- * `rowSet.*` counts the row-set tier (the `data` instance's stored rows), only in a run whose
- * statements name a row-set relation or a derived relation a row-set instance produces:
+ * `rowSet.*` counts the row-set tier, only in a run whose statements name a row-set relation, a
+ * derived relation a row-set instance produces or a map's table:
  * `rowSet.extracted` one per row set extracted from its bytes; `rowSet.storeServed` one per
  * row set the coverage read found stored (paths with the same bytes and variant share one row set); `rowSet.refused` one per routed pair that is
  * defective or refused; `rowSet.rows.decoded` the row-set rows decoded into JavaScript from the
  * store, head rows included. A copy counts in `hydration.rows.copied`, a repeat decode in
  * `store.rows.decoded.repeated`.
+ *
+ * `map.modulesLoaded` counts each adopter map whose module a run compiled and ran to read what it
+ * declares; `map.filesMapped` each distinct content one map gave rows for. Both are 0 in a run whose
+ * statements name no map's table, and in one the store serves all its maps' rows. A row set of a map
+ * the store serves counts in `rowSet.storeServed`; one made anew counts here, never in `rowSet.extracted`.
+ * `reduce.modulesLoaded` and `reduce.run` count each adopter reduce whose module a run loaded, and each it then ran, all
+ * its roots as one. Both are 0 in a run whose statements reach no reduce.
  *
  * `dataSchema.verdicts.*` counts the validate lane's data-schema verdicts, one per distinct (row
  * set, schema set) pair asked, with the store on or off: `served` from the store, `computed` from
@@ -357,6 +363,10 @@ export const WORK_COUNTER_NAMES = [
   'rowSet.storeServed',
   'rowSet.refused',
   'rowSet.rows.decoded',
+  'map.modulesLoaded',
+  'map.filesMapped',
+  'reduce.modulesLoaded',
+  'reduce.run',
   'dataSchema.claimed',
   'dataSchema.extracted',
   'dataSchema.validated',

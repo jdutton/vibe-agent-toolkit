@@ -1,4 +1,5 @@
-import { inMemoryContent, isParseLimitError, parseContentCached, withParseDispatcher } from '@vibe-agent-toolkit/resources';
+import { isParseLimitError, parseContentCached, withParseDispatcher } from '@vibe-agent-toolkit/resources';
+import { testDecision, testKeyed } from '@vibe-agent-toolkit/resources/testing';
 import { describe, it, expect } from 'vitest';
 
 import { parseFrontmatter } from '../src/parsers/frontmatter-parser.js';
@@ -10,6 +11,9 @@ import { createFrontmatter, createSkillContent, setupParseRoute } from './test-h
 /** Every parse in this file runs in the bounded worker, on one dispatcher. */
 const ROUTE = setupParseRoute();
 
+/** The frontmatter of a SKILL.md with this text. */
+const parseText = (text: string): ReturnType<typeof parseFrontmatter> => parseFrontmatter(testKeyed(text, 'markdown'), ROUTE);
+
 describe('parseFrontmatter', () => {
   it('should extract frontmatter from SKILL.md', async () => {
     const content = createSkillContent(
@@ -17,7 +21,7 @@ describe('parseFrontmatter', () => {
       '# Content here',
     );
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(true);
     if (result.success) {
@@ -30,7 +34,7 @@ describe('parseFrontmatter', () => {
   it('should handle frontmatter with no trailing content', async () => {
     const content = createFrontmatter({ name: 'my-skill', description: 'Test' });
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(true);
     if (result.success) {
@@ -48,7 +52,7 @@ describe('parseFrontmatter', () => {
       },
     });
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(true);
     if (result.success) {
@@ -62,7 +66,7 @@ describe('parseFrontmatter', () => {
   it('should return error if no frontmatter delimiters', async () => {
     const content = `# Just content, no frontmatter`;
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -78,7 +82,7 @@ name: my-skill
 description: Test
 ---`;
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -91,7 +95,7 @@ description: Test
 name: my-skill
 description: Test`;
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -105,7 +109,7 @@ name: my-skill
 description: [unclosed array
 ---`;
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -116,7 +120,7 @@ description: [unclosed array
   it('should handle Windows line endings', async () => {
     const content = `---\r\nname: my-skill\r\ndescription: Test\r\n---\r\nBody`;
 
-    const result = await parseFrontmatter(inMemoryContent(content), ROUTE);
+    const result = await parseText(content);
 
     expect(result.success).toBe(true);
     if (result.success) {
@@ -140,7 +144,7 @@ description: [unclosed array
  */
 /** The refusal of `block`, fenced as a document's frontmatter; fails the test if it was admitted. */
 async function refusalOf(block: string): Promise<{ error: string; cause: unknown }> {
-  const result = await parseFrontmatter(inMemoryContent(`---\n${block}\n---\n# body\n`), ROUTE);
+  const result = await parseText(`---\n${block}\n---\n# body\n`);
   if (result.success) throw new Error(`expected a refusal, got ${JSON.stringify(result.frontmatter)}`);
   return result;
 }
@@ -183,7 +187,7 @@ describe('parseFrontmatter — a block that is not a YAML mapping', () => {
 
   // The control: a mapping with zero interesting keys is still a mapping.
   it('still accepts a mapping', async () => {
-    const result = await parseFrontmatter(inMemoryContent('---\nname: x\n---\n'), ROUTE);
+    const result = await parseText('---\nname: x\n---\n');
     expect(result.success).toBe(true);
   });
 });
@@ -195,13 +199,13 @@ describe('content past the parse input cap', () => {
 
   it.each([
     ['parseFrontmatter', async (): Promise<unknown> => {
-      const result = await parseFrontmatter(inMemoryContent(OVERSIZE), { dispatcher: undefined });
+      const result = await parseFrontmatter(testKeyed(OVERSIZE, 'markdown'), { dispatcher: undefined });
       if (result.success) return 'parsed';
       throw result.cause;
     }],
-    ['detectorFrontmatter', async (): Promise<unknown> => detectorFrontmatter(inMemoryContent(OVERSIZE), { dispatcher: undefined })],
-    ['declaredSkillNameIn', async (): Promise<unknown> => declaredSkillNameIn(inMemoryContent(OVERSIZE), { dispatcher: undefined })],
-    ['parseContentCached', async (): Promise<unknown> => parseContentCached(OVERSIZE, 'markdown', { dispatcher: undefined })],
+    ['detectorFrontmatter', async (): Promise<unknown> => detectorFrontmatter(testKeyed(OVERSIZE, 'markdown'), { dispatcher: undefined })],
+    ['declaredSkillNameIn', async (): Promise<unknown> => declaredSkillNameIn(testKeyed(OVERSIZE, 'markdown'), { dispatcher: undefined })],
+    ['parseContentCached', async (): Promise<unknown> => parseContentCached(OVERSIZE, testDecision('in-memory', 'markdown'), { dispatcher: undefined })],
   ])('is refused whole by %s, never parsed in part', async (_name, run) => {
     const refusal = await run().then(() => undefined, (error: unknown) => error);
 
@@ -216,7 +220,7 @@ describe('content past the parse input cap', () => {
     const wide = `${head}${body}`;
     expect(wide.length).toBeLessThan(cap);
 
-    const refusal = await declaredSkillNameIn(inMemoryContent(wide), { dispatcher: undefined }).then(() => undefined, (error: unknown) => error);
+    const refusal = await declaredSkillNameIn(testKeyed(wide, 'markdown'), { dispatcher: undefined }).then(() => undefined, (error: unknown) => error);
 
     expect(isParseLimitError(refusal) && refusal.limit).toBe('inputBytes');
   });

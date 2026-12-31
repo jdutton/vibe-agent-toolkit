@@ -12,6 +12,7 @@
  */
 
 import { formatContentKey, parseContentCached, ParseCache } from '@vibe-agent-toolkit/resources';
+import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FORGED_SENTINEL, GATE_FIXTURE, seedSuite, seedTitle, type I0Seed } from '../helpers/cache-differential.js';
@@ -32,7 +33,7 @@ const forgedParseEntry: I0Seed = {
   verbs: ['validate', 'check', 'query'],
   toB: async (arm, dirs, _corpus, git) => {
     if (arm !== 'cold') return;
-    const forged = await parseContentCached(forgedText(), 'markdown', { dispatcher: undefined, cache: new ParseCache({ enabled: false }) });
+    const forged = await parseContentCached(forgedText(), testDecision('in-memory', 'markdown'), { dispatcher: undefined, cache: new ParseCache({ enabled: false }) });
     const oid = git(['hash-object', '--', FORGED_PATH]).trim();
     const filed = await new ParseCache({ cacheDir: dirs.parse, enabled: true })
       .setByKey(formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: oid }), forged);

@@ -29,7 +29,7 @@ import {
 } from '@vibe-agent-toolkit/schema';
 import { isBrokenPipeError, isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
 import { TREE_CLEANUP_INCOMPLETE_CODE, writeFileSync, type TreeChangeWarning } from '@vibe-agent-toolkit/utils/io';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
 
 import {
   artifactShapeFor,

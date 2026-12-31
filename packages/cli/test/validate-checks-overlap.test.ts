@@ -20,7 +20,7 @@ import type { RunContext } from '../src/utils/resource-loader.js';
 import { ADMITTED_HOME, fakeOverlappedRun, HOME_KEY, ROOT, type FakeOverlappedRun } from './helpers/overlap-gate-fixtures.js';
 
 /** A run carrying only what the gate reads. */
-const runAt = (root: string): RunContext => ({ population: { root } }) as unknown as RunContext;
+const runAt = (root: string, typed = root): RunContext => ({ population: { root, content: { rootOf: () => ({ id: 'r', real: root, typed }) } } }) as unknown as RunContext;
 
 /** Every queued callback, and the ones they queue, has run. */
 const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -30,12 +30,14 @@ describe('gateOptionsFor', () => {
     // The verb resolved `/tmp/project`; the population names its members by its realpath. A
     // routing base in the verb's spelling would make every member look foreign to the resolver.
     const options = gateOptionsFor(
-      runAt('/private/tmp/project'),
+      runAt('/private/tmp/project', '/tmp/.ssh'),
       { root: '/tmp/project', debug: false, base: undefined, config: undefined },
       () => 4,
     );
 
     expect(options.routing.baseDir).toBe('/private/tmp/project');
+    // And its root with both spellings, so a file is judged a credentials file here as the run judged it.
+    expect(options.routing.resolver.root).toMatchObject({ real: '/private/tmp/project', typed: '/tmp/.ssh' });
     expect(options.childHomeKey).toBe(RunPopulation.homeKey([]));
     expect(options.debug).toBe(false);
   });

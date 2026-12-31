@@ -38,7 +38,7 @@
 import { writeFileSync } from 'node:fs';
 
 import { type PopulationCache } from '@vibe-agent-toolkit/resources';
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 // Type-only, purely so the mock factory can spread the real module without an
 // inline `typeof import()` annotation, which this repo's lint forbids.
@@ -89,6 +89,7 @@ const {
   PROJECTION_STORE_OFF,
   PROJECTION_STORE_SQLITE,
   projectionStoreSelected,
+  settledRoot,
   withPopulationCache,
 } = await import('../../src/utils/projection-store.js');
 const { resetUnscopedNoticeLedger } = await import('../../src/utils/operator-notices.js');
@@ -450,6 +451,18 @@ describe('withPopulationCache', () => {
     expect(seen).toEqual([undefined, undefined]);
     expect(backend.openCalls.count).toBe(0);
     expect(git.calls.count).toBe(0);
+  });
+});
+
+describe('settledRoot', () => {
+  it('asks where a root really is once per run, its nested scopes included', async () => {
+    const realpaths = (): number => readWorkCounters()['io.fs.realpath'];
+    await withPopulationCache({ root: outsideAnyRepo }, () => withPopulationCache({ root: outsideAnyRepo }, async () => {
+      const before = realpaths();
+      for (let i = 0; i < 5; i++) settledRoot(outsideAnyRepo);
+      await withPopulationCache({ root: outsideAnyRepo }, () => Promise.resolve(settledRoot(outsideAnyRepo)));
+      expect(realpaths() - before).toBe(1);
+    }));
   });
 });
 

@@ -40,6 +40,7 @@ import type { ProjectConfig } from '../../src/schemas/project-config.js';
 import type { ResourceMetadata } from '../../src/schemas/resource-metadata.js';
 import { skillTextFactsOf } from '../../src/skill-text/core.js';
 import { SKILL_TEXT_DECLARATION } from '../../src/skill-text/declaration.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { testContentKey } from '../../src/testing.js';
 import { FailingBlobStore, FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { failingParsePolicy } from '../helpers/failing-parse-policy.js';
@@ -275,6 +276,7 @@ function callsFailing(
       readExtent: (key, request) => inner.readExtent(key, request),
       writeRowSets: (write) => failing(faults.write, () => inner.writeRowSets(write)),
       readRowSets: (ids, request) => inner.readRowSets(ids, request),
+      readMapRowSets: (groups) => inner.readMapRowSets(groups),
       readReduces: (subjects, limit) => inner.readReduces(subjects, limit),
       writeReduces: (writes, held) => failing(faults.write, () => inner.writeReduces(writes, held)),
       readReducedRows: (keys, relation) => inner.readReducedRows(keys, relation),
@@ -659,7 +661,7 @@ async function documentOf(withStore: boolean, relative: string, ask: DocumentAsk
     }
     await ask.between?.();
     const probesBefore = readWorkCounters()['fs.stat'];
-    const document = await population.source.storedDocument(safePath.join(root, relative), ask.parserKind ?? 'markdown');
+    const document = await population.source.storedDocument(testDecision(safePath.join(root, relative), ask.parserKind ?? 'markdown'));
     return { document, work: workSpentSince(workSpentNow(), before), askProbes: readWorkCounters()['fs.stat'] - probesBefore };
   });
 }
@@ -693,7 +695,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       runGitOrThrow(['commit', '-q', '-m', 'encodings'], { cwd: root });
       await runOnce(true);
       const decodings = await withRun(true, {}, async (population) => {
-        const ask = async (relative: string) => (await population.source.storedDocument(safePath.join(root, relative), 'markdown'))?.decoding;
+        const ask = async (relative: string) => (await population.source.storedDocument(testDecision(safePath.join(root, relative), 'markdown')))?.decoding;
         return { plain: await ask(SKILL), bom: await ask('docs/bom.md'), utf16: await ask('docs/utf16.md') };
       });
       expect(decodings).toStrictEqual({
@@ -715,8 +717,8 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const warm = await withRun(true, { outputs }, async (population) => {
         const readsBefore = store.current.readExtentCalls;
         // Asked before any crawl, as discovery asks; then the build's own crawl of its home.
-        const skill = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
-        const built = await population.source.storedDocument(safePath.join(root, 'dist', 'built.md'), 'markdown');
+        const skill = await population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown'));
+        const built = await population.source.storedDocument(testDecision(safePath.join(root, 'dist', 'built.md'), 'markdown'));
         await population.source.enumerate(root, outputs, 'refuse', members);
         return { skill, built, homePopulations: store.current.readExtentCalls - readsBefore };
       });
@@ -737,7 +739,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const refusal = await new GitCrawlSource(home, []).enumerate().then(() => undefined, (error: unknown) => error);
       expect(refusal, 'premise: git gives no answer for that home, unwrapped').toMatchObject({ code: GIT_NO_ANSWER_CODE });
       const document = await withRun(true, { home }, (population) =>
-        population.source.storedDocument(safePath.join(home, 'SKILL.md'), 'markdown'));
+        population.source.storedDocument(testDecision(safePath.join(home, 'SKILL.md'), 'markdown')));
       expect(document).toBeUndefined();
     });
 
@@ -793,8 +795,8 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const fault = 'homeFault' in variation ? variation.homeFault : variation.storeFault;
       const unopenedBefore = readWorkCounters()['skillText.storeUnopened'];
       const answered = await withRun(true, variation, async (population) => {
-        const first = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
-        const again = await population.source.storedDocument(safePath.join(root, 'docs', 'guide.md'), 'markdown');
+        const first = await population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown'));
+        const again = await population.source.storedDocument(testDecision(safePath.join(root, 'docs', 'guide.md'), 'markdown'));
         const enumerated = await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS })
           .then(() => undefined, (error: unknown) => error);
         return { first, again, enumerated };
@@ -814,7 +816,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const fault = 'homeFault' in variation ? variation.homeFault : variation.storeFault;
       const unopenedBefore = readWorkCounters()['skillText.storeUnopened'];
       const asked = await withRun(true, variation, (population) =>
-        population.source.storedDocument(safePath.join(root, SKILL), 'markdown').then(() => undefined, (error: unknown) => error));
+        population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown')).then(() => undefined, (error: unknown) => error));
       expect(asked).toBe(fault);
       expect(readWorkCounters()['skillText.storeUnopened'] - unopenedBefore, 'a defect is no failed opening').toBe(0);
     });
@@ -825,7 +827,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const fault = new StoreQuestionUnavailableError(new Error('database is locked'));
       const unopenedBefore = readWorkCounters()['skillText.storeUnopened'];
       const answered = await withRun(true, { questionWriteFault: fault }, async (population) => {
-        const document = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
+        const document = await population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown'));
         const enumerated = await population.source.enumerate(root, [], 'refuse', { include: INCLUDE, exclude: [], ignoredRefusals: 'record', claims: NO_POPULATION_CLAIMS });
         return { document, outcome: enumerated.outcome.stored };
       });
@@ -840,7 +842,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
         const readsBefore = store.current.readExtentCalls;
         // Neither awaited before the other starts: the verb meets the question's build in flight.
         await Promise.all([
-          population.source.storedDocument(safePath.join(root, SKILL), 'markdown'),
+          population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown')),
           population.source.enumerate(root, [], 'refuse', members),
         ]);
         return store.current.readExtentCalls - readsBefore;
@@ -852,7 +854,7 @@ describe('storedDocument: one file\'s facts, skill-text record included, from th
       const fault = new StoreQuestionUnavailableError(new Error('database is locked'));
       const unopenedBefore = readWorkCounters()['skillText.storeUnopened'];
       const answered = await withRun(true, { questionBlobReadFault: fault }, async (population) => {
-        const document = await population.source.storedDocument(safePath.join(root, SKILL), 'markdown');
+        const document = await population.source.storedDocument(testDecision(safePath.join(root, SKILL), 'markdown'));
         // The verb's own crawl after the question: it admits from its own connection's read.
         const registry = ResourceRegistry.forRun(population, { baseDir: root, gitTracker: population.gitTracker });
         const crawl = await registry.crawl({ baseDir: root, include: INCLUDE, outputs: [], unreadable: 'refuse', ignoredRefusals: 'record', dataClaims: 'none', populationSource: population.source });

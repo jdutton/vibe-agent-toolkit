@@ -1,6 +1,6 @@
 /**
  * The query lane when a row set the hit admitted is evicted before the run database copies it: the
- * run asks once more with no store, and answers as a store-off run does.
+ * run extracts every row set again into a file of its own, and answers as a store-off run does.
  */
 
 import { readWorkCounters } from '@vibe-agent-toolkit/utils';
@@ -40,7 +40,7 @@ async function primed(): Promise<string> {
 }
 
 describe('data__* row sets on a store hit', () => {
-  it('runs once more with no store when a row set is evicted before the copy, and answers as a store-off run', async () => {
+  it('extracts again when a row set is evicted before the copy, and answers as a store-off run', async () => {
     const tree = await primed();
     __resetWorkCountersForTest();
     const answered = await ask(tree, NODES_PER_FILE);

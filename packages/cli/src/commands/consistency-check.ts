@@ -12,7 +12,7 @@ import type { PluginLocalSkillIndex, PluginSkillExclusion, SkillPackagingConfig 
 import type { ProjectConfig } from '@vibe-agent-toolkit/resources';
 import type { Severity } from '@vibe-agent-toolkit/schema';
 import { everywhere, safePath, appendAll } from '@vibe-agent-toolkit/utils';
-import { runGit } from '@vibe-agent-toolkit/utils/git';
+import { isGitIgnored } from '@vibe-agent-toolkit/utils/git';
 import { pathPresent } from '@vibe-agent-toolkit/utils/io';
 
 import { readPackageJsonOrAbsent } from '../utils/package-json.js';
@@ -540,8 +540,7 @@ function vendoredCopyProblems(copy: VendoredCopy, packageDir: string): string[] 
       problems.push(`${shown} is missing — ${why}`);
       continue;
     }
-    // git check-ignore exits 0 if the path IS ignored, 1 if not ignored, error if git is unavailable (skipped)
-    if (runGit(['check-ignore', '--quiet', path], { cwd: packageDir }).ok) {
+    if (isGitIgnored(path, packageDir)) {
       problems.push(`${shown} is gitignored — it must be committed so it ships with the package. Remove the gitignore rule covering this path.`);
     }
   }

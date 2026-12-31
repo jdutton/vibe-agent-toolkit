@@ -16,7 +16,7 @@
  * `defective` (the bytes or the file decide it) or `refused` (this run decided it), as the route
  * state schema defines them. A filesystem fault takes its state from the one fault table
  * (`fsFaultRefusal`, a source found as content): the fault is `defective` exactly where that table
- * says `INPUT_UNREADABLE`. Only `facts` are stored. Every relation of an instance answers from its
+ * says `INPUT_UNREADABLE`. Only `facts` of an instance are stored; a map's failures over the bytes are too (`map-stage.ts`). Every relation of an instance answers from its
  * `facts` pairs, and every pair that is not `facts` is a {@link RowSetDefect}: one error finding at
  * its path, its instance's lane-owned code (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`;
  * {@link rowSetDefectIssues}), so one broken file fails the run without blinding a statement over
@@ -42,7 +42,7 @@
  * ## Store on, every consumer reads through the run's reader
  *
  * The coverage read decodes head rows only, of every demanded instance. What the stage extracts it
- * writes through ONE writer across instances (with the head rows of what it was served and of every
+ * writes through ONE writer across instances (with the ids of what it was served and of every
  * earlier batch, of every instance, listed as covered at read, so no write evicts another instance's
  * row sets), then reads the head rows of what it wrote back through the reader, so the routes
  * relations and the states come from reader rows on every arm, and the named row-set tables are
@@ -51,49 +51,57 @@
  * and the backend joins them, so no node row is decoded for it. `ts_imports` reads the routed pairs'
  * imports through the reader, an extending read. A row set the reader or a copy finds gone is a
  * {@link StoredRowsEvictedError} of the row-set tier: the lane runs the stage once
- * more, without the store. Store off, every relation comes from the rows in hand, never
- * mixed with stored rows in one attempt.
+ * more over a store nothing evicts from, a private file of the run's own. Store off, every relation
+ * comes from the rows in hand, never mixed with stored rows in one attempt.
  */
 
 import { anchoredAt, fsFaultRefusal, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { appendAll, countWork, fsFaultOf, isVatError, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { appendAll, countWork, fsFaultOf, isVatError, mapWithConcurrency, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { gitFindRoot, GIT_NO_ANSWER_CODE, GIT_NOT_FOUND_CODE } from '@vibe-agent-toolkit/utils/git';
 import { foldsCase as diskFoldsCase, realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
-import type { ContentKey, KeyedContent, ParserKind } from '../content-key.js';
+import type { ContentKey, FileDecision, KeyedContent } from '../content-key.js';
 import type { ParseDispatcher } from '../parse-dispatcher.js';
 import { DATA_OUTPUT_CAPS, isParseLimitError, isParseWorkerDiedError, resolveParseLimits, type ParseLimitName } from '../parse-limits.js';
+import type { RowSetJob, RowSetJobAnswer } from '../parse-pool.js';
 import { DATA_INSTANCE, type DataRouteRow } from '../schemas/projection-data.js';
 import type { GitContentRow } from '../schemas/projection-git-content.js';
-import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
+import { TS_INSTANCE, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
 
 import { BLOB_CONTENT_CHANGED, BLOB_NOT_TEXT, BLOB_UNREADABLE } from './blob-condition-codes.js';
 import { isSizeRefusal, readKeyedContent, type RunContentCache } from './content-cache.js';
 import { gitExtentSelected, snapshotGitContentMembers } from './crawl-source.js';
-import { declaredReadsOver, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor } from './declared-reads.js';
-import { allDerivedSpecs, DERIVED_TABLES, emptyRowSetRows, isRowSetTable, storedRelationSpecs } from './derived-table-registry.js';
+import type { FilePlace } from './crawl-source.js';
+import { declaredReadsOver, rowsOfFacts, type DeclaredPair, type DeclaredReads, type DeclaredReadsFor, type RoutedPair, type RouteRow } from './declared-reads.js';
+import { allDerivedSpecs, DERIVED_TABLES } from './derived-table-registry.js';
 import { looksBinary } from './document-facts.js';
-import { compareRows } from './export.js';
+import { compareRows, type RowComparator } from './export.js';
+import { type PlacedPath, type RootedExtents, rootsByExtent } from './extent-roots.js';
+import type { RunRoot } from './identity.js';
 import type { Position } from './line-index.js';
 import { type NoRowsCause, PAIR_FAILURE_WORDS, type PairFailureCode } from './pair-failure-codes.js';
 import { StoredRowsEvictedError, type QueryProjection } from './query-projection.js';
 import { recordReduceOutcomes } from './reduce-outcomes-dump.js';
-import { dataCredentialFileFindings, parserKindForMime, routingEmptiness } from './router.js';
-import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdText, type RowSetInstanceId } from './row-set-id.js';
+import { decideFile, isListedRealization, readsListedAs } from './router.js';
+import { compareRowSetIds, rowSetIdText, type RowSetId, type RowSetIdOf, type RowSetIdText, type RowSetInstanceId } from './row-set-id.js';
 import {
-  headIdsOf,
+  descriptorDemanded,
+  headTableOf,
   ROW_SET_INSTANCES,
+  rowSetIdFor,
   rowSetInstance,
   type ExtractedTables,
-  type RowSetAnswer,
+  type NoRowsFinding,
+  type RowSetDemand,
   type RowSetExtractor,
   type RowSetInstanceDescriptor,
+  type RowSetInstanceTable,
   type RowSetRoutings,
 } from './row-set-instances.js';
-import { ROW_SET_TABLES, type MutableRowSetRows, type RowSetHeadTableName, type RowSetRows, type RowSetTableName } from './row-set-table-registry.js';
+import type { RowSetTableName } from './row-set-table-registry.js';
 import { runContentSource, type RunContentSource } from './run-population.js';
 import { rowSetCoverage } from './store-hydration.js';
-import type { FactStore, RowSetRequest } from './store.js';
+import type { FactStore, MapRowSetsRead, RowSetGroup, RowSetRead, RowSetRequest, WholeRowSet } from './store.js';
 import type { StoreReads } from './stored-reads.js';
 import { flushReduces, reduceStageOf, type ReduceStage, type SubjectOutcomes } from './stored-reduce.js';
 import { tsImportsRows } from './ts-imports.js';
@@ -112,11 +120,6 @@ const TSCONFIG_RELATIONS: ReadonlySet<string> = new Set(allDerivedSpecs().filter
 
 /** The TypeScript resolve step's relations: naming any one demands the stage, the step and every step it reads. */
 const TS_RESOLVE_RELATIONS: ReadonlySet<string> = new Set(allDerivedSpecs().filter((spec) => spec.producer === 'tsResolve').map((spec) => spec.name));
-
-/** Every row-set table, of every instance, by SQL name. */
-const ROW_SET_TABLE_BY_NAME: ReadonlyMap<string, RowSetTableName> = new Map(
-  storedRelationSpecs().filter(isRowSetTable).map((spec) => [spec.name, spec.key] as const),
-);
 
 /**
  * What each limit's breach is. A cap the bytes decide is `defective`; every other is `refused`. The
@@ -137,7 +140,7 @@ const LIMIT_CAUSES: Readonly<Record<ParseLimitName, Extract<NoRowsCause, 'bytes-
 };
 
 /** What frees a run that holds as many bytes of rows as it may: the store takes them as they are extracted. */
-const HELD_CAP_FIX = 'run with the projection store on, inside a git repository, so each row set is written as it is extracted instead of held';
+const HELD_CAP_FIX = 'run with the projection store on, in a tree git can key, so each row set is written as it is extracted instead of held';
 
 /**
  * What one cause of a pair with no rows means past who decided it (`CAUSE_DECIDED_BY`, in a leaf
@@ -235,49 +238,18 @@ const ROUTED_FAULTS: Readonly<Record<RoutedFaultClass, RoutedFault>> = {
   busy: { words: 'the file was busy', fix: 'wait for whatever holds the file to release it, then run again' },
 };
 
-/** Which row-set relations a run's statements name, of every instance. */
-export interface RowSetDemand {
-  /** The named row-set tables of every instance, in registry order. */
-  readonly tables: readonly RowSetTableName[];
-  /** Whether `data__routes` is named. */
-  readonly dataRoutes: boolean;
-  /** Whether `data__values` is named. */
-  readonly dataValues: boolean;
-  /** Whether `ts__routes` is named. */
-  readonly tsRoutes: boolean;
-  /** Whether `ts_imports` is named. */
-  readonly tsImports: boolean;
-  /** Whether a workspace relation (`workspace_packages`, ...) is named: the workspace step runs over the `data` instance. */
-  readonly workspace: boolean;
-  /** Whether a `tsconfig_*` relation is named: the tsconfig step runs over the `data` instance. */
-  readonly tsconfig: boolean;
-  /**
-   * Whether `ts_import_targets`, `ts_program_files` or `ts_import_conditions` is named: the
-   * TypeScript resolve step runs after the tsconfig step, over the `ts` instance's rows, the
-   * workspace step's links and the tsconfig step's parsed configs, so it stages both instances and
-   * runs both steps (whose own relations are published only when named).
-   */
-  readonly tsResolve: boolean;
-}
-
-/** Whether a demand names a derived relation of an instance, or a step over it, by instance. */
-const DERIVED_DEMAND: { readonly [Instance in RowSetInstanceId]: (demand: RowSetDemand) => boolean } = {
-  data: (demand) => demand.dataRoutes || demand.dataValues || demand.workspace || demand.tsconfig || demand.tsResolve,
-  ts: (demand) => demand.tsRoutes || demand.tsImports || demand.tsResolve,
-};
-
 /**
- * Whether a demand stages one instance: a statement names one of its tables, its derived relations
- * or a step over it.
+ * Whether a demand stages one built-in instance: a statement names one of its tables, its derived
+ * relations or a step over it.
  */
 export function instanceDemanded(demand: RowSetDemand, instance: RowSetInstanceId): boolean {
-  return demand.tables.some((table) => ROW_SET_TABLES[table].instance === instance) || DERIVED_DEMAND[instance](demand);
+  return descriptorDemanded(demand, rowSetInstance(instance));
 }
 
 /** The row-set demand from the relations a run's statements name. */
 export function rowSetDemandOf(named: ReadonlySet<string>): RowSetDemand | undefined {
   const demand: RowSetDemand = {
-    tables: [...ROW_SET_TABLE_BY_NAME].filter(([name]) => named.has(name)).map(([, key]) => key),
+    tables: ROW_SET_INSTANCES.flatMap(({ tables }) => tables).filter(({ name }) => named.has(name)).map(({ key }) => key),
     dataRoutes: named.has(DERIVED_TABLES.dataRoutes.name),
     dataValues: named.has(DERIVED_TABLES.dataValues.name),
     tsRoutes: named.has(DERIVED_TABLES.tsRoutes.name),
@@ -286,13 +258,15 @@ export function rowSetDemandOf(named: ReadonlySet<string>): RowSetDemand | undef
     tsconfig: [...TSCONFIG_RELATIONS].some((name) => named.has(name)),
     tsResolve: [...TS_RESOLVE_RELATIONS].some((name) => named.has(name)),
   };
-  return ROW_SET_INSTANCES.some(({ instance }) => instanceDemanded(demand, instance)) ? demand : undefined;
+  return ROW_SET_INSTANCES.some((descriptor) => descriptorDemanded(demand, descriptor)) ? demand : undefined;
 }
 
 /** Why one routed pair has no rows this run: what its no-rows finding says. */
 export interface RowSetDefect {
-  /** The instance the path is routed to: its finding code and words. */
-  readonly instance: RowSetInstanceId;
+  /** The instance the path is routed to. */
+  readonly instance: string;
+  /** That instance's finding code and words, and the relation that names the pair. */
+  readonly finding: Pick<NoRowsFinding, 'code' | 'answering'> & Pick<RowSetInstanceDescriptor, 'routesRelation'>;
   /** The routed path, relative to its root. */
   readonly path: string;
   readonly state: 'defective' | 'refused';
@@ -300,6 +274,8 @@ export interface RowSetDefect {
   readonly code: string;
   /** What happened, in words: the parse error's position, the limit and how far past it. */
   readonly detail: string;
+  /** Which kind of cause that is: `held-cap` when the run, not the file, held too much. */
+  readonly cause: NoRowsCause;
   readonly remedy: string;
 }
 
@@ -312,15 +288,15 @@ export interface RowSetDefect {
  */
 export function rowSetDefectIssues(defects: readonly RowSetDefect[]): ValidationIssue[] {
   return defects.map((defect) => {
-    const { noRows, routesRelation } = rowSetInstance(defect.instance);
+    const { code, answering, routesRelation } = defect.finding;
     return {
       // One code per instance whatever the pair code, which the message names (each a literal in the descriptor, so the doc test sees it).
-      code: noRows.code,
+      code,
       severity: 'error',
       fix: defect.remedy,
       ...anchoredAt(
         `'${defect.path}' is routed to the ${defect.instance} instance and has no rows this run: ${defect.state} ${defect.code}: ${defect.detail}.`
-          + ` ${noRows.answering} answers without it; ${routesRelation} names it.`,
+          + ` ${answering} answers without it; ${routesRelation} names it.`,
         defect.path,
       ),
     };
@@ -360,8 +336,8 @@ export type DataStageResult =
   }
   | {
     readonly outcome: 'staged';
-    /** Each named row-set table's source. */
-    readonly sources: ReadonlyMap<RowSetTableName, RowSetSource>;
+    /** Each named row-set table's source, by table key. */
+    readonly sources: ReadonlyMap<string, RowSetSource>;
     /** Each named derived relation's rows, from the `facts` pairs. */
     readonly derived: DataDerivedRows;
     /** What `data__values` is made from, when it is named. */
@@ -373,7 +349,7 @@ export type DataStageResult =
      * every statement naming one of its relations: a git-content-only instance with no git answer.
      * Such an instance has no sources, derived rows or defects.
      */
-    readonly refusals: ReadonlyMap<RowSetInstanceId, Error>;
+    readonly refusals: ReadonlyMap<string, Error>;
     /** The workspace step's rows or refusal, when a workspace relation is demanded. */
     readonly workspace?: WorkspaceAnswer;
     /** The tsconfig step's rows or refusal, with the TypeScript version that answered, when a `tsconfig_*` relation is demanded. */
@@ -399,14 +375,18 @@ interface StagedWithReads {
   readonly result: DataStageResult;
   /** The handle over a declared set, when the stage staged. */
   readonly declaredReads: DeclaredReadsFor | undefined;
+  /** Every routed pair's state, by instance, in route order: what an instance's routes relation is made from. */
+  readonly routes: ReadonlyMap<string, readonly RouteRow[]>;
 }
 
 /** How the stage reads bytes: only through the run's one content reader. */
-interface DataStageContent {
+export interface DataStageContent {
   /** A keyed realization's bytes, re-keyed under its parser kind, or null when the file is gone (`RunContentSource.read`). */
   read(entry: { readonly absolutePath: string; readonly contentKey: ContentKey }): Promise<KeyedContent | null>;
   /** A deferred realization's bytes, read and keyed now under its parser kind. */
-  readUnkeyed(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent>;
+  readUnkeyed(file: FileDecision): Promise<KeyedContent>;
+  /** Where a file really lies ({@link RunContentCache.placeOf}). */
+  placeOf(absolutePath: string, root: RunRoot | undefined): FilePlace;
 }
 
 /** The stage's content reader over a run's one read-and-key memo. */
@@ -414,7 +394,8 @@ export function dataStageContentOf(cache: RunContentCache): DataStageContent {
   const source = runContentSource(cache);
   return {
     read: (entry) => source.read(entry),
-    readUnkeyed: (absolutePath, parserKind) => readKeyedContent(absolutePath, parserKind, cache),
+    readUnkeyed: (file) => readKeyedContent(file, cache),
+    placeOf: (absolutePath, root) => cache.placeOf(absolutePath, root),
   };
 }
 
@@ -424,7 +405,7 @@ export function dataStageContentOf(cache: RunContentCache): DataStageContent {
  */
 export interface DataStageSeams {
   /** After the write and its read-back, before any copy, with the run's `facts` row sets in route order. */
-  afterWrite(facts: readonly RowSetId[]): void;
+  afterWrite(facts: () => readonly RowSetId[]): void;
   /** Before a declared read ({@link DeclaredReads}) reads the store, with the row sets it reads. */
   beforeDeclaredRead(ids: readonly RowSetId[]): void;
   /** Before a resolve step reads a stored answer's rows, with the reduce keys it reads. */
@@ -463,7 +444,30 @@ function reduceReadsOf(reads: StoreReads | undefined, seams: DataStageSeams): St
 }
 
 /** The projection tables the stage routes from. */
-type DataStageProjection = Pick<QueryProjection, 'roots' | 'resolutionContexts' | 'resourceRealizations'>;
+type DataStageProjection = RootedExtents & Pick<QueryProjection, 'resolutionContexts' | 'resourceRealizations'>;
+
+/** Where the rows of a run's maps go: to its store, or in hand, in what the run holds already and may hold. */
+export type MapRowTarget =
+  | { readonly write: (set: WholeRowSet, bytes: number) => Promise<void> }
+  | { readonly held: number; readonly cap: number };
+
+/** The row sets of a run's maps (`map-stage.ts`), as the stage has them served and made. */
+export interface MapRowSets {
+  readonly groups: readonly RowSetGroup[];
+  /** Takes what the store holds of each group. @returns How many row sets it serves the run */
+  serve(read: readonly MapRowSetsRead[]): number;
+  /** Those the store served. */
+  served(): readonly RowSetId[];
+  /** Makes every other one. */
+  mapRest(target: MapRowTarget): Promise<void>;
+  /** Those with rows to read, though they may have none. */
+  held(): readonly RowSetId[];
+}
+
+/** The demand of a run whose statements reach maps and no instance. */
+export const NO_INSTANCE_DEMANDED: RowSetDemand = Object.freeze({
+  tables: [], dataRoutes: false, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false,
+});
 
 /** One row-set stage's inputs. */
 interface DataStageInput {
@@ -477,9 +481,11 @@ interface DataStageInput {
   /** The run's store and its one reader of it, or `undefined` with the store off. */
   readonly store: { readonly store: FactStore; readonly reads: StoreReads } | undefined;
   readonly seams: DataStageSeams;
+  /** The row sets of the maps the run's statements reach, or undefined when they reach none: kept beside the instances' own. */
+  readonly maps: MapRowSets | undefined;
   /**
    * The most bytes of extracted rows' JSON, as each instance's byte cap counts them, the stage holds
-   * at once, of every instance: store on, what it holds before writing a batch to the store; store
+   * at once, of every instance: store on, the most it holds before writing a batch to the store; store
    * off, what it holds at all, past which a file is `refused`. One data file's own byte cap
    * ({@link DATA_OUTPUT_CAPS}) unless a test names less, so a run holds no more extracted rows
    * than one data job may produce.
@@ -541,13 +547,13 @@ export function gitContentPathsOf(rootPath: string): ReadonlySet<string> | undef
  * directory spelled twice is not "below". A path that cannot be resolved compares as spelled.
  */
 export function rootsBelowRepositoryTop(input: {
-  readonly projection: { readonly roots: ReadonlyArray<Pick<QueryProjection['roots'][number], 'id' | 'path'>> };
+  readonly projection: Pick<RootedExtents, 'roots'>;
   readonly repositoryTop?: DataStageInput['repositoryTop'];
 }): Set<string> {
   const topOf = input.repositoryTop ?? gitFindRoot;
   return new Set(input.projection.roots.flatMap((root) => {
-    const top = topOf(root.path);
-    return top !== null && directoryOf(top) !== directoryOf(root.path) ? [root.id] : [];
+    const top = topOf(root.real);
+    return top !== null && directoryOf(top) !== directoryOf(root.real) ? [root.id] : [];
   }));
 }
 
@@ -570,6 +576,7 @@ interface Route {
   readonly descriptor: RowSetInstanceDescriptor;
   readonly root: string;
   readonly path: string;
+  readonly placed: PlacedPath;
   readonly absolutePath: string;
   /** One of the descriptor's instance's variants, as its routing named it. */
   readonly variant: string;
@@ -602,7 +609,7 @@ export function pairFailureWords({ code, fault, cause }: Pick<PairFailure, 'code
 }
 
 /** Why one pair has no rows. */
-interface PairFailure {
+export interface PairFailure {
   readonly state: 'defective' | 'refused';
   readonly code: PairFailureCode;
   readonly detail: string;
@@ -627,23 +634,25 @@ interface NoRowsRemedy {
  * never what this run demanded: a run that reads only the data relations would otherwise give advice
  * that breaks the next run of the step.
  */
-function noRowsRemedy({ instance, row }: Pick<RouteState, 'instance' | 'row'>, failure: PairFailure): NoRowsRemedy {
+function noRowsRemedy({ descriptor, row }: Pick<RouteState, 'descriptor' | 'row'>, failure: PairFailure): NoRowsRemedy {
   const rule = CAUSE_RULES[failure.cause];
-  const rootInput = instance === DATA_INSTANCE && (isWorkspaceRootInput(row.path) || isTsconfigRootInput(row.path));
-  return { remedy: rootInput ? rule.rootRemedy(failure) : rule.remedy(failure, rowSetInstance(instance).noRows.routeAway), retryable: rule.retryable(failure) };
+  const rootInput = descriptor.instance === DATA_INSTANCE && (isWorkspaceRootInput(row.path) || isTsconfigRootInput(row.path));
+  return { remedy: rootInput ? rule.rootRemedy(failure) : remedyFor(failure, descriptor.noRows.routeAway), retryable: rule.retryable(failure) };
+}
+
+/** What to do about a failure of a file no step needs, which may be routed away in the words `routeAway` gives. */
+export function remedyFor(failure: PairFailure, routeAway: string): string {
+  return CAUSE_RULES[failure.cause].remedy(failure, routeAway);
 }
 
 /** A route with its row set, or why it has none before any extraction. */
 type ResolvedRoute = { readonly route: Route; readonly id: RowSetId } | { readonly route: Route; readonly failure: PairFailure };
 
-/** Any instance's routes row: every instance's routes relation has the one shape. */
-type RouteRow = DataRouteRow | TsRouteRow;
-
 /** The routes of the demanded instances, and the instances refused before any route. */
 interface InstanceRoutes {
   /** Every route, instance by instance, each in projection order. */
   readonly routes: readonly Route[];
-  readonly refusals: ReadonlyMap<RowSetInstanceId, Error>;
+  readonly refusals: ReadonlyMap<string, Error>;
 }
 
 /**
@@ -653,7 +662,7 @@ interface InstanceRoutes {
  *   served left the store before it was read back
  */
 export async function runDataStage(input: DataStageInput): Promise<DataStageResult> {
-  return (await runDataStageWithReads(input)).result;
+  return (await runDataStageWithReads(input, ROW_SET_INSTANCES)).result;
 }
 
 /**
@@ -680,42 +689,50 @@ async function filingReduces<Answer>(reduce: ReduceStage, steps: () => Promise<A
 }
 
 /**
- * {@link runDataStage}, with the declared-reads handle a resolve step reads through. Module-only: the
- * handle is the stage's to hand its steps, never a caller's.
+ * {@link runDataStage} over any instances, with the declared-reads handle a resolve step reads
+ * through. Module-only: the handle is the stage's to hand its steps, never a caller's, and a run's
+ * instances are {@link ROW_SET_INSTANCES}.
  *
+ * @param input - The stage's inputs
+ * @param descriptors - The instances it stages, each on the same terms
  * @throws A {@link StoredRowsEvictedError} of the row-set tier, as {@link runDataStage}
  */
-export async function runDataStageWithReads(input: DataStageInput): Promise<StagedWithReads> {
-  const { routes, refusals } = staticRoutes(input);
-  const emptiness = emptinessOf(input, routes, refusals);
-  if (emptiness !== undefined) return { result: { outcome: 'examined-nothing', message: emptiness }, declaredReads: undefined };
+export async function runDataStageWithReads(input: DataStageInput, descriptors: readonly RowSetInstanceDescriptor[]): Promise<StagedWithReads> {
+  const demanded = descriptors.filter((descriptor) => descriptorDemanded(input.demand, descriptor));
+  const { routes, refusals } = staticRoutes(input, demanded);
+  const emptiness = emptinessOf(input, demanded, routes, refusals);
+  if (emptiness !== undefined) return { result: { outcome: 'examined-nothing', message: emptiness }, declaredReads: undefined, routes: new Map() };
   const resolved = await Promise.all(routes.map((route) => resolveRoute(route, input.content)));
-  const held = await heldRowSets(distinctIds(resolved), resolved, input);
-  input.seams.afterWrite(held.facts);
+  const held = await heldRowSets(distinctRowSets(resolved), input);
+  input.seams.afterWrite(() => [...held.facts.map(({ id }) => id), ...(input.maps?.held() ?? [])]);
   const states = resolved.map((entry) => routeState(entry, held));
   countRefusedPairs(states);
   const read = heldRead(input, held);
-  const dataStates = states.filter((state) => state.instance === DATA_INSTANCE);
-  const dataRouteRows = dataStates.map((state) => state.row as DataRouteRow);
-  const tsRouteRows = states.filter((state) => state.instance === TS_INSTANCE).map((state) => state.row as TsRouteRow);
+  const statesOf = new Map(demanded.map((descriptor) => [descriptor.instance, states.filter((state) => state.descriptor === descriptor)] as const));
+  const routeRows = new Map([...statesOf].map(([instance, own]) => [instance, own.map(({ row }) => row)] as const));
+  const [dataStates, tsStates] = [statesOf.get(DATA_INSTANCE) ?? [], statesOf.get(TS_INSTANCE) ?? []];
+  // Each built-in instance's routing names only its own variants, so its rows are its routes relation's.
+  const dataRouteRows = (routeRows.get(DATA_INSTANCE) ?? []) as readonly DataRouteRow[];
+  const tsRouteRows = (routeRows.get(TS_INSTANCE) ?? []) as readonly TsRouteRow[];
   // A resolve demand runs the tsconfig step for its configs, and either runs the workspace step for its links: each
   // step's rows are published only when one of its own relations is named.
   const tsconfigRuns = input.demand.tsconfig || input.demand.tsResolve;
   const workspaceRuns = input.demand.workspace || tsconfigRuns;
   // Every place a step declared, so the run's report is decided from what the step reads.
   const declaredPlaces = new Set<string>();
-  const failureAt = new Map(states.flatMap(({ instance, row, failure }) => (failure === undefined ? [] : [[failureKey(instance, row), failure] as const])));
+  const remedyAt = new Map(states.flatMap((state) => (state.failure === undefined ? [] : [[failureKey(state.descriptor.instance, state.row), noRowsRemedy(state, state.failure)] as const])));
   const declaredReads = (declared: readonly DeclaredPair[], replayOnly: readonly DeclaredPair[] = []): DeclaredReads => {
     for (const pair of declared) if (pair.instance === DATA_INSTANCE) declaredPlaces.add(placeOf(pair));
     return declaredReadsOver(declared, {
       routing: input.routing,
-      routes: dataRouteRows,
-      tsRoutes: instanceDemanded(input.demand, TS_INSTANCE) ? tsRouteRows : undefined,
-      read: (ids, request) => read(ids, request, { relation: relationOf(request.tables), before: input.seams.beforeDeclaredRead }),
+      roots: input.projection.roots,
+      routes: dataStates,
+      tsRoutes: instanceDemanded(input.demand, TS_INSTANCE) ? tsStates : undefined,
+      read: (ids, request) => read(ids, request, { relation: relationOf(request.tables, demanded), before: input.seams.beforeDeclaredRead }),
       noRows: (instance, route) => {
-        const failure = failureAt.get(failureKey(instance, route));
-        if (failure === undefined) throw new Error(`The routed pair '${route.path}' is ${route.state} with no failure.`);
-        return noRowsRemedy({ instance, row: route }, failure);
+        const remedy = remedyAt.get(failureKey(instance, route));
+        if (remedy === undefined) throw new Error(`The routed pair '${route.path}' is ${route.state} with no failure.`);
+        return remedy;
       },
     }, replayOnly);
   };
@@ -731,27 +748,27 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
   });
   const { tsconfig, tsResolve } = await filingReduces(reduce, async () => {
     const parsed = tsconfigRuns
-      ? await resolveTsconfig({ ...tsconfigInputOf(input), declaredConfigs: declaredConfigsOf(input), roots: input.projection.roots, files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
+      ? await resolveTsconfig({ ...tsconfigInputOf(input), declaredConfigs: declaredConfigsOf(input), roots: placesOf(input), files: heldFiles(input.projection), declaredReads, links, foldsCase: caseRule, reduce, limits: tsconfigLimitsOf(input) })
       : undefined;
     // After the tsconfig step, over its parsed configs; TypeScript loads on this thread only for what the store cannot serve.
     const resolved = parsed !== undefined && input.demand.tsResolve && !refusals.has(TS_INSTANCE)
-      ? await resolveTsImports({ roots: input.projection.roots.map((root) => ({ id: root.id, path: root.path })), tsconfig: parsed, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
+      ? await resolveTsImports({ roots: placesOf(input), tsconfig: parsed, workspace, links, foldsCase: caseRule, gitContent: tsconfigInputOf(input).gitContent, tsRoutes: tsRouteRows, declaredReads, reduce })
       : undefined;
     return { tsconfig: parsed, tsResolve: resolved };
   });
   // A run whose statements name only workspace_* or tsconfig_* relations of the data instance reads only what those steps declared, so it reports only those.
-  const dataStepsOnly = !input.demand.tables.some((table) => ROW_SET_TABLES[table].instance === DATA_INSTANCE) && !input.demand.dataRoutes && !input.demand.dataValues;
-  const reported = ({ instance, row }: RouteState): boolean => instance !== DATA_INSTANCE || !dataStepsOnly || declaredPlaces.has(placeOf(row));
-  const sources = sourcesOf(input, held);
+  const dataStepsOnly = !rowSetInstance(DATA_INSTANCE).tables.some(({ key }) => input.demand.tables.includes(key)) && !input.demand.dataRoutes && !input.demand.dataValues;
+  const reported = ({ descriptor, row }: RouteState): boolean => descriptor.instance !== DATA_INSTANCE || !dataStepsOnly || declaredPlaces.has(placeOf(row));
+  const sources = new Map(input.demand.tables.map((table) => [table, sourceOf(input, held, demanded, table)] as const));
   const result: DataStageResult = {
     outcome: 'staged',
     sources,
     derived: {
       ...(input.demand.dataRoutes ? { dataRoutes: dataRouteRows } : {}),
       ...(input.demand.tsRoutes ? { tsRoutes: tsRouteRows } : {}),
-      ...(input.demand.tsImports ? { tsImports: tsImportsRows(tsRouteRows, await importsOf(held, read)) } : {}),
+      ...(input.demand.tsImports ? { tsImports: tsImportsRows(await importsOf(tsStates, read)) } : {}),
     },
-    ...(input.demand.dataValues ? { dataValues: { routes: dataRouteRows, nodes: sources.get('dataNodes') ?? sourceOf(input, held, 'dataNodes') } } : {}),
+    ...(input.demand.dataValues ? { dataValues: { routes: dataRouteRows, nodes: sources.get('dataNodes') ?? sourceOf(input, held, demanded, 'dataNodes') } } : {}),
     defects: defectsOf(states, reported),
     refusals,
     ...(workspace === undefined || !input.demand.workspace ? {} : { workspace }),
@@ -760,7 +777,7 @@ export async function runDataStageWithReads(input: DataStageInput): Promise<Stag
     reduces: { tsconfig: reduce.outcomes.tsconfig, tsResolve: reduce.outcomes.tsResolve },
     reduceStage: reduce,
   };
-  return { result, declaredReads };
+  return { result, declaredReads, routes: routeRows };
 }
 
 /**
@@ -780,14 +797,19 @@ function linksOf(workspace: WorkspaceAnswer | undefined): Map<string, WorkspaceL
   return tables;
 }
 
+/** The roots as the TypeScript steps take them: each id with its real path. */
+function placesOf(input: DataStageInput): { readonly id: string; readonly path: string }[] {
+  return input.projection.roots.map(({ id, real }) => ({ id, path: real }));
+}
+
 /** Each root's case rule, probed once. */
 function caseRuleOf(input: DataStageInput): Map<string, boolean> {
   const probe = tsconfigInputOf(input).foldsCase ?? diskFoldsCase;
-  return new Map(input.projection.roots.map((root) => [root.id, probe(root.path)]));
+  return new Map(input.projection.roots.map((root) => [root.id, probe(root.real)]));
 }
 
 /** @returns A text key for a route's failure: its instance and place */
-function failureKey(instance: RowSetInstanceId, at: Pick<RouteRow, 'root' | 'path'>): string {
+function failureKey(instance: string, at: Pick<RouteRow, 'root' | 'path'>): string {
   return `${instance}\0${placeOf(at)}`;
 }
 
@@ -804,7 +826,7 @@ function tsconfigLimitsOf(input: DataStageInput): TsconfigTextLimits {
 
 /** @returns The project's declared configs, placed under the run's roots: asked once, only by a run of the tsconfig step */
 function declaredConfigsOf(input: DataStageInput): readonly DeclaredTsconfig[] {
-  const declared = tsconfigInputOf(input).declaredConfigs(input.projection.roots);
+  const declared = tsconfigInputOf(input).declaredConfigs(placesOf(input));
   if (declared.length > 0) countWork('resolve.tsconfig.declared', declared.length);
   return declared;
 }
@@ -842,11 +864,11 @@ function heldFiles(projection: DataStageProjection): Map<string, Set<string>> {
  *
  * @throws Any error routing raises other than git giving no answer
  */
-function staticRoutes(input: DataStageInput): InstanceRoutes {
+function staticRoutes(input: DataStageInput, demanded: readonly RowSetInstanceDescriptor[]): InstanceRoutes {
   const routes: Route[] = [];
-  const refusals = new Map<RowSetInstanceId, Error>();
-  const isGitContent = gitContentOf(input);
-  for (const descriptor of ROW_SET_INSTANCES.filter(({ instance }) => instanceDemanded(input.demand, instance))) {
+  const refusals = new Map<string, Error>();
+  const isGitContent = gitContentTest(input.gitContentPaths ?? gitContentPathsOf);
+  for (const descriptor of demanded) {
     try {
       appendAll(routes, instanceRoutes(input, descriptor, isGitContent));
     } catch (error) {
@@ -858,14 +880,13 @@ function staticRoutes(input: DataStageInput): InstanceRoutes {
 }
 
 /** Whether a root-relative path under a root is git content. */
-type GitContentTest = (root: { readonly id: string; readonly path: string }, path: string) => boolean;
+type GitContentTest = (root: RunRoot, path: string) => boolean;
 
-/** The git-content test over the stage's `gitContentPaths`, asked once per root. */
-function gitContentOf(input: DataStageInput): GitContentTest {
-  const pathsOf = input.gitContentPaths ?? gitContentPathsOf;
+/** The git-content test over a stage's `gitContentPaths`, asked once per root. */
+export function gitContentTest(pathsOf: (rootPath: string) => ReadonlySet<string> | undefined): GitContentTest {
   const byRoot = new Map<string, ReadonlySet<string> | undefined>();
   return (root, path) => {
-    if (!byRoot.has(root.id)) byRoot.set(root.id, pathsOf(root.path));
+    if (!byRoot.has(root.id)) byRoot.set(root.id, pathsOf(root.real));
     const paths = byRoot.get(root.id);
     return paths === undefined || paths.has(path);
   };
@@ -877,15 +898,19 @@ function instanceRoutes(input: DataStageInput, descriptor: RowSetInstanceDescrip
   const routes: Route[] = [];
   for (const realization of input.projection.resourceRealizations) {
     if (realization.contentState === 'none') continue;
-    const variant = descriptor.variantOf(realization.path, input.routing);
-    if (variant === undefined) continue;
     const root = rootOf(realization.extentId);
+    const placed: PlacedPath = { root, path: realization.path };
+    const variant = descriptor.variantOf(placed, input.routing);
+    if (variant === undefined) continue;
     if (descriptor.gitContentOnly && !isGitContent(root, realization.path)) continue;
+    const absolutePath = safePath.join(root.real, realization.path);
+    if (!readsListedAs(variant) && isListedRealization(realization, absolutePath, root, () => input.content.placeOf(absolutePath, root))) continue;
     routes.push({
       descriptor,
       root: root.id,
       path: realization.path,
-      absolutePath: safePath.join(root.path, realization.path),
+      placed,
+      absolutePath,
       variant,
       contentKey: realization.contentKey,
       contentState: realization.contentState,
@@ -900,135 +925,155 @@ function instanceRoutes(input: DataStageInput, descriptor: RowSetInstanceDescrip
  * Why the routing is a config error over this run's extent: the first demanded, unrefused instance
  * that is declared, does not allow emptiness and routed nothing.
  */
-function emptinessOf(input: DataStageInput, routes: readonly Route[], refusals: ReadonlyMap<RowSetInstanceId, Error>): string | undefined {
-  for (const { instance } of ROW_SET_INSTANCES) {
-    if (!instanceDemanded(input.demand, instance) || refusals.has(instance)) continue;
-    const routed = routes.filter((route) => route.descriptor.instance === instance).length;
-    const refusedCredentials = instance === 'data' && routed === 0
-      ? dataCredentialFileFindings(input.projection.resourceRealizations, input.routing.data).length
-      : 0;
-    const emptiness = routingEmptiness(instance, routed, input.routing[instance], refusedCredentials);
+function emptinessOf(input: DataStageInput, demanded: readonly RowSetInstanceDescriptor[], routes: readonly Route[], refusals: ReadonlyMap<string, Error>): string | undefined {
+  for (const descriptor of demanded) {
+    if (refusals.has(descriptor.instance)) continue;
+    const routed = routes.filter((route) => route.descriptor === descriptor).length;
+    const emptiness = descriptor.emptiness(routed, input.routing, input.projection);
     if (emptiness !== undefined) return emptiness;
   }
   return undefined;
 }
 
-/**
- * The root each extent's realizations are under: its resolution context's root, or the run's one
- * root when a realization's extent has none.
- *
- * @throws Error When an extent's root cannot be named
- */
-function rootsByExtent(projection: DataStageProjection): (extentId: string) => { readonly id: string; readonly path: string } {
-  const roots = new Map(projection.roots.map((root) => [root.id, root]));
-  const rootIdOf = new Map(projection.resolutionContexts.map((context) => [context.contextId, context.rootId]));
-  return (extentId) => {
-    const rootId = rootIdOf.get(extentId) ?? (projection.roots.length === 1 ? projection.roots[0]?.id : undefined);
-    const root = rootId === undefined ? undefined : roots.get(rootId);
-    if (root === undefined) throw new Error(`The extent ${extentId} names no root in this projection, so its row-set routes have no root.`);
-    return root;
-  };
+/** A route's row set, or why it has none. */
+async function resolveRoute(route: Route, content: DataStageContent): Promise<ResolvedRoute> {
+  const identity = await contentKeyOf(route, content);
+  return 'failure' in identity ? { route, failure: identity.failure } : { route, id: rowSetIdFor(route.descriptor, identity.key, route.variant) };
 }
 
+/** What a realization says of its content, and where the file is. */
+type ContentOnDisk = Pick<Route, 'placed' | 'absolutePath' | 'contentKey' | 'contentState' | 'contentFaultClass' | 'mime'>;
+
 /**
- * A route's row set, or why it has none, from its realization's content state. A deferred
+ * A routed file's content key, or why it has none, from its realization's content state. A deferred
  * realization is read and keyed now, through the run's reader. An unreadable one is never read
  * again: the fault class the population recorded from its one failed read decides the pair's state
  * by the fault table.
  */
-async function resolveRoute(route: Route, content: DataStageContent): Promise<ResolvedRoute> {
-  const idOf = (contentKey: ContentKey): ResolvedRoute => ({ route, id: rowSetIdOf(contentKey, route.descriptor.instance, route.variant) });
-  if (route.contentKey !== null) return idOf(route.contentKey);
-  if (route.contentFaultClass !== null) return { route, failure: fsFailureOf(route.contentFaultClass, (words) => `the population could not read it: ${words}`) };
-  if (route.contentState === 'oversize') {
-    return { route, failure: { state: 'defective', code: 'PARSE_LIMIT_EXCEEDED', detail: 'it is past the input cap (inputBytes)', cause: 'bytes-cap' } };
+export async function contentKeyOf(file: ContentOnDisk, content: DataStageContent): Promise<{ readonly key: ContentKey } | { readonly failure: PairFailure }> {
+  if (file.contentKey !== null) return { key: file.contentKey };
+  if (file.contentFaultClass !== null) return { failure: fsFailureOf(file.contentFaultClass, (words) => `the population could not read it: ${words}`) };
+  if (file.contentState === 'oversize') {
+    return { failure: { state: 'defective', code: 'PARSE_LIMIT_EXCEEDED', detail: 'it is past the input cap (inputBytes)', cause: 'bytes-cap' } };
   }
   try {
-    return idOf((await content.readUnkeyed(route.absolutePath, parserKindForMime(route.mime))).key);
+    return { key: (await content.readUnkeyed(decideFile(file.absolutePath, file.mime, file.placed.root, content.placeOf(file.absolutePath, file.placed.root)))).key };
   } catch (error) {
-    return { route, failure: failureOf(error) };
+    return { failure: failureOf(error) };
   }
 }
 
+/**
+ * The bytes a content key names, read through the run's reader, or why they are not there to read: the file is gone,
+ * or no longer holds them.
+ *
+ * @throws What the reader throws: {@link failureOf} says which of it is the file's
+ */
+export async function contentUnder(contentKey: ContentKey, absolutePath: string, content: RunContentSource): Promise<{ readonly keyed: KeyedContent } | { readonly failure: PairFailure }> {
+  const keyed = await content.read({ absolutePath, contentKey });
+  if (keyed === null) return { failure: { state: 'refused', code: BLOB_UNREADABLE, detail: 'the file is gone', cause: 'changed' } };
+  if (keyed.key === contentKey) return { keyed };
+  return { failure: { state: 'refused', code: BLOB_CONTENT_CHANGED, detail: 'its bytes no longer match the key the population recorded', cause: 'changed' } };
+}
+
+/** One row set of the run: its id, the instance it is of, and a file holding its bytes. */
+interface RoutedRowSet {
+  readonly id: RowSetId;
+  readonly descriptor: RowSetInstanceDescriptor;
+  readonly absolutePath: string;
+}
+
 /** The row sets of the resolved routes, each once, in route order. */
-function distinctIds(resolved: readonly ResolvedRoute[]): RowSetId[] {
-  const seen = new Map<RowSetIdText, RowSetId>();
+function distinctRowSets(resolved: readonly ResolvedRoute[]): RoutedRowSet[] {
+  const seen = new Map<RowSetIdText, RoutedRowSet>();
   for (const entry of resolved) {
-    if ('id' in entry && !seen.has(rowSetIdText(entry.id))) seen.set(rowSetIdText(entry.id), entry.id);
+    if (!('id' in entry) || seen.has(rowSetIdText(entry.id))) continue;
+    const { descriptor, absolutePath } = entry.route;
+    seen.set(rowSetIdText(entry.id), { id: entry.id, descriptor, absolutePath });
   }
   return [...seen.values()];
 }
 
-/** Some row sets' head rows, of every instance; a head table that is absent holds none. */
-type HeadRows = Partial<Pick<RowSetRows, RowSetHeadTableName>>;
+/** @returns The ids of some row sets, in their order */
+function idsOf(rowSets: readonly RoutedRowSet[]): RowSetId[] {
+  return rowSets.map(({ id }) => id);
+}
 
 /** What the stage holds after coverage, extraction, the write and its read-back. */
 interface HeldRowSets {
   /** The `facts` row sets, in route order, of every instance. */
-  readonly facts: readonly RowSetId[];
+  readonly facts: readonly RoutedRowSet[];
   /** Why each other row set has no rows. */
   readonly failures: ReadonlyMap<RowSetIdText, PairFailure>;
-  /** Store off: every table's rows in hand. Store on: undefined, every consumer reads the reader. */
-  readonly inHand: Readonly<MutableRowSetRows> | undefined;
+  /** Store off: every held row set's rows, by row set. Store on: undefined, every consumer reads the reader. */
+  readonly inHand: ReadonlyMap<RowSetIdText, ExtractedTables> | undefined;
 }
 
-/** The head tables of the instances some row sets belong to, in instance order. */
-function headTablesOf(ids: readonly RowSetId[]): RowSetHeadTableName[] {
-  const instances = new Set(ids.map((id) => id.instance));
-  return ROW_SET_INSTANCES.filter(({ instance }) => instances.has(instance)).map(({ head }) => head);
+/** The head tables of the instances some row sets belong to, each once. */
+function headTablesOf(rowSets: readonly RoutedRowSet[]): string[] {
+  return [...new Set(rowSets.map(({ descriptor }) => headTableOf(descriptor)))];
 }
 
-/** Read the head rows of some row sets through the reader: what coverage and presence are read from. */
-function headsOf(reads: StoreReads, ids: readonly RowSetId[]): Promise<HeadRows> {
-  return ids.length === 0 ? Promise.resolve({}) : reads.rowSets(ids, { tables: headTablesOf(ids) });
+/** Read the head rows of some row sets through the reader: what coverage is judged on. */
+function headsOf(reads: StoreReads, rowSets: readonly RoutedRowSet[]): Promise<RowSetRead<string>> {
+  return rowSets.length === 0 ? Promise.resolve(new Map()) : reads.rowSets(idsOf(rowSets), { tables: headTablesOf(rowSets) });
 }
 
 /**
  * Serve what the store covers, extract the rest, and (store on) write what was extracted and read
- * its head rows back through the reader. One writer serves every instance.
+ * its head rows back through the reader. One writer serves every instance and the run's maps, whose
+ * rows are made last: in hand they get what room is left.
+ *
+ * The maps' row sets are not read back: the copy into the run database checks each one's ledger entry.
  */
-async function heldRowSets(ids: readonly RowSetId[], resolved: readonly ResolvedRoute[], input: DataStageInput): Promise<HeldRowSets> {
-  const { store } = input;
-  const servedHeads = store === undefined ? {} : await headsOf(store.reads, ids);
-  const { covered, uncovered } = rowSetCoverage(servedHeads, ids);
-  if (covered.length > 0) countWork('rowSet.storeServed', covered.length);
+async function heldRowSets(rowSets: readonly RoutedRowSet[], input: DataStageInput): Promise<HeldRowSets> {
+  const { store, maps } = input;
+  const descriptorOf = new Map(rowSets.map(({ id, descriptor }) => [rowSetIdText(id), descriptor] as const));
+  const headOf = (id: RowSetId): string => headTableOf(descriptorOf.get(rowSetIdText(id)) as RowSetInstanceDescriptor);
+  const { covered, uncovered } = rowSetCoverage(store === undefined ? new Map() : await headsOf(store.reads, rowSets), idsOf(rowSets), headOf);
+  const served = covered.length + (store === undefined || maps === undefined ? 0 : maps.serve(await store.reads.mapSets(maps.groups)));
+  if (served > 0) countWork('rowSet.storeServed', served);
+  const missing = new Set(uncovered.map((id) => rowSetIdText(id)));
+  const toExtract = rowSets.filter(({ id }) => missing.has(rowSetIdText(id)));
   const limit = input.rowBytesHeld ?? DATA_OUTPUT_CAPS.outputBytes;
   if (store === undefined) {
     const inHand = new InHandRows(limit);
-    const extraction = await extractAll(uncovered, resolved, input, inHand);
-    return { facts: extraction.extracted, failures: extraction.failures, inHand: inHand.sorted() };
+    const failures = await extractAll(toExtract, input, inHand);
+    await maps?.mapRest({ held: inHand.bytes, cap: limit });
+    return { facts: withRows(rowSets, failures), failures, inHand: inHand.rows };
   }
-  const writer = new BatchedRowSetWriter(store.reads, { servedHeads, covered }, limit);
-  const extraction = await extractAll(uncovered, resolved, input, writer);
+  const writer = new BatchedRowSetWriter(store.reads, () => [...covered, ...(maps?.served() ?? [])], limit);
+  const failures = await extractAll(toExtract, input, writer);
+  await maps?.mapRest({ write: (set, bytes) => writer.write(set, bytes) });
   await writer.finish();
-  const writtenHeads = await headsOf(store.reads, extraction.extracted);
-  assertPresent(extraction.extracted, writtenHeads, relationOf(headTablesOf(extraction.extracted)));
-  // Every head row the reader answered is a `facts` row set: the served ones and the written ones read back.
-  const facts = new Set([...covered, ...extraction.extracted].map((id) => rowSetIdText(id)));
-  return { facts: ids.filter((id) => facts.has(rowSetIdText(id))), failures: extraction.failures, inHand: undefined };
+  const extracted = withRows(toExtract, failures);
+  const readBack = rowSetCoverage(await headsOf(store.reads, extracted), idsOf(extracted), headOf);
+  assertHeld(readBack.uncovered, relationOf(headTablesOf(extracted), extracted.map(({ descriptor }) => descriptor)));
+  // Every other row set is a `facts` one: served from the store, or written to it and read back.
+  return { facts: withRows(rowSets, failures), failures, inHand: undefined };
+}
+
+/** @returns The row sets that did not fail, in their order */
+function withRows(rowSets: readonly RoutedRowSet[], failures: ReadonlyMap<RowSetIdText, PairFailure>): RoutedRowSet[] {
+  return rowSets.filter(({ id }) => !failures.has(rowSetIdText(id)));
 }
 
 /**
- * Refuse the attempt when a row set the run holds is missing from what the reader answered: it left
- * the store since the run read or wrote it.
+ * Refuse the attempt when a row set the run holds is gone from the store since the run read or wrote it.
  *
- * @throws A {@link StoredRowsEvictedError} of the row-set tier naming the missing row sets
+ * @param gone - The row sets the reader no longer answers
+ * @param relation - What was being read
+ * @throws A {@link StoredRowsEvictedError} of the row-set tier naming them, when there are any
  */
-function assertPresent(ids: readonly RowSetId[], heads: HeadRows, relation: string): void {
-  const present = new Set(headIdsOf(heads).map((id) => rowSetIdText(id)));
-  const missing = ids.filter((id) => !present.has(rowSetIdText(id)));
-  if (missing.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation, ids: missing });
+function assertHeld(gone: readonly RowSetId[], relation: string): void {
+  if (gone.length > 0) throw new StoredRowsEvictedError({ tier: 'rowSet', relation, ids: gone });
 }
 
-/** What extracting the uncovered row sets produced. */
-interface Extraction {
-  /** The row sets the holder took, in the order they were uncovered. */
-  readonly extracted: readonly RowSetId[];
-  readonly failures: ReadonlyMap<RowSetIdText, PairFailure>;
+/** One extraction's rows by table key, and the bytes of their JSON as its instance's byte cap counted them. */
+interface ExtractedRows {
+  readonly tables: ExtractedTables;
+  readonly bytes: number;
 }
-
-/** One extraction's rows, and the bytes of their JSON as its instance's byte cap counted them. */
-type ExtractedRows = Extract<RowSetAnswer, { outcome: 'rows' }>;
 
 /**
  * Where extracted rows go the moment their extraction settles, so no run holds every row set at
@@ -1036,27 +1081,29 @@ type ExtractedRows = Extract<RowSetAnswer, { outcome: 'rows' }>;
  */
 interface RowHolder {
   /** Take one row set's rows. */
-  take(id: RowSetId, extracted: ExtractedRows): Promise<PairFailure | undefined>;
+  take(rowSet: RoutedRowSet, extracted: ExtractedRows): Promise<PairFailure | undefined>;
 }
 
 /**
- * Extract every uncovered row set from its bytes, each read once through the run's reader, handing
- * each one's rows to `holder` as its extraction settles.
+ * Extract some row sets from their bytes, handing each one's rows to `holder` as its extraction
+ * settles. Each file is read once through the run's reader and parsed once for every row set made
+ * from one parse of it, whichever instance's.
+ *
+ * @returns Why each row set the holder did not take has no rows
  */
-async function extractAll(uncovered: readonly RowSetId[], resolved: readonly ResolvedRoute[], input: DataStageInput, holder: RowHolder): Promise<Extraction> {
-  const pathOf = new Map<RowSetIdText, string>();
-  for (const entry of resolved) {
-    if ('id' in entry && !pathOf.has(rowSetIdText(entry.id))) pathOf.set(rowSetIdText(entry.id), entry.route.absolutePath);
-  }
+async function extractAll(rowSets: readonly RoutedRowSet[], input: DataStageInput, holder: RowHolder): Promise<ReadonlyMap<RowSetIdText, PairFailure>> {
   const failures = new Map<RowSetIdText, PairFailure>();
-  await Promise.all(uncovered.map(async (id) => {
-    const outcome = await extractOne(id, pathOf.get(rowSetIdText(id)) ?? '', input.content, input.extractor);
-    const failure = 'failure' in outcome ? outcome.failure : await holder.take(id, outcome.rows);
-    if (failure !== undefined) failures.set(rowSetIdText(id), failure);
-  }));
-  const extracted = uncovered.filter((id) => !failures.has(rowSetIdText(id)));
-  if (extracted.length > 0) countWork('rowSet.extracted', extracted.length);
-  return { extracted, failures };
+  const byParse = Map.groupBy(rowSets, ({ id, descriptor }) => [id.contentKey, descriptor.parser, id.variant].join('\0'));
+  // Bounded, so the run holds the text of a few files at once and never of every one.
+  await mapWithConcurrency([...byParse.values()], async (sharing) => {
+    const outcomes = await extractSharing(sharing, input.content, input.extractor);
+    await Promise.all(outcomes.map(async ({ rowSet, outcome }) => {
+      const failure = 'failure' in outcome ? outcome.failure : await holder.take(rowSet, outcome.rows);
+      if (failure !== undefined) failures.set(rowSetIdText(rowSet.id), failure);
+    }));
+  });
+  if (rowSets.length > failures.size) countWork('rowSet.extracted', rowSets.length - failures.size);
+  return failures;
 }
 
 /**
@@ -1066,12 +1113,18 @@ async function extractAll(uncovered: readonly RowSetId[], resolved: readonly Res
  * abort never gives. Which file that is depends on the order extractions settle in.
  */
 class InHandRows implements RowHolder {
-  readonly #rows = emptyRowSetRows();
+  /** The rows held, by row set. */
+  readonly rows = new Map<RowSetIdText, ExtractedTables>();
   #bytes = 0;
 
   constructor(private readonly limit: number) {}
 
-  take(id: RowSetId, extracted: ExtractedRows): Promise<PairFailure | undefined> {
+  /** The bytes held. */
+  get bytes(): number {
+    return this.#bytes;
+  }
+
+  take({ id, descriptor }: RoutedRowSet, extracted: ExtractedRows): Promise<PairFailure | undefined> {
     if (this.#bytes + extracted.bytes > this.limit) {
       return Promise.resolve({
         state: 'refused',
@@ -1081,43 +1134,56 @@ class InHandRows implements RowHolder {
       });
     }
     this.#bytes += extracted.bytes;
-    appendRows(this.#rows, id, extracted.tables);
+    this.rows.set(rowSetIdText(id), wholeRowsOf(id, descriptor, extracted.tables));
     return Promise.resolve(undefined);
-  }
-
-  /** @returns The rows held, each table in primary-key order */
-  sorted(): MutableRowSetRows {
-    return sortedRows(this.#rows);
   }
 }
 
 /**
+ * How many row sets a run writes first, however few their bytes: until it writes, a run cannot learn
+ * that its store is full, and it reports no file.
+ */
+const FIRST_WRITE_ROW_SETS = 16;
+
+/**
  * Store on: rows go to the store in batches of about `limit` bytes as their extractions settle, so
  * the run holds one batch (plus whatever settles while one is written), never every row set at
- * once. One writer serves every instance, and each write carries the head rows of what the run was
- * served and of every row set an earlier batch wrote, of every instance, listed as covered at read:
- * the store rewrites none of them and evicts none of them for this write, as one write of
- * everything would not have, so one instance's batch never evicts another's row sets.
+ * once. A batch is written sooner once it has {@link FIRST_WRITE_ROW_SETS} row sets and as many as the
+ * run has written before it: a write names every row set the run holds, so batches of one size would
+ * cost the square of a large tree. Those the run was served do not count, or a large run that computes
+ * few would learn too late that its store is full. One writer serves every instance, and each write
+ * lists what the run was served and every row set an earlier batch wrote, of every instance, as covered
+ * at read: the store rewrites none of them and evicts none of them for this write, as one write of
+ * everything would not have, so one instance's batch never evicts another's row sets. The first write
+ * alone re-stamps what the run was served; what a batch wrote it stamped.
  */
 class BatchedRowSetWriter implements RowHolder {
-  #batch = emptyRowSetRows();
+  #batch: WholeRowSet[] = [];
   #batchBytes = 0;
+  /** How many row sets have been handed to a write. */
+  #written = 0;
   /** The writes, one after another: each one's covered list names every batch before it. */
   #writing: Promise<void> = Promise.resolve();
-  readonly #writtenHeads = emptyRowSetRows();
-  readonly #writtenIds: RowSetId[] = [];
+  /** What the run holds in the store: what it was served, then every batch written. */
+  #held: RowSetId[] | undefined;
 
   constructor(
     private readonly reads: StoreReads,
-    private readonly served: { readonly servedHeads: HeadRows; readonly covered: readonly RowSetId[] },
+    /** What the run was served, asked at the first write: a run with nothing to write names none of it. */
+    private readonly covered: () => RowSetId[],
     private readonly limit: number,
   ) {}
 
-  async take(id: RowSetId, extracted: ExtractedRows): Promise<undefined> {
-    appendRows(this.#batch, id, extracted.tables);
-    this.#batchBytes += extracted.bytes;
-    if (this.#batchBytes >= this.limit) await this.#flush();
+  async take({ id, descriptor }: RoutedRowSet, extracted: ExtractedRows): Promise<undefined> {
+    await this.write({ id, rows: wholeRowsOf(id, descriptor, extracted.tables), keepsText: true }, extracted.bytes);
     return undefined;
+  }
+
+  /** Take one whole row set, whose rows came to `bytes` of JSON. */
+  async write(set: WholeRowSet, bytes: number): Promise<void> {
+    this.#batch.push(set);
+    this.#batchBytes += bytes;
+    if (this.#batchBytes >= this.limit || this.#batch.length >= Math.max(FIRST_WRITE_ROW_SETS, this.#written)) await this.#flush();
   }
 
   /** Write what is left, and wait for every write. */
@@ -1126,65 +1192,110 @@ class BatchedRowSetWriter implements RowHolder {
   }
 
   #flush(): Promise<void> {
-    const batch = this.#batch;
-    this.#batch = emptyRowSetRows();
+    // In id order, so what a batch writes does not depend on the order its extractions settled in.
+    const batch = this.#batch.toSorted((a, b) => compareRowSetIds(a.id, b.id));
+    this.#batch = [];
     this.#batchBytes = 0;
-    if (ROW_SET_INSTANCES.some(({ head }) => batch[head].length > 0)) this.#writing = this.#writing.then(() => this.#write(sortedRows(batch)));
+    this.#written += batch.length;
+    if (batch.length > 0) this.#writing = this.#writing.then(() => this.#write(batch));
     return this.#writing;
   }
 
-  async #write(rows: MutableRowSetRows): Promise<void> {
-    await this.reads.writeSets({
-      rows: withHeads(rows, this.served.servedHeads, this.#writtenHeads),
-      coveredAtRead: [...this.served.covered, ...this.#writtenIds],
-    });
-    appendHeads(this.#writtenHeads, rows);
-    appendAll(this.#writtenIds, headIdsOf(rows));
+  async #write(sets: readonly WholeRowSet[]): Promise<void> {
+    const isFirst = this.#held === undefined;
+    this.#held ??= this.covered();
+    await this.reads.writeSets({ sets, coveredAtRead: [...this.#held], restampsCovered: isFirst });
+    appendAll(this.#held, sets.map(({ id }) => id));
   }
 }
 
-/** A batch's rows with more head rows after its own, every instance's head table. */
-function withHeads(rows: MutableRowSetRows, ...more: readonly HeadRows[]): MutableRowSetRows {
-  const out: Record<string, readonly unknown[]> = { ...rows };
-  for (const { head } of ROW_SET_INSTANCES) out[head] = [rows[head], ...more.map((heads) => heads[head] ?? [])].flat();
-  return out as unknown as MutableRowSetRows;
+/**
+ * One extraction's rows as the store holds them: every table of the instance, each row carrying its
+ * row set's `blob` and `variant`, in the table's primary-key order, the order a copy from the store
+ * scans in.
+ */
+function wholeRowsOf(id: RowSetId, descriptor: RowSetInstanceDescriptor, extracted: ExtractedTables): ExtractedTables {
+  const pair = { blob: id.contentKey, variant: id.variant };
+  return Object.fromEntries(descriptor.tables.map((table) => {
+    const rows = extracted[table.key];
+    if (rows === undefined) throw new TypeError(`The ${descriptor.instance} instance answered no "${table.key}" rows.`);
+    return [table.key, rows.map((row) => ({ ...pair, ...row })).sort(orderOf(table))] as const;
+  }));
 }
 
-/** Add some rows' head rows, every instance's, to a holder's. */
-function appendHeads(target: MutableRowSetRows, rows: HeadRows): void {
-  for (const { head } of ROW_SET_INSTANCES) appendAll(target[head] as unknown[], rows[head] ?? []);
+/** Each table's row order, its column kinds read once however many row sets it holds. */
+const ROW_ORDERS = new WeakMap<RowSetInstanceTable, RowComparator>();
+
+/** @returns One table's primary-key order */
+function orderOf(table: RowSetInstanceTable): RowComparator {
+  const order = ROW_ORDERS.get(table) ?? compareRows(table);
+  ROW_ORDERS.set(table, order);
+  return order;
 }
 
 /** The rows of one extraction, or why it has none. */
 type ExtractOutcome = { readonly rows: ExtractedRows } | { readonly failure: PairFailure };
 
 /**
- * Read one row set's bytes through a run's reader and extract its rows on the pool, through its
- * instance's extractor: the stage's own extraction, and a claimed file's data-schema validation's
- * (`ResourceRegistry`), so the two read, key, refuse and classify a file one way. Bytes that no
- * longer key to `id`'s content key are `BLOB_CONTENT_CHANGED`, never extracted under it.
+ * Read one row set's bytes through a run's reader and extract its rows on the pool: the stage's own
+ * extraction, and a claimed file's data-schema validation's (`ResourceRegistry`), so the two read,
+ * key, refuse and classify a file one way. Bytes that no longer key to `id`'s content key are
+ * `BLOB_CONTENT_CHANGED`, never extracted under it.
  *
- * @param id - The row set, keyed by the content key the population recorded
+ * @param id - The row set, of a built-in instance, keyed by the content key the population recorded
  * @param absolutePath - Where its bytes are
  * @param content - The run's one content reader
  * @param extractor - The run's dispatcher
  * @returns The rows, or why the pair has none
  * @throws the error itself when it is neither a limit, a worker death, a size refusal nor a file fault
  */
-export async function extractOne(id: RowSetId, absolutePath: string, content: RunContentSource, extractor: RowSetExtractor): Promise<ExtractOutcome> {
+export async function extractOne(id: RowSetIdOf<RowSetInstanceId>, absolutePath: string, content: RunContentSource, extractor: RowSetExtractor): Promise<ExtractOutcome> {
+  const rowSet: RoutedRowSet = { id, descriptor: rowSetInstance(id.instance), absolutePath };
+  const [extracted] = await extractSharing([rowSet], content, extractor);
+  if (extracted === undefined) throw new Error('A row-set job of one consumer answered nothing.');
+  return extracted.outcome;
+}
+
+/**
+ * Read one file's bytes once and extract, over one parse, the row set of each instance that reads
+ * them by one parser as one variant ({@link extractAll} groups them so).
+ *
+ * @param sharing - The row sets: one content key, parser and variant, an instance each
+ * @returns Each row set's rows, or why it has none, in `sharing` order. What stops the read or the
+ *   parse stops every one of them; an output cap, only the one whose rows pass it
+ * @throws As {@link extractOne}
+ */
+async function extractSharing(sharing: readonly RoutedRowSet[], content: RunContentSource, extractor: RowSetExtractor): Promise<{ readonly rowSet: RoutedRowSet; readonly outcome: ExtractOutcome }[]> {
+  const forEach = (outcomeOf: (index: number) => ExtractOutcome): { readonly rowSet: RoutedRowSet; readonly outcome: ExtractOutcome }[] =>
+    sharing.map((rowSet, index) => ({ rowSet, outcome: outcomeOf(index) }));
+  const [first] = sharing;
+  if (first === undefined) return [];
+  const { id: { contentKey, variant }, descriptor: { parser }, absolutePath } = first;
+  const failed = (failure: PairFailure): ReturnType<typeof forEach> => forEach(() => ({ failure }));
   try {
-    const keyed = await content.read({ absolutePath, contentKey: id.contentKey });
-    if (keyed === null) return { failure: { state: 'refused', code: BLOB_UNREADABLE, detail: 'the file is gone', cause: 'changed' } };
-    if (keyed.key !== id.contentKey) {
-      return { failure: { state: 'refused', code: BLOB_CONTENT_CHANGED, detail: 'its bytes no longer match the key the population recorded', cause: 'changed' } };
-    }
-    if (looksBinary(keyed.content)) return { failure: { state: 'defective', code: BLOB_NOT_TEXT, detail: 'its bytes are not text', cause: 'malformed' } };
-    const answer = await rowSetInstance(id.instance).extract(extractor, id, keyed);
-    if (answer.outcome === 'defect') return { failure: { state: 'defective', code: answer.code, detail: answer.message, cause: 'malformed', at: answer.at } };
-    return { rows: answer };
+    const read = await contentUnder(contentKey, absolutePath, content);
+    if ('failure' in read) return failed(read.failure);
+    const { keyed } = read;
+    if (looksBinary(keyed.content)) return failed({ state: 'defective', code: BLOB_NOT_TEXT, detail: 'its bytes are not text', cause: 'malformed' });
+    // The id was made under the parser's own variants (`rowSetIdFor`), so the two are a job's pair.
+    const job = { parser, variant, consumers: sharing.map(({ descriptor }) => descriptor.instance) } as RowSetJob;
+    const answers = await extractor.rowSets(job, keyed);
+    return forEach((index) => outcomeOfAnswer(sharing[index]?.descriptor, answers[index]));
   } catch (error) {
-    return { failure: failureOf(error) };
+    return failed(failureOf(error));
   }
+}
+
+/**
+ * One consumer's answer as the stage holds it.
+ *
+ * @throws Error When the job answered fewer consumers than it was asked for: never read as no rows
+ */
+function outcomeOfAnswer(descriptor: RowSetInstanceDescriptor | undefined, answer: RowSetJobAnswer | undefined): ExtractOutcome {
+  if (descriptor === undefined || answer === undefined) throw new Error('A row-set job left a consumer unanswered.');
+  if (answer.outcome === 'refused') return { failure: failureOf(answer.error) };
+  if (answer.outcome === 'defect') return { failure: { state: 'defective', code: answer.code as PairFailureCode, detail: answer.message, cause: 'malformed', at: answer.at } };
+  return { rows: { tables: descriptor.tablesOf(answer.rows), bytes: answer.bytes } };
 }
 
 /**
@@ -1192,7 +1303,7 @@ export async function extractOne(id: RowSetId, absolutePath: string, content: Ru
  *
  * @throws `error` when it is neither a limit, a worker death, a size refusal nor a file fault
  */
-function failureOf(error: unknown): PairFailure {
+export function failureOf(error: unknown): PairFailure {
   const detail = error instanceof Error ? error.message : String(error);
   if (isParseLimitError(error)) {
     const cause = LIMIT_CAUSES[error.limit];
@@ -1223,40 +1334,23 @@ function fsFailureOf(faultClass: FsFaultClass, detailOf: (words: string) => stri
   return { code: BLOB_UNREADABLE, detail: detailOf(words), state, cause: 'fs', fault: faultClass };
 }
 
-/** Add one extraction's rows to the stage's, each carrying its row set's `blob` and `variant`. */
-function appendRows(rows: MutableRowSetRows, id: RowSetId, extracted: ExtractedTables): void {
-  const pair = { blob: id.contentKey, variant: id.variant };
-  for (const [table, tableRows] of Object.entries(extracted) as [RowSetTableName, readonly object[] | undefined][]) {
-    appendAll(rows[table] as object[], (tableRows ?? []).map((row) => ({ ...pair, ...row })));
-  }
-}
-
-/** Each table's rows in its primary-key order, the order a copy from the store scans in. */
-function sortedRows(rows: MutableRowSetRows): MutableRowSetRows {
-  return Object.fromEntries(storedRelationSpecs().filter(isRowSetTable).map((spec) => [
-    spec.key,
-    (rows[spec.key] as readonly Record<string, unknown>[]).toSorted(compareRows(spec)),
-  ])) as unknown as MutableRowSetRows;
-}
-
-/** One route's routes row, its instance, and why it has no rows when it is not `facts`. */
-interface RouteState {
-  readonly instance: RowSetInstanceId;
-  readonly row: RouteRow;
+/** One route's routes row and row set, its instance, and why it has no rows when it is not `facts`. */
+interface RouteState extends RoutedPair {
+  readonly descriptor: RowSetInstanceDescriptor;
   readonly failure: PairFailure | undefined;
 }
 
 /** One route's state this run. */
 function routeState(entry: ResolvedRoute, held: HeldRowSets): RouteState {
   const { route } = entry;
-  const { instance } = route.descriptor;
-  // The variant is one the instance's own routing named, so the row is its routes relation's.
+  const { descriptor } = route;
   const rowOf = (blob: ContentKey | null, state: RouteRow['state'], code: string | null): RouteRow =>
-    ({ root: route.root, path: route.path, variant: route.variant, blob, state, code }) as RouteRow;
-  if ('failure' in entry) return { instance, row: rowOf(null, entry.failure.state, entry.failure.code), failure: entry.failure };
-  const failure = held.failures.get(rowSetIdText(entry.id));
-  if (failure !== undefined) return { instance, row: rowOf(entry.id.contentKey, failure.state, failure.code), failure };
-  return { instance, row: rowOf(entry.id.contentKey, 'facts', null), failure: undefined };
+    ({ root: route.root, path: route.path, variant: route.variant, blob, state, code });
+  if ('failure' in entry) return { descriptor, row: rowOf(null, entry.failure.state, entry.failure.code), id: undefined, failure: entry.failure };
+  const { id } = entry;
+  const failure = held.failures.get(rowSetIdText(id));
+  if (failure !== undefined) return { descriptor, row: rowOf(id.contentKey, failure.state, failure.code), id, failure };
+  return { descriptor, row: rowOf(id.contentKey, 'facts', null), id, failure: undefined };
 }
 
 /**
@@ -1271,30 +1365,35 @@ function countRefusedPairs(states: readonly RouteState[]): void {
 /** Every routed pair that has no rows this run and that the run reports, from the routes' states. */
 function defectsOf(states: readonly RouteState[], reported: (state: RouteState) => boolean): RowSetDefect[] {
   return states.flatMap((state): RowSetDefect[] => {
-    const { instance, row, failure } = state;
+    const { descriptor: { instance, noRows: { code, answering }, routesRelation }, row, failure } = state;
     if (failure === undefined || !reported(state)) return [];
-    return [{ instance, path: row.path, state: failure.state, code: failure.code, detail: failure.detail, remedy: noRowsRemedy(state, failure).remedy }];
+    return [{ instance, finding: { code, answering, routesRelation }, path: row.path, state: failure.state, code: failure.code, detail: failure.detail, cause: failure.cause, remedy: noRowsRemedy(state, failure).remedy }];
   });
 }
 
 /** The `facts` row sets of one instance. */
-function factsOf(held: HeldRowSets, instance: RowSetInstanceId): RowSetId[] {
-  return held.facts.filter((id) => id.instance === instance);
-}
-
-/** Each named row-set table's source ({@link sourceOf}). */
-function sourcesOf(input: DataStageInput, held: HeldRowSets): ReadonlyMap<RowSetTableName, RowSetSource> {
-  return new Map(input.demand.tables.map((table) => [table, sourceOf(input, held, table)] as const));
+function factsOf(held: HeldRowSets, wanted: RowSetInstanceDescriptor): RowSetId[] {
+  return idsOf(held.facts.filter(({ descriptor }) => descriptor === wanted));
 }
 
 /**
  * One row-set table's source: a copy of the run's `facts` row sets of the table's instance from the
- * store, or the rows in hand.
+ * store, or the rows in hand, in the table's primary-key order.
+ *
+ * @throws TypeError When no staged instance declares the table: a demand nothing could answer
  */
-function sourceOf({ store }: DataStageInput, held: HeldRowSets, table: RowSetTableName): RowSetSource {
-  if (held.inHand !== undefined) return { rows: held.inHand[table] };
+function sourceOf({ store }: DataStageInput, held: HeldRowSets, demanded: readonly RowSetInstanceDescriptor[], key: string): RowSetSource {
+  const descriptor = demanded.find(({ tables }) => tables.some((table) => table.key === key));
+  const table = descriptor?.tables.find((candidate) => candidate.key === key);
+  if (descriptor === undefined || table === undefined) throw new TypeError(`No staged row-set instance declares a "${key}" table.`);
+  const ids = factsOf(held, descriptor);
+  const { inHand } = held;
+  if (inHand !== undefined) {
+    const rows = ids.flatMap((id) => (inHand.get(rowSetIdText(id))?.[key] ?? []) as Readonly<Record<string, unknown>>[]);
+    return { rows: rows.toSorted(orderOf(table)) };
+  }
   if (store === undefined) throw new Error('A store-on row-set stage holds no rows in hand.');
-  return { stored: { tier: 'rowSet', store: store.store, ids: factsOf(held, ROW_SET_TABLES[table].instance) } };
+  return { stored: { tier: 'rowSet', store: store.store, ids } };
 }
 
 /** Where one read of the held row sets is made: what it reads, for an eviction, and the seam before it. */
@@ -1304,48 +1403,47 @@ interface HeldReadSite {
 }
 
 /** The stage's one read of its `facts` row sets. */
-type HeldReader = <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>, site: HeldReadSite) => Promise<Pick<RowSetRows, Table>>;
+type HeldReader = <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>, site: HeldReadSite) => Promise<RowSetRead<Table>>;
 
 /**
  * The one read every consumer of the run's `facts` row sets reads through: store off, the rows in
  * hand; store on, the run's reader, which holds each table of a row set from one read (an extending
- * read reads only the tables not yet held), the head tables of the ids' instances read beside every
- * read so a row set gone from the store is seen.
+ * read reads only the tables not yet held) and answers no row set gone from the store.
  */
-function heldRead(input: DataStageInput, held: HeldRowSets): HeldReader {
-  const { inHand } = held;
+function heldRead(input: DataStageInput, { inHand }: HeldRowSets): HeldReader {
   const { store } = input;
   return async <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>, site: HeldReadSite) => {
     if (inHand !== undefined) {
-      const wanted = new Set(ids.map((id) => rowSetIdText(id)));
-      const ofTable = (table: Table): readonly unknown[] => {
-        const { instance } = ROW_SET_TABLES[table];
-        return (inHand[table] as readonly { readonly blob: ContentKey; readonly variant: string }[])
-          .filter((row) => wanted.has(rowSetIdText(rowSetIdOf(row.blob, instance, row.variant))));
-      };
-      return Object.fromEntries(request.tables.map((table) => [table, ofTable(table)])) as unknown as Pick<RowSetRows, Table>;
+      return new Map(ids.flatMap((id) => {
+        const rows = inHand.get(rowSetIdText(id));
+        return rows === undefined ? [] : [[rowSetIdText(id), Object.fromEntries(request.tables.map((table) => [table, rows[table] ?? []]))] as const];
+      })) as unknown as RowSetRead<Table>;
     }
     if (store === undefined) throw new Error('A store-on row-set stage holds no rows in hand.');
-    if (ids.length === 0) return Object.fromEntries(request.tables.map((table) => [table, []])) as unknown as Pick<RowSetRows, Table>;
+    if (ids.length === 0) return new Map();
     site.before(ids);
-    const answer = await store.reads.rowSets(ids, { tables: [...new Set<RowSetTableName>([...headTablesOf(ids), ...request.tables])] });
-    assertPresent(ids, answer, site.relation);
-    return Object.fromEntries(request.tables.map((table) => [table, answer[table]])) as unknown as Pick<RowSetRows, Table>;
+    const read = await store.reads.rowSets(ids, request);
+    assertHeld(ids.filter((id) => !read.has(rowSetIdText(id))), site.relation);
+    return read;
   };
 }
 
-/** @returns The SQL names of some row-set tables, for an eviction's message */
-function relationOf(tables: readonly RowSetTableName[]): string {
-  return tables.map((table) => ROW_SET_TABLES[table].name).join(', ');
+/** @returns The SQL names of some instances' tables, for an eviction's message */
+function relationOf(keys: readonly string[], descriptors: readonly RowSetInstanceDescriptor[]): string {
+  const names = new Map(descriptors.flatMap(({ tables }) => tables.map(({ key, name }) => [key, name] as const)));
+  return keys.map((key) => names.get(key) ?? key).join(', ');
 }
 
 /**
- * The imports of the run's `ts` `facts` row sets, for `ts_imports`, through the stage's one read
- * (store on, an extending read: the head rows already held, so no row is decoded twice).
+ * Each `facts` route of the `ts` instance with its own row set's imports, for `ts_imports`, through
+ * the stage's one read and by the id each route carries.
  *
  * @throws A {@link StoredRowsEvictedError} of the row-set tier when a row set left the store since its head row was read
  */
-async function importsOf(held: HeldRowSets, read: HeldReader): Promise<readonly TsImportRow[]> {
+async function importsOf(states: readonly RouteState[], read: HeldReader): Promise<Parameters<typeof tsImportsRows>[0]> {
+  const facts = states.flatMap(({ row, id, failure }) => (id === undefined || failure !== undefined ? [] : [{ route: row, id }]));
   const site = { relation: DERIVED_TABLES.tsImports.name, before: () => undefined };
-  return (await read(factsOf(held, TS_INSTANCE), { tables: ['tsImports'] }, site)).tsImports;
+  const ids = [...new Map(facts.map(({ id }) => [rowSetIdText(id), id] as const)).values()];
+  const held = await read(ids, { tables: ['tsImports'] }, site);
+  return facts.map(({ route, id }) => ({ route, imports: rowsOfFacts(held, id, route.path).tsImports }));
 }

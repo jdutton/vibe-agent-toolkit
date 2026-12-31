@@ -99,7 +99,7 @@
                       "type": "object",
                       "propertyNames": {
                         "type": "string",
-                        "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
+                        "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|MAP_GLOB_INERT|MAP_UNUSED|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|TS_CREDENTIAL_FILE_NOT_ROUTED|DOCUMENT_WITHHELD|CUSTOM:[\\s\\S]+)$"
                       },
                       "additionalProperties": {
                         "type": "string",
@@ -223,8 +223,12 @@
                           "CLAUDE_RULE_FRONTMATTER_INVALID",
                           "CLAUDE_RULE_LINK_UNCHECKED",
                           "DATA_INCLUDE_GLOB_INERT",
+                          "MAP_GLOB_INERT",
+                          "MAP_UNUSED",
                           "DATA_SCHEMA_INERT",
-                          "DATA_CREDENTIAL_FILE_NOT_ROUTED"
+                          "DATA_CREDENTIAL_FILE_NOT_ROUTED",
+                          "TS_CREDENTIAL_FILE_NOT_ROUTED",
+                          "DOCUMENT_WITHHELD"
                         ]
                       },
                       "additionalProperties": {
@@ -733,7 +737,7 @@
                         "type": "object",
                         "propertyNames": {
                           "type": "string",
-                          "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
+                          "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|MAP_GLOB_INERT|MAP_UNUSED|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|TS_CREDENTIAL_FILE_NOT_ROUTED|DOCUMENT_WITHHELD|CUSTOM:[\\s\\S]+)$"
                         },
                         "additionalProperties": {
                           "type": "string",
@@ -857,8 +861,12 @@
                             "CLAUDE_RULE_FRONTMATTER_INVALID",
                             "CLAUDE_RULE_LINK_UNCHECKED",
                             "DATA_INCLUDE_GLOB_INERT",
+                            "MAP_GLOB_INERT",
+                            "MAP_UNUSED",
                             "DATA_SCHEMA_INERT",
-                            "DATA_CREDENTIAL_FILE_NOT_ROUTED"
+                            "DATA_CREDENTIAL_FILE_NOT_ROUTED",
+                            "TS_CREDENTIAL_FILE_NOT_ROUTED",
+                            "DOCUMENT_WITHHELD"
                           ]
                         },
                         "additionalProperties": {
@@ -1423,7 +1431,7 @@
                   "type": "object",
                   "propertyNames": {
                     "type": "string",
-                    "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|CUSTOM:[\\s\\S]+)$"
+                    "pattern": "^(?:LINK_OUTSIDE_PROJECT|LINK_OUTSIDE_SKILL_DIR|LINK_TARGETS_DIRECTORY|LINK_TO_UNBUNDLED_DIRECTORY|LINK_TO_NAVIGATION_FILE|LINK_TO_AGENT_INSTRUCTION_FILE|LINK_TO_GITIGNORED_FILE|LINK_MISSING_TARGET|LINK_TARGET_UNREADABLE|LINK_DEFERRED_ARTIFACT|LINK_TO_SKILL_DEFINITION|LINK_FROM_NON_ROUTABLE_FILE|LINK_DROPPED_BY_DEPTH|LINK_EXCLUDED_BY_PATTERN|PACKAGED_UNREFERENCED_FILE|PACKAGED_REFERENCED_PATH_MISSING|PACKAGED_SIZE_EXCEEDS_API_LIMIT|PACKAGED_AGENT_INSTRUCTION_FILE|TREE_PROVENANCE_INDETERMINATE|SCAN_PATH_UNREADABLE|FILES_GLOB_DROPPED_NEVER_PACKAGED|FILES_GLOB_SKIPPED_NON_REGULAR_FILE|FILES_GLOB_MATCHED_ONLY_NEVER_PACKAGED|FILES_GLOB_MATCHED_NOTHING|PACKAGED_TEST_INPUT|PACKAGED_BROKEN_LINK|FILENAME_COLLISION|PLUGIN_EXCLUDE_PATTERN_UNUSED|DUPLICATE_RESOURCE_ID|RESOURCE_UNREADABLE|RESOURCE_PARSE_LIMIT_EXCEEDED|RESOURCE_PARSE_WORKER_DIED|COLLECTION_MIME_CONFLICT|EXTENT_DIRECTORY_UNLISTABLE|EXTENT_SYMLINK_NOT_REALIZED|EXTENT_SYMLINK_TARGET_OUTSIDE_ROOT|EXTENT_SYMLINK_TARGET_UNRESOLVED|EXTENT_SYMLINK_TARGET_UNREADABLE|SKILL_LENGTH_EXCEEDS_RECOMMENDED|SKILL_TOTAL_SIZE_LARGE|SKILL_TOO_MANY_FILES|REFERENCE_TOO_DEEP|DESCRIPTION_TOO_VAGUE|NO_PROGRESSIVE_DISCLOSURE|SKILL_DESCRIPTION_OVER_CLAUDE_CODE_LIMIT|SKILL_DESCRIPTION_FILLER_OPENER|SKILL_DESCRIPTION_WRONG_PERSON|SKILL_CLAUDE_PLUGIN_NAME_MISMATCH|SKILL_NAME_MISMATCHES_DIR|RESERVED_WORD_IN_NAME|SKILL_TIME_SENSITIVE_CONTENT|NON_PORTABLE_ASSET_REFERENCE|NON_PORTABLE_COMMAND|MCP_TOOL_NAME_UNQUALIFIED|SKILL_FRONTMATTER_EXTRA_FIELDS|SKILL_CROSS_SKILL_AUTH_UNDECLARED|SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE|PLUGIN_MISSING_DESCRIPTION|PLUGIN_MISSING_AUTHOR|PLUGIN_MISSING_LICENSE|PLUGIN_TOPLEVEL_BIN_DIR|PLUGIN_NAME_NOT_KEBAB_CASE|SKILL_NAME_NOT_KEBAB_CASE|SKILL_REFERENCES_BUT_NO_LINKS|SKILL_BODY_NOT_IMPERATIVE|CAPABILITY_LOCAL_SHELL|CAPABILITY_EXTERNAL_CLI|CAPABILITY_BROWSER_AUTH|COMPAT_TARGET_INCOMPATIBLE|COMPAT_TARGET_NEEDS_REVIEW|COMPAT_TARGET_UNDECLARED|ALLOW_EXPIRED|ALLOW_UNUSED|COMPONENT_DECLARED_BUT_MISSING|COMPONENT_PRESENT_BUT_UNDECLARED|REFERENCE_TARGET_MISSING|MARKETPLACE_PLUGIN_SOURCE_MISSING|REGISTRY_SHAPE_DRIFT|LINK_BROKEN_FILE|LINK_NORMALIZATION_MISMATCH|LINK_BROKEN_ANCHOR|LINK_UNKNOWN|LINK_TO_GITIGNORED|LINK_UNRESOLVED_REFERENCE|MALFORMED_HTML|FRONTMATTER_MISSING|FRONTMATTER_INVALID_YAML|FRONTMATTER_SCHEMA_ERROR|DATA_SCHEMA_ERROR|DATA_SCHEMA_UNVALIDATED|FRONTMATTER_LINK_BROKEN|FRONTMATTER_ANCHOR_MISSING|FRONTMATTER_LINK_TO_GITIGNORED|FRONTMATTER_UNKNOWN_LINK|EXTERNAL_URL_DEAD|EXTERNAL_URL_TIMEOUT|EXTERNAL_URL_ERROR|LINK_AUTH_DEAD|LINK_AUTH_DEAD_OR_UNAUTHORIZED|LINK_AUTH_FORBIDDEN|LINK_AUTH_UNAUTHORIZED|LINK_AUTH_UNVERIFIED|LINK_AUTH_PROVIDER_ERROR|CLAUDE_RULE_GLOB_INERT|CLAUDE_RULE_FRONTMATTER_INVALID|CLAUDE_RULE_LINK_UNCHECKED|DATA_INCLUDE_GLOB_INERT|MAP_GLOB_INERT|MAP_UNUSED|DATA_SCHEMA_INERT|DATA_CREDENTIAL_FILE_NOT_ROUTED|TS_CREDENTIAL_FILE_NOT_ROUTED|DOCUMENT_WITHHELD|CUSTOM:[\\s\\S]+)$"
                   },
                   "additionalProperties": {
                     "type": "string",
@@ -1547,8 +1555,12 @@
                       "CLAUDE_RULE_FRONTMATTER_INVALID",
                       "CLAUDE_RULE_LINK_UNCHECKED",
                       "DATA_INCLUDE_GLOB_INERT",
+                      "MAP_GLOB_INERT",
+                      "MAP_UNUSED",
                       "DATA_SCHEMA_INERT",
-                      "DATA_CREDENTIAL_FILE_NOT_ROUTED"
+                      "DATA_CREDENTIAL_FILE_NOT_ROUTED",
+                      "TS_CREDENTIAL_FILE_NOT_ROUTED",
+                      "DOCUMENT_WITHHELD"
                     ]
                   },
                   "additionalProperties": {
@@ -1949,6 +1961,298 @@
                 }
               },
               "additionalProperties": false
+            },
+            "maps": {
+              "description": "Maps this project wrote, by name. Each one's tables are `<map>__<table>` in a check or a query, beside `<map>__routes`, which says what became of each file. A map runs only when a check or query names one of its tables, or a reduce that runs does.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?!.*__)"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "[^_]$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?!vat_)"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "_"
+                  }
+                ]
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "module": {
+                    "type": "string",
+                    "minLength": 1,
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?![/\\\\]|[a-zA-Z]:)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!(?:@[^/]+\\/[^/]+|[a-zA-Z0-9][\\w.-]*)\\/.)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^\\\\]*$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!vat:(?!text-search$))"
+                      }
+                    ],
+                    "description": "`vat:text-search`, VAT's own search for the patterns in `parameters`, or the TypeScript or JavaScript file whose default export is a `defineMap({...})`, relative to this config file's directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file."
+                  },
+                  "include": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^(?!(?:\\.\\/)?!(?!\\()|(?:\\.\\/)?!\\(\\?[!:<=])"
+                    },
+                    "description": "Globs, anchored at the project root, of the files this map gets; none may start with `!`. Only git content outside `**/node_modules/**` is ever one. A map that no file reaches breaks every check and query that reaches it; one glob that matches nothing while others match is the MAP_GLOB_INERT warning."
+                  },
+                  "exclude": {
+                    "description": "Globs, anchored at the project root, of files this map never gets, which other maps still may. For a file no map may get, use `resources.unmapped`.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^(?!(?:\\.\\/)?!(?!\\()|(?:\\.\\/)?!\\(\\?[!:<=])"
+                    }
+                  },
+                  "parameters": {
+                    "description": "A value for each parameter the module declares: a scalar or a list of them. `vat:text-search` takes `patterns`, an object of one or more patterns by name, each the table `<map>__<pattern>` with a row, `line` and `column`, for every match: `match`, a JavaScript regular expression; `flags`, any of `i`, `m`, `s` and `u`; and `binary: true` to search binary files too.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!.*__)"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "[^_]$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!vat_)"
+                        }
+                      ]
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "null"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      ]
+                    }
+                  },
+                  "allowEmpty": {
+                    "description": "This map may get no file. Only `true` is accepted: omit the key instead of writing `false`.",
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "module",
+                  "include"
+                ],
+                "additionalProperties": false,
+                "description": "One map: a module that turns one file into rows"
+              }
+            },
+            "reduces": {
+              "description": "Reduces this project wrote, by name. Each one's tables are `<reduce>__<table>` in a check, a query or another reduce, with `root` and `seq` beside the columns it declares. A reduce runs, every time, only when a check or query names one of its tables, or another reduce that runs does. It shares no name with a map, and none may read itself through others.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "allOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?!.*__)"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "[^_]$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?!vat_)"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "_"
+                  }
+                ]
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "module": {
+                    "type": "string",
+                    "minLength": 1,
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?![/\\\\]|[a-zA-Z]:)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!(?:@[^/]+\\/[^/]+|[a-zA-Z0-9][\\w.-]*)\\/.)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^\\\\]*$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?!vat:)"
+                      }
+                    ],
+                    "description": "The TypeScript or JavaScript file whose default export is a `defineReduce({...})`, relative to this config file's directory. It and all it imports are git content of this repository, reached through no symbolic link, and no credentials file."
+                  },
+                  "rows": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!.*__)"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "[^_]$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!vat_)"
+                        }
+                      ]
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minProperties": 1,
+                    "description": "For each list of rows the module asks for, by its name, the SQL statement that gives them. It may read whatever a check may, another reduce's tables included, and calls only functions whose answer is fixed: nothing random, no clock or time zone, and none of SQLite's mathematical functions, `floor` and `mod` included. A date function takes a stored date, and not `now`. Its columns are those the module declares for the list, and `root`, by which VAT splits the rows, for a reduce runs once for each root; a run of one root may leave `root` out."
+                  },
+                  "parameters": {
+                    "description": "A value for each parameter the module declares: a scalar or a list of them.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]*$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!.*__)"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "[^_]$"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^(?!vat_)"
+                        }
+                      ]
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean",
+                              "null"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "module",
+                  "rows"
+                ],
+                "additionalProperties": false,
+                "description": "One reduce: a module that turns the rows of many files into rows"
+              }
+            },
+            "unmapped": {
+              "description": "Globs, anchored at the project root, of files that reach no map. They keep the `data__*` and `ts__*` rows `resources.extractors` gives them.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^(?!(?:\\.\\/)?!(?!\\()|(?:\\.\\/)?!\\(\\?[!:<=])"
+              }
             },
             "typescript": {
               "description": "TypeScript module-resolution inputs for the `tsconfig_*` relations",

@@ -61,7 +61,7 @@ describe('compatLaneIssues', () => {
     const unchecked = { path: 'plugins/my-plugin/hooks/hooks.json', reason: 'Unexpected token } in JSON' };
     const issues = issuesOf({
       compatibility: { unchecked: [unchecked] },
-      settings: { compatible: false, conflicts: [], unchecked: [unchecked, { path: 'plugins/my-plugin/skills/odd', reason: 'not a mapping' }] },
+      settings: { compatible: false, conflicts: [], unchecked: [unchecked, { path: 'plugins/my-plugin/skills/odd', reason: 'not a mapping', fix: 'Rename it.' }] },
     });
 
     expect(issues.map((issue) => [issue.code, issue.severity, issue.location])).toEqual([
@@ -69,6 +69,7 @@ describe('compatLaneIssues', () => {
       ['COMPAT_NOT_CHECKED', 'warning', 'plugins/my-plugin/skills/odd'],
     ]);
     expect(issues[0]?.message).toContain('Unexpected token');
+    expect(issues.map(({ fix }) => fix)).toEqual([expect.stringMatching(/^Make the path readable/), 'Rename it.']);
   });
 
   // Both lanes failing for the whole plugin is one refused path: one finding, with the analyzer's reason.

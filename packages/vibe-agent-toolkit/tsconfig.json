@@ -1,11 +1,16 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "composite": true,
-    "tsBuildInfoFile": "./tsconfig.tsbuildinfo"
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "composite": true
   },
-  "include": ["bin/**/*"],
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"],
   "references": [
-    { "path": "../cli" }
+    { "path": "../cli" },
+    { "path": "../resources" },
+    { "path": "../schema" },
+    { "path": "../utils" }
   ]
 }

@@ -14,6 +14,8 @@
 
 import { VatError } from '@vibe-agent-toolkit/utils';
 
+import { compileConfigPattern } from '../config-pattern.js';
+
 import { renderTemplate } from './template.js';
 
 export interface RewriteRule {
@@ -94,14 +96,9 @@ function stripFragmentAndQuery(url: string): string {
  * @throws {InvalidRewriteRuleError} if the pattern does not compile
  */
 export function compileWhen(pattern: string): RegExp {
-  try {
-    // Rule patterns originate in trusted config (see design §8); runtime
-    // compilation is intentional, not user-input regex injection.
-    // eslint-disable-next-line security/detect-non-literal-regexp -- pattern comes from trusted config, not user input
-    return new RegExp(pattern);
-  } catch (e) {
-    throw new InvalidRewriteRuleError(pattern, e);
-  }
+  const compiled = compileConfigPattern(pattern, '');
+  if (compiled instanceof Error) throw new InvalidRewriteRuleError(pattern, compiled);
+  return compiled;
 }
 
 /**

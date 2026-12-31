@@ -15,7 +15,7 @@ export const COUNTED_STATUS_PREFIX = 'accepted, counted';
 
 /** Register line number to the counters that count that row. */
 export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, ...WorkCounter[]]>> = {
-  31: [
+  30: [
     'reduce.tsconfig.subjectsServed',
     'reduce.tsconfig.subjectsRecomputed',
     'reduce.tsconfig.recomputed.absent',
@@ -37,21 +37,21 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
     'reduce.tsResolve.callsValidated',
     'reduce.restampFailed',
   ],
-  59: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
-  61: ['store.reads.extent', 'store.reads.blob'],
-  62: ['store.rows.decoded.persistent'],
-  80: ['extent.derived', 'extent.served', 'blob.storeServed', 'harness.pairsDerived'],
-  91: ['rowSet.rows.decoded'],
-  105: ['resolve.tsconfig.configs', 'resolve.tsconfig.waves', 'resolve.tsconfig.entriesListed'],
-  106: [
+  58: ['skillText.storeMiss', 'skillText.noStore', 'skillText.storeUnopened', 'skillText.outsideRoot'],
+  60: ['store.reads.extent', 'store.reads.blob'],
+  61: ['store.rows.decoded.persistent'],
+  79: ['extent.derived', 'extent.served', 'blob.storeServed', 'harness.pairsDerived'],
+  90: ['rowSet.rows.decoded'],
+  104: ['resolve.tsconfig.configs', 'resolve.tsconfig.waves', 'resolve.tsconfig.entriesListed'],
+  105: [
     'resolve.ts.configs', 'resolve.ts.files', 'resolve.ts.references', 'resolve.ts.hosts',
     'resolve.ts.outputMapBuilds', 'resolve.ts.outputMapEntries', 'resolve.ts.modeStandIns',
   ],
-  138: ['hydration.rows.written', 'hydration.rows.copied'],
-  142: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
-  151: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
-  195: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
-  198: ['resolve.tsconfig.declared'],
+  139: ['hydration.rows.written', 'hydration.rows.copied'],
+  143: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
+  153: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
+  197: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
+  200: ['resolve.tsconfig.declared'],
 };
 
 /** I10's own term for the store's write side, which no counted row restates. */
@@ -60,13 +60,19 @@ const I10_STORE_WRITES = 'I10 "store writes included"';
 /** What the content-hashing counters baseline: two rows whose mechanisms are unbuilt. */
 const UNBUILT_REHASH_BASELINE = 'the baseline for the unbuilt stat memo and racy re-hash rows';
 
-/** What the read and registry counters answer to: an enforced decision, not a cost row. */
-const ONE_READ_PER_RUN =
-  'rule 4 of the content-identity decision (one read, one key, one admission per file per run), enforced by work-counters-validate.system.test.ts';
+/** What the disk-read, key and registry counters answer to: an enforced decision, not a cost row. */
+const ONCE_PER_FILE =
+  'rule 4 of the content-identity decision (content-keying-and-git.md), enforced by work-counters-validate.system.test.ts';
 
 /** What the row-set counters no counted row names answer to. */
 const ROW_SET_TIER =
   "the row-set tier's shared proofs (cold, warm, one-file edit, eviction, not demanded: every row-set counter zero in a run naming no row-set relation), enforced by the data-rows system tests; no cost row yet";
+
+/** What the counters of an adopter's maps answer to. */
+const MAPS_RUN = 'zero in a run whose statements reach no map, enforced by maps-in-a-run.integration.test.ts, and in one the store serves, by stored-maps.integration.test.ts; each distinct content once a map in one that maps files, enforced by the MAPPED_SEED of work-counter-seeds.ts; no cost row yet';
+
+/** What the counters of an adopter's reduces answer to. */
+const REDUCES_RUN = 'zero in a run whose statements reach no reduce, and one each however many statements reach it, enforced by reduces-in-a-run.integration.test.ts and the REDUCED_SEED of work-counter-seeds.ts; no cost row yet';
 
 /**
  * What every io counter answers to: the primitives' counting table, proved per primitive, not a cost row.
@@ -98,14 +104,15 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "the parse cache's write side as reported (a worker killed after writing but before replying goes uncounted), which validate's checks overlap reads as its post-spawn parent writes (resource-scanning-and-caching.md 3.7b); no cost row",
   'content.hashed': UNBUILT_REHASH_BASELINE,
   'content.hashedBytes': UNBUILT_REHASH_BASELINE,
-  'content.read': ONE_READ_PER_RUN,
-  'content.gitRead': ONE_READ_PER_RUN,
-  'content.gitSized': ONE_READ_PER_RUN,
-  'fs.stat': ONE_READ_PER_RUN,
+  'content.read': ONCE_PER_FILE,
+  'content.gitRead':
+    'rule 4 of the content-identity decision: a git member is read by its object id for each lane that asks once no read of it is in flight, never held; the reads of a run are stated exactly by work-counter-seeds.ts and the data-rows, ts-rows and skill-text counter tests; no cost row',
+  'content.gitSized': ONCE_PER_FILE,
+  'fs.stat': ONCE_PER_FILE,
   'fs.lstat':
     'the link-chain walk and the realization lstat, counted by syscall: per path, the components walked below the root plus one per link hop, enforced by relation per phase in validate-in-process-cost.system.test.ts and work-counters-skill-review.system.test.ts',
-  'registry.built': ONE_READ_PER_RUN,
-  'registry.admitted': ONE_READ_PER_RUN,
+  'registry.built': ONCE_PER_FILE,
+  'registry.admitted': ONCE_PER_FILE,
   'git.calls': 'I10 git calls; git is no longer pinned, so no cost row restates them',
   'git.snapshots':
     "the git tree snapshots taken, a memo miss in gitTreeSnapshot; the parent's snapshot count on a written miss (spec 1.3), enforced by git-snapshot-count.integration.test.ts; no cost row",
@@ -120,6 +127,10 @@ export const COUNTERS_WITHOUT_A_COUNTED_ROW: Readonly<Partial<Record<WorkCounter
     "the tier rows validate's checks overlap gate reads to judge its members, summed per member (a content key several members share counts once per member), kept off every store counter so the overlapped and sequential runs count alike, but for the shared tier read when no crawled member reads the tier (resource-scanning-and-caching.md 3.7b); no cost row",
   'collection.matchers.compiled':
     'one compile per collection per holder of the config (registry, MIME resolver, scoped filter), never per file matched, and one per collection declaring `dataSchema` per claim-decider build (a listing\'s narrowing, the registry\'s population filter, data routing, the registry\'s claim decider for membership and validation); enforced by collection-matcher.test.ts; no cost row',
+  'map.modulesLoaded': MAPS_RUN,
+  'map.filesMapped': MAPS_RUN,
+  'reduce.modulesLoaded': REDUCES_RUN,
+  'reduce.run': REDUCES_RUN,
   'dataSchema.claimed':
     "files a crawl admitted by a claim alone, counted once in ResourceRegistry.populationFrom (the one site the listing and the stored lane both pass through); zero for a project with no `dataSchema`; enforced by `population-claims.integration.test.ts` and `collection-data-schema.integration.test.ts`; no cost row",
   'dataSchema.extracted':
@@ -143,14 +154,14 @@ export interface UncountedCostRow {
 
 /** Register line number to the unbuilt mechanism whose cost that row accepts. */
 export const UNCOUNTED_COST_ROWS: Readonly<Record<number, UncountedCostRow>> = {
-  46: { mechanism: 'start-time probe', status: 'unbuilt' },
-  51: { mechanism: 'code identity', status: 'unbuilt' },
-  67: { mechanism: 'lease claim', status: 'unbuilt' },
-  77: { mechanism: 'leases and pinned bytes', status: 'unbuilt' },
-  78: { mechanism: 'stat memo', status: 'unbuilt' },
-  139: { mechanism: 'lens', status: 'unbuilt' },
-  140: { mechanism: 'racy re-hash', status: 'unbuilt' },
-  159: {
+  45: { mechanism: 'start-time probe', status: 'unbuilt' },
+  50: { mechanism: 'code identity', status: 'unbuilt' },
+  66: { mechanism: 'lease claim', status: 'unbuilt' },
+  76: { mechanism: 'leases and pinned bytes', status: 'unbuilt' },
+  77: { mechanism: 'stat memo', status: 'unbuilt' },
+  140: { mechanism: 'lens', status: 'unbuilt' },
+  141: { mechanism: 'racy re-hash', status: 'unbuilt' },
+  161: {
     mechanism: "worker round trip (measured by the lab's parse-facet tier row, not a work counter)",
     status: 'unbuilt',
   },

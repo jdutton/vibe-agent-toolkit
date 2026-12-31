@@ -90,7 +90,7 @@
 
 import { compareCodeUnits, safePath, type TextProvenance } from '@vibe-agent-toolkit/utils';
 
-import type { ParserKind } from '../content-key.js';
+import type { FileDecision } from '../content-key.js';
 import {
   RealizationConditionRowSchema,
   type RealizationConditionRow,
@@ -109,6 +109,7 @@ import {
   FilesystemExtentContributor,
 } from './contributors/filesystem-extent.js';
 import { crawlSourceFor, type CrawlSource, type CrawlSourceKind, type PopulationUnreadablePolicy, type RootListing } from './crawl-source.js';
+import { tellingTyped } from './identity.js';
 import {
   MEMBERSHIP_EXTENT_REQUEST,
   populate,
@@ -175,16 +176,14 @@ export interface ResourcePopulationSource {
    *
    * Answers from the store's blob tier alone, never from a cold parse the run
    * made: for a member of the home population whose stored realization routes to
-   * `parserKind`, whose facts the tier holds, under the limits the store's facts
+   * the kind `file` is filed as, whose facts the tier holds, under the limits the store's facts
    * were filed under, and which is still readable now (the run's one probe of
    * the path, counted `fs.stat`). A source that holds no store answers
    * `undefined` for every file, and says so by doing it.
    *
-   * @param absolutePath - The file, absolute
-   * @param parserKind - The parser its content routes to
    * @returns The facts, or `undefined` when the run holds none for the file
    */
-  storedDocument(absolutePath: string, parserKind: ParserKind): Promise<StoredDocumentFacts | undefined>;
+  storedDocument(file: FileDecision): Promise<StoredDocumentFacts | undefined>;
 
   /**
    * Whether the run has a projection store to ask: `false` when the verb
@@ -341,15 +340,14 @@ export function resourceContributors(sourceFor: (root: string) => CrawlSource): 
  * What every resources lane hands {@link populate} for one root and one
  * enumerator: {@link resourceContributors}' question plus the run's oracles.
  *
- * @param options - The lane's options, for its oracles
- * @param root - The resolved root
+ * @param options - The lane's options, for its root and its oracles
  * @param contributors - The registry and parameters, from {@link resourceContributors}
  * @returns The options to read the store and to populate with — one object, so
  *   both compute one key
  */
-function resourcePopulateOptions(options: TreePopulationOptions, root: string, contributors: ResourceContributors): PopulateOptions {
+function resourcePopulateOptions(options: TreePopulationOptions, contributors: ResourceContributors): PopulateOptions {
   const { registry, parameters } = contributors;
-  return { root, registry, parameters, ...populationOracles(options) };
+  return { root: options.root, registry, parameters, ...populationOracles(options) };
 }
 
 /**
@@ -489,7 +487,7 @@ async function membershipThrough(
   options: TreePopulationOptions & { readonly outputs: readonly string[] },
   contributorsFor: (source: CrawlSource) => ResourceContributors,
 ): Promise<ResourceEnumeration> {
-  const root = safePath.resolve(options.root);
+  const { real: root } = options.run.content.rootOf(options.root);
 
   // Selected here, one call earlier than `FilesystemExtentContributor` would
   // select it, so the INSTANCE that enumerates is nameable afterwards. Which
@@ -497,7 +495,7 @@ async function membershipThrough(
   // that is not in a repository and the walk answers, and an A/B varying only
   // `VAT_EXTENT_SOURCE` would read "the two agree" for "the switch did nothing".
   const source = crawlSourceFor(root, options.outputs);
-  const populateOptions = resourcePopulateOptions(options, root, contributorsFor(source));
+  const populateOptions = resourcePopulateOptions(options, contributorsFor(source));
 
   // Every contributor's context is requested, so a hit is exactly the rows a
   // derive below would have produced.
@@ -561,13 +559,13 @@ export async function buildResourceListing(
     readonly members: PopulationMembers;
   },
 ): Promise<ResourceEnumeration> {
-  const root = safePath.resolve(options.root);
+  const { real: root } = options.run.content.rootOf(options.root);
   const source = options.listing.narrowed(options.members, options.unreadable);
   const registry = new ContributorRegistry();
   const filesystem = new FilesystemExtentContributor(() => source, 'deferred');
   registry.register(filesystem);
   const { projection, outcome } = await populate({
-    root,
+    root: options.root,
     registry,
     parameters: { [filesystem.id]: DECLINE_IGNORED },
     ...populationOracles({ ...options, cache: undefined }),
@@ -608,11 +606,13 @@ export async function buildResourceListing(
  *   which reads the stored rows, so a hit reports what the derive did
  */
 export function buildResourceProjection<Rows extends QueryBlobRows>(options: TreePopulationOptions, blobRows: Rows): Promise<QueryPopulateResults[Rows]> {
-  const root = safePath.resolve(options.root);
-  // A projection is built to be read: the root is the tree the verb examines,
-  // so no output is declared.
-  const source = crawlSourceFor(root, []);
-  return populateForQuery(resourcePopulateOptions(options, root, resourceContributors(() => source)), blobRows);
+  const root = options.run.content.rootOf(options.root);
+  return tellingTyped(root, () => {
+    // A projection is built to be read: the root is the tree the verb examines,
+    // so no output is declared.
+    const source = crawlSourceFor(root.real, []);
+    return populateForQuery(resourcePopulateOptions(options, resourceContributors(() => source)), blobRows);
+  });
 }
 
 /**

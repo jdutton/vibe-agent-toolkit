@@ -313,6 +313,7 @@ function populatedDefaults(): PopulatedRun {
     // empty list means "no declared statement named a derived relation", which
     // is a real state a case should have to ASK for rather than inherit.
     lensesEvaluated: ['authored-link'],
+    maps: {}, reduces: {},
     // A NON-ZERO default on purpose: every case that does not care about the
     // corpus is a case that ran over one, so a case that sets this to 0 is
     // visibly asserting something about emptiness rather than inheriting it.
@@ -345,9 +346,10 @@ function runWithClock(options: {
   return runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    filesReadFor: () => undefined,
     builtins: options.builtins ?? NO_BUILTINS,
     checks: options.checks,
-    only: options.only,
+    only: options.only === undefined ? undefined : [options.only],
     ask: options.ask,
     validation: undefined,
     membersEnumerated: POPULATED,
@@ -420,6 +422,7 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -440,6 +443,7 @@ describe('runProjectChecks — the loop', () => {
     const { costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask, validation: undefined,
       membersEnumerated: POPULATED,
@@ -453,8 +457,9 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
-      checks: TWO_VIOLATED, only: SECOND, ask: ASK_ONE_ROW, validation: undefined,
+      checks: TWO_VIOLATED, only: [SECOND], ask: ASK_ONE_ROW, validation: undefined,
       membersEnumerated: POPULATED,
     });
 
@@ -462,10 +467,24 @@ describe('runProjectChecks — the loop', () => {
     expect(issues.map((i) => i.code)).toStrictEqual([SECOND_CODE]);
   });
 
+  it('runs every check named under `only`, once each and no other, in the order of a full run', () => {
+    const { costs } = runProjectChecks({
+      warn: () => undefined,
+      columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
+      builtins: NO_BUILTINS,
+      checks: { ...TWO_VIOLATED, third: { description: 'third', sql: FIRST_SQL } }, only: [SECOND, FIRST, SECOND], ask: ASK_ONE_ROW, validation: undefined,
+      membersEnumerated: POPULATED,
+    });
+
+    expect(costs.map(({ name }) => name)).toStrictEqual([FIRST, SECOND]);
+  });
+
   it('reports a broken check as a finding, never as a skip', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: BROKEN_CHECK,
       only: undefined,
@@ -494,6 +513,7 @@ describe('runProjectChecks — the loop', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask, validation: undefined,
       membersEnumerated: POPULATED,
@@ -602,6 +622,7 @@ describe('a check severity override does not silence a BROKEN check', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: BROKEN_CHECK,
       only: undefined,
@@ -624,6 +645,7 @@ describe('a check severity override does not silence a BROKEN check', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: BROKEN_CHECK,
       only: undefined,
@@ -642,6 +664,7 @@ describe('a check severity override does not silence a BROKEN check', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: { soft: { description: 'prefer no markdown', sql: 'SELECT path FROM a' } },
       only: undefined,
@@ -660,7 +683,7 @@ describe('requireKnownCheck — an unknown --check name', () => {
     // check no shipped project declares. Rename or delete a check and the old code filtered every
     // declared check away, ran nothing, and exited 0 with `issues: []` — a CI
     // step that passes forever while asserting nothing.
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, 'orphan-skills')).toThrow(/orphan-skills/);
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, ['orphan-skills'])).toThrow(/orphan-skills/);
   });
 
   it('names the checks that ARE declared, so the operator sees the typo', () => {
@@ -668,7 +691,7 @@ describe('requireKnownCheck — an unknown --check name', () => {
     // config to find out what they meant to type.
     let message = '';
     try {
-      requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, 'no-markdow');
+      requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, ['no-markdow']);
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
@@ -678,14 +701,18 @@ describe('requireKnownCheck — an unknown --check name', () => {
     expect(message).toContain(SECOND);
   });
 
+  it('refuses the run for one unknown name among known ones, and names each unknown one', () => {
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, [SECOND, 'nope', 'gone'])).toThrow(/^No checks named "nope", "gone" exist\. /);
+  });
+
   it('says the project declares none, when it declares none', () => {
     // Otherwise the refusal reads "did you mean: (nothing)" and the operator
     // hunts a typo that is not there.
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, {}, 'anything')).toThrow(/resources\.checks/);
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, {}, ['anything'])).toThrow(/resources\.checks/);
   });
 
   it('permits a declared name, and permits no --check at all', () => {
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, SECOND)).not.toThrow();
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, [SECOND])).not.toThrow();
     expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, undefined)).not.toThrow();
   });
 
@@ -693,12 +720,12 @@ describe('requireKnownCheck — an unknown --check name', () => {
     // 🔑 `--check` takes a RULE, and which set VAT got it from is not something
     // the operator should have to know. A guard that only consulted the config
     // would refuse the very checks that run when there is no config at all.
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, {}, FAKE_BUILTIN_NAME)).not.toThrow();
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, {}, [FAKE_BUILTIN_NAME])).not.toThrow();
     // And the refusal for a near-miss names the built-in set, or the operator
     // goes hunting a declaration that was never going to be there.
     let message = '';
     try {
-      requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, `${FAKE_BUILTIN_NAME}s`);
+      requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, [`${FAKE_BUILTIN_NAME}s`]);
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
@@ -711,7 +738,7 @@ describe('requireKnownCheck — an unknown --check name', () => {
     // `BUILTIN_CHECK_NAMES`, and a guard proven only against a fixture would
     // pass while `--check claude-rule-glob-inert` exited 2.
     for (const name of BUILTIN_CHECK_NAMES) {
-      expect(() => requireKnownCheck(BUILTIN_CHECK_NAMES, {}, name)).not.toThrow();
+      expect(() => requireKnownCheck(BUILTIN_CHECK_NAMES, {}, [name])).not.toThrow();
     }
     expect(BUILTIN_CHECK_NAMES.length).toBeGreaterThan(0);
   });
@@ -719,8 +746,8 @@ describe('requireKnownCheck — an unknown --check name', () => {
   it('does not treat an inherited Object property as a declared check', () => {
     // 🪤 `only in checks` would accept `--check toString` and run nothing, which
     // is exactly the silent green this guard exists to close.
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, 'toString')).toThrow(/toString/);
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, '__proto__')).toThrow();
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, ['toString'])).toThrow(/toString/);
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, ['__proto__'])).toThrow();
   });
 });
 
@@ -799,12 +826,12 @@ describe('warnUndeclaredOverrides — a severity override that overrides nothing
     // 🔑 `--check` takes a RULE, and which set VAT got it from is not something
     // the operator should have to know. A guard that only consulted the config
     // would refuse the very checks that run when there is no config at all.
-    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, {}, FAKE_BUILTIN_NAME)).not.toThrow();
+    expect(() => requireKnownCheck(FAKE_BUILTIN_NAMES, {}, [FAKE_BUILTIN_NAME])).not.toThrow();
     // And the refusal for a near-miss names the built-in set, or the operator
     // goes hunting a declaration that was never going to be there.
     let message = '';
     try {
-      requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, `${FAKE_BUILTIN_NAME}s`);
+      requireKnownCheck(FAKE_BUILTIN_NAMES, TWO_VIOLATED, [`${FAKE_BUILTIN_NAME}s`]);
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
@@ -817,7 +844,7 @@ describe('warnUndeclaredOverrides — a severity override that overrides nothing
     // `BUILTIN_CHECK_NAMES`, and a guard proven only against a fixture would
     // pass while `--check claude-rule-glob-inert` exited 2.
     for (const name of BUILTIN_CHECK_NAMES) {
-      expect(() => requireKnownCheck(BUILTIN_CHECK_NAMES, {}, name)).not.toThrow();
+      expect(() => requireKnownCheck(BUILTIN_CHECK_NAMES, {}, [name])).not.toThrow();
     }
     expect(BUILTIN_CHECK_NAMES.length).toBeGreaterThan(0);
   });
@@ -1040,6 +1067,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1065,6 +1093,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1084,6 +1113,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_NO_ROWS, validation: undefined,
       membersEnumerated: 0,
@@ -1104,6 +1134,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_NO_ROWS, validation: undefined,
       membersEnumerated: 1,
@@ -1124,6 +1155,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: {}, only: undefined, ask: ASK_NO_ROWS, validation: undefined,
       membersEnumerated: 0,
@@ -1141,6 +1173,7 @@ describe('a corpus of zero members is a failure, not a pass', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_ONE_ROW, validation: undefined,
       membersEnumerated: 0,
@@ -1292,6 +1325,7 @@ function progressOf(options: {
   runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    filesReadFor: () => undefined,
     builtins: options.builtins ?? NO_BUILTINS,
     checks: options.checks,
     only: undefined,
@@ -1377,6 +1411,7 @@ describe('runProjectChecks — progress emitted for an outside observer', () => 
     const { costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1399,6 +1434,7 @@ describe('runProjectChecks — progress emitted for an outside observer', () => 
     const { costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: TWO_VIOLATED, only: undefined, ask: ASK_DISTINCT_ROWS, validation: undefined,
       membersEnumerated: POPULATED,
@@ -1433,6 +1469,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1454,6 +1491,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1477,9 +1515,10 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: TWO_VIOLATED,
-      only: INERT_CHECK_NAME,
+      only: [INERT_CHECK_NAME],
       ask: ASK_ONE_ROW,
       validation: undefined,
       membersEnumerated: POPULATED,
@@ -1497,6 +1536,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1520,6 +1560,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1538,6 +1579,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: [{ name: 'exploding', run: EXPLODING_PREDICATE }],
       checks: {},
       only: undefined,
@@ -1560,6 +1602,7 @@ describe('the built-in check set runs without any config', () => {
     const { issues, costs } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: TWO_VIOLATED,
       only: undefined,
@@ -1592,6 +1635,7 @@ describe('the built-in check set runs without any config', () => {
     runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: bindBuiltinChecks(INERT_PROJECTION),
       checks: {},
       only: undefined,
@@ -1653,6 +1697,7 @@ function gradedWithOverride(rowSeverity: string, override: 'error' | 'warning' |
   return runProjectChecks({
     warn: () => undefined,
     columnsOf: NO_COLUMNS,
+    filesReadFor: () => undefined,
     builtins: NO_BUILTINS,
     checks: { [GRADED]: GRADED_CHECKS[GRADED] },
     only: undefined,
@@ -1682,6 +1727,7 @@ describe('runProjectChecks — a row the check cannot interpret', () => {
     const { issues } = runProjectChecks({
       warn: () => undefined,
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: GRADED_CHECKS,
       only: undefined,
@@ -1725,6 +1771,7 @@ describe('runProjectChecks — a near miss of a reserved column name', () => {
     const warnings: string[] = [];
     runProjectChecks({
       columnsOf: () => ['path', 'Finding_Severity'],
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: { [GRADED]: GRADED_CHECKS[GRADED] },
       only: undefined,
@@ -1744,6 +1791,7 @@ describe('runProjectChecks — a near miss of a reserved column name', () => {
     const warnings: string[] = [];
     runProjectChecks({
       columnsOf: NO_COLUMNS,
+      filesReadFor: () => undefined,
       builtins: NO_BUILTINS,
       checks: { [GRADED]: GRADED_CHECKS[GRADED] },
       only: undefined,

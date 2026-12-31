@@ -99,7 +99,7 @@ describe('the package-import-direction check', () => {
     // Stale both ways: `rag` imports nothing here, and no `cli` exists; an entry in use is quiet.
     expect(saying('lets packages/rag import packages/utils')).toBe(1);
     expect(saying('lets packages/resources import packages/schema')).toBe(1);
-    expect(saying('names packages/vibe-agent-toolkit, which is not a workspace member')).toBe(1);
+    expect(saying('names packages/vat-development-agents, which is not a workspace member')).toBe(1);
     expect(saying('lets packages/resources import packages/utils')).toBe(0);
     expect(saying('names packages/utils,')).toBe(0);
     expect(answer.population).toStrictEqual([

@@ -24,7 +24,8 @@ export interface WriterChildResult {
  */
 export function runWriterChild(writer: string, directory: string, args: readonly string[], running: Set<ChildProcess>): Promise<WriterChildResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [writer, directory, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Node 22 warns that node:sqlite is experimental: silenced, so stderr holds only what the writer said.
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', writer, directory, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
     running.add(child);
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });

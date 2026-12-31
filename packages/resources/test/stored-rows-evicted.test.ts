@@ -9,12 +9,12 @@ import { describe, expect, it } from 'vitest';
 import { computeContentKey } from '../src/content-key.js';
 import {
   isStoredRowsEvicted,
+  rowSetIdOf,
   StoredRowsEvictedError,
-  type RowSetId,
 } from '../src/index.js';
 import { PROJECTION_STORE_ROWS_EVICTED_CODE } from '../src/projection/query-projection.js';
 
-const evictedId: RowSetId = { contentKey: computeContentKey(new TextEncoder().encode('{}'), 'none'), instance: 'data', variant: 'json' };
+const evictedId = rowSetIdOf(computeContentKey(new TextEncoder().encode('{}'), 'none'), 'data', 'json');
 
 describe('StoredRowsEvictedError', () => {
   it('carries the blob tier and how many keys left', () => {

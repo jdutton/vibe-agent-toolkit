@@ -144,6 +144,8 @@ export const CLAUDE_CONTEXT_LIMITS: readonly StatedLimit[] = [
   { id: 'managed-claude-md-key', direction: UNDER_REPORT, statement: 'The managed-policy `claudeMd` settings key is not seen. It carries managed CLAUDE.md content directly inside `managed-settings.json` as a JSON string — not a file at any path — and loads before user and project CLAUDE.md.' },
   // vendor-unknowable: outside the tree.
   { id: 'user-and-managed-scope', direction: UNDER_REPORT, statement: 'Managed-policy and user-scope (`~/.claude/`) CLAUDE.md and rules files are outside the corpus root and are not enumerated.' },
+  // VAT's own decision: a file on the credentials list is not read.
+  { id: 'credentials-list-unread', direction: UNDER_REPORT, statement: 'A memory or rules file on the list of files that hold credentials (a `.env.md`, anything in a `.ssh` folder) is charged by its size and not read: what it imports is not charged, and a `paths:` list it declares is not seen, so such a rule is charged at launch.' },
   // vendor-unknowable: a launch flag and an environment variable.
   { id: 'add-dir', direction: UNDER_REPORT, statement: '`--add-dir` with `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` loads CLAUDE.md, `.claude/CLAUDE.md`, `.claude/rules/*.md` and CLAUDE.local.md from directories outside the root. Without the env var `--add-dir` loads none of them, and the `additionalDirectories` setting never does.' },
   // VAT's own table key.
@@ -207,6 +209,7 @@ const RELATION_LIMIT_IDS_FROM_CONTEXT: readonly string[] = [
   'auto-memory',
   'managed-claude-md-key',
   'user-and-managed-scope',
+  'credentials-list-unread',
   'add-dir',
   'unresolved-conditions-collapse',
   'gitignored-not-realized',

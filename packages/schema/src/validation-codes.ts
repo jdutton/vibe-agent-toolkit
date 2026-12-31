@@ -1036,6 +1036,25 @@ export const CODE_REGISTRY = {
     'data_include_glob_inert',
   ),
 
+  // The same slip for a map an adopter wrote. A code of its own, so silencing one
+  // for `data` says nothing about maps.
+  MAP_GLOB_INERT: entry(
+    'finding',
+    'warning',
+    'A glob of a map in resources.maps, or of resources.unmapped, matches no git-content file outside **/node_modules/**. For a map it is reported when another of its include globs matches; a map no file reaches at all breaks the checks that reach it instead. Reported only for maps the run reaches, and for resources.unmapped when it reaches any.',
+    'Fix or remove the glob. If the map may get no file, set allowEmpty: true on it, or set resources.validation.severity.MAP_GLOB_INERT to ignore.',
+    'map_glob_inert',
+  ),
+
+  // Found from config alone, so one whose module is broken still warns.
+  MAP_UNUSED: entry(
+    'finding',
+    'warning',
+    'No declared check names a table of this map or reduce, nor of a reduce that reads one, so vat resources check and vat validate never run it.',
+    'Name one of its tables in a check, or remove it. If only vat resources query uses it, set resources.validation.severity.MAP_UNUSED to ignore, which silences it for every map and reduce.',
+    'map_unused',
+  ),
+
   // A collection with `dataSchema` whose `include` globs claim no data file in
   // the run's population: the schema validates nothing.
   DATA_SCHEMA_INERT: entry(
@@ -1057,6 +1076,25 @@ export const CODE_REGISTRY = {
     'A resources.extractors.data glob, or a collection dataSchema claim, matches a file of a named credentials kind (the closed list in docs/validation-codes.md: .netrc, .env, .docker/config.json, a GitHub CLI hosts file, cloud and registry credentials, a file under .ssh, a service-account or client-secret JSON, and the like), and the data instance never stores one, whatever glob matches it: its rows would live in the projection store under the cache root, which CI caches. The rule is built in. A data__* statement about the file answers zero rows. The list is not a guarantee: a secret in a file under any other name is routed like any ordinary file. An .npmrc and a .yarnrc.yml are not refused: each is read through a key allowlist that drops every auth key.',
     'Read the setting from a file that holds no secret. To silence the warning for one path, route it away with resources.extractors.data.exclude, or waive it with resources.validation.allow.DATA_CREDENTIAL_FILE_NOT_ROUTED. Names such as auth.json and credentials.json match at any depth, so an unrelated file (an i18n locales/en/auth.json) is refused too and neither allow nor exclude routes it: rename the file to read it as data.',
     'data_credential_file_not_routed',
+  ),
+
+  // The `ts` twin: no glob names a script, its extension does. `warning` for the same reason:
+  // a check that bans an import passes over a file nobody read.
+  TS_CREDENTIAL_FILE_NOT_ROUTED: entry(
+    'finding',
+    'warning',
+    'A script (.ts, .js and the like) is on the credentials list (DATA_CREDENTIAL_FILE_NOT_ROUTED), such as .env.js or a script in a .ssh folder, so the ts instance never reads it. The rule is built in. A ts__* or ts_imports statement answers zero rows about the file, and the imports it makes are not followed.',
+    'Rename the script if it holds no secret. To silence the warning for one path, route it away with resources.extractors.ts.exclude, or waive it with resources.validation.allow.TS_CREDENTIAL_FILE_NOT_ROUTED.',
+    'ts_credential_file_not_routed',
+  ),
+
+  // `warning`: the document is counted as examined, and an author who relied on the check must learn it said nothing.
+  DOCUMENT_WITHHELD: entry(
+    'finding',
+    'warning',
+    'A Markdown or HTML document is on the credentials list (DATA_CREDENTIAL_FILE_NOT_ROUTED), such as .env.md or a document in a .ssh folder, so nothing in it was read: not its links, its frontmatter or its markup.',
+    'Rename the document, or move it out of the folder that lists it, if it holds no secret. Otherwise leave it out with resources.exclude, or waive it with resources.validation.allow.DOCUMENT_WITHHELD (of a document a skill links, with validation.allow in the config of the skill).',
+    'document_withheld',
   ),
 
   // ---------------------------------------------------------------------------
@@ -1292,6 +1330,7 @@ export type NonOverridableCode =
   | 'RAG_DOCUMENT_INDEX_FAILED'
   | 'RAG_CHUNKING_CONFIG_ADJUSTED'
   | 'RAG_METADATA_NOT_STORED'
+  | 'RAG_DOCUMENT_WITHHELD'
   // `vat corpus scan`
   | 'CORPUS_ENTRY_INCOMPLETE'
   // `vat claude plugin uninstall`
@@ -1317,4 +1356,8 @@ export type NonOverridableCode =
   | 'DATA_FILE_NO_ROWS'
   // The same, for a file the `ts` instance routed (`TS_PARSE_ERROR`, `BLOB_NOT_TEXT`, ... are
   // `ts__routes.code` values); the escape is `resources.extractors.ts.exclude`.
-  | 'TS_FILE_NO_ROWS';
+  | 'TS_FILE_NO_ROWS'
+  // The same, for the maps in `resources.maps`: one per file and code, naming every map it stopped
+  // (`MAP_FAILED`, `MAP_CREDENTIAL_FILE`, ... are `<map>__routes.code` values); the escapes are a
+  // map's own `exclude` and `resources.unmapped`.
+  | 'MAP_FILE_NO_ROWS';

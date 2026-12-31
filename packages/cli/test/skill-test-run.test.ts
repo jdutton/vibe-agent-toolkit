@@ -13,7 +13,7 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname } from 'node:path';
 
 import * as harness from '@vibe-agent-toolkit/agent-skills';
-import { ExitCode } from '@vibe-agent-toolkit/schema';
+import { createRegistryIssue, ExitCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, safePath, toForwardSlash, VatError } from '@vibe-agent-toolkit/utils';
 import { normalizedTmpdir, mkdirSyncReal, findProjectRoot } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
@@ -162,13 +162,14 @@ function writeDistSkillMd(distDir: string): void {
  * build, so a mock that omitted either would (correctly) be reported as a build
  * that produced no output / no skill.
  */
-function spyPackageSkillCreatingDist() {
+function spyPackageSkillCreatingDist(postBuildIssues: readonly ValidationIssue[] = []) {
   return vi.spyOn(harness, 'packageSkill').mockImplementation((async (
     _skillPath: string,
     options: { outputPath: string },
   ) => {
     mkdirSyncReal(options.outputPath, { recursive: true });
     writeDistSkillMd(options.outputPath);
+    return { postBuildIssues };
   }) as never);
 }
 
@@ -1273,6 +1274,19 @@ describe('resolveSubjectForTest (security ack gates the build — M2)', () => {
     expect(out.rebuilt).toBe(true);
   });
 
+  it('names on standard error each document the packager left unread', async () => {
+    const fx = setupReferenceFixture({ pool: [DECLARED_POOL] });
+    resetSkillDiscoveryCache();
+    const said = vi.spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    spyPackageSkillCreatingDist([createRegistryIssue('DOCUMENT_WITHHELD', 'It was left unread.', { location: 'docs/.env.md' }), createRegistryIssue('LINK_TO_GITIGNORED_FILE', 'Another finding.')]);
+
+    await resolveSubjectForTest(DECLARED_POOL, fx.root, ACKED_BUILD_FLAGS, newBuildMemo(), undefined);
+
+    const text = said.mock.calls.map(([chunk]) => String(chunk)).join('');
+    expect(text).toContain('docs/.env.md: warning: It was left unread.');
+    expect(text).not.toContain('Another finding.');
+  });
+
   it('--dry-run with ack ABSENT does NOT trigger SecurityAckError (no build runs)', async () => {
     const { out, pkg } = await resolveBuildableWithPkgSpy({ dryRun: true, acknowledged: false, explicitAck: false });
     expect(pkg).not.toHaveBeenCalled();
@@ -1748,7 +1762,7 @@ describe('buildDeclaredSkill memoization + dist verification', () => {
     const fx = setupReferenceFixture({ pool: [DECLARED_POOL] });
     resetSkillDiscoveryCache();
     // A build that resolves without creating its outputPath — the silent-no-op case.
-    vi.spyOn(harness, 'packageSkill').mockResolvedValue(undefined as never);
+    vi.spyOn(harness, 'packageSkill').mockResolvedValue({} as never);
     const { SkillBuildError } = await import('@vibe-agent-toolkit/agent-skills');
 
     const error = await companionBuildError(dirname(fx.poolSkillMd(DECLARED_POOL)), fx.root, false);
@@ -1774,6 +1788,7 @@ describe('buildDeclaredSkill memoization + dist verification', () => {
       options: { outputPath: string },
     ) => {
       mkdirSyncReal(options.outputPath, { recursive: true });
+      return {};
     }) as never);
     const { SkillBuildError } = await import('@vibe-agent-toolkit/agent-skills');
 

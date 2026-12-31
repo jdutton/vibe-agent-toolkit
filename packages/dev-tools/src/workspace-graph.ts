@@ -228,8 +228,7 @@ export function publishedPackagesInDependencyOrder(repoRoot: string): WorkspaceP
 
 /**
  * Whether a package takes part in the TypeScript project-references build:
- * it has a `tsconfig.json` and a `build` script. The umbrella package has a
- * tsconfig and nothing to compile, and a fixture directory may have neither.
+ * it has a `tsconfig.json` and a `build` script. A fixture directory may have neither.
  */
 export function isTypeScriptProject(pkg: WorkspacePackage, repoRoot: string): boolean {
   const scripts = pkg.manifest['scripts'];

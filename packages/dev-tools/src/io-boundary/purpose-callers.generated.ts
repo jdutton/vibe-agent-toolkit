@@ -17,6 +17,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/cli/src/version.ts',
     'packages/resources/src/cache-namespace.ts',
     'packages/resources/src/link-auth/expand-macro.ts',
+    'packages/resources/src/vendored-typescript.ts',
   ],
   vatState: [
     'packages/agent-skills/src/skill-source/fetch-cache.ts',
@@ -27,6 +28,7 @@ export const PURPOSE_CALLERS: PurposeCallers = {
     'packages/cli/src/commands/claude/plugin/install.ts',
     'packages/cli/src/commands/resources/check-progress.ts',
     'packages/cli/src/commands/resources/check-supervisor.ts',
+    'packages/cli/src/utils/projection-store.ts',
     'packages/cli/src/utils/staging-dir.ts',
     'packages/projection-sqlite/src/store-faults.ts',
     'packages/projection-sqlite/src/store-file.ts',

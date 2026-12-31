@@ -1,11 +1,12 @@
 /**
- * The query lane over an in-memory projection whose realizations the row-set instances route:
- * `askPopulatedProjection` in process, store off. Shared by the unit and integration tiers.
+ * The query lane over a projection already in hand, one made in memory or one a run populated:
+ * `askPopulatedProjection` in process, with no store. Shared by the unit and integration tiers.
  */
 
 import {
   isProjectionTable,
   NO_GIT_MEMBERS,
+  runRootOf,
   storedRelationSpecs,
   withPopulationRun,
   type ContentState,
@@ -17,16 +18,21 @@ import { queryProjectionOf } from '@vibe-agent-toolkit/resources/testing';
 import { createLogger } from '../../src/utils/logger.js';
 import { askPopulatedProjection } from '../../src/utils/projection-query.js';
 
+type Asked = typeof askPopulatedProjection;
+/** What a test asks, given the lane's asker and the findings of the files that have no rows. */
+type AskedWork<T> = (ask: Parameters<Parameters<Asked>[1]>[0], rowSetFindings: Parameters<NonNullable<Parameters<Asked>[0]['onPopulated']>>[0]['rowSetFindings']) => T;
+
 /** The paths a fixture realizes, with the state the population left each in. Every one unkeyed; an unreadable one was found gone. */
 export type Realized = ReadonlyArray<readonly [path: string, state: ContentState]>;
 
 /** A projection with one root at `root` and the given unkeyed realizations. */
 function projectionOf(root: string, realized: Realized): QueryProjection {
+  const { id: rootId, real } = runRootOf(root);
   const tables = Object.fromEntries(storedRelationSpecs().filter(isProjectionTable).map((spec) => [spec.key, []]));
   return queryProjectionOf({
     ...tables,
-    roots: [{ id: 'root-1', path: root }],
-    resolutionContexts: [{ contextId: 'extent-1', species: 'extent', kind: 'tree', rootId: 'root-1', extentContextId: null, role: 'primary' }],
+    roots: [{ id: rootId, path: real }],
+    resolutionContexts: [{ contextId: 'extent-1', species: 'extent', kind: 'tree', rootId, extentContextId: null, role: 'primary' }],
     resourceRealizations: realized.map(([path, contentState]) => ({
       extentId: 'extent-1', path, contentState, contentKey: null, contentFaultClass: contentState === 'unreadable' ? 'absent' : null, mime: 'application/json',
     })),
@@ -45,22 +51,48 @@ function projectionOf(root: string, realized: Realized): QueryProjection {
  */
 export function askOverRealized<T>(
   options: { readonly root: string; readonly realized: Realized; readonly statements: readonly string[] },
-  work: Parameters<typeof askPopulatedProjection<T>>[1],
+  work: AskedWork<T>,
 ): Promise<T> {
+  const { root, realized, statements } = options;
+  return askOverProjection({ root, projection: projectionOf(root, realized), statements, privateDirectory: undefined }, work);
+}
+
+/** The modules of a run whose statements reach no map and no reduce. */
+export const NO_MODULES = { maps: { loaded: undefined, refusals: new Map() }, reduces: new Map() } as const;
+
+/**
+ * Run `work` over `projection` with `statements` declared, as a run that has no store.
+ *
+ * @param options - The run
+ * @param options.root - The corpus root, whose config routes the instance
+ * @param options.projection - Its rows
+ * @param options.statements - Every statement the run may ask
+ * @param options.privateDirectory - Where a run that lost its store makes its private file, or
+ *   undefined for a run that was given none
+ * @param work - The caller's work
+ * @returns What `work` returns
+ */
+export function askOverProjection<T>(
+  options: Pick<Parameters<typeof askPopulatedProjection<T>>[0], 'root' | 'projection' | 'statements' | 'privateDirectory'>,
+  work: AskedWork<T>,
+): Promise<T> {
+  let findings: Parameters<AskedWork<T>>[1] = [];
   return withPopulationRun(NO_GIT_MEMBERS, (populationRun) => askPopulatedProjection(
     {
-      projection: projectionOf(options.root, options.realized),
+      ...options,
+      modules: NO_MODULES,
       blobReferences: { rows: [] },
       outcome: { population: 'derived' },
-      root: options.root,
       logger: createLogger(),
-      statements: options.statements,
       base: undefined,
       cache: undefined,
+      keepsRowSetsPrivately: options.privateDirectory !== undefined,
+      foundTooFull: () => undefined, watched: undefined, modulesPrinted: undefined,
+      onPopulated: ({ rowSetFindings }) => { findings = rowSetFindings; },
       populationRun,
       populationStart: performance.now(),
     },
-    work,
+    (ask) => work(ask, findings),
   ));
 }
 

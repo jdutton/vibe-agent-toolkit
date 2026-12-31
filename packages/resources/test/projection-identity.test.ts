@@ -5,16 +5,21 @@ import { normalizedTmpdir, createSymlink, mkdirSyncReal, symlinkCapability, type
 import { describe, expect, it } from 'vitest';
 
 import {
+  asTyped,
   ResourceIdentityMap,
   canonicalPathFor,
   mintResourceId,
   resolveRootPath,
-  rootIdFor,
+  runRootOf,
+  tellingTyped,
+  type RunRoot,
 } from '../src/projection/identity.js';
+
+import { rootAt } from './helpers/run-root.js';
 
 // Hoisted: sonarjs/no-duplicate-string blocks a literal used 3+ times.
 const DOC_RELATIVE = 'docs/readme.md';
-// A path that need not exist — rootIdFor hashes a spelling, it does not read.
+// A path that need not exist — runRootOf hashes a spelling, it does not read.
 const ROOT_A = '/vat-corpus/a';
 const TMP_PREFIX = 'vat-identity-';
 const DOC_CONTENT = '# doc\n';
@@ -37,23 +42,60 @@ function makeAliasedDoc(cap: SymlinkCapability): { root: string; target: string;
   return { root, target, alias };
 }
 
-describe('rootIdFor', () => {
+describe('the id of a run\'s root', () => {
   it('is deterministic for the same absolute path', () => {
-    expect(rootIdFor(ROOT_A)).toBe(rootIdFor(ROOT_A));
+    expect(runRootOf(ROOT_A).id).toBe(runRootOf(ROOT_A).id);
   });
 
   it('differs between two roots, so a federated query stays unambiguous', () => {
-    expect(rootIdFor(ROOT_A)).not.toBe(rootIdFor('/vat-corpus/b'));
+    expect(runRootOf(ROOT_A).id).not.toBe(runRootOf('/vat-corpus/b').id);
   });
 
   it('is insensitive to a trailing separator', () => {
-    expect(rootIdFor(`${ROOT_A}/`)).toBe(rootIdFor(ROOT_A));
+    expect(runRootOf(`${ROOT_A}/`).id).toBe(runRootOf(ROOT_A).id);
+  });
+});
+
+describe('a root that is not there', () => {
+  it('is itself, on the drive it names on Windows, whatever the current folder is', () => {
+    const absent = safePath.resolve('/no-such-tree/project');
+    expect(resolveRootPath(absent)).toBe(toForwardSlash(absent));
+  });
+});
+
+describe('a root opened through a link', () => {
+  const cap = symlinkCapability();
+
+  it.skipIf(cap === null)('keeps the path typed beside the real one, which its id comes from', () => {
+    const root = makeRoot();
+    const link = `${root}-link`;
+    createSymlink(cap as SymlinkCapability, root, link, 'dir');
+    expect(runRootOf(link)).toEqual({ ...runRootOf(root), typed: link });
+    expect(runRootOf(link).real).toBe(resolveRootPath(root));
+  });
+
+  it.each<readonly [string, string, string, string, string]>([
+    ['the real path, and a typed one as it is', '/real', '/link', 'no "/real/a", nor "/link/b"', 'no "/link/a", nor "/link/b"'],
+    ['the root itself, at the end of a sentence', '/real', '/link', 'Not in /real. See /real', 'Not in /link. See /link'],
+    ['the real path that ends with the typed one', '/private/tmp/p', '/tmp/p', 'no /private/tmp/p/a, nor /tmp/p/b', 'no /tmp/p/a, nor /tmp/p/b'],
+    ['a link inside the folder it leads to', '/real', '/real/link', 'no /real/a, nor /real/link/b', 'no /real/link/a, nor /real/link/b'],
+    ['no folder whose name begins with it', '/x/app', '/link', 'no /x/app-secrets, /x/app.old nor /x/apple/a', 'no /x/app-secrets, /x/app.old nor /x/apple/a'],
+    ['no folder that lies elsewhere under the same name', '/app', '/link', 'no /x/app/a', 'no /x/app/a'],
+    ['a Windows path, by either separator', 'C:/real', 'C:/link', String.raw`no C:\real\a, C:/real/b nor C:\real-two`, String.raw`no C:\link\a, C:/link/b nor C:\real-two`],
+  ])('is named in a message by the path typed: %s', (_, real, typed, message, told) => {
+    const root: RunRoot = rootAt(real, { typed });
+    expect(asTyped(root, message)).toBe(told);
+    expect(asTyped(root, told)).toBe(told);
+  });
+
+  it('is named so in what a run throws, whose class is kept', async () => {
+    await expect(tellingTyped(rootAt('/real', { typed: '/link' }), () => Promise.reject(new TypeError('no /real/a')))).rejects.toThrow(new TypeError('no /link/a'));
   });
 });
 
 describe('mintResourceId', () => {
   it('is a pure function of (rootId, canonicalPath) — the same pair always mints the same id', () => {
-    const rootId = rootIdFor(ROOT_A);
+    const rootId = runRootOf(ROOT_A).id;
     expect(mintResourceId(rootId, DOC_RELATIVE)).toBe(mintResourceId(rootId, DOC_RELATIVE));
   });
 
@@ -62,7 +104,7 @@ describe('mintResourceId', () => {
     // and that absence is the fix — an id that hashed the origin zone was
     // undefined under simultaneous membership and phase-dependent across
     // vat build's two populations.
-    const rootId = rootIdFor(ROOT_A);
+    const rootId = runRootOf(ROOT_A).id;
     const fromFilesystemExtent = mintResourceId(rootId, DOC_RELATIVE);
     const fromGitExtent = mintResourceId(rootId, DOC_RELATIVE);
     expect(fromFilesystemExtent).toBe(fromGitExtent);

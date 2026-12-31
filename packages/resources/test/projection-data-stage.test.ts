@@ -4,13 +4,12 @@
  * reader and extraction runs the real extractor in-thread; the store is the in-memory fake.
  */
 
-import { readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
+import { FS_CONCURRENCY, readWorkCounters, safePath, toForwardSlash, type FsFaultClass } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
-import { keyContent, type KeyedContent } from '../src/content-key.js';
+import { orderContentKeys, type ContentKey, type KeyedContent } from '../src/content-key.js';
 import { ParseLimitError, ParseWorkerDiedError, type ParseLimitName, resolveDataOutputCaps } from '../src/parse-limits.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
-import { extractDataRows } from '../src/projection/data-extractor.js';
 import { instanceDemanded, rowSetDefectIssues, rowSetDemandOf, NO_DATA_STAGE_SEAMS } from '../src/projection/data-stage.js';
 import { CAUSE_DECIDED_BY, isBytesDecided, type NoRowsCause } from '../src/projection/pair-failure-codes.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
@@ -21,10 +20,12 @@ import type { RowSetWrite } from '../src/projection/store.js';
 import type { DeclaredTsconfig } from '../src/projection/tsconfig-declared.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../src/schemas/projection-tsconfig.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 import { loadVendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
+import { extractDataRows } from './helpers/data-rows.js';
 import { countersMovedBy, EVERYTHING, extractorOf, inProcessTsconfigParse, recordingStore, stage, staged, stagedWithReads, type Realized } from './helpers/data-stage-fixture.js';
 import { dataStageOverCache } from './helpers/data-stage-over-cache.js';
 
@@ -93,12 +94,12 @@ describe('runDataStage: routing states', () => {
       { path: 'gitignored/package.json', state: 'facts', code: null, variant: 'json' },
       { path: 'gone/package.json', state: 'refused', code: 'BLOB_UNREADABLE', variant: 'json' },
     ]);
-    expect(result.derived.dataRoutes?.[3]?.blob).toBe(keyContent('{"name":"d"}', 'none').key);
+    expect(result.derived.dataRoutes?.[3]?.blob).toBe(testKeyed('{"name":"d"}', 'none').key);
     expect(result.derived.dataRoutes?.every((row) => row.root === 'root-1')).toBe(true);
   });
 
   it('names each extraction failure by its state and code', async () => {
-    const changed = keyContent('{"was": 1}', 'none').key;
+    const changed = testKeyed('{"was": 1}', 'none').key;
     const limitOn = (limit: ParseLimitName) => (_variant: string, input: KeyedContent): Error | undefined =>
       input.content.includes(limit) ? new ParseLimitError(limit, 1) : undefined;
     const result = staged(await stage([
@@ -283,7 +284,8 @@ describe('runDataStage: a filesystem fault takes its refusal from the one fault 
   ])('gives a population fault of class %s the state %s, its words and a remedy for a routed file', async (faultClass, state, words, remedy) => {
     const result = staged(await stage([{ path: 'a/package.json', state: 'unreadable', faultClass }]));
     expect(result.defects).toStrictEqual([{
-      instance: 'data', path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, remedy,
+      instance: 'data', finding: { code: 'DATA_FILE_NO_ROWS', answering: 'Every data__* relation', routesRelation: 'data__routes' },
+      path: 'a/package.json', state, code: 'BLOB_UNREADABLE', detail: `the population could not read it: ${words}`, cause: 'fs', remedy,
     }]);
   });
 
@@ -356,13 +358,13 @@ describe('runDataStage: store on and store off', () => {
     expect(store.writeRowSetsCalls).toBe(1);
   });
 
-  it('writes the head rows of what it was served beside what it extracted, listed as covered', async () => {
+  it('files only what it extracted, and lists what it was served as covered', async () => {
     const { store, writes } = recordingStore();
     await stage(CLEAN.slice(0, 1), { store });
     await stage(CLEAN.slice(0, 2), { store });
     const write = writes[1];
     expect(write?.coveredAtRead.map((id) => id.variant)).toStrictEqual(['json']);
-    expect(write?.rows.dataFiles?.map((row) => row.variant).sort((a, b) => a.localeCompare(b))).toStrictEqual(['json', 'jsonc']);
+    expect(write?.sets.map(({ id }) => id.variant)).toStrictEqual(['jsonc']);
   });
 });
 
@@ -387,11 +389,69 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
 
     // One row set per write: the stage never held two before writing.
     expect(writes.map((write) => write.coveredAtRead.length)).toStrictEqual([0, 1, 2]);
-    expect(writes.map((write) => write.rows.dataNodes?.length)).toStrictEqual([2, 2, 2]);
-    // Each write holds the heads of every earlier one, so none is rewritten or evicted by a later one.
-    expect(writes.map((write) => write.rows.dataFiles?.length)).toStrictEqual([1, 2, 3]);
+    expect(writes.map((write) => write.sets.map(({ rows }) => rows['dataNodes']?.length))).toStrictEqual([[2], [2], [2]]);
     expect(batched.defects).toStrictEqual([]);
     expect(batched.derived).toStrictEqual(staged(await stage(SAME_SIZE)).derived);
+  });
+
+  it('store on, writes after sixteen files however few their rows, then each time it has as many again', async () => {
+    const { store, writes } = recordingStore();
+    const files = Array.from({ length: 70 }, (_, index) => ({ path: `p${String(index)}/package.json`, text: `{"a":${String(index)}}` }));
+
+    expect(staged(await stage(files, { store })).defects).toStrictEqual([]);
+    expect(writes.map((write) => write.sets.length)).toStrictEqual([16, 16, 32, 6]);
+  });
+
+  it('extracts a bounded number of files at once, so it never holds the text of every file it reads', async () => {
+    const real = extractorOf();
+    let [running, most] = [0, 0];
+    const files = Array.from({ length: 100 }, (_, index) => ({ path: `p${String(index)}/package.json`, text: `{"a":${String(index)}}` }));
+
+    const answer = staged(await stage(files, {
+      extractor: {
+        rowSets: async (job, input) => {
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise(setImmediate);
+          running -= 1;
+          return await real.rowSets(job, input);
+        },
+      },
+    }));
+
+    expect(answer.defects).toStrictEqual([]);
+    expect(most).toBe(FS_CONCURRENCY);
+  });
+
+  it('writes a batch in id order, whichever extraction settles first', async () => {
+    const real = extractorOf();
+    /** The stage's one batch, its extractions settling in the order `turns` names their content. */
+    const batchOf = async (turns: readonly string[]): Promise<readonly ContentKey[]> => {
+      const { store, writes } = recordingStore();
+      const settledTurns = turns.map(() => Promise.withResolvers<undefined>());
+      await stage(SAME_SIZE, {
+        store,
+        extractor: {
+          rowSets: async (job, input) => {
+            const turn = turns.findIndex((text) => text === input.content);
+            if (turn > 0) await settledTurns[turn - 1]?.promise;
+            const answers = await real.rowSets(job, input);
+            setImmediate(() => settledTurns[turn]?.resolve(undefined));
+            return answers;
+          },
+        },
+      });
+      expect(writes).toHaveLength(1);
+      return (writes[0]?.sets ?? []).map(({ id }) => id.contentKey);
+    };
+    const texts = SAME_SIZE.map(({ text }) => text ?? '');
+    const inOrder = await batchOf(texts);
+    expect(inOrder).toStrictEqual(inOrder.toSorted(orderContentKeys));
+    await expect(batchOf(texts.toReversed())).resolves.toStrictEqual(inOrder);
+  });
+
+  it('fails the run on a job that leaves a consumer unanswered, never reading it as a file with no rows', async () => {
+    await expect(stage(SAME_SIZE, { extractor: { rowSets: () => Promise.resolve([]) } })).rejects.toThrow('A row-set job left a consumer unanswered.');
   });
 
   it('store off, holds no more than the bytes it may, refusing each file past them by name', async () => {
@@ -406,7 +466,7 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
   });
 
   it('store off, answers a pair past the hold as refused and not retryable, and tells a root input only the store-on fix', async () => {
-    const HELD_CAP_FIX = 'run with the projection store on, inside a git repository, so each row set is written as it is extracted instead of held';
+    const HELD_CAP_FIX = 'run with the projection store on, in a tree git can key, so each row set is written as it is extracted instead of held';
     const files: readonly Realized[] = [{ path: 'package.json', text: '{"a":1}' }, { path: 'a/package.json', text: '{"b":1}' }];
     const demand = { ...EVERYTHING, workspace: true };
     const { declaredReads } = await stagedWithReads(files, { demand, rowBytesHeld: 1 });
@@ -426,10 +486,11 @@ describe('runDataStage: what a run holds of the rows it extracts', () => {
 describe('runDataStage: a row set gone from the store refuses the attempt by tier', () => {
   it('names a written row set the read-back finds gone', async () => {
     const dropping = new (class extends FakeFactStore {
-      override async writeRowSets(write: RowSetWrite): Promise<void> {
-        await super.writeRowSets(write);
-        const [head] = write.rows.dataFiles ?? [];
-        if (head !== undefined) this.forgetRowSet({ contentKey: head.blob, instance: 'data', variant: head.variant });
+      override async writeRowSets(write: RowSetWrite): Promise<number> {
+        const evicted = await super.writeRowSets(write);
+        const [first] = write.sets;
+        if (first !== undefined) this.forgetRowSet(first.id);
+        return evicted;
       }
     })(WIDE_STORE_BUDGETS);
     const thrown = await stage(CLEAN.slice(0, 1), { store: dropping }).catch((error: unknown) => error);
@@ -439,7 +500,7 @@ describe('runDataStage: a row set gone from the store refuses the attempt by tie
   it('runs the after-write seam with the facts row sets, after the read-back', async () => {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     const seen: RowSetId[][] = [];
-    const result = staged(await stage(CLEAN, { store, seams: { ...NO_DATA_STAGE_SEAMS, afterWrite: (facts) => seen.push([...facts]) } }));
+    const result = staged(await stage(CLEAN, { store, seams: { ...NO_DATA_STAGE_SEAMS, afterWrite: (facts) => seen.push([...facts()]) } }));
     expect(seen).toHaveLength(1);
     expect(seen[0]?.length).toBe(4);
     expect(result.defects).toStrictEqual([]);

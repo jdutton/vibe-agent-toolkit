@@ -282,7 +282,7 @@ async function firstComputedMember(
   };
   const answers = await Promise.all([...stored.members].map(async ([path, realization]) => ({
     path,
-    answer: await storedComputeBy(realization, parserKindForResolvedPath(path, routing.resolver, routing.baseDir), facts),
+    answer: await storedComputeBy(realization, parserKindForResolvedPath(path, routing.resolver, routing.baseDir, 'look'), facts),
   })));
   const rowsRead = answers.reduce((total, { answer }) => total + answer.rowsRead, 0);
   if (rowsRead > 0) countWork('checks.gate.rows.read', rowsRead);

@@ -47,6 +47,7 @@ function completedRun(): SupervisedRun {
     populationMs: 5,
     lensMs: 0,
     lensesEvaluated: [],
+    maps: {}, reduces: {},
     rowSetFindings: [],
   });
   return { outcome: 'completed', document: { text: `${JSON.stringify(report)}\n`, report } };

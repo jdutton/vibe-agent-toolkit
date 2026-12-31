@@ -24,6 +24,7 @@ const COUNTS = {
   resourcesIndexed: 1,
   resourcesSkipped: 0,
   resourcesEmpty: 0,
+  resourcesWithheld: 0,
   resourcesUpdated: 0,
   chunksCreated: 3,
   chunksDeleted: 0,
@@ -35,12 +36,18 @@ function failure(resourceId: string): { resourceId: string; error: string } {
 }
 
 describe('buildIndexReport', () => {
-  it('is ok, exit 0, with no issue, and publishes exactly the six counters', () => {
+  it('is ok, exit 0, with no issue, and publishes exactly the seven counters', () => {
     const report = buildIndexReport({ examined: 1, result: COUNTS, issues: [], durationMs: 9 });
 
     expect(RAG_INDEX_REPORT_SCHEMA.parse(report).status).toBe('ok');
     expect(exitCodeForReport(report)).toBe(0);
-    expect(report.data).toStrictEqual({ resourcesIndexed: 1, resourcesSkipped: 0, resourcesEmpty: 0, resourcesUpdated: 0, chunksCreated: 3, chunksDeleted: 0 });
+    expect(report.data).toStrictEqual({ resourcesIndexed: 1, resourcesSkipped: 0, resourcesEmpty: 0, resourcesWithheld: 0, resourcesUpdated: 0, chunksCreated: 3, chunksDeleted: 0 });
+  });
+
+  it('publishes each counter under its own name', () => {
+    const apart = Object.fromEntries(Object.keys(COUNTS).map((name, at) => [name, at + 1])) as typeof COUNTS;
+
+    expect(buildIndexReport({ examined: 1, result: apart, issues: [], durationMs: 9 }).data).toStrictEqual(apart);
   });
 
   it('rag index with one failed document is a findings report, exit 1', () => {

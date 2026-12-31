@@ -17,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore } from '@vibe-agent-toolkit/projection-sqlite';
 import { evictRowSetForTest } from '@vibe-agent-toolkit/projection-sqlite/testing';
-import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
+import { DEFAULT_PARSE_LIMITS, parseContentKey, quoteIdentifier, rowSetIdOf, STORE_BOOKKEEPING_TABLES, type RowSetId } from '@vibe-agent-toolkit/resources';
 import { DATA_OUTPUT_CAPS, pastDataBytes } from '@vibe-agent-toolkit/resources/testing';
 import { safePath, type WorkCounter, type WorkCounterDump } from '@vibe-agent-toolkit/utils';
 import { TEST_EVICT_ROW_SET_ENV } from '@vibe-agent-toolkit/utils/io';
@@ -78,6 +78,9 @@ const CLEAN_ROUTED_PATHS: readonly string[] = sortedPaths(Object.keys(CLEAN_DATA
 
 /** The routed pairs: one row set per routed path (the two same-bytes files differ by variant). */
 export const ROUTED_PAIRS = CLEAN_ROUTED_PATHS.length;
+
+/** The git objects those pairs are made from: the two same-bytes files are one. */
+export const ROUTED_OBJECTS = ROUTED_PAIRS - 1;
 
 /** Every node row of the corpus: 8 + 3 + 7 + 7 + 2 + 2 + 3 + 1. */
 export const CLEAN_NODES = 33;
@@ -393,6 +396,9 @@ function storeFileUnder(cacheDir: string): string {
   return file;
 }
 
+/** The row-set ledger, each row beside its instance. */
+const ROW_SET_LEDGER = `${quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetKeys.name)} JOIN ${quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetInstances.name)} USING ("instanceId")`;
+
 /**
  * Every row set the store holds of the `data` instance, by its ledger rows, sorted.
  *
@@ -402,11 +408,11 @@ function storeFileUnder(cacheDir: string): string {
 export function storedDataRowSets(cacheDir: string): RowSetId[] {
   const database = new DatabaseSync(storeFileUnder(cacheDir));
   try {
-    const rows = database.prepare(`SELECT "contentKey" AS "blob", "variant" FROM "row_set_keys" WHERE "instance" = 'data' ORDER BY "contentKey", "variant"`).all() as unknown as Array<{ blob: string; variant: string }>;
+    const rows = database.prepare(`SELECT "contentKey" AS "blob", "variant" FROM ${ROW_SET_LEDGER} WHERE "instance" = 'data' ORDER BY "contentKey", "variant"`).all() as unknown as Array<{ blob: string; variant: string }>;
     return rows.map((row) => {
       const contentKey = parseContentKey(row.blob);
       if (contentKey === undefined) throw new Error(`not a content key: ${row.blob}`);
-      return { contentKey, instance: 'data', variant: row.variant } as RowSetId;
+      return rowSetIdOf(contentKey, 'data', row.variant);
     });
   } finally {
     database.close();
@@ -430,8 +436,7 @@ interface LedgerShare {
 export function rowSetLedgerByInstance(cacheDir: string): Record<string, LedgerShare> {
   const database = new DatabaseSync(storeFileUnder(cacheDir));
   try {
-    const table = quoteIdentifier(STORE_BOOKKEEPING_TABLES.rowSetKeys.name);
-    const rows = database.prepare(`SELECT "instance", COUNT(*) AS "sets", SUM("bytes") AS "bytes" FROM ${table} GROUP BY "instance" ORDER BY "instance"`).all() as unknown as Array<{ instance: string; sets: number; bytes: number }>;
+    const rows = database.prepare(`SELECT "instance", COUNT(*) AS "sets", SUM("bytes") AS "bytes" FROM ${ROW_SET_LEDGER} GROUP BY "instance" ORDER BY "instance"`).all() as unknown as Array<{ instance: string; sets: number; bytes: number }>;
     return Object.fromEntries(rows.map((row) => [row.instance, { sets: Number(row.sets), bytes: Number(row.bytes) }]));
   } finally {
     database.close();

@@ -1,6 +1,6 @@
 ---
 name: vat-knowledge-resources
-description: Use when working with VAT resource collections, per-directory frontmatter schema validation, link validation, or the vat resources commands. Covers collection configuration, schema mapping, validation modes, querying the resource projection with SQL via `vat resources query`, and declaring standing SQL assertions that gate CI via `vat resources check`.
+description: Use when working with VAT resource collections, per-directory frontmatter schema validation, link validation, or the vat resources commands. Covers collection configuration, schema mapping, validation modes, querying the resource projection with SQL via `vat resources query`, declaring standing SQL assertions that gate CI via `vat resources check`, and writing maps and reduces for them (`resources.maps`, `resources.reduces`).
 ---
 
 # VAT Resources: Collections & Frontmatter Validation
@@ -142,7 +142,7 @@ as text. They are **not** decoded, because decoding needs a table spec and arbit
 `<tmpdir>/.vat-cache/` (measure yours with `du` after a warm run), bounded at three trees per
 repository, eight repositories and three separate budgets: 190 MB of stored row bytes
 for the most recent content keys whose facts fit (about 130 MB on disk), 190 MB of stored row bytes for the most recent
-`data__*` and `ts__*` row sets that fit (about 150 MB on disk, on top), and 256 MB of logical row
+`data__*` and `ts__*` row sets that fit (about 135 MB on disk, on top), and 256 MB of logical row
 bytes for the most recent stored tsconfig and import-resolution answers (size on disk not measured). `vat cache clear`
 reclaims it.
 `VAT_PROJECTION_STORE=off` opts out of the store alone; `VAT_CACHE=0` vetoes every VAT cache. The store makes the POPULATION
@@ -340,7 +340,7 @@ an `examined:` count over `data__routes` (`SELECT COUNT(*) FROM data__routes WHE
 state = 'facts'`), so a file that is not routed fails it as `RESOURCE_CHECK_EXAMINED_NOTHING`. An
 `include` glob that matches nothing is a `DATA_INCLUDE_GLOB_INERT` warning, not a refusal, unless
 the block routes nothing at all. A file of a named credentials kind (`.netrc`, `.env*`,
-`.git-credentials` and the like, a closed list matched by file name) is never routed, whatever glob
+`.git-credentials` and the like, a closed list matched by file and folder name) is never routed, whatever glob
 matches it, and is a `DATA_CREDENTIAL_FILE_NOT_ROUTED` warning; an `.npmrc` routes as `ini` and a
 `.yarnrc.yml` as `yarnrc`, each through a key allowlist (keys outside it answer zero rows). Don't parse a digest out of `blob`: a tracked file's key is its git
 object ID. To compare a value with a recorded digest, `sha256(x)` hashes TEXT or a BLOB in SQL (a
@@ -374,13 +374,13 @@ It joins `ts_imports` on `(root, path, ordinal)`, and the `tsconfig_*` refusal r
 ### `ts__*` and `ts_imports`: TypeScript and JavaScript module syntax as rows
 
 Read only when a statement names one. Every git-content `.ts`, `.mts`, `.cts`, `.tsx`, `.js`,
-`.jsx`, `.mjs` and `.cjs` file outside `**/node_modules/**` is routed by extension (case-sensitive;
+`.jsx`, `.mjs` and `.cjs` file outside `**/node_modules/**` and not on the credentials list (`.env.js`; `check` names each: `TS_CREDENTIAL_FILE_NOT_ROUTED`) is routed by extension (case-sensitive;
 declaration files as `dts`), and parsed by the TypeScript VAT ships, never a program and never the
 project's own. Route files away with `resources.extractors.ts.exclude`; there is no `include`.
 Stored, keyed by `blob` and `variant`: `ts__files` (`moduleSyntax`, `hasJsx`,
 `globalAugmentation`), `ts__imports` (one row per module reference: `ordinal`, `kind`, `specifier`,
 `scope`, `typeOnly`, `line`, `column`, `nodeLine`, `nodeColumn`, ...), `ts__import_names` (one row
-per local binding: `import`, `imported`, `local`) and `ts__exports` (top-level statements only:
+per local binding of a static import or a `require`, none for `await import()`: `import`, `imported`, `local`) and `ts__exports` (top-level statements only:
 `name`, `kind`, `local`, `space`, ...). `space` is `type`, `value`, `both`, or null when the file's
 syntax does not say (`export { x }`, a re-export, `export default x`): follow a null row, never read
 it as `value`. Computed per
@@ -395,11 +395,13 @@ SELECT path, line, specifier FROM ts_imports WHERE package = 'lodash' AND NOT ty
 
 `kind` is a closed list (`import`, `export`, `importEquals`, `dynamic`, `importType`, `require`,
 `createRequire`, `ambient`, the three `/// <reference>` forms, and in `.js` files two JSDoc forms),
-matched by spelling: any other way of loading a module is no row. Any TypeScript parse diagnostic
+matched by spelling: any other way of loading a module is no row, nor is one that only asks where it is (`require.resolve`). Any TypeScript parse diagnostic
 makes the file `TS_PARSE_ERROR` with no rows (JSX in a `.ts` file is one), one `TS_FILE_NO_ROWS`
 error at its path that fails the run while every other file answers, as for `data__*`. So take a
 check's subjects from `ts__routes WHERE state = 'facts'`, or from `ts_imports`, which holds only
 those.
+
+Do not resolve imports yourself: `ts_import_targets` has the file each one leads to, `paths` and workspace packages included. There is an example of a rule that [follows them](#a-rule-that-follows-imports).
 
 ### Relations that are COMPUTED, not stored — and are skipped unless you name them
 
@@ -501,7 +503,8 @@ check is violated.
 
 **`vat validate` runs these checks too**, as its `checks` phase, whenever `resources:` is
 configured — every check, under the default bound below. So a declared check that errors, or whose
-SQL no longer runs (`RESOURCE_CHECK_BROKEN`), fails `vat validate` as well.
+SQL no longer runs (`RESOURCE_CHECK_BROKEN`), fails `vat validate` as well. In a project with no markdown `vat validate` exits 1 whatever its checks say
+("Nothing was examined: 0 resources", from its `resources` phase), so gate such a project on `vat resources check`.
 
 ### VAT's built-in checks run first, with or without a config file
 
@@ -535,9 +538,9 @@ Three consequences worth knowing:
 
 - Severity moves through the **code**, not through `CUSTOM:<name>`:
   `resources.validation.severity.CLAUDE_RULE_GLOB_INERT: ignore` (or `warning` / `error`).
-- `--check <name>` takes a built-in name exactly as it takes a config key. It costs what that check
+- `--check <name>` takes a built-in name exactly as it takes a config key, and may be given more than once. It costs what that check
   costs, so use it to iterate. Broken files the check does not read are not reported: gate on a full
-  run, not on one `--check`.
+  run, not on `--check`.
 - `data.checksRun` counts built-ins too, and each built-in's entry in `data.checks` carries
   `builtin: true`. A run that declares no checks of its own is **not** a refusal any more — you get
   a stderr warning, and `checksRun: 0` now means not even a built-in ran.
@@ -609,6 +612,284 @@ EVERY row of that check — it raises a row's `info` as well as lowering its `er
 check an adopter overrides its `CUSTOM:<name>` code through `resources.validation.severity`
 (which does accept `ignore`). `RESOURCE_CHECK_BROKEN` is **not overridable** at all: a run that did
 not complete cannot be downgraded to a warning, because the green would mean nothing.
+
+**A check that stays fast** asks once for a list: `(root, path, ordinal) NOT IN (SELECT root, path, ordinal FROM ts_import_targets)`. A `NOT EXISTS` on `ts_import_targets` or
+`ts_program_files` that names no `config` reads the whole root again for each row. And read each `WITH` term once where you can: on Node 24.24, terms that each read the one before
+twice are refused at 9 levels ("nested too deep"), `MATERIALIZED` or not.
+
+**A rule about where text stands needs no script,** only the search VAT ships:
+
+```yaml
+resources:
+  maps:
+    repo_text:
+      module: vat:text-search
+      include: ['src/**/*.{ts,tsx}', 'docs/**']
+      parameters:
+        patterns:
+          home_path: { match: '/(Users|home)/[a-z]' }
+  checks:
+    no-home-paths:
+      description: No file names a person's home folder
+      sql: SELECT path, line AS finding_line FROM repo_text__home_path
+```
+
+Each pattern is a table with the line and column of every match, never the text that matched, and runs over the whole file, so `\s` crosses line breaks. Exclude the file that holds the patterns.
+
+**A rule about how a file is written takes a map of your own.** Its `input.kinds` says what it is given:
+
+- `raw`: the text, for a value read out of it.
+- `json`, `jsonc`, `jsonl`, `yaml`: the file parsed, with lines, repeated keys and aliases. An object's `entries` are `{ key, value }`, both nodes; a key's line is `positionAt(key.start).line`.
+- `ts`, `tsx`, `dts`, `js`: TypeScript's own tree, with `declarationsOf(name)`, what the file declares for a name, and `globalStatus(name)`, whether a use may be the global of that name
+  (null, which a rule skips, for what is no use of a name).
+- `markdown`: the `mdast` tree and `fences`, the fenced blocks: each has `info`, `text`, `parse('yaml')` (null when VAT cannot read it as that kind) and a `positionAt` that answers with the place in the file.
+
+Globs are case-sensitive, and nothing reports a file they miss (`*.json` and `a.JSON`): [a check that does](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#vat-resources-check-path).
+The path decides the kind, so a map of scripts has each one parsed, also one it has no use for. The [package's README](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/vibe-agent-toolkit/README.md#writing-a-map) has a map to copy for each: two of TypeScript, one each of
+text, YAML and Markdown. [The guide](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#maps-rows-of-your-own) has every key, rule and limit, and two rules to copy: an
+[allowance list whose lines must still be needed](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#an-allowance-list-whose-lines-must-still-be-needed), in SQL alone, and
+[a map that leaves the last step to a reduce](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#a-map-that-leaves-the-last-step-to-a-reduce).
+
+### A rule over several files: a map, a reduce and a check
+
+When a rule follows a chain from file to file (what depends on what, however far) and is to say which way it went, split it in three:
+
+- A **map** is a module that turns ONE file into rows. It never sees another file. Its rows are stored, so a later run maps only the files that changed.
+- A **reduce** is a module that turns rows of ALL files into rows. It gets them from SQL statements in config, one for each list
+  it declares under `input.rows`. It runs on every run in which a check or a query reaches it.
+- A **check** is SQL over the tables of either, each named `<map or reduce>__<table>`. A map's or reduce's name is two words or more joined by `_`.
+
+A use may lie inside its own declaration, so a map that follows `declarationsOf` into bodies puts them on a list and reads each later, once, or it loses rows
+without a word.
+
+An `include` that lists packages by hand misses the next one. This check finds each package of which the map `long_lines_raw` reads no file:
+
+```sql
+SELECT path FROM workspace_packages
+WHERE NOT workspaceRoot AND NOT EXISTS (SELECT 1 FROM long_lines_raw__routes r WHERE r.path GLOB dir || '/*')
+```
+
+For a rule about what imports what, start from `ts_imports` and `ts_import_targets` ([an example](#a-rule-that-follows-imports)), not from a map.
+
+To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
+cannot build up. A rule that one map and SQL can say needs none.
+
+Three limits decide what the tables can hold, so count first ([all of them](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#what-a-map-may-keep-and-use)):
+
+- **Free text, one file:** half the file's size, less its indentation and line breaks, plus 256 bytes.
+- **Rows, one file:** 16,384, all tables of the map together.
+- **Rows into a reduce:** 1,000,000 for each root, all its lists together.
+
+So do not copy what VAT has rows of, such as imports and re-exports (`ts_imports`, `ts__exports`), and write a set that many rows share once, in a table of its own.
+
+This example finds services that need each other in a loop. `services/a.yaml` says `name: a` and `needs: [b]`; `b.yaml` needs `a` back.
+
+```ts
+// tools/service-needs.map.ts
+import { defineMap } from 'vibe-agent-toolkit/authoring';
+
+/** What each service says it needs, and on which line. */
+export default defineMap({
+  input: { kinds: ['yaml'] },
+  tables: {
+    needs: { service: { type: 'text', max: 64 }, target: { type: 'text', max: 64 }, line: { type: 'integer' } },
+  },
+  map: ({ tree, nodeAt, positionAt }) => ({
+    needs: tree.documents.flatMap((document) => {
+      const service = nodeAt(document, 'name')?.value;
+      const targets = nodeAt(document, 'needs')?.value;
+      if (typeof service !== 'string' || !Array.isArray(targets)) return [];
+      return targets.flatMap((target: unknown, index) => {
+        const at = nodeAt(document, 'needs', index);
+        return typeof target === 'string' && at !== null ? [{ service, target, line: positionAt(at.start).line }] : [];
+      });
+    }),
+  }),
+});
+```
+
+```ts
+// tools/service-loops.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text' } as const;
+
+/** Every need that leads back to the service that has it. */
+export default defineReduce({
+  input: { rows: { needs: { path: text, service: text, target: text, line: { type: 'integer' } } } },
+  tables: { loops: { path: { type: 'text', max: 1024 }, line: { type: 'integer' }, loop: { type: 'text', max: 512 } } },
+  reduce({ rows, bounded }) {
+    const needsOf = new Map<string, string[]>();
+    for (const { service, target } of rows.needs) needsOf.set(service, [...(needsOf.get(service) ?? []), target]);
+    const loops = rows.needs.flatMap(({ path, service, target, line }) => {
+      const cameFrom = new Map([[target, service]]);
+      for (const name of cameFrom.keys()) { // also visits the names added below
+        for (const next of needsOf.get(name) ?? []) if (!cameFrom.has(next)) cameFrom.set(next, name);
+      }
+      let at = cameFrom.get(service);
+      if (at === undefined) return [];
+      let loop = service;
+      for (; at !== undefined && at !== service; at = cameFrom.get(at)) loop = `${at} > ${loop}`;
+      return [{ path, line, loop: bounded(`${service} > ${loop}`, 512).text }];
+    });
+    return { loops };
+  },
+});
+```
+
+```yaml
+# vibe-agent-toolkit.config.yaml
+resources:
+  maps:
+    service_needs:
+      module: ./tools/service-needs.map.ts
+      include: ['services/*.yaml']
+  reduces:
+    service_loops:
+      module: ./tools/service-loops.reduce.ts
+      rows:
+        needs: SELECT root, path, service, target, line FROM service_needs__needs
+  checks:
+    no-service-loops:
+      description: No service needs itself through others
+      sql: SELECT path, line AS finding_line, loop FROM service_loops__loops
+      examined: SELECT count(*) FROM service_needs__needs
+```
+
+The finding is at `services/a.yaml` line 2, with `loop: a > b > a` as its evidence. VAT adds `root` and `path` to a map's rows but only
+`root` to a reduce's, so a reduce that is to name a file asks for `path` and gives it back.
+Declare `examined` over the reduce's input: VAT's own count does not see a `rows` statement that selects nothing.
+
+Test each piece alone before the whole. All three functions take the config file, so a piece runs with its real module and parameters:
+
+```js
+// test/service-loops.test.mjs
+import assert from 'node:assert/strict';
+import { runCheckOnFiles, runMapOnText, runReduceOnRows } from 'vibe-agent-toolkit/testing';
+
+const config = new URL('../vibe-agent-toolkit.config.yaml', import.meta.url);
+
+// The map, on one text.
+const mapped = await runMapOnText({ config, map: 'service_needs', kind: 'yaml', text: 'name: b\nneeds:\n  - a\n' });
+assert.deepEqual(mapped, { outcome: 'rows', tables: { needs: [{ service: 'b', target: 'a', line: 3 }] }, printed: [] });
+
+// The reduce, on rows, without the SQL that gets them in a run.
+const need = (service, target) => ({ path: `services/${service}.yaml`, service, target, line: 2 });
+const reduced = await runReduceOnRows({ config, reduce: 'service_loops', rows: { needs: [need('a', 'b'), need('b', 'a'), need('c', 'a')] } });
+assert.equal(reduced.outcome, 'rows');
+assert.deepEqual(reduced.tables.loops.map(({ loop }) => loop), ['a > b > a', 'b > a > b']);
+
+// All of it, SQL too, on files: some that break the rule, and some that keep it.
+const looped = await runCheckOnFiles({ config, check: 'no-service-loops', files: { 'services/a.yaml': 'name: a\nneeds: [b]\n', 'services/b.yaml': 'name: b\nneeds: [a]\n' } });
+assert.equal(looped.outcome, 'failed');
+assert.deepEqual(looped.rows[0], { path: 'services/a.yaml', finding_line: 2, loop: 'a > b > a' });
+const straight = await runCheckOnFiles({ config, check: 'no-service-loops', files: { 'services/a.yaml': 'name: a\nneeds: [b]\n' } });
+assert.equal(straight.outcome, 'passed');
+```
+
+Prove both ways: files that break the rule must fail, and files that keep it must pass. Assert `outcome` before `rows`: a `broken` check mostly has no rows, just as one that found nothing.
+A check that reads `ts_import_targets` needs a `package.json` among its files whose script runs `tsc` over a `tsconfig.json` that includes the others, or it can pass on a file it should report. It
+needs a file for each `include` glob of your `data` block too. [What else to assert, and why](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#testing-a-check-a-map-or-a-reduce). The project needs `vibe-agent-toolkit` in its `devDependencies`.
+
+**When a piece fails,** its code is in `code` of the test's result or of one of its `findings`, and at `reason.refusal` of a report's
+`RESOURCE_CHECK_BROKEN`. For a file a map failed on, the finding is `MAP_FILE_NO_ROWS`, and the code is in its message. Fix it first, because a rule about what is missing may report falsely without that file's rows. `MAP_UNUSED` warns of a map or reduce no check reaches.
+
+| Code | What it asks of you |
+|---|---|
+| `CONFIG_INVALID` | Fix what you wrote. The module does not compile or stops as it loads; `parameters` do not fit; `rows` and `input.rows` name different lists; a statement of a reduce names a column that is not there, does not select exactly the declared columns, or calls a function like `random()`; or no file reaches the map: fix `include`, or set `allowEmpty: true` on the map if that is right. |
+| `RESOURCE_CHECK_BROKEN` with no `reason.refusal` | Fix the check's own SQL. |
+| `MAP_FAILED` | Fix the map, or `exclude` the file it is not for. It threw on that file or gave a row its `tables` do not allow, such as a text longer than `max`: cut it with `bounded`, or raise `max`. |
+| `INPUT_UNREADABLE`, message holding `REDUCE_FAILED` | The same for a reduce, over the rows of this run. Fix the module if it threw or gave a wrong row; fix the statement if a value it selects is not of the declared type, or allow it with `nullable: true`. |
+| `DATA_PARSE_ERROR`, `TS_PARSE_ERROR` | Fix the file, or `exclude` it: it does not parse. |
+| `PARSE_LIMIT_EXCEEDED` | Do what its message says: give fewer or shorter rows, or `exclude` the file. |
+| `MAP_CREDENTIAL_FILE` | `exclude` the file: VAT does not show a file that may hold secrets to a map that keeps its text. |
+| `RUN_INCOMPLETE` | Run again: the reduce ran out of time or lost its thread. If it stays, the reduce is too slow for its rows: select fewer. |
+
+Modules are held to strict rules: git content of this repository; relative imports with the extension the file has (`./shared.ts`); from a package only types, `defineMap` and `defineReduce`; no clock, file
+or network; and no TypeScript that leaves more than types to take out (a constructor's `private name: string`, an `enum`, a `namespace`). A run does not check types: run
+`tsc` first, with `strict`, `noEmit`, `module: nodenext`, `allowImportingTsExtensions` and `erasableSyntaxOnly`. A reduce's statements may call only functions with a fixed
+answer, so no `random()` and no `date('now')`.
+
+### A rule that follows imports
+
+`ts_import_targets` has the file each import leads to. This is a whole rule over it, that nothing `site/` imports, however far, is in `server/`:
+
+```yaml
+resources:
+  reduces:
+    site_imports:
+      module: ./tools/site-imports.reduce.ts
+      rows:
+        steps: |
+          SELECT DISTINCT root, path, ordinal, target, targetKind AS kind FROM ts_import_targets
+          UNION ALL
+          SELECT *, NULL, 'unanswered' FROM (
+            SELECT root, path, ordinal FROM ts_imports WHERE kind <> 'ambient' AND NOT builtin
+            EXCEPT
+            SELECT root, path, ordinal FROM ts_import_targets)
+  checks:
+    site-without-server:
+      description: Nothing that site/ imports, however far, is in server/
+      sql: |
+        SELECT path, line AS finding_line, specifier, target, f.kind
+        FROM site_imports__found f JOIN ts_imports USING (root, path, ordinal)
+      examined: SELECT count(*) FROM ts_imports WHERE path GLOB 'site/*'
+```
+
+```ts
+// tools/site-imports.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text', max: 1024 } as const;
+/** The kinds of an import without a target that this rule passes over. */
+const PASSED = ['external', 'builtin', 'lib'];
+
+export default defineReduce({
+  input: { rows: { steps: { path: { type: 'text' }, ordinal: { type: 'integer' }, target: { type: 'text', nullable: true }, kind: { type: 'text' } } } },
+  tables: { found: { path: text, ordinal: { type: 'integer' }, target: { ...text, nullable: true }, kind: text } },
+  reduce({ rows }) {
+    const stepsOf = Map.groupBy(rows.steps, ({ path }) => path);
+    const files = new Set([...stepsOf.keys()].filter((path) => path.startsWith('site/')));
+    const found: typeof rows.steps[number][] = [];
+    for (const file of files) { // also visits the files added below
+      for (const step of stepsOf.get(file) ?? []) {
+        if (step.target === null ? !PASSED.includes(step.kind) : step.target.startsWith('server/')) found.push(step);
+        else if (step.target !== null) files.add(step.target);
+      }
+    }
+    return { found };
+  },
+});
+```
+
+It follows the imports that VAT resolves to a file of the repository, and reports those that VAT could not resolve. Those have no `target`, and their `kind` says why:
+
+- `memberUndeclared`: a workspace package that no `package.json` above the file declares.
+- `outputUnmapped`: one whose build output no config makes. If git has that output file, it is the `target`, and the rule follows it.
+- `unresolved`: a file that is not there, or that the compiler does not read, such as CSS or an image.
+- `unanswered`, this statement's own word: an import in a file that no config compiles (a `package.json` script or `resources.typescript.configs` names the configs), or one the compiler does not follow, such as
+  `createRequire`.
+
+It passes over `external`, a bare name that is no workspace member and that no `paths` matches: also a `file:` or `link:` dependency, a bundler's alias, and a name in your own scope that no member has, such as a package since
+removed. An import only of types counts too: [the README has the wrapper that leaves those out](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/vibe-agent-toolkit/README.md#a-rule-that-follows-imports). Do not leave them out with `NOT (...)` over `typeOnlyNamed` or `namedBindings`,
+which are null for `import './a.js'` and `export * from`: the rule then passes on those. It does not see `.vue` or `.svelte` files, or what only asks where a file is (`require.resolve('a')`). The answers are the compiler's: a `.d.ts` may stand for a file that imports more.
+
+`ts_*` tables are by path and `ts__*` tables by a file's text, so use `ts_*`. Only for what they lack, such as the names a file exports or imports,
+join `ts__routes` on `blob` and `variant` for the path. `blob` is VAT's own cache key, for joins only.
+For all that a module exports, through `export *`, copy [the guide's query](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md#vat-resources-query-sql-path).
+This finds each name a file re-exports with `export ... from` at its top level, and what it is from:
+
+```sql
+SELECT path, e.line AS finding_line, name, specifier
+FROM ts__exports e
+JOIN ts__routes USING (blob, variant)
+JOIN ts__imports i ON i.blob = e.blob AND i.variant = e.variant AND i.ordinal = e.import
+WHERE e.kind IN ('reexport', 'star', 'namespace')
+ORDER BY path, e.seq
+```
+
+`ts__import_names` joins `ts__routes` the same way, and its `import` is the `ordinal` of its `ts__imports` row. A name imported and then exported
+(`import { a } from './a.js'; export { a }`) is no `export ... from`: join the two tables on `blob`, `variant` and `local`.
 
 ### Declare what a check examined — an empty scan never passes
 
@@ -691,8 +972,9 @@ vat resources check --budget 0     # remove the bound; CAN then hang forever
 ```
 
 **Default 300 s, and it is time WITHOUT PROGRESS, not total runtime.** ⚠️ In practice those are
-nearly the same thing today: the population is a single un-instrumented unit, so for a cold run the
-budget IS effectively a total-runtime bound. Size it against your population, not against your SQL —
+nearly the same thing today: the population reports only when it is done, so for a cold run the
+budget IS effectively a total-runtime bound (it also reports each file a map runs on, each load of a map's or reduce's module and each reduce is a unit of its own, and a run
+that finds its cache failed, or too full for the rows of data and TypeScript files, reports each file from then on). Size it against your population, not against your SQL —
 on a large adopter tree the population is essentially the whole check run while the SQL itself is
 milliseconds; `vat resources check --help` states the reference timings.
 

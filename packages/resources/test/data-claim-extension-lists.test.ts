@@ -7,8 +7,8 @@
  * code reference are prose, so each is held here: an extension added to the lists reds this file
  * until every listing names it.
  *
- * So is every listing of the extensions an `include` glob routes (`DATA_VARIANT_BY_EXTENSION`), every
- * "every data kind" list of the variants (`DataVariantSchema`), and every prose list of the data kinds
+ * So is every listing of the extensions an `include` glob routes (`DATA_VARIANT_BY_EXTENSION`), and
+ * every prose list of the data kinds
  * (`JSON, JSONC, ...`, `JSON/JSONC/...`) in the code registry, the config schema's descriptions, the
  * docs and the skills: each names JSON Lines.
  */
@@ -22,7 +22,6 @@ import { describe, expect, it } from 'vitest';
 import { isClaimablePath } from '../src/projection/data-claims.js';
 import { DATA_VARIANT_BY_EXTENSION } from '../src/projection/data-default-routes.js';
 import { CollectionValidationSchema } from '../src/schemas/project-config.js';
-import { DataVariantSchema } from '../src/schemas/projection-data.js';
 
 const BY_EXTENSION = [...DATA_VARIANT_BY_EXTENSION.keys()];
 /** The credentials file a claim reads by name: held to the decider below. */
@@ -122,16 +121,6 @@ describe('the include-extension lists', () => {
     for (const [extension, variant] of DATA_VARIANT_BY_EXTENSION) byVariant.set(variant, [...(byVariant.get(variant) ?? []), extension]);
     const routedAs = [...byVariant].map(([variant, extensions]) => `${ticked(extensions).join(' and ')} as \`${variant}\``).join(', ');
     expect(flat(doc)).toContain(`(${routedAs}; any other extension is not routed)`);
-  });
-});
-
-describe('the every-data-kind lists', () => {
-  it.each([
-    ['docs/architecture/fact-extractors.md', 1],
-    ['docs/architecture/roadmap.md', 2],
-  ])('are DataVariantSchema\'s variants in %s', (path, count) => {
-    const lists = [...flat(read(path)).matchAll(/every data kind \(([^)]*)\)/gu)].map(([, list]) => list);
-    expect(lists).toStrictEqual(Array.from({ length: count }, () => ticked(DataVariantSchema.options).join(', ')));
   });
 });
 

@@ -22,7 +22,7 @@ import { isGlobPattern } from '../pattern-expander.js';
 import { DEFAULT_RESOURCE_EXCLUDE } from '../resource-defaults.js';
 import type { CollectionConfig, CollectionValidation, ResourcesConfig } from '../schemas/project-config.js';
 
-import { credentialFileOf } from './data-credential-files.js';
+import { isNpmSettings } from './data-credential-files.js';
 import { dataExtensionOf } from './data-default-routes.js';
 
 /** One collection's claim on a path: the collection, the schema it checks the file against, and its validation block. */
@@ -85,7 +85,7 @@ function inNodeModules(forwardSlashPath: string): boolean {
  * @returns Whether a declaring collection could claim it
  */
 export function isClaimablePath(forwardSlashPath: string): boolean {
-  return dataExtensionOf(forwardSlashPath) !== undefined || credentialFileOf(forwardSlashPath)?.stance === 'ini';
+  return dataExtensionOf(forwardSlashPath) !== undefined || isNpmSettings(forwardSlashPath);
 }
 
 /**

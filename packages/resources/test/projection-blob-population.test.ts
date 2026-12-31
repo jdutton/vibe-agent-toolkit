@@ -14,7 +14,7 @@ import { ContributorRegistry } from '../src/projection/contributor.js';
 import { extentContextId } from '../src/projection/contributors/context-id.js';
 import { DEFAULT_CONTENT_DEMAND, FilesystemExtentContributor } from '../src/projection/contributors/filesystem-extent.js';
 import { crawlSourceFor } from '../src/projection/crawl-source.js';
-import { rootIdFor } from '../src/projection/identity.js';
+import { runRootOf } from '../src/projection/identity.js';
 import { afterClosurePromotion, populate } from '../src/projection/merge.js';
 import {
   ProjectionBuilder,
@@ -320,7 +320,7 @@ describe('populateBlobs, through populate()', () => {
     // iteration one, and `populate()` reports success over an extent containing
     // only its own SKILL.md.
     const { projection } = await populateSkillCorpus();
-    const extentId = extentContextId(SKILL_KIND, rootIdFor(suite.tempDir), EXTENT_NAME);
+    const extentId = extentContextId(SKILL_KIND, runRootOf(suite.tempDir).id, EXTENT_NAME);
 
     expect(memberPaths(projection, extentId)).toEqual([DOC_B, HELPER, RUNNER, ROOT_DOC].sort(byCodeUnit));
   });

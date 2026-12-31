@@ -55,6 +55,30 @@ async function reportFor(
   });
 }
 
+describe('a document on the credentials list', () => {
+  const TOKEN = 'vatMadeUpToken04';
+
+  it('is judged as any other, and no message quotes what it says', async () => {
+    const report = await reportFor({
+      '.env.md': `---\ntype: [${TOKEN}a]\n---\n[gone](./${TOKEN}b.md) [out](../../${TOKEN}c.md) [top](/${TOKEN}d.md)\n`,
+      'broken/.env.md': `---\ntype: "${TOKEN}e\n  ${TOKEN}f: [\n---\n`,
+      '.ssh/index.md': `---\n${TOKEN}g: 1\n---\n`,
+      'plain.md': `---\ntype: [${TOKEN}h]\n---\n`,
+      'none/.env.md': `# ${TOKEN}i\n`,
+    });
+
+    expect(report.findings.map(({ document, code }) => `${document} ${code}`)).toEqual([
+      '.env.md OKF_BROKEN_CROSS_LINK', '.env.md OKF_LINK_ESCAPES_BUNDLE', '.env.md OKF_ROOT_RELATIVE_LINK_UNRESOLVED', '.env.md OKF_TYPE_INVALID',
+      '.ssh/index.md OKF_INDEX_FRONTMATTER_NOT_PERMITTED', 'broken/.env.md OKF_FRONTMATTER_UNPARSEABLE', 'none/.env.md OKF_FRONTMATTER_MISSING', 'plain.md OKF_TYPE_INVALID',
+    ]);
+    expect(report.hasErrors).toBe(true);
+    expect(report.findings.find(({ code }) => code === 'OKF_BROKEN_CROSS_LINK')?.line).toBe(4);
+    expect(report.findings.find(({ code }) => code === 'OKF_FRONTMATTER_MISSING')?.message).toContain('OKF §11.1 requires one');
+    // The control quotes its value; nothing of the listed ones is in the report.
+    expect([...JSON.stringify(report).matchAll(new RegExp(`${TOKEN}.`, 'g'))].map(([found]) => found)).toEqual([`${TOKEN}h`]);
+  });
+});
+
 /**
  * Run `body` with `path` unreadable, restoring its mode whatever happens.
  *

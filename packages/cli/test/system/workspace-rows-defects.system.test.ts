@@ -56,6 +56,7 @@ async function answer(root: string): Promise<ArmAnswer> {
   const checks = loadConfigCached(root, 'source')?.resources?.checks ?? {};
   const noop = (): void => undefined;
   __resetWorkCountersForTest();
+  let rowSetFindings: Parameters<NonNullable<Parameters<typeof withQueriedProjection>[0]['onPopulated']>>[0]['rowSetFindings'] = [];
   return withQueriedProjection(
     {
       root,
@@ -64,9 +65,10 @@ async function answer(root: string): Promise<ArmAnswer> {
       logger: { info: noop, warn: noop, error: noop, debug: noop },
       statements: [...Object.values(checks).map((check) => check.sql), ...Object.values(DATA_ANSWERS)],
       base: undefined,
+      watched: undefined, onPopulated: (populated) => { ({ rowSetFindings } = populated); }, modulesPrinted: undefined,
     },
-    (ask, provenance, extent, _projection, columnsOf, rowSetFindings) => {
-      const { issues } = runProjectChecks({ builtins: [], checks, only: undefined, ask, columnsOf, validation: undefined, ...extent, warn: noop });
+    (ask, provenance, extent, _projection, columnsOf) => {
+      const { issues } = runProjectChecks({ builtins: [], checks, only: undefined, ask, columnsOf, filesReadFor: () => undefined, validation: undefined, ...extent, warn: noop });
       const rows = (sql: string): Record<string, unknown>[] => ask(sql).map((row) => ({ ...row }));
       return {
         findings: [...rowSetFindings, ...issues] as readonly Finding[],

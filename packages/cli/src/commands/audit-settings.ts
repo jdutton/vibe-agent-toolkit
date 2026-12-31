@@ -35,7 +35,7 @@ import { CommandRefusalError, refusalCodeOf } from '../utils/command-refusal.js'
 import { endWithRefusal, endWithReport, NOTHING_FINISHED } from '../utils/document-writer.js';
 import { reportFindings } from '../utils/issue-rendering.js';
 import { createLogger } from '../utils/logger.js';
-import { classifyInputFault } from '../utils/project-root-policy.js';
+import { classifyInputFault, refuseListedOperatorFile } from '../utils/project-root-policy.js';
 import { relativizePath } from '../utils/relativize-paths.js';
 
 import type { AuditSettingsData, AuditSettingsReport } from './audit-settings-schema.js';
@@ -185,7 +185,8 @@ function declaredType(type: string | undefined): SettingsType | undefined {
  * `vat audit <missing>` gives), a classified fault on the argument for one the OS
  * refuses. Neither is a finding about the file — a finding needs a file that was read.
  */
-async function readSettingsFile(filePath: string, type: SettingsType | undefined): Promise<SettingsValidateResult> {
+export async function readSettingsFile(filePath: string, type: SettingsType | undefined): Promise<SettingsValidateResult> {
+  refuseListedOperatorFile(filePath, 'Settings file');
   try {
     return await validateSettingsFile(filePath, type);
   } catch (error) {

@@ -65,6 +65,7 @@ npx vat-compile-resources generate-types src/prompts
 
 ### 3. Import in TypeScript
 
+<!-- not compiled: it imports a Markdown file of the reader's, which has types only once this package compiles it -->
 ```typescript
 import prompts from './prompts/system.md';
 
@@ -91,6 +92,7 @@ When using the `compile` command, you generate JavaScript modules in a separate 
 
 TypeScript's type-checker needs to resolve imports **during compilation**. Your source files import from the `generated/` directory:
 
+<!-- not compiled: it imports what this package generates in the reader's project -->
 ```typescript
 // src/agent.ts
 import * as Core from '../generated/resources/core.js';
@@ -328,6 +330,7 @@ npx vat-compile-resources generate-types src/
 
 5. Import markdown files:
 
+<!-- not compiled: it imports a Markdown file of the reader's, which has types only once this package compiles it -->
 ```typescript
 import prompts from './prompts/system.md';
 
@@ -345,12 +348,13 @@ console.log(prompts.fragments.welcome.text);
 
 The transformer supports all TypeScript import styles:
 
+<!-- not compiled: it imports a Markdown file of the reader's, which has types only once this package compiles it -->
 ```typescript
 // Default import
 import doc from './doc.md';
 
 // Namespace import
-import * as doc from './doc.md';
+import * as docModule from './doc.md';
 
 // Named imports
 import { text, fragments, meta } from './doc.md';
@@ -368,9 +372,9 @@ export interface Fragment {
   readonly text: string;    // header + body
 }
 
-export const meta: Record<string, unknown>;  // Frontmatter
-export const text: string;                   // Full markdown text
-export const fragments: Record<string, Fragment>;  // H2 sections
+export declare const meta: Record<string, unknown>;  // Frontmatter
+export declare const text: string;                   // Full markdown text
+export declare const fragments: Record<string, Fragment>;  // H2 sections
 export type FragmentName = keyof typeof fragments;
 ```
 
@@ -402,9 +406,8 @@ interface CompileResult {
 import { createTransformer } from '@vibe-agent-toolkit/resource-compiler/transformer';
 import ts from 'typescript';
 
-const transformer = createTransformer({
-  verbose: true,
-});
+const program = ts.createProgram(['src/agent.ts'], {});
+const transformer = createTransformer(program, { verbose: true });
 
 // Use with TypeScript compiler API
 const result = program.emit(

@@ -1,12 +1,11 @@
 /**
  * The resolve step's main-thread rules (`ts-stand-ins.ts`), each held to a real `Program` of the
- * vendored TypeScript over an in-memory tree: a stand-in's mode and module-ness equal the real file's
- * for every template across module kinds, package scopes and extensions; the collection predicate
- * equals what the program collects, row by row; the triple-slash rule includes what the
- * program includes; the `paths` matcher is TypeScript's.
+ * vendored TypeScript over an in-memory tree: a stand-in's mode, case by case; the collection predicate
+ * equals what the program collects, row by row; the triple-slash rule includes what the program
+ * includes; the `paths` matcher is TypeScript's. Every combination of a stand-in's mode, and of module
+ * detection, is in `integration/ts-stand-ins-matrix.integration.test.ts`.
  */
 
-import { toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { describe, expect, it } from 'vitest';
 
 import type { ExtractedTsImport } from '../src/projection/ts-extractor.js';
@@ -23,251 +22,16 @@ import {
   tripleSlashPathTarget,
   TsStandIns,
   type ResolutionModeName,
-  type StandInFile,
 } from '../src/projection/ts-stand-ins.js';
 import { TsImportKindSchema, type TsVariant } from '../src/schemas/projection-ts.js';
-import { tsFacadeOver, type TsFacade } from '../src/ts-facade.js';
+import { tsFacadeOver } from '../src/ts-facade.js';
 import type ts from '../src/vendor/typescript.cjs';
 import type { VendoredTypeScript } from '../src/vendored-typescript.js';
 
 import { loadTypeScriptBeforeAll, tsRowsOf, vendoredTypeScript } from './helpers/ts-rows.js';
+import { admitted, type CollectedFile, DIR, MANIFEST, offsetOf, optionSets, oracleModes, programOf, standInFileOf, type Tree, variantOf } from './helpers/ts-stand-in-programs.js';
 
 loadTypeScriptBeforeAll();
-
-const DIR = '/p';
-const MANIFEST = `${DIR}/package.json`;
-
-/** An in-memory tree: absolute path to text. */
-type Tree = Readonly<Record<string, string>>;
-
-/** The program-internal file members the oracle reads. */
-interface CollectedFile {
-  readonly imports: readonly ts.StringLiteralLike[];
-  readonly moduleAugmentations: readonly (ts.StringLiteral | ts.Identifier)[];
-}
-
-/** The program-internal member the type-reference oracle reads. */
-interface WithDefaultMode {
-  readonly getDefaultResolutionModeForFile: (file: ts.SourceFile) => ts.ResolutionMode;
-}
-
-/** A resolution host over an in-memory tree. */
-function hostOf(tree: Tree): ts.ModuleResolutionHost {
-  return {
-    fileExists: (path) => tree[path] !== undefined,
-    readFile: (path) => tree[path],
-    directoryExists: (dir) => Object.keys(tree).some((path) => toForwardSlash(path).startsWith(`${toForwardSlash(dir)}/`)),
-  };
-}
-
-/** @returns The facade over the vendored TypeScript, as the resolve step hands the stand-ins */
-function admitted(): TsFacade {
-  return tsFacadeOver(vendoredTypeScript());
-}
-
-/** A real `Program` of `rootNames` over the tree, as `tsc` builds one (no parent links). */
-function programOf(tree: Tree, rootNames: readonly string[], options: ts.CompilerOptions): ts.Program {
-  // The whole module: a test may build the program the stand-ins are compared with.
-  const typescript = vendoredTypeScript() as typeof ts;
-  const host: ts.CompilerHost = {
-    ...hostOf(tree),
-    getSourceFile: (name, languageVersionOrOptions) => {
-      const text = tree[name];
-      return text === undefined ? undefined : typescript.createSourceFile(name, text, languageVersionOrOptions);
-    },
-    getDefaultLibFileName: () => '/lib.d.ts',
-    writeFile: () => undefined,
-    getCurrentDirectory: () => '/',
-    getCanonicalFileName: (name) => name,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => '\n',
-  };
-  return typescript.createProgram({ rootNames, options: { ...options, noLib: true, types: [] }, host });
-}
-
-/** The stand-in context for `fileName` in the tree, as the step builds it. */
-function standInFileOf(tree: Tree, fileName: string, options: ts.CompilerOptions, config = 'tsconfig.json'): StandInFile {
-  const cache = vendoredTypeScript().createModuleResolutionCache('/', (name) => name, options);
-  return { config, options, fileName, host: hostOf(tree), packageJsonInfoCache: cache.getPackageJsonInfoCache() };
-}
-
-/** The variant a file name parses under. */
-function variantOf(fileName: string): TsVariant {
-  if (/\.d\.[mc]?ts$/.test(fileName)) return 'dts';
-  if (fileName.endsWith('.tsx')) return 'tsx';
-  return /\.[mc]?ts$/.test(fileName) ? 'ts' : 'js';
-}
-
-/** The 0-based offset of a 1-based line and column in `text`. */
-function offsetOf(text: string, line: number, column: number): number {
-  const lines = text.split('\n');
-  return lines.slice(0, line - 1).reduce((sum, current) => sum + current.length + 1, 0) + column - 1;
-}
-
-/** The option sets the matrix runs under: every module kind whose mode selection differs. */
-function optionSets(): Readonly<Record<string, ts.CompilerOptions>> {
-  const { ModuleKind: module, ModuleResolutionKind: resolution } = vendoredTypeScript();
-  const base = { allowJs: true };
-  return {
-    nodenext: { ...base, module: module.NodeNext, moduleResolution: resolution.NodeNext },
-    node16: { ...base, module: module.Node16, moduleResolution: resolution.Node16 },
-    bundlerCommonjs: { ...base, module: module.CommonJS, moduleResolution: resolution.Bundler },
-    bundlerEsnext: { ...base, module: module.ESNext, moduleResolution: resolution.Bundler },
-    preserve: { ...base, module: module.Preserve, moduleResolution: resolution.Bundler },
-    // Import syntax does not affect resolution here, so only an override gives a mode.
-    bundlerNoExports: { ...base, module: module.CommonJS, moduleResolution: resolution.Bundler, resolvePackageJsonExports: false, resolvePackageJsonImports: false },
-  };
-}
-
-/** The package scopes the matrix runs under: the manifest text, or none. */
-const SCOPES: Readonly<Record<string, string | undefined>> = {
-  module: '{"type":"module"}',
-  commonjs: '{"type":"commonjs"}',
-  untyped: '{}',
-  none: undefined,
-};
-
-const EXTENSIONS = ['.ts', '.mts', '.cts', '.tsx', '.d.ts', '.d.mts', '.js', '.mjs', '.cjs', '.jsx'] as const;
-
-/** The real file of every mode template valid in a variant: each shape with its own specifier, among other statements. */
-function realModeText(variant: TsVariant): string {
-  const shapes = MODE_STAND_IN_TEMPLATES.filter((template) => template.variants.includes(variant));
-  const statements = shapes.map((template, index) =>
-    template.text.replaceAll(STAND_IN_SPECIFIER, `dep${index}`).replaceAll(/\bT\b/g, `T${index}`).replaceAll(/\bt\b/g, `t${index}`),
-  );
-  // The directives must lead the file; every other statement follows, between unrelated ones.
-  const directives = statements.filter((text) => text.startsWith('///'));
-  const rest = statements.filter((text) => !text.startsWith('///'));
-  return [...directives, 'const before = 1;\n', ...rest, 'function after() { return before; }\n'].join('');
-}
-
-/** The program's mode for every collected reference of `fileName`, keyed by offset. */
-function oracleModes(program: ts.Program, fileName: string): Map<number, ResolutionModeName | null> {
-  const typescript = vendoredTypeScript();
-  const file = program.getSourceFile(fileName);
-  if (file === undefined) throw new Error(`no ${fileName} in the program`);
-  const name = (mode: ts.ResolutionMode): ResolutionModeName | null => {
-    if (mode === typescript.ModuleKind.ESNext) return 'import';
-    return mode === typescript.ModuleKind.CommonJS ? 'require' : null;
-  };
-  const modes = new Map<number, ResolutionModeName | null>();
-  const own = file as unknown as CollectedFile;
-  for (const usage of [...own.imports, ...own.moduleAugmentations]) {
-    if (typescript.isStringLiteralLike(usage)) modes.set(usage.getStart(file), name(program.getModeForUsageLocation(file, usage)));
-  }
-  const fileDefault = (program as unknown as WithDefaultMode).getDefaultResolutionModeForFile(file);
-  for (const directive of file.typeReferenceDirectives) modes.set(directive.pos, name(directive.resolutionMode ?? fileDefault));
-  return modes;
-}
-
-/** One program of the mode matrix: an option set and a package scope, holding a file of every extension. */
-interface ModeCase {
-  readonly setName: string;
-  readonly options: ts.CompilerOptions;
-  readonly scopeName: string;
-  readonly manifest: string | undefined;
-}
-
-/** @returns Every program of the mode matrix */
-function modeCases(): ModeCase[] {
-  return Object.entries(optionSets()).flatMap(([setName, options]) =>
-    Object.entries(SCOPES).map(([scopeName, manifest]) => ({ setName, options, scopeName, manifest })),
-  );
-}
-
-/** A tree of `files` and, when given, the package manifest above them. */
-function treeOf(files: Tree, manifest: string | undefined): Tree {
-  return { ...files, ...(manifest === undefined ? {} : { [MANIFEST]: manifest }) };
-}
-
-/** The rows of each real text, extracted once: no option set or scope moves them. */
-const rowsOfText = new Map<string, ReturnType<typeof tsRowsOf>>();
-function realRows(text: string, variant: TsVariant): ReturnType<typeof tsRowsOf> {
-  const key = `${variant}:${text}`;
-  const rows = rowsOfText.get(key) ?? tsRowsOf(text, variant);
-  rowsOfText.set(key, rows);
-  return rows;
-}
-
-/** Compare every mode-kind row of each extension's real file with the program's mode; @returns How many were compared */
-function compareModeCase({ setName, options, scopeName, manifest }: ModeCase): number {
-  const files = EXTENSIONS.map((extension) => {
-    const variant = variantOf(`file${extension}`);
-    return { extension, variant, fileName: `${DIR}/src/file${extension}`, text: realModeText(variant) };
-  });
-  const tree = treeOf(Object.fromEntries(files.map(({ fileName, text }) => [fileName, text])), manifest);
-  const program = programOf(tree, files.map(({ fileName }) => fileName), options);
-  const standIns = new TsStandIns(admitted());
-  let compared = 0;
-  for (const { extension, variant, fileName, text } of files) {
-    const oracle = oracleModes(program, fileName);
-    const context = standInFileOf(tree, fileName, options, setName);
-    // `require` outside JavaScript is never collected, so no mode is asked of it.
-    const rows = realRows(text, variant).imports.filter((row) => row.kind !== 'require' || variant === 'js');
-    for (const row of rows) {
-      const offset = offsetOf(text, row.line, row.column);
-      const where = `${setName}/${scopeName}/${extension} ${row.kind} typeOnly=${String(row.typeOnly)} rm=${String(row.resolutionMode)}`;
-      expect(oracle.has(offset), `${where}: the program collected it`).toBe(true);
-      expect(standIns.modeOf(context, row), where).toBe(oracle.get(offset));
-    }
-    compared += rows.length;
-  }
-  return compared;
-}
-
-/** A real file text with the two syntax facts, among other statements. */
-function realModuleText(moduleSyntax: boolean, hasJsx: boolean): string {
-  return `const a = 1;\n${moduleSyntax ? 'export const b = a;\n' : ''}${hasJsx ? 'const c = <div>{a}</div>;\n' : ''}function d() { return a; }\n`;
-}
-
-/** One program of the module-detection matrix, holding a file of every (extension, template). */
-interface ModuleCase {
-  readonly options: ts.CompilerOptions;
-  readonly manifest: string | undefined;
-}
-
-/** @returns The option sets module detection runs under: every `(jsx, moduleDetection, module kind)` */
-function moduleOptionSets(): ts.CompilerOptions[] {
-  const { JsxEmit: jsx, ModuleDetectionKind: detection, ModuleKind: module, ModuleResolutionKind: resolution } = vendoredTypeScript();
-  const bases = [{ module: module.NodeNext, moduleResolution: resolution.NodeNext }, { module: module.ESNext, moduleResolution: resolution.Bundler }];
-  const jsxOptions = [undefined, jsx.Preserve, jsx.ReactJSX, jsx.ReactJSXDev].map((value) => (value === undefined ? {} : { jsx: value }));
-  const detections = [undefined, detection.Auto, detection.Force, detection.Legacy].map((value) => (value === undefined ? {} : { moduleDetection: value }));
-  return jsxOptions.flatMap((jsxOption) => detections.flatMap((moduleDetection) => bases.map((base) => ({ ...base, allowJs: true, ...jsxOption, ...moduleDetection }))));
-}
-
-/** @returns Every `(option set, package scope)` */
-function moduleCases(): ModuleCase[] {
-  return moduleOptionSets().flatMap((options) => [SCOPES['module'], undefined].map((manifest) => ({ options, manifest })));
-}
-
-/** Every `(extension, template of its variant)`, as a real file. */
-const MODULE_FILES = EXTENSIONS.flatMap((extension) => {
-  const variant = variantOf(`file${extension}`);
-  return MODULE_STAND_IN_TEMPLATES.filter((candidate) => candidate.variant === variant).map(({ moduleSyntax, hasJsx }, index) => ({
-    extension,
-    variant,
-    moduleSyntax,
-    hasJsx,
-    fileName: `${DIR}/src/file${String(index)}${extension}`,
-    text: realModuleText(moduleSyntax, hasJsx),
-  }));
-});
-
-/** Compare module detection for every real file with the program's; @returns How many were compared */
-function compareModuleCase({ options, manifest }: ModuleCase): number {
-  const typescript = vendoredTypeScript();
-  const tree = treeOf(Object.fromEntries(MODULE_FILES.map(({ fileName, text }) => [fileName, text])), manifest);
-  const program = programOf(tree, MODULE_FILES.map(({ fileName }) => fileName), options);
-  const standIns = new TsStandIns(admitted());
-  for (const { extension, variant, moduleSyntax, hasJsx, fileName, text } of MODULE_FILES) {
-    const facts = realRows(text, variant).files[0];
-    expect(facts).toMatchObject({ moduleSyntax, hasJsx });
-    const where = `${JSON.stringify(options)} scope=${String(manifest)} ${extension} ${JSON.stringify(facts)}`;
-    const real = program.getSourceFile(fileName) as ts.SourceFile;
-    expect(standIns.isModuleFile(standInFileOf(tree, fileName, options), { variant, moduleSyntax, hasJsx }), where).toBe(typescript.isExternalModule(real));
-  }
-  return MODULE_FILES.length;
-}
 
 /** Every row of `text` under `fileName`, with the predicate's answer and the program's. */
 function judged(fileName: string, text: string): { row: ExtractedTsImport; predicate: boolean; program: boolean }[] {
@@ -320,12 +84,6 @@ function modeIn(tree: Tree, fileName: string, options: ts.CompilerOptions, row: 
 }
 
 describe('mode stand-ins', () => {
-  it('answers every template as a real file of the same shape does, under every module kind, package scope and extension', () => {
-    const compared = modeCases().map(compareModeCase).reduce((sum, count) => sum + count, 0);
-    // Every template, in every variant it is valid in, under every option set and scope.
-    expect(compared).toBeGreaterThanOrEqual(MODE_STAND_IN_TEMPLATES.length * Object.keys(optionSets()).length * Object.keys(SCOPES).length);
-  });
-
   it('gives a dynamic import() in a CommonJS-format file import mode, and require() there require mode', () => {
     const cts = { [`${DIR}/a.cts`]: '' };
     expect(modeIn(cts, `${DIR}/a.cts`, nodeNext(), { kind: 'dynamic', typeOnly: false, resolutionMode: null })).toBe('import');
@@ -444,11 +202,6 @@ describe('the stand-in templates', () => {
 });
 
 describe('module detection', () => {
-  it('equals the real file for every (moduleSyntax, hasJsx, jsx, moduleDetection, extension, scope)', () => {
-    const compared = moduleCases().map(compareModuleCase).reduce((sum, count) => sum + count, 0);
-    expect(compared).toBeGreaterThanOrEqual(moduleCases().length * EXTENSIONS.length * 2);
-  });
-
   it('refuses hasJsx in a variant that cannot parse JSX', () => {
     const fileName = `${DIR}/a.ts`;
     const standIns = new TsStandIns(admitted());

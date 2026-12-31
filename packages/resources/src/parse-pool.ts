@@ -22,11 +22,11 @@
  * ## The four properties this module is accountable for
  *
  * **1. Content travels, paths do not.** {@link ParsePool.parse} takes the
- * decoded string, never a path. The projection's `RunContentCache` guarantees
- * each file is read exactly once per run; a worker that re-read by path would
- * quietly break that invariant, double the I/O the crawl was designed to avoid,
- * and — because a file can change between the two reads — occasionally parse
- * bytes nobody else in the run ever saw.
+ * decoded string, never a path. The projection's `RunContentCache` gives
+ * every lane of a run the same bytes for a file; a worker that re-read by path
+ * would read from disk what the run may have read from git, double the I/O, and
+ * — because a file can change between the two reads — occasionally parse bytes
+ * nobody else in the run ever saw.
  *
  * **2. `content` does NOT come back.** A `ParseResult` carries the whole
  * document string. The caller already holds those bytes — it just handed them
@@ -69,9 +69,12 @@
  * ## What a breach does to the worker
  *
  * Time and heap breaches kill and replace the worker: the job cannot be
- * interrupted any other way. Stack and output breaches are reported by the
- * worker itself, which stays in the pool. Input size is refused before
- * dispatch, so no worker sees the document at all.
+ * interrupted any other way. The worker reports a stack or output breach itself.
+ * It stays in the pool after an output breach, and is ended and replaced after a
+ * stack breach or anything else its parser threw: a parser may keep state in its
+ * module, as TypeScript does, and one that threw leaves it as it stood, where it
+ * would misread the next document ({@link leavesParserDirty}). Input size is
+ * refused before dispatch, so no worker sees the document at all.
  *
  * ## ⚠️ `shutdown()` is not optional — it is what collects the timings
  *
@@ -87,9 +90,9 @@
  * shutdown, not when it exits — which matters, because `terminate()` (measured
  * on Node 24.13.1: exit code 1, `exit` listeners skipped) is the escape this
  * pool takes from a thread still alive after
- * {@link GRACEFUL_EXIT_TIMEOUT_MS}. Only a thread wedged badly enough never to
- * answer at all goes unreported, and it goes unreported visibly, as a thread
- * count below the pool's width.
+ * {@link GRACEFUL_EXIT_TIMEOUT_MS}. An idle thread the pool ends mid-run, as after
+ * a stack breach, is asked the same way. A thread stopped at its time or heap, or
+ * that died, never answers: its timings are lost, and no count in the dump says so.
  *
  * While timings are recorded, shutdown closes every thread; otherwise it parks
  * the healthy idle ones for the next pool (see `parkedWorkers`), and a parked
@@ -119,6 +122,7 @@ import { type ContentKey, DOCUMENT_PARSER_KINDS } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
+import type { MapAnswer, ModuleJob, ModuleJobAnswer, RunModuleJob } from './modules/jobs.js';
 import { type ParserModuleKind, ParserUnavailableError } from './parse-cache.js';
 import {
   exceedsHeapLimit,
@@ -154,9 +158,8 @@ import {
   recordTierPass,
   TierPass,
 } from './parse-timing.js';
-import type { DataRowsAnswer } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
-import type { TsRowsAnswer } from './projection/ts-extractor.js';
+import type { ConsumerExtraction } from './projection/row-set-consumers.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
 import type { DataVariant } from './schemas/projection-data.js';
 import type { TsVariant } from './schemas/projection-ts.js';
@@ -315,40 +318,61 @@ interface ParseWorkerHarnessRequest {
   byteLength: number;
 }
 
-/**
- * The `data` instance's extraction of one JSON, JSONC, JSON Lines, YAML or `.npmrc` file: its row set, minus
- * the `blob` and `variant` columns the data stage adds. Like a harness read, it
- * always travels over the wire and writes no parse-cache entry: the projection
- * store files the rows, per content key and variant.
- */
-interface ParseWorkerDataRequest {
-  type: 'data';
+/** What every row-set job carries: one file's text, and who reads its one parse. */
+interface ParseWorkerRowSetBase {
   /** Correlates the response. Unique within one pool. */
   id: number;
-  variant: DataVariant;
+  /** The instances whose rows the one parse gives, by name; one answer comes back for each, in this order. */
+  consumers: readonly string[];
   /** The decoded text, BOM stripped. */
   content: string;
   /** Bytes of what was read; held to the input cap before dispatch. */
   byteLength: number;
+}
+
+/**
+ * The extraction of one JSON, JSONC, JSON Lines, YAML or `.npmrc` file: each consumer's row set, minus
+ * the `blob` and `variant` columns the row-set stage adds. Like a harness read, it
+ * always travels over the wire and writes no parse-cache entry: the projection
+ * store files the rows, per row set.
+ */
+interface ParseWorkerDataRequest extends ParseWorkerRowSetBase {
+  type: 'data';
+  variant: DataVariant;
   /** Whether those bytes carried a BOM. */
   bom: boolean;
 }
 
 /**
- * The `ts` instance's extraction of one TypeScript or JavaScript file (`projection/ts-extractor.ts`):
- * its row set, minus the `blob` and `variant` columns the row-set stage adds. Like a data job, it
- * always travels over the wire and writes no parse-cache entry.
+ * The extraction of one TypeScript or JavaScript file (`projection/ts-extractor.ts`), on a data
+ * job's terms.
  */
-interface ParseWorkerTsRequest {
+interface ParseWorkerTsRequest extends ParseWorkerRowSetBase {
   type: 'ts';
-  /** Correlates the response. Unique within one pool. */
-  id: number;
   variant: TsVariant;
-  /** The decoded text, BOM stripped. */
-  content: string;
-  /** Bytes of what was read; held to the input cap before dispatch. */
-  byteLength: number;
 }
+
+/**
+ * One row-set job: which parser reads a file, as which variant, and the instances its one parse is
+ * handed to. The parser is not the instance: an instance names the parser its rows come from.
+ */
+export type RowSetJob = {
+  readonly [Parser in 'data' | 'ts']: {
+    readonly parser: Parser;
+    readonly variant: { readonly data: DataVariant; readonly ts: TsVariant }[Parser];
+    /** The instances that read the parse, each once. */
+    readonly consumers: readonly string[];
+  };
+}['data' | 'ts'];
+
+/**
+ * What one consumer of a row-set job is answered: its rows, the document's defect, or the refusal
+ * its own rows met. An output cap holds each consumer's rows alone, so one consumer past it leaves
+ * the others their rows; what stops the parse itself (time, heap, stack, a dead thread) rejects the job.
+ */
+export type RowSetJobAnswer =
+  | Exclude<ConsumerExtraction, { readonly outcome: 'breach' }>
+  | { readonly outcome: 'refused'; readonly error: ParseLimitError };
 
 /**
  * One analysis root's tsconfig parse (`projection/tsconfig-parse.ts`): the demanded configs, the
@@ -362,17 +386,35 @@ interface ParseWorkerTsconfigRequest {
   input: TsconfigJobInput;
 }
 
-/** A job a worker runs: a document parse, a harness's memory-file read, a data or ts extraction, or a tsconfig parse. */
+/**
+ * One step of an adopter's module (`modules/jobs.ts`): compile a file, read what a module declares,
+ * or map one file's text by several of them.
+ */
+interface ParseWorkerModuleRequest {
+  type: 'module';
+  /** Correlates the response. Unique within one pool. */
+  id: number;
+  job: ModuleJob;
+  /** Bytes of the text the job carries, 0 for none; held to the input cap before dispatch. */
+  byteLength: number;
+}
+
+/**
+ * A job a worker runs: a document parse, a harness's memory-file read, a data or ts extraction, a tsconfig parse, or a
+ * step of an adopter's module.
+ */
 type ParseWorkerJobRequest =
   | ParseWorkerParseRequest
   | ParseWorkerHarnessRequest
   | ParseWorkerDataRequest
   | ParseWorkerTsRequest
-  | ParseWorkerTsconfigRequest;
+  | ParseWorkerTsconfigRequest
+  | ParseWorkerModuleRequest;
 
 /**
  * The module a job needs loaded on its worker before it runs: its parser kind,
- * its harness, the data or ts extractor, or the tsconfig parse's TypeScript.
+ * its harness, the data or ts extractor, the tsconfig parse's TypeScript, or what
+ * compiles or runs an adopter's module.
  *
  * @param request - The job
  * @returns What {@link ParseWorkerParserLoaded} names once that module is loaded
@@ -389,8 +431,15 @@ function moduleKindOf(request: ParseWorkerJobRequest): ParserModuleKind {
       return 'ts';
     case 'tsconfig':
       return 'typescript';
+    case 'module':
+      return MODULE_KIND_OF_TASK[request.job.task];
   }
 }
+
+/** {@link moduleKindOf} each step of an adopter's module, which the worker announces it by. */
+export const MODULE_KIND_OF_TASK = {
+  compile: 'typescript', describe: 'maps', raw: 'maps', data: 'maps', ts: 'maps-ts', markdown: 'maps-markdown', reduce: 'maps',
+} as const satisfies Readonly<Record<ModuleJob['task'], ParserModuleKind>>;
 
 /**
  * Asks a worker to hand back its parse-timing counters and close its port.
@@ -510,9 +559,9 @@ export type ParseWorkerAnswerBody =
   | { id: number; facts: ParseWireFacts }
   | { id: number; stored: string }
   | { id: number; harnessFacts: HarnessContentFacts }
-  | { id: number; dataRows: DataRowsAnswer }
-  | { id: number; tsRows: TsRowsAnswer }
+  | { id: number; rowSets: readonly ConsumerExtraction[] }
   | { id: number; tsconfig: TsconfigJobAnswer }
+  | { id: number; module: ModuleJobAnswer }
   | { id: number; failure: ParseWorkerFailure }
   | { id: number; breach: ParseLimitName; found?: number };
 
@@ -666,8 +715,8 @@ export interface ParsePool {
    * @throws If the parser module cannot be loaded or the pool is shut down. A
    *   document that merely fails to parse is NOT an error — it comes back in
    *   `parseErrors`. A {@link ParseLimitError} when the job breached one of its
-   *   limits: time and heap breaches kill and replace the worker, stack and
-   *   output breaches are reported by it, and input size is refused before
+   *   limits: time, heap and stack breaches end and replace the worker, an
+   *   output breach is reported by it, and input size is refused before
    *   dispatch. A `ParseWorkerDiedError` when the worker holding the job died.
    *   Either way nothing is cached, and the caller refuses the file (I6, I8).
    */
@@ -728,35 +777,22 @@ export interface ParsePool {
    */
   harnessFacts(harness: HarnessId, content: string, byteLength: number): Promise<HarnessContentFacts>;
   /**
-   * Extract one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's row set off-thread, under the same limits
-   * as a parse (`projection/data-extractor.ts`).
+   * Parse one file once off-thread and extract the row set of each instance that reads it, under
+   * the same limits as a parse (`projection/data-extractor.ts`, `projection/ts-extractor.ts`). A
+   * `ts` job runs under the pool's document output caps, never a data job's larger ones, its nesting
+   * held to `outputDepth` by the extractor's pre-scan before TypeScript recurses.
    *
-   * @param variant - Strict JSON, JSON with comments and trailing commas, JSON Lines, a YAML 1.2 stream, or an `.npmrc`
+   * @param job - The parser, the variant and the consumers
    * @param content - The decoded file, BOM stripped
    * @param byteLength - Bytes of what was read, held to the input cap
    * @param bom - Whether those bytes carried a BOM
-   * @returns The rows, or a `DATA_PARSE_ERROR` or `DATA_LONE_SURROGATE` the bytes alone decide
-   * @throws On the same conditions {@link ParsePool.parse} throws on: a
-   *   {@link ParseLimitError} (an output cap, `outputDepth` included, or a run
-   *   limit), a `ParseWorkerDiedError`, a parser-unavailable error for a broken install
+   * @returns One answer per consumer, in the job's order: its rows, the defect the bytes alone
+   *   decide, or the output cap its rows breach
+   * @throws When no consumer has an answer, on the same conditions {@link ParsePool.parse} throws
+   *   on: a {@link ParseLimitError} for a run limit, a `ParseWorkerDiedError`, a parser-unavailable
+   *   error for a broken install
    */
-  dataRows(variant: DataVariant, content: string, byteLength: number, bom: boolean): Promise<DataRowsAnswer>;
-  /**
-   * Extract one TypeScript or JavaScript file's row set off-thread with the vendored TypeScript
-   * (`projection/ts-extractor.ts`), under the pool's document limits: the document output caps,
-   * never the data instance's larger ones, and its nesting held to `outputDepth` by the extractor's
-   * pre-scan before TypeScript recurses.
-   *
-   * @param variant - `ts`, `dts`, `tsx` or `js`
-   * @param content - The decoded file, BOM stripped
-   * @param byteLength - Bytes of what was read, held to the input cap
-   * @returns The rows, or the document's `TS_PARSE_ERROR`
-   * @throws On the same conditions {@link ParsePool.parse} throws on: a
-   *   {@link ParseLimitError} (an output cap, `outputDepth` included, or a run
-   *   limit, `stackMb` among them), a `ParseWorkerDiedError`, a parser-unavailable error for a
-   *   broken install
-   */
-  tsRows(variant: TsVariant, content: string, byteLength: number): Promise<TsRowsAnswer>;
+  rowSets(job: RowSetJob, content: string, byteLength: number, bom: boolean): Promise<readonly RowSetJobAnswer[]>;
   /**
    * Parse one analysis root's demanded tsconfigs off-thread with the vendored TypeScript, under the
    * pool's time, heap and stack limits (`projection/tsconfig-parse.ts`). Each text is held to the
@@ -768,6 +804,13 @@ export interface ParsePool {
    *   parser-unavailable error when the vendored TypeScript cannot be loaded
    */
   tsconfig(input: TsconfigJobInput): Promise<TsconfigJobAnswer>;
+  /**
+   * Run one step of an adopter's module off-thread, under the pool's limits. Each map's rows are held to
+   * the output caps on the thread, so one map past them leaves the others in its job their rows.
+   *
+   * @throws On the same conditions {@link ParsePool.parse} throws on
+   */
+  readonly runModuleJob: RunModuleJob;
   /**
    * Close the pool. Queued and in-flight work is awaited first; then each
    * healthy idle thread is parked for the next pool of the same shape (never
@@ -1007,14 +1050,14 @@ function reviveFailure(failure: ParseWorkerFailure): Error {
 /**
  * What a job settles to: a parse (`null` for a cache-transport job the worker
  * stored — see {@link ParsePool.parseIntoCache}), a harness's facts, a data or
- * ts extraction, or a tsconfig parse.
+ * ts extraction, a tsconfig parse, or a step of an adopter's module.
  */
 type JobAnswer =
   | { readonly type: 'parse'; readonly result: ParseResult | null }
   | { readonly type: 'harness'; readonly facts: HarnessContentFacts }
-  | { readonly type: 'data'; readonly rows: DataRowsAnswer }
-  | { readonly type: 'ts'; readonly rows: TsRowsAnswer }
-  | { readonly type: 'tsconfig'; readonly answer: TsconfigJobAnswer };
+  | { readonly type: 'rowSets'; readonly answers: readonly RowSetJobAnswer[] }
+  | { readonly type: 'tsconfig'; readonly answer: TsconfigJobAnswer }
+  | { readonly type: 'module'; readonly answer: ModuleJobAnswer };
 
 /** One queued or in-flight job. */
 interface PendingJob {
@@ -1251,17 +1294,13 @@ class WorkerParsePool implements ParsePool {
   }
 
   /** @inheritdoc */
-  async dataRows(variant: DataVariant, content: string, byteLength: number, bom: boolean): Promise<DataRowsAnswer> {
-    const answer = await this.#enqueue({ type: 'data', variant, content, byteLength, bom });
-    if (answer.type !== 'data') throw protocolMismatch(answer.type, 'data');
-    return answer.rows;
-  }
-
-  /** @inheritdoc */
-  async tsRows(variant: TsVariant, content: string, byteLength: number): Promise<TsRowsAnswer> {
-    const answer = await this.#enqueue({ type: 'ts', variant, content, byteLength });
-    if (answer.type !== 'ts') throw protocolMismatch(answer.type, 'ts');
-    return answer.rows;
+  async rowSets(job: RowSetJob, content: string, byteLength: number, bom: boolean): Promise<readonly RowSetJobAnswer[]> {
+    const { consumers } = job;
+    const answer = await this.#enqueue(job.parser === 'data'
+      ? { type: 'data', variant: job.variant, consumers, content, byteLength, bom }
+      : { type: 'ts', variant: job.variant, consumers, content, byteLength });
+    if (answer.type !== 'rowSets') throw protocolMismatch(answer.type, 'rowSets');
+    return answer.answers;
   }
 
   /** @inheritdoc */
@@ -1270,6 +1309,14 @@ class WorkerParsePool implements ParsePool {
     if (answer.type !== 'tsconfig') throw protocolMismatch(answer.type, 'tsconfig');
     return answer.answer;
   }
+
+  /** @inheritdoc */
+  readonly runModuleJob = async <Job extends ModuleJob>(job: Job, byteLength: number): Promise<ModuleJobAnswer<Job>> => {
+    const answer = await this.#enqueue({ type: 'module', job, byteLength });
+    if (answer.type !== 'module') throw protocolMismatch(answer.type, 'module');
+    // The worker answers a job by its task, which the answer does not repeat.
+    return answer.answer as ModuleJobAnswer<Job>;
+  };
 
   /** @inheritdoc */
   affordableWidth(remaining: ParsableRemainder, width: number): number {
@@ -1561,8 +1608,9 @@ class WorkerParsePool implements ParsePool {
   }
 
   /**
-   * Close an idle thread to free its slot for a fresh one. It counts against {@link size} until
-   * its `exit`, which pumps; it held no job, so nothing is settled or counted.
+   * Close an idle thread: to free its slot for a fresh one, or because its last job left its parser
+   * dirty ({@link leavesParserDirty}). It counts against {@link size} until its `exit`, which pumps;
+   * it holds no job, so nothing is settled, and its end is no death.
    *
    * @param poolWorker - An idle thread
    */
@@ -1574,7 +1622,9 @@ class WorkerParsePool implements ParsePool {
     // Referenced again, as `closeWorker` and `#park` do: an idle thread is unref'd, and its `exit`
     // — which frees the slot and pumps — must keep the process alive until it is delivered.
     poolWorker.worker.ref();
-    poolWorker.worker.terminate().catch(() => undefined);
+    // Asked to go while a run is timed, so that it hands its timings back; it holds no job, so it answers at once.
+    const ended = parseTimingEnabled() ? closeWorker(poolWorker.worker) : poolWorker.worker.terminate();
+    ended.catch(() => undefined);
   }
 
   /**
@@ -1888,8 +1938,8 @@ class WorkerParsePool implements ParsePool {
       const parked = source === 'may-adopt' ? adoptParkedWorker(key) : undefined;
       if (parked !== undefined) return this.#track(parked.worker, entry, key, parked.parsersLoaded);
       // The stack is enforced by V8 itself, per thread: a breach throws a
-      // `RangeError` (bare, or wrapped by `yaml`) the worker itself reports,
-      // and the thread stays in the pool. The heap is NOT left to V8: reaching
+      // `RangeError` (bare, or wrapped by `yaml`) the worker itself reports
+      // before the pool ends it. The heap is NOT left to V8: reaching
       // V8's ceiling can kill the whole process, so the sampler enforces
       // `heapMb` and V8's ceiling is headroom past it (`workerHeapCeilingMb`).
       worker = startWorker(entry, {
@@ -2081,6 +2131,7 @@ class WorkerParsePool implements ParsePool {
     recordTierPass(TierPass.WireRoundtrip, job.dispatchedAt);
     // A data job ran under its own output caps, so its breach names those.
     settleJob(job, response, job.request.type === 'data' ? { ...this.#limits, ...this.#dataCaps } : this.#limits);
+    if (leavesParserDirty(response)) this.#close(poolWorker);
 
     this.#pump();
     this.#notifyDrained();
@@ -2211,6 +2262,23 @@ function warnNoCollector(): void {
 }
 
 /**
+ * Whether what a job answered says a parser, or a map, threw where it stood: a stack overflow, wherever it struck, or
+ * any other throw of a parser's. Which library keeps state is not asked: its thread is ended.
+ *
+ * @param response - What the worker sent
+ * @returns True when the thread may read no other document
+ */
+function leavesParserDirty(response: ParseWorkerAnswerBody): boolean {
+  if ('breach' in response) return response.breach === 'stackMb';
+  if ('failure' in response) return response.failure.fromDocument === true;
+  if (!('module' in response)) return false;
+  const { module } = response;
+  if ('threw' in module) return module.threw;
+  if ('outcome' in module && module.outcome === 'spoiled') return true;
+  return (Array.isArray(module) ? module as readonly MapAnswer[] : [module]).some((answer) => 'limit' in answer && answer.limit === 'stackMb');
+}
+
+/**
  * Stop a job's limit timers; it has settled, one way or another.
  *
  * @param job - The job
@@ -2267,14 +2335,9 @@ function settleJob(
     job.resolve({ type: 'harness', facts: response.harnessFacts });
     return;
   }
-  if ('dataRows' in response) {
-    // Rows the extractor held to the output caps, or the document's defect: plain data.
-    job.resolve({ type: 'data', rows: response.dataRows });
-    return;
-  }
-  if ('tsRows' in response) {
-    // The same shape as a data job's answer, held to the document caps the job ran under.
-    job.resolve({ type: 'ts', rows: response.tsRows });
+  if ('rowSets' in response) {
+    // Each consumer's rows, held to the output caps by its extractor, or its defect: plain data.
+    job.resolve({ type: 'rowSets', answers: response.rowSets.map((extraction) => rowSetAnswerOf(extraction, limits)) });
     return;
   }
   if ('tsconfig' in response) {
@@ -2283,10 +2346,16 @@ function settleJob(
     return;
   }
 
+  if ('module' in response) {
+    // Plain data: what a map returned was copied out of its context on the thread.
+    job.resolve({ type: 'module', answer: response.module });
+    return;
+  }
+
   const { request } = job;
-  if (request.type === 'tsconfig') {
-    // Facts carry no content of their own, and a tsconfig job has none to attach them to.
-    job.reject(protocolMismatch('parse', 'tsconfig'));
+  if (request.type === 'tsconfig' || request.type === 'module') {
+    // Facts carry no content of their own, and neither job has a document to attach them to.
+    job.reject(protocolMismatch('parse', request.type));
     return;
   }
   const attachStartedAt = parseTimingStart();
@@ -2304,6 +2373,20 @@ function settleJob(
     recordTierPass(TierPass.WireAttach, attachStartedAt);
   }
   job.resolve({ type: 'parse', result });
+}
+
+/**
+ * One consumer's extraction as the pool answers it, a breach as the refusal it is.
+ *
+ * @param extraction - What the worker's extractor answered for the consumer
+ * @param limits - The limits the job ran under, so a breach names its bound
+ * @returns The answer
+ */
+function rowSetAnswerOf(extraction: ConsumerExtraction, limits: ParseLimits): RowSetJobAnswer {
+  if (extraction.outcome !== 'breach') return extraction;
+  // A function of the bytes, as every job's output cap is ({@link settleJob}).
+  countWork('parse.refused.keyDetermined', 1);
+  return { outcome: 'refused', error: new ParseLimitError(extraction.limit, limits[extraction.limit], extraction.found) };
 }
 
 /** `Omit` over each member of a union, so the discriminant survives. */
@@ -2375,7 +2458,7 @@ async function closeWorker(worker: Worker): Promise<void> {
 }
 
 /**
- * The most used heap a thread may hold and still be parked, in MiB: 48, twice
+ * The most a thread may hold and still be parked, in MiB: 100, twice
  * {@link FRESH_THREAD_HEAP_MB}.
  *
  * A parked thread carries whatever its last jobs left on its heap, and holds it while it waits.

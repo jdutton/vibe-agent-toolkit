@@ -8,10 +8,9 @@ import { isBuiltin } from 'node:module';
 
 import { toForwardSlashAnyPlatform } from '@vibe-agent-toolkit/utils/path';
 
-import { TS_INSTANCE, type TsImportRow, type TsImportsRow, type TsRouteRow } from '../schemas/projection-ts.js';
+import type { TsImportRow, TsImportsRow, TsRouteRow } from '../schemas/projection-ts.js';
 
 import { bareSpecifierPackage, SCHEME_PREFIX, SLASH } from './bare-specifier.js';
-import { rowSetIdText, type RowSetIdText } from './row-set-id.js';
 import { normalizedKeepingClimbs } from './synthetic-root.js';
 
 /** 1 when the specifier starts with `node:` or the running Node says it is a built-in module. */
@@ -60,34 +59,27 @@ function lexicalTargetOfRow(kind: TsImportRow['kind'], path: string, authored: s
   return lexicalTargetOf(path, `./${specifier}`);
 }
 
+/** One `ts` route whose pair is `facts`, with its own row set's `ts__imports` rows in primary-key order. */
+interface RoutedImports {
+  readonly route: Pick<TsRouteRow, 'root' | 'path'>;
+  readonly imports: readonly TsImportRow[];
+}
+
 /**
- * Build `ts_imports`: for each route whose pair is `facts`, in route order, its row set's
- * `ts__imports` rows in the order given (primary-key order), each with the facts its path and the
- * running Node decide. Pure: the stage hands it the routes and the imports it read through the run's
- * reader (store on) or holds in hand (store off), so both backings build it identically.
+ * Build `ts_imports`: for each route, in the order given, its row set's `ts__imports` rows, each with
+ * the facts its path and the running Node decide. Pure: the caller read the rows by the id of each
+ * route's row set, so both backings build it identically and nothing here matches a row to a route.
  *
- * @param routes - The run's `ts__routes` rows
- * @param imports - The `ts__imports` rows of the routed `facts` pairs
+ * @param routed - Each `facts` route with its row set's imports
  * @returns The relation's rows
  */
-export function tsImportsRows(routes: readonly TsRouteRow[], imports: readonly TsImportRow[]): TsImportsRow[] {
-  const byPair = new Map<RowSetIdText, TsImportRow[]>();
-  for (const row of imports) {
-    const text = rowSetIdText({ contentKey: row.blob, instance: TS_INSTANCE, variant: row.variant });
-    const held = byPair.get(text);
-    if (held === undefined) byPair.set(text, [row]);
-    else held.push(row);
-  }
-  return routes.flatMap((route) => {
-    if (route.state !== 'facts' || route.blob === null) return [];
-    const pairRows = byPair.get(rowSetIdText({ contentKey: route.blob, instance: TS_INSTANCE, variant: route.variant })) ?? [];
-    return pairRows.map(({ blob: _blob, ...row }): TsImportsRow => ({
-      root: route.root,
-      path: route.path,
-      ...row,
-      package: row.specifier === null || !isImportingKind(row.kind) ? null : bareSpecifierPackage(row.specifier),
-      builtin: row.specifier !== null && isImportingKind(row.kind) && isBuiltinSpecifier(row.specifier),
-      lexicalTarget: row.specifier === null ? null : lexicalTargetOfRow(row.kind, route.path, row.specifier),
-    }));
-  });
+export function tsImportsRows(routed: readonly RoutedImports[]): TsImportsRow[] {
+  return routed.flatMap(({ route, imports }) => imports.map(({ blob: _blob, ...row }): TsImportsRow => ({
+    root: route.root,
+    path: route.path,
+    ...row,
+    package: row.specifier === null || !isImportingKind(row.kind) ? null : bareSpecifierPackage(row.specifier),
+    builtin: row.specifier !== null && isImportingKind(row.kind) && isBuiltinSpecifier(row.specifier),
+    lexicalTarget: row.specifier === null ? null : lexicalTargetOfRow(row.kind, route.path, row.specifier),
+  })));
 }

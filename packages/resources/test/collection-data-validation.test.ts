@@ -31,7 +31,7 @@ import {
 import type { DataClaim } from '../src/projection/data-claims.js';
 import { PAIR_FAILURE_WORDS } from '../src/projection/pair-failure-codes.js';
 import type { DataRouting } from '../src/projection/router.js';
-import { type RowSetId, rowSetIdOf } from '../src/projection/row-set-id.js';
+import { type RowSetIdOf, rowSetIdOf } from '../src/projection/row-set-id.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
 import { type CompiledSchema, compileSchema, type LoadedSchema, tryLoadSchema } from '../src/schema-loader.js';
 import type { DataVariant } from '../src/schemas/projection-data.js';
@@ -41,6 +41,7 @@ import { testContentKey } from '../src/testing.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { claimingRouting } from './helpers/claiming-routing.js';
 import { rowsOf } from './helpers/data-rows.js';
+import { rootAt } from './helpers/run-root.js';
 
 const BASE_DIR = safePath.join(normalizedTmpdir(), 'vat-claimed-data');
 /** The one schema every verdict here is asked against: compiled once, before the first test, never at collect time. */
@@ -50,14 +51,17 @@ beforeAll(() => {
 });
 const CLAIM: DataClaim = { collection: 'cfg', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
 
+/** Listed files by their key: one whose name says nothing of it, a link to one, and the one kind `data` reads for its settings. */
+const WITHHELD_BY_KEY: ReadonlySet<string> = new Set(['config/linked.json', 'config/.npmrc']);
+
 function claimed(relativePath: string, claims: readonly DataClaim[] = [CLAIM]): ClaimedFile {
-  return { absolutePath: safePath.join(BASE_DIR, relativePath), relativePath, contentKey: testContentKey('none', relativePath), claims };
+  return { absolutePath: safePath.join(BASE_DIR, relativePath), root: rootAt(BASE_DIR), relativePath, contentKey: testContentKey(WITHHELD_BY_KEY.has(relativePath) ? 'withheld' : 'none', relativePath), claims };
 }
 
 /** A fake extraction answering each path from a table, recording every call. */
 function fakeExtract(answers: Readonly<Record<string, ClaimExtraction>>): {
   readonly calls: string[];
-  readonly extract: (file: ClaimedFile, rowSetId: RowSetId) => Promise<ClaimExtraction>;
+  readonly extract: (file: ClaimedFile, rowSetId: RowSetIdOf<'data'>) => Promise<ClaimExtraction>;
 } {
   const calls: string[] = [];
   return {
@@ -158,6 +162,7 @@ interface Row {
 const ROUTED_AWAY: readonly Row[] = [
   { path: 'config/x.json', verdict: { kind: 'unvalidated', reason: { kind: 'excluded' } }, rendered: 'resources.extractors.data.exclude routes it away' },
   { path: 'config/credentials.json', verdict: { kind: 'unvalidated', reason: { kind: 'credentials' } }, rendered: 'it is a credentials file, whose values VAT never extracts' },
+  { path: 'config/linked.json', verdict: { kind: 'unvalidated', reason: { kind: 'credentials' } }, rendered: 'it is a credentials file, whose values VAT never extracts' },
   { path: 'config/.npmrc', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
   { path: 'config/.yarnrc.yml', verdict: { kind: 'unvalidated', reason: { kind: 'allowlist' } }, rendered: 'key allowlist, so its value is partial' },
 ];
@@ -209,7 +214,7 @@ const VERDICT_CALL_PATHS = [...CHECKED_PATHS, ...UNVALIDATED.map(({ path }) => p
 /** The variant each routed path's extension reads as: this file's own table, independent of the router. */
 const ROUTED_VARIANT: Readonly<Record<string, DataVariant>> = { json: 'json', yaml: 'yaml', jsonl: 'jsonl' };
 /** A routed path's row set, under the variant its extension reads as. */
-const idOfPath = (path: string): RowSetId => {
+const idOfPath = (path: string): RowSetIdOf<'data'> => {
   const variant = ROUTED_VARIANT[path.slice(path.lastIndexOf('.') + 1)];
   if (variant === undefined) throw new Error(`no routed variant for ${path} in this file's table`);
   return rowSetOf(path, variant);
@@ -326,7 +331,7 @@ describe('renderClaimVerdict: fields, documents and paths', () => {
   });
 
   it('renders a claimed symbolic link as unvalidated, since VAT does not follow it', () => {
-    const link: ClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), relativePath: 'config/link.json', claims: [CLAIM] };
+    const link: ClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), root: rootAt(BASE_DIR), relativePath: 'config/link.json', claims: [CLAIM] };
     const [issue, ...rest] = renderClaimVerdict(link, CLAIM, { kind: 'unvalidated', reason: { kind: 'symlink' } }, BASE_DIR);
     expect(rest).toEqual([]);
     expect(issue).toMatchObject({ code: 'DATA_SCHEMA_UNVALIDATED', location: 'config/link.json' });
@@ -469,7 +474,7 @@ describe('validateClaimedData', () => {
     ['a file the run could not admit', { kind: 'unreadable', code: 'RESOURCE_UNREADABLE' }, 'the run could not admit it (RESOURCE_UNREADABLE)'],
   ] as const)('reports %s after the files, never asking for a verdict, and counts its collection as claiming', async (_, reason, words) => {
     const other: DataClaim = { collection: 'other', dataSchema: 's.json', validation: { dataSchema: 's.json' } };
-    const path: UnadmittedClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), relativePath: 'config/link.json', claims: [CLAIM], reason };
+    const path: UnadmittedClaimedPath = { absolutePath: safePath.join(BASE_DIR, 'config/link.json'), root: rootAt(BASE_DIR), relativePath: 'config/link.json', claims: [CLAIM], reason };
     const issues = await validateClaimedData({
       files: [claimed('config/arr.json', [other])],
       unadmitted: [path],

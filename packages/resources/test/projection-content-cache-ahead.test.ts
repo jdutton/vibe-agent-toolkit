@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type ContentKey, formatContentKey, NO_PARSER_KIND, type ParserKind } from '../src/content-key.js';
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
+import { testDecision } from '../src/testing/test-content-key.js';
 
 vi.mock('../src/projection/opens-worth-a-thread.js', () => ({ OPENS_WORTH_A_THREAD: 2 }));
 vi.mock('@vibe-agent-toolkit/utils/process', async (importOriginal) => ({ ...(await importOriginal<object>()), openAhead: vi.fn() }));
@@ -144,7 +145,7 @@ describe('learnSizes', () => {
     cache.startOpening(ROOT);
     await learned(cache, [keyAt(0, 'markdown')]);
 
-    expect([await cache.key(DOC, 'markdown'), await cache.key(OTHER, 'markdown')]).toEqual([keyAt(0, 'markdown'), keyAt(1, 'markdown')]);
+    expect([await cache.key(testDecision(DOC, 'markdown')), await cache.key(testDecision(OTHER, 'markdown'))]).toEqual([keyAt(0, 'markdown'), keyAt(1, 'markdown')]);
     expect(sized).toEqual([oidAt(1)]);
   });
 

@@ -61,7 +61,8 @@ const IO_SET = {
     ],
     perMember: {
       os: { io: ['tmpdir', 'homedir', 'userInfo'] },
-      module: { pure: ['isBuiltin', 'builtinModules'] },
+      // `SourceMap` reads the map it is handed; `findSourceMap` stays unclassified.
+      module: { pure: ['isBuiltin', 'builtinModules', 'SourceMap'] },
       // Values the thread was given, and the port to its parent.
       worker_threads: { pure: ['isMainThread', 'parentPort', 'resourceLimits', 'threadId', 'workerData'] },
       // Heap statistics and engine flags touch no file; the heap-snapshot writers do.
@@ -82,7 +83,7 @@ const IO_SET = {
       'onnxruntime-web', '@lancedb/lancedb', 'eslint',
     ],
     pure: [
-      'picomatch', 'zod', 'commander', 'semver', 'yaml', 'github-slugger', 'ajv', 'ajv-formats',
+      '@types/mdast', 'picomatch', 'zod', 'commander', 'semver', 'yaml', 'github-slugger', 'ajv', 'ajv-formats',
       'handlebars', 'ignore', 'ini', 'jsonc-parser', 'marked', 'mdast-util-to-string', 'micromark', 'parse5',
       'remark-frontmatter', 'remark-gfm', 'remark-parse', 'unified', 'unist-util-visit', 'gpt-tokenizer', 'apache-arrow',
     ],

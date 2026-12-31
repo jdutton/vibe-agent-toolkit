@@ -119,7 +119,7 @@ export class RunSkillRegistries {
    * The run's one content reader: the one {@link dispatcher} parses through ({@link runContentOf}),
    * derived, so it cannot be a second reader. Every lane of the run that reads a file's bytes
    * beside its parse (the packager's link rewrite, the skill validator's raw scans) reads through
-   * it, so the bytes are the ones the run parsed, read once per run.
+   * it, so the bytes are the ones the run parsed.
    */
   get content(): RunContentCache {
     return runContentOf(this.dispatcher);
@@ -158,6 +158,15 @@ export class RunSkillRegistries {
     const resolved = toForwardSlash(safePath.resolve(root));
     const include = this.#options.includeFor(resolved);
     return this.#view(`validate\0${include.join('\n')}\0${resolved}`, resolved, ruling, () => this.#crawl(resolved, include, ruling, this.#options.configFor(resolved)));
+  }
+
+  /** A view of `root` that holds nothing: for a caller that adds what it may read there itself. */
+  async emptyRoot(root: string): Promise<ResourceRegistry> {
+    return this.#viewOf(root, await this.#options.configFor(root));
+  }
+
+  #viewOf(root: string, config: ProjectConfig | undefined): ResourceRegistry {
+    return this.registry.view({ baseDir: root, ...(config === undefined ? {} : { config }) });
   }
 
   /**
@@ -215,7 +224,7 @@ export class RunSkillRegistries {
     const recorded: PopulationUnreadablePolicy = unreadable === 'refuse'
       ? 'refuse'
       : { degrade: (refusal) => { refusals.push(refusal); unreadable.degrade(refusal); } };
-    const registry = this.registry.view({ baseDir: root, ...(config === undefined ? {} : { config }) });
+    const registry = this.#viewOf(root, config);
     // `skip`: no skills lane reports a directory it could not list inside ignored
     // territory (it validates skills, never the view's population conditions), so
     // a listing never walks ignored territory for them.

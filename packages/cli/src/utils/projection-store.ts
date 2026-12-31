@@ -53,13 +53,17 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 
 import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
 import {
+  asTyped,
   contentKeyParts,
   isProjectionTable,
+  keepsNothing,
   NO_DATA_STAGE_SEAMS,
   NO_GIT_MEMBERS,
+  runRootOf,
   StoreQuestionUnavailableError,
   DERIVED_TABLES,
   storedRelationSpecs,
@@ -75,8 +79,8 @@ import {
   type RealizedContentKeys,
   type StoreFault,
   type RowSetId,
+  type RunRoot,
   type RowSetSource,
-  type RowSetTableName,
   type StoredRelationSpec,
 } from '@vibe-agent-toolkit/resources';
 import { fsFaultOf, isPathAbsentError, isReadOnlyFilesystemError, parseEnvBoolean, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -89,9 +93,10 @@ import {
   type LfsPointer,
   withGitSnapshotCache,
 } from '@vibe-agent-toolkit/utils/git';
-import { readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncRealAs, readEnv, readTextContentSync, CACHE_ENV, PROJECTION_STORE_ENV, TEST_EVICT_REDUCE_BEFORE_COPY_ENV, TEST_EVICT_ROW_SET_BEFORE_DECLARED_READ_ENV, TEST_EVICT_ROW_SET_ENV, TEST_FAIL_REDUCE_WRITE_ENV, TEST_TREE_HASH_FILE_ENV, vatCacheRoot, TEST_USER_STATE_UNDER, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { installSqliteWarningFilter } from '@vibe-agent-toolkit/utils/process';
 
+import { CommandRefusalError, errorMessageOf } from './command-refusal.js';
 import { StoreLoss, forgivingStore, plantedFaultPatienceMs, storeBehindForTest, storeCloseNotice, type StoreFile } from './forgiving-store.js';
 import { noticeToOperator, withNoticeLedger } from './operator-notices.js';
 import { isModuleMissing, missingBackendError, type OptionalBackend } from './optional-backend.js';
@@ -169,6 +174,7 @@ const PROJECTION_STORE_BACKEND: OptionalBackend = {
  * @returns `true` when a store is selected
  */
 export function projectionStoreSelected(): boolean {
+  if (keepsNothing()) return false;
   if (parseEnvBoolean(readEnv(CACHE_ENV)) === false) return false;
   const selector = readEnv(PROJECTION_STORE_ENV);
   // Unset is the default and the default is on.
@@ -223,7 +229,7 @@ export interface OpenedPopulationCache {
  * @returns The snapshot, or `null` when the tree cannot be keyed
  */
 function storeKeyOrNotice(root: string): GitTreeKey | null {
-  const snapshot = gitTreeKey({ cwd: root });
+  const snapshot = gitTreeKey({ cwd: settledRoot(root).real });
   if (snapshot.ok) {
     noticeLfsFilterAbsent(snapshot, root);
     return withTestTreeHash(snapshot);
@@ -233,7 +239,7 @@ function storeKeyOrNotice(root: string): GitTreeKey | null {
   noticeToOperator(
     'store',
     'The projection store is on, but git cannot key this tree, so there is no deterministic key to store a'
-    + ` projection under: ${gitSnapshotFailureOf(snapshot).reason}`
+    + ` projection under: ${asTyped(settledRoot(root), gitSnapshotFailureOf(snapshot).reason)}`
     + ` Populating without a cache. Set ${PROJECTION_STORE_ENV}=${PROJECTION_STORE_OFF} to silence this.`,
     root,
   );
@@ -371,6 +377,7 @@ function codingFailures(store: FactStore, coded: (error: unknown) => unknown): F
     readExtent: (key, request) => store.readExtent(key, request).catch(rethrowCoded),
     writeRowSets: (write) => store.writeRowSets(write).catch(rethrowCoded),
     readRowSets: (ids, request) => store.readRowSets(ids, request).catch(rethrowCoded),
+    readMapRowSets: (groups) => store.readMapRowSets(groups).catch(rethrowCoded),
     readReduces: (subjects, limit) => store.readReduces(subjects, limit).catch(rethrowCoded),
     writeReduces: (writes, held) => store.writeReduces(writes, held).catch(rethrowCoded),
     readReducedRows: (keys, relation) => store.readReducedRows(keys, relation).catch(rethrowCoded),
@@ -429,7 +436,7 @@ async function openCacheWith(
         lost: (error) => backend.markLostStore(store, error),
       }),
       treeHash: snapshot.hash,
-      treeUnchanged: (realized) => treeStillKeyedBy(snapshot, root, realized),
+      treeUnchanged: (realized) => treeStillKeyedBy(snapshot, settledRoot(root).real, realized),
     },
     close: async () => {
       await store.close().catch((error: unknown) => {
@@ -439,6 +446,15 @@ async function openCacheWith(
     },
     faultOf: file.faultOf,
   };
+}
+
+/**
+ * A run's root, settled once per scope and spelling: git answers for its real path, whatever link the user typed.
+ *
+ * @param root - The root, as the user typed it
+ */
+export function settledRoot(root: string): RunRoot {
+  return populationScope.getStore()?.rootOf(root) ?? runRootOf(root);
 }
 
 /**
@@ -599,6 +615,76 @@ function loadStore(backend: Backend, patience: StorePatience | undefined): FactS
   });
 }
 
+/** A tier with no bound of its own: the disk is the only one. */
+const NO_TIER_BUDGET = Number.MAX_SAFE_INTEGER;
+
+/** A private store that cannot be made, opened or used: the refusal of a run whose rows fit nowhere else. */
+export class PrivateStoreError extends CommandRefusalError {
+  /**
+   * @param path - The store's database file
+   * @param cause - Its failure
+   * @param full - Whether the disk has no room for it
+   */
+  constructor(path: string, cause: unknown, full: boolean) {
+    super(
+      'BACKEND_UNAVAILABLE',
+      `The projection store could not keep this run's rows, which are more than a run holds in memory, and neither could a temporary file of its own at ${path}: ${errorMessageOf(cause)}.`
+      + `${full ? ' Free some space there, or point' : ' Point'} the temporary directory (TMPDIR; TEMP and TMP on Windows) at a directory that can hold it.`,
+      { cause },
+    );
+  }
+}
+
+/** The faults of a fresh file that are VAT's own: nothing else has written to it. */
+const OWN_FAULTS: ReadonlySet<StoreFault | undefined> = new Set([undefined, 'defect', 'suspect']);
+
+/**
+ * Open a store of a run's own (`private-store.ts`), which nothing is ever evicted from.
+ *
+ * @param parent - The directory its own is made in
+ * @param made - Told of that directory in the turn it is made
+ * @returns The store
+ * @throws {@link PrivateStoreError} when the machine will not make, open or keep it, as every call of
+ *   the store does; a defect in VAT as it is
+ */
+export async function openPrivateStore(parent: string, made: (directory: string) => void): Promise<FactStore> {
+  const backend = await loadBackend();
+  const directory = safePath.join(parent, `vat-private-store-${randomUUID()}`);
+  const path = backend.storeDatabasePath(directory);
+  const refusing = (error: unknown): unknown => {
+    const fault = backend.storeFaultOf(error, path);
+    return OWN_FAULTS.has(fault) ? error : new PrivateStoreError(path, error, fault === 'full');
+  };
+  const refusingOf = <T>(work: () => T): T => {
+    try {
+      return work();
+    } catch (error) {
+      throw refusing(error);
+    }
+  };
+  const store = refusingOf(() => {
+    made(mkdirSyncRealAs('vatState', directory, { mode: 0o700 }));
+    return backend.openSqliteFactStore({
+      directory,
+      blobTierBudgetBytes: NO_TIER_BUDGET,
+      rowSetTierBudgetBytes: NO_TIER_BUDGET,
+      reduceTierBudgetBytes: NO_TIER_BUDGET,
+    });
+  });
+  return { ...codingFailures(store, refusing), attachedTo: (target, schema, work) => refusingOf(() => store.attachedTo(target, schema, work)) };
+}
+
+/**
+ * Whether the run this scope belongs to has lost its store: asked now, and again whenever the
+ * returned function is called, which may be from outside the scope.
+ *
+ * @returns The question
+ */
+export function storeLossOfScope(): () => boolean {
+  const loss = populationScope.getStore()?.loss;
+  return () => loss?.failure !== undefined;
+}
+
 /**
  * What hydration fills a run database from: the run's own query projection, where its
  * `blob_references` come from (a stored source carries the store the hit read), and the data stage's
@@ -616,7 +702,7 @@ interface RunHydrationSources {
    * Each named row-set table's source, from the data stage: the rows in hand (store off) or a copy
    * from the store for exactly the run's `facts` row sets. Empty when the plan names none.
    */
-  readonly rowSets: ReadonlyMap<RowSetTableName, RowSetSource>;
+  readonly rowSets: ReadonlyMap<string, RowSetSource>;
   /** What `data__values` is joined from, from the data stage, when a statement names it. */
   readonly dataValues?: DataValuesSource;
 }
@@ -653,7 +739,7 @@ export async function hydrateRunDatabase(
 ): Promise<ProjectionSqlite.RunDatabase> {
   const { projection } = sources;
   // The key is read OFF the projection rather than re-derived from the root.
-  // The driver mints `roots.id` with `rootIdFor` and every
+  // The driver mints `roots.id` with `runRootOf` and every
   // `resolution_contexts.rootId` is a foreign key into it, so taking it from
   // the rows means the key provably describes them.
   const rootId = projection.roots[0]?.id;
@@ -723,7 +809,7 @@ export async function dataStageSeamsFor(store: FactStore | undefined): Promise<D
     if (first !== undefined) evictRowSetForTest(evictable, first);
   };
   return {
-    afterWrite: afterWrite ? evictFirst : NO_DATA_STAGE_SEAMS.afterWrite,
+    afterWrite: afterWrite ? (facts) => { evictFirst(facts()); } : NO_DATA_STAGE_SEAMS.afterWrite,
     beforeDeclaredRead: beforeDeclaredRead ? evictFirst : NO_DATA_STAGE_SEAMS.beforeDeclaredRead,
     beforeReducedRead: beforeReducedRead
       ? (keys) => {
@@ -764,6 +850,11 @@ export async function openCompileProbe(): Promise<ProjectionSqlite.ProjectionCom
  */
 export async function storeInUse(directory: string): Promise<boolean> {
   return (await loadBackend()).isStoreInUse(directory);
+}
+
+/** The digest of the runtime this process is, SQLite included: part of what identifies a map's rows. */
+export async function runtimeDigest(): Promise<string> {
+  return (await loadBackend()).thisRuntimeDigest();
 }
 
 /**
@@ -896,6 +987,8 @@ interface ActivePopulationScope {
    * answer, a failed one included, which the snapshot memo does not hold.
    */
   readonly keyOf: (root: string) => GitTreeKey | null;
+  /** A root's real path beside the typed one ({@link settledRoot}), asked of the disk once per scope. */
+  readonly rootOf: (root: string) => RunRoot;
 }
 
 /**
@@ -922,7 +1015,7 @@ function joinableCache(
   if (active === undefined) return undefined;
   // Memoized by the enclosing `withGitSnapshotCache` bracket, so a map lookup
   // for a repository it has visited and a real snapshot only for one it has not.
-  const snapshot = gitTreeKey({ cwd: root });
+  const snapshot = gitTreeKey({ cwd: settledRoot(root).real });
   // 🔑 The tree hash, never "a scope is open". An extent is filed under
   // `(rootId, treeHash)`, so a lane in another repository handed this one's hash
   // would file its extent under a key that does not describe it — silently. Two
@@ -967,8 +1060,15 @@ function runOwnedScope<T>(
   // Registered even when nothing is opened, so a nested scope can tell "no
   // store in this process" from "no scope above me" — and so the nested scope
   // stays inside THIS scope's git-snapshot memo either way.
-  const loss = populationScope.getStore()?.loss ?? new StoreLoss();
-  return runThenClose(() => populationScope.run({ opened, keyOf, loss }, () => work(async () => (await opened())?.cache)), () => opening);
+  const enclosing = populationScope.getStore();
+  const loss = enclosing?.loss ?? new StoreLoss();
+  const roots = new Map<string, RunRoot>();
+  const rootOf = enclosing?.rootOf ?? ((root: string): RunRoot => {
+    const settled = roots.get(root) ?? runRootOf(root);
+    roots.set(root, settled);
+    return settled;
+  });
+  return runThenClose(() => populationScope.run({ opened, keyOf, rootOf, loss }, () => work(async () => (await opened())?.cache)), () => opening);
 }
 
 /**

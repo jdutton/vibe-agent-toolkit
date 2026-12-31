@@ -1,6 +1,7 @@
 /**
  * The store a run is handed (`forgivingStore`): its first failure ends its use for the run, said
- * once, and every call after it answers as an empty store without reaching the real one. An error
+ * once, and every call after it answers without reaching the real one: as an empty store, or, for the
+ * run's row sets, that the store is lost. An error
  * that is not the store's is thrown on, and in a test process that planted no fault so is one that
  * is: that is what keeps a broken statement of VAT's own from shipping as a cache that never works.
  */
@@ -19,16 +20,22 @@ const DEFECT = new TypeError('x is not a function');
 
 const FILE: StoreFile = { path: '/cache/projection.db', lockPath: '/cache/projection.db.lock', faultOf: (error) => (error === FAILED ? 'moment' : undefined) };
 
-/** Every port call but `close`, and what an empty store answers it. */
-const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'attachedTo' | 'readReducedRows'>, call: (store: FactStore) => Promise<unknown>, empty: unknown]> = [
+/** Every port call an empty store can answer, and its answer. */
+const CALLS: ReadonlyArray<readonly [name: Exclude<keyof FactStore, 'close' | 'attachedTo' | 'readReducedRows' | 'writeRowSets' | 'readRowSets' | 'readMapRowSets'>, call: (store: FactStore) => Promise<unknown>, empty: unknown]> = [
   ['writeBlobFacts', (store) => store.writeBlobFacts({} as never), undefined],
   ['readBlobFacts', (store) => store.readBlobFacts([], { ...ALL_BLOB_REQUEST, tables: ['blobs'] }), { rows: { blobs: [] }, present: new Set() }],
   ['writeExtent', (store) => store.writeExtent({} as never, {} as never), undefined],
   ['readExtent', (store) => store.readExtent({} as never, ALL_EXTENT_REQUEST), undefined],
-  ['writeRowSets', (store) => store.writeRowSets({} as never), undefined],
-  ['readRowSets', (store) => store.readRowSets([], { tables: ['dataFiles'] }), { rows: { dataFiles: [] }, present: new Set() }],
   ['readReduces', (store) => store.readReduces([], 1), new Map()],
   ['writeReduces', (store) => store.writeReduces([], []), false],
+];
+
+/** The calls a lost store has no answer for: the run's row sets, and the copy of its rows. */
+const UNANSWERED: ReadonlyArray<readonly [name: keyof FactStore, call: (store: FactStore) => unknown]> = [
+  ['writeRowSets', (store) => store.writeRowSets({} as never)],
+  ['readRowSets', (store) => store.readRowSets([], { tables: ['dataFiles'] })],
+  ['readMapRowSets', (store) => store.readMapRowSets([])],
+  ['attachedTo', (store) => store.attachedTo({} as never, 'store', () => undefined)],
 ];
 
 /** A store whose every call throws `error`, counting the calls that reached it. */
@@ -39,7 +46,7 @@ function failing(error: unknown): { readonly store: FactStore; readonly reached:
     if (name === 'attachedTo') throw error;
     return Promise.reject(error as Error);
   };
-  const names = [...CALLS.map(([name]) => name), 'readReducedRows', 'attachedTo', 'close'];
+  const names = [...CALLS.map(([name]) => name), ...UNANSWERED.map(([name]) => name), 'readReducedRows', 'close'];
   return { store: Object.fromEntries(names.map((name) => [name, fail(name)])) as unknown as FactStore, reached };
 }
 
@@ -97,15 +104,20 @@ describe('a store that fails', () => {
     expect(stderr.written[0]?.endsWith(` ${told}\n`), stderr.written[0]).toBe(true);
   });
 
-  it.each([
-    ['lost before the copy', true],
-    ['lost by the copy itself', false],
-  ])('has no empty answer for rows the run already counts on: it asks the query lane to run again (%s)', async (_case, lostBefore) => {
+  it.each(UNANSWERED)('%s has no empty answer: it says the store is lost, whether by it or before it, and the lane asks again', async (name, call) => {
+    const { store, reached } = failing(FAILED);
+    const forgiving = forgivingStore(store, new StoreLoss(), FILE);
+
+    expect(isStoreLost(await thrownBy(() => call(forgiving))), 'lost by the call itself').toBe(true);
+    for (const [, later] of UNANSWERED) expect(isStoreLost(await thrownBy(() => later(forgiving))), 'lost before the call').toBe(true);
+    expect(reached).toEqual([name]);
+    expect(stderr.written).toHaveLength(1);
+  });
+
+  it('has no empty answer for a stored answer\'s rows the run counts on: they are gone', async () => {
     const forgiving = forgivingStore(failing(FAILED).store, new StoreLoss(), FILE);
 
-    if (lostBefore) expect(isStoredRowsEvicted(await thrownBy(() => forgiving.readReducedRows(['k'], 'ts_import_targets')))).toBe(true);
-    expect(isStoreLost(await thrownBy(() => forgiving.attachedTo({} as never, 'store', () => undefined)))).toBe(true);
-    expect(stderr.written).toHaveLength(1);
+    expect(isStoredRowsEvicted(await thrownBy(() => forgiving.readReducedRows(['k'], 'ts_import_targets')))).toBe(true);
   });
 });
 
@@ -120,7 +132,7 @@ describe('an error that does not end the store\'s use', () => {
 
     for (const [, call] of CALLS) expect(await thrownBy(() => call(forgiving))).toBe(error);
     expect(await thrownBy(() => forgiving.readReducedRows([], 'r'))).toBe(error);
-    expect(await thrownBy(() => forgiving.attachedTo({} as never, 'store', () => undefined))).toBe(error);
+    for (const [, call] of UNANSWERED) expect(await thrownBy(() => call(forgiving))).toBe(error);
     expect(loss.failure).toBeUndefined();
     expect(stderr.written).toEqual([]);
   });

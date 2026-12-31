@@ -13,10 +13,11 @@ import {
   ProjectConfigSchema,
   readConfigTextSync,
   type ProjectConfig,
+  quotableParserError,
 } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
 import { readEnv, requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
-import * as yaml from 'yaml';
+import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 
 import { errorMessageOf } from './command-refusal.js';
 import { noticeToOperator, resetUnscopedNoticeLedger } from './operator-notices.js';
@@ -76,6 +77,8 @@ export class ConfigLoadError extends VatError {
  * ```
  */
 export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectConfig | undefined {
+  const given = givenConfigs.get(projectRoot);
+  if (given !== undefined) return given.config;
   const override = readEnv('VAT_TEST_CONFIG');
   const configPath = configPathFor(projectRoot);
   // The override is the operator's own path (its own `within`); the config sits beneath the project root.
@@ -88,7 +91,7 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
 
   try {
     const content = readConfigTextSync(configPath);
-    const parsed = yaml.parse(content);
+    const parsed = parsedConfig(content, configPath);
 
     // Validate with canonical schema from resources package.
     //
@@ -125,8 +128,18 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
     if (isFsFaultError(error)) throw error;
     const message = `Failed to load config: ${errorMessageOf(error)}`;
     if (isVatError(error, CONFIG_LOAD_CODE)) throw new VatError(CONFIG_LOAD_CODE, message, { cause: error });
-    if (error instanceof yaml.YAMLError) throw new VatError(CONFIG_LOAD_CODE, message, { cause: error });
     throw error;
+  }
+}
+
+/** The config's YAML, parsed; `CONFIG_LOAD` when it does not parse. */
+function parsedConfig(content: string, configPath: string): unknown {
+  try {
+    return yaml.parse(content);
+  } catch (error) {
+    // Whatever its class: an alias that names nothing is a `ReferenceError` that quotes it.
+    const quotable = quotableParserError(error, configPath);
+    throw new VatError(CONFIG_LOAD_CODE, quotable.message, { cause: quotable });
   }
 }
 
@@ -168,6 +181,38 @@ export function configPathFor(projectRoot: string): string {
  */
 export function getConfigDir(configPath: string): string {
   return dirname(configPath);
+}
+
+/** A config already read, for a root that holds no config file, and the file it was read from. */
+interface GivenConfig {
+  readonly config: ProjectConfig;
+  readonly configPath: string;
+}
+
+const givenConfigs = new Map<string, GivenConfig>();
+
+/** The config {@link withGivenConfig} gives a root now, or undefined for one whose config is its own file. */
+export function givenConfigFor(projectRoot: string): GivenConfig | undefined {
+  return givenConfigs.get(projectRoot);
+}
+
+/**
+ * Runs `work` with `given` as the config of `projectRoot`. Every path in it is read as if the file stood at
+ * `projectRoot`, but for the `module` of a map ({@link mapModulesDirFor}), which is code and stays where it is.
+ */
+export async function withGivenConfig<T>(projectRoot: string, given: GivenConfig, work: () => Promise<T>): Promise<T> {
+  givenConfigs.set(projectRoot, given);
+  try {
+    return await work();
+  } finally {
+    givenConfigs.delete(projectRoot);
+    loadedConfigCache.delete(projectRoot);
+  }
+}
+
+/** The directory that the `module` of each map in a project's config is relative to. */
+export function mapModulesDirFor(projectRoot: string): string {
+  return getConfigDir(givenConfigs.get(projectRoot)?.configPath ?? configPathFor(projectRoot));
 }
 
 /**

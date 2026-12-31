@@ -9,6 +9,7 @@
  */
 
 import { isAskedOfNpm, type PluginStateLockWait } from '@vibe-agent-toolkit/claude-marketplace';
+import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { everywhere, type FsSide, safePath, withFsFault } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS, extractArchive } from '@vibe-agent-toolkit/utils/archive';
 import { outside, readOperatorEnv, readTextContent, pathPresent } from '@vibe-agent-toolkit/utils/io';
@@ -139,7 +140,8 @@ export async function readPackageJson(dir: string, from: { readonly side: FsSide
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    throw new CommandRefusalError('INPUT_UNREADABLE', `${packageJsonPath} is not valid JSON: ${String(error)}`, { cause: error });
+    const quotable = quotableParserError(error, packageJsonPath);
+    throw new CommandRefusalError('INPUT_UNREADABLE', `${packageJsonPath} is not valid JSON: ${String(quotable)}`, { cause: quotable });
   }
   const result = PackageJsonForInstallSchema.safeParse(parsed);
   if (result.success) return result.data;

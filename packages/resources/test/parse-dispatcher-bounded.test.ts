@@ -11,15 +11,15 @@ import { readWorkCounters } from '@vibe-agent-toolkit/utils';
 import { __resetWorkCountersForTest } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import type { ParsableContent } from '../src/content-key.js';
+import { formatContentKey, type ParsableContent } from '../src/content-key.js';
 import type { ParseResult } from '../src/link-parser.js';
 import type { ParseCache } from '../src/parse-cache.js';
 import { type DataContent, ParseDispatcher, type ParsePoolPolicy } from '../src/parse-dispatcher.js';
 import type { ParseLimits } from '../src/parse-limits.js';
 import { ParseLimitError } from '../src/parse-limits.js';
-import { defaultParsePoolSize, type ParsePool, type ParsePoolOptions } from '../src/parse-pool.js';
+import { defaultParsePoolSize, type ParsePool, type ParsePoolOptions, type RowSetJob } from '../src/parse-pool.js';
 import { __readParseTimingSnapshot } from '../src/parse-timing.js';
-import { POPULATION_PARSE_LIMITS } from '../src/projection/content-cache.js';
+import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache } from '../src/projection/content-cache.js';
 import type { TsconfigJobInput } from '../src/projection/tsconfig-parse.js';
 import { NO_WORKSPACE_LINKS } from '../src/projection/workspace-links.js';
 import { skillTextFactsOf } from '../src/skill-text/core.js';
@@ -63,9 +63,9 @@ function recordingPool(answer: () => Promise<ParseResult>): {
         },
         parseIntoCache: () => Promise.reject(new Error('not used')),
         harnessFacts: () => Promise.reject(new Error('not used')),
-        dataRows: () => Promise.reject(new Error('not used')),
-        tsRows: () => Promise.reject(new Error('not used')),
+        rowSets: () => Promise.reject(new Error('not used')),
         tsconfig: () => Promise.reject(new Error('not used')),
+        runModuleJob: () => Promise.reject(new Error('not used')),
         affordableWidth: () => 1,
         shutdown: () => Promise.resolve(),
       };
@@ -99,6 +99,24 @@ async function parseOnce(
   await dispatcher.shutdown();
   return pool;
 }
+
+/** What `asks` of one document's parse, under `key`, cost a run: how many reached the pool. */
+async function parsesOf(key: ParsableContent['key'], asks: (ask: () => Promise<ParseResult>) => Promise<unknown>): Promise<number> {
+  const pool = recordingPool(() => Promise.resolve({ ...PARSED }));
+  const dispatcher = new ParseDispatcher(missingCache().cache, { content: new RunContentCache(NO_GIT_MEMBERS), createPool: pool.createPool });
+  await asks(() => dispatcher.parse({ ...DOCUMENT, key }));
+  await dispatcher.shutdown();
+  return pool.parses();
+}
+
+/** Two asks, the second once the first is answered. */
+const inTurn = async (ask: () => Promise<ParseResult>): Promise<void> => {
+  await ask();
+  await ask();
+};
+
+const GIT_KEY = formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: 'a'.repeat(40) });
+const GIT_SHA256_KEY = formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha256', hex: 'a'.repeat(64) });
 
 afterEach(() => {
   delete process.env['VAT_PARSE_POOL'];
@@ -173,6 +191,28 @@ describe('the dispatcher has one route, and it is bounded', () => {
     const pool = await parseOnce(cache);
 
     expect(pool.built).toHaveLength(0);
+  });
+});
+
+describe('the parses a run\'s dispatcher holds', () => {
+  it('are those of files read from disk, for the whole run', async () => {
+    expect(await parsesOf(DOCUMENT.key, inTurn)).toBe(1);
+  });
+
+  it.each([GIT_KEY, GIT_SHA256_KEY])('are not those of files git holds (%s), which are shared only while they run', async (key) => {
+    expect(await parsesOf(key, (ask) => Promise.all([ask(), ask()])), 'asked together').toBe(1);
+    expect(await parsesOf(key, inTurn), 'asked in turn').toBe(2);
+  });
+
+  it('are refusals too, whatever holds the file: it is refused once', async () => {
+    const dispatcher = new ParseDispatcher(missingCache().cache, { content: new RunContentCache(NO_GIT_MEMBERS), createPool: recordingPool(() => Promise.resolve(PARSED)).createPool });
+    const past = { ...DOCUMENT, key: GIT_KEY, byteLength: POPULATION_PARSE_LIMITS.inputBytes + 1 };
+    const before = readWorkCounters()['parse.refused.inputCap.dispatch'];
+
+    await expect(dispatcher.parse(past)).rejects.toBeInstanceOf(ParseLimitError);
+    await expect(dispatcher.parse(past)).rejects.toBeInstanceOf(ParseLimitError);
+
+    expect(readWorkCounters()['parse.refused.inputCap.dispatch'] - before).toBe(1);
   });
 });
 
@@ -301,9 +341,9 @@ describe('cache transport whose read-back misses', () => {
   });
 });
 
-/** A data job as a recording pool was asked it. */
-interface AskedDataJob {
-  variant: string;
+/** A row-set job as a recording pool was asked it. */
+interface AskedRowSetJob {
+  job: RowSetJob;
   byteLength: number;
   bom: boolean;
 }
@@ -325,30 +365,18 @@ function overriddenDispatcher(members: Partial<ReturnType<ReturnType<typeof reco
   return { dispatcher, built: pool.built, written };
 }
 
-/** A dispatcher whose pool records each data job it is asked, over a cache that records writes. */
-function dataDispatcher(): {
+/** A dispatcher whose pool records each row-set job it is asked, over a cache that records writes. */
+function rowSetDispatcher(): {
   dispatcher: ParseDispatcher;
-  asked: AskedDataJob[];
+  asked: AskedRowSetJob[];
   built: (ParsePoolOptions | undefined)[];
   written: string[];
 } {
-  const asked: AskedDataJob[] = [];
+  const asked: AskedRowSetJob[] = [];
   const overridden = overriddenDispatcher({
-    dataRows: (variant, _content, byteLength, bom) => {
-      asked.push({ variant, byteLength, bom });
-      return Promise.resolve({ outcome: 'defect', code: 'DATA_PARSE_ERROR', message: 'seeded', at: { line: 1, column: 1 } });
-    },
-  });
-  return { ...overridden, asked };
-}
-
-/** A dispatcher whose pool records each ts job it is asked. */
-function tsDispatcher(): ReturnType<typeof overriddenDispatcher> & { asked: { variant: string; byteLength: number }[] } {
-  const asked: { variant: string; byteLength: number }[] = [];
-  const overridden = overriddenDispatcher({
-    tsRows: (variant, _content, byteLength) => {
-      asked.push({ variant, byteLength });
-      return Promise.resolve({ outcome: 'defect', code: 'TS_PARSE_ERROR', message: 'seeded', at: { line: 1, column: 1 } });
+    rowSets: (job, _content, byteLength, bom) => {
+      asked.push({ job, byteLength, bom });
+      return Promise.resolve([{ outcome: 'defect', code: 'DATA_PARSE_ERROR', message: 'seeded', at: { line: 1, column: 1 } }]);
     },
   });
   return { ...overridden, asked };
@@ -359,25 +387,29 @@ function decoding(encodingSource: 'bom' | 'assumed'): DataContent['decoding'] {
   return { encoding: 'utf-8', encodingSource, replacementCharacters: 0 };
 }
 
-describe('a data extraction on the dispatcher', () => {
-  it('hands the pool the variant, the raw byte count and the BOM its decode found, and files no cache entry', async () => {
-    const { dispatcher, asked, written } = dataDispatcher();
+/** A job of the `data` instance alone, and one of the `ts` instance alone. */
+const JSONC_JOB: RowSetJob = { parser: 'data', variant: 'jsonc', consumers: ['data'] };
+const TSX_JOB: RowSetJob = { parser: 'ts', variant: 'tsx', consumers: ['ts'] };
 
-    await dispatcher.dataRows('jsonc', { content: '{}', byteLength: 5, decoding: decoding('bom') });
-    await dispatcher.dataRows('json', { content: '{}', byteLength: 2, decoding: decoding('assumed') });
+describe('a row-set extraction on the dispatcher', () => {
+  it('hands the pool the job, the raw byte count and the BOM its decode found, and files no cache entry', async () => {
+    const { dispatcher, asked, written } = rowSetDispatcher();
+
+    await expect(dispatcher.rowSets(JSONC_JOB, { content: '{}', byteLength: 5, decoding: decoding('bom') })).resolves.toMatchObject([{ code: 'DATA_PARSE_ERROR' }]);
+    await dispatcher.rowSets(TSX_JOB, { content: 'x', byteLength: 2, decoding: decoding('assumed') });
     await dispatcher.shutdown();
 
     expect(asked).toStrictEqual([
-      { variant: 'jsonc', byteLength: 5, bom: true },
-      { variant: 'json', byteLength: 2, bom: false },
+      { job: JSONC_JOB, byteLength: 5, bom: true },
+      { job: TSX_JOB, byteLength: 2, bom: false },
     ]);
     expect(written).toStrictEqual([]);
   });
 
-  it('refuses content past the input cap at dispatch, counted, before a pool is built', async () => {
+  it.each([JSONC_JOB, TSX_JOB])('refuses a $parser job\'s content past the input cap at dispatch, counted, before a pool is built', async (job) => {
     // The raw byte count decides, never the text: every dispatcher's cap is the population's.
-    await expectRefusedAtDispatch(dataDispatcher(), (dispatcher, byteLength) =>
-      dispatcher.dataRows('json', { content: '[1]', byteLength, decoding: decoding('assumed') }));
+    await expectRefusedAtDispatch(rowSetDispatcher(), (dispatcher, byteLength) =>
+      dispatcher.rowSets(job, { content: '[1]', byteLength, decoding: decoding('assumed') }));
   });
 });
 
@@ -399,22 +431,6 @@ describe('a tsconfig parse on the dispatcher', () => {
     expect(asked).toStrictEqual([input]);
     expect(built).toHaveLength(1);
     expect(written).toStrictEqual([]);
-  });
-});
-
-describe('a ts extraction on the dispatcher', () => {
-  it('hands the pool the variant and the raw byte count, and files no cache entry', async () => {
-    const { dispatcher, asked, written } = tsDispatcher();
-
-    await expect(dispatcher.tsRows('tsx', { content: 'x', byteLength: 4 })).resolves.toMatchObject({ code: 'TS_PARSE_ERROR' });
-    await dispatcher.shutdown();
-
-    expect(asked).toStrictEqual([{ variant: 'tsx', byteLength: 4 }]);
-    expect(written).toStrictEqual([]);
-  });
-
-  it('refuses content past the input cap at dispatch, counted, before a pool is built', async () => {
-    await expectRefusedAtDispatch(tsDispatcher(), (dispatcher, byteLength) => dispatcher.tsRows('ts', { content: 'x', byteLength }));
   });
 });
 

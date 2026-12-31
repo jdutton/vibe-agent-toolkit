@@ -182,6 +182,9 @@
         "resourcesUpdated": {
           "$ref": "#/definitions/__schema7"
         },
+        "resourcesWithheld": {
+          "$ref": "#/definitions/__schema7"
+        },
         "chunksCreated": {
           "$ref": "#/definitions/__schema7"
         },
@@ -194,6 +197,7 @@
         "resourcesSkipped",
         "resourcesEmpty",
         "resourcesUpdated",
+        "resourcesWithheld",
         "chunksCreated",
         "chunksDeleted"
       ],

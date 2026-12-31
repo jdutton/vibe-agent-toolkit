@@ -29,9 +29,10 @@ npm install @vibe-agent-toolkit/agent-skills
 ```typescript
 import { validateSkill } from '@vibe-agent-toolkit/agent-skills';
 
-const result = await validateSkill({
-  skillPath: './my-skill/SKILL.md',
-});
+// What a caller outside a run of VAT's passes: no config, and no run to read through.
+const alone = { validation: {}, resourcesValidation: {}, side: 'source', unreadable: 'refuse', run: undefined } as const;
+
+const result = await validateSkill({ ...alone, skillPath: './my-skill/SKILL.md' });
 
 if (result.summary.errors > 0) {
   console.error('Validation failed:');
@@ -49,17 +50,28 @@ Validate an Agent Skill (SKILL.md) for quality and compatibility.
 
 **Options:**
 ```typescript
+import type { SkillTextRun } from '@vibe-agent-toolkit/agent-skills';
+import type { ValidationConfig } from '@vibe-agent-toolkit/schema';
+import type { FsSide } from '@vibe-agent-toolkit/utils';
+
 interface ValidateOptions {
-  skillPath: string;         // Path to SKILL.md
-  rootDir?: string;          // Root directory for resolving links
+  skillPath: string;                     // Path to SKILL.md
+  rootDir?: string;                      // Root directory for resolving links
+  validation: ValidationConfig;          // `severity` and `allow` for the skill's own findings, or {}
+  resourcesValidation: ValidationConfig; // The project's `resources.validation`, for a file VAT cannot read, or {}
+  side: FsSide;                          // `source` for an author's skill, `environment` for one you extracted yourself
+  unreadable: 'refuse' | 'report';       // A folder that cannot be listed: throw, or report `SCAN_PATH_UNREADABLE`
+  run: SkillTextRun | undefined;         // The run to read through, or undefined for one of its own
 }
 ```
 
 **Returns:**
 ```typescript
+import type { SeverityCounts, ValidationIssue } from '@vibe-agent-toolkit/schema';
+
 interface ValidationResult {
   path: string;                       // Path to skill file
-  type: 'agent-skill';                // Detected type
+  type: 'agent-skill' | 'claude-plugin' | 'marketplace' | 'registry' | 'unknown'; // 'agent-skill' here
   status: 'ok' | 'findings';          // Literal: `findings` iff any issue is published (info counts)
   description: string;                // Human-readable one-liner
   issues: ValidationIssue[];          // All validation issues
@@ -70,19 +82,15 @@ interface ValidationResult {
     lineCount?: number;
   };
 }
-
-interface ValidationIssue {
-  severity: 'error' | 'warning' | 'info';
-  code: IssueCode;              // Machine-readable code
-  message: string;              // Human-readable message
-  location?: string;            // File:line location
-  fix?: string;                 // Suggested fix
-}
 ```
+
+A `ValidationIssue` has a `code`, a `severity`, a `message`, and where they apply a `location` (a path), a `line` and a
+suggested `fix`: see [its fields](../resources/README.md#validationissue).
 
 **Example:**
 ```typescript
 const result = await validateSkill({
+  ...alone, // from the Quick Start
   skillPath: './my-skill/SKILL.md',
   rootDir: './my-skill',
 });
@@ -209,16 +217,16 @@ Parse YAML frontmatter from SKILL.md content, in the bounded parse worker. `rout
 `{ dispatcher }` inside a run that holds one (`withParseDispatcher`), `{ dispatcher: undefined }` for a single read.
 `input` is the content with the size of the bytes it came from: a file read with
 `readContentForParse` (which refuses one past the route's parse input cap by its size before
-reading it), or `inMemoryContent(text)` for text you hold. Content past the cap is refused whole
+reading it), or `keyContent(text, decideMarkdown(path))` for text you hold, with the path it came from. Content past the cap is refused whole
 (`cause` is a `ParseLimitError`).
 
 **Example:**
 ```typescript
 import { parseFrontmatter } from '@vibe-agent-toolkit/agent-skills';
-import { readContentForParse } from '@vibe-agent-toolkit/resources';
+import { decideMarkdown, readContentForParse } from '@vibe-agent-toolkit/resources';
 
-const route = {};
-const read = await readContentForParse('/abs/path/to/SKILL.md', 'markdown', route);
+const route = { dispatcher: undefined };
+const read = await readContentForParse(decideMarkdown('/abs/path/to/SKILL.md'), route);
 const result = await parseFrontmatter(read, route);
 
 if (result.success) {
@@ -246,7 +254,7 @@ async function validateAllSkills(dir: string) {
     if (entry.isDirectory()) {
       const skillPath = path.join(dir, entry.name, 'SKILL.md');
       try {
-        const result = await validateSkill({ skillPath });
+        const result = await validateSkill({ ...alone, skillPath });
         results.push({ skill: entry.name, result });
       } catch (error) {
         console.error(`Error validating ${entry.name}:`, error);
@@ -269,9 +277,7 @@ console.log(`Failed: ${failed.length}`);
 ```typescript
 import { validateSkill } from '@vibe-agent-toolkit/agent-skills';
 
-const result = await validateSkill({
-  skillPath: './my-skill/SKILL.md',
-});
+const result = await validateSkill({ ...alone, skillPath: './my-skill/SKILL.md' });
 
 // Filter by severity
 const errors = result.issues.filter(i => i.severity === 'error');
@@ -319,6 +325,7 @@ async function validateInCI() {
 
   for (const skill of skills) {
     const result = await validateSkill({
+      ...alone,
       skillPath: `./skills/${skill}`,
     });
 
@@ -366,6 +373,7 @@ All async functions use standard Promise rejection for errors:
 ```typescript
 try {
   const result = await validateSkill({
+    ...alone,
     skillPath: './invalid-path/SKILL.md',
   });
 } catch (error) {
@@ -378,7 +386,7 @@ try {
 Validation errors are returned in the `ValidationResult` object, not thrown:
 
 ```typescript
-const result = await validateSkill({ skillPath: './skill/SKILL.md' });
+const result = await validateSkill({ ...alone, skillPath: './skill/SKILL.md' });
 
 // errors are counted in result.summary, not thrown
 if (result.summary.errors > 0) {

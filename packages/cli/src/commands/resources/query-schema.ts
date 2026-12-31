@@ -16,6 +16,8 @@ import { FindingSchema, reportSchema, type Report } from '@vibe-agent-toolkit/sc
 import { z } from 'zod';
 
 import { LENS_POPULATIONS } from '../../utils/lens-population.js';
+import { MapTallySchema } from '../../utils/projection-maps.js';
+import { ReduceReportSchema } from '../../utils/projection-reduces.js';
 import type { ExaminedDeclaration } from '../../utils/run-integrity.js';
 
 import { StatedLimitSchema } from './check-schema.js';
@@ -46,6 +48,10 @@ const ResourcesQueryDataSchema = z.strictObject({
   lensPopulation: z.enum(LENS_POPULATIONS),
   /** The version of VAT's vendored TypeScript that answered the `tsconfig_*` relations; present exactly when it did. */
   typescriptVersion: z.string().optional(),
+  /** What each map the statement reaches read; absent when it reaches none. */
+  maps: z.record(z.string(), MapTallySchema).optional(),
+  /** What each reduce the statement reaches was given and gave, and what it took; absent when it reaches none. Each runs on every run. */
+  reduces: z.record(z.string(), ReduceReportSchema).optional(),
   /** The prose frame `limits` is read under; present exactly when a bounded lens ran. */
   boundsStatement: z.string().optional(),
   /** What the derived rows do NOT settle; present exactly when a bounded lens ran. */

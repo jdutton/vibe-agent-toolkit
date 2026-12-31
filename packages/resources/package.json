@@ -1,6 +1,6 @@
 {
   "name": "@vibe-agent-toolkit/resources",
-  "version": "0.2.0-rc.22",
+  "version": "0.2.0-rc.23",
   "description": "Markdown resource parsing, validation, and link integrity checking",
   "type": "module",
   "main": "./dist/index.js",
@@ -78,6 +78,7 @@
   },
   "devDependencies": {
     "@types/mdast": "^4.0.4",
+    "eslint": "^9.39.5",
     "typescript": "6.0.3"
   },
   "publishConfig": {

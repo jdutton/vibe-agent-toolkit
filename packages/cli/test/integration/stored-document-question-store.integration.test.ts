@@ -13,7 +13,7 @@
 import { writeFileSync } from 'node:fs';
 
 import { ALL_EXTENT_REQUEST, emptyBlobRows, StoreQuestionUnavailableError } from '@vibe-agent-toolkit/resources';
-import { uncoveredBlobWrite } from '@vibe-agent-toolkit/resources/testing';
+import { uncoveredBlobWrite, testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { CACHE_ENV, PROJECTION_STORE_ENV, mkdirSyncReal, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -132,7 +132,7 @@ async function runAsking(work: () => Promise<number>, closeFault: Error): Promis
   const capture = captureStderr();
   try {
     const settled = await withRunContext({ verb: 'resources validate', projectionStore: 'on-demand', root: repoRoot, tree: 'read-only', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, async (run) => {
-      await run.population.source.storedDocument(safePath.join(repoRoot, 'skills', 'demo', 'SKILL.md'), 'markdown');
+      await run.population.source.storedDocument(testDecision(safePath.join(repoRoot, 'skills', 'demo', 'SKILL.md'), 'markdown'));
       return work();
     }).then((value) => value, (error: unknown) => error);
     return { settled, stderr: capture.written.join('') };

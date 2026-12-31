@@ -41,8 +41,7 @@ import type { RunVerb } from './run-lanes.js';
 
 /**
  * One VAT process run's shared population, registry and parse dispatcher: what
- * every phase of the run reads through, so each file is read, keyed, parsed and
- * admitted once per run whichever phase asks (rule 4 of "Decision: content
+ * every phase of the run reads through (rule 4 of "Decision: content
  * identity is per source", `docs/architecture/content-keying-and-git.md`).
  *
  * Built with {@link withRunContext} by `vat validate`, `vat verify`,
@@ -55,7 +54,7 @@ import type { RunVerb } from './run-lanes.js';
  * that asks.
  */
 export interface RunContext {
-  /** The run's population: one read, key, parse and admission per file, and each root's enumeration. */
+  /** The run's population: what its phases share of each file, and each root's enumeration. */
   readonly population: RunPopulation;
   /**
    * The run's registry. A phase never crawls it: it crawls a `view` of it under
@@ -143,6 +142,9 @@ function markingStoredReads(store: FactStore): FactStore {
     readExtent: (key, request) => store.readExtent(key, request),
     writeRowSets: (write) => store.writeRowSets(write),
     readRowSets: (ids, request) => store.readRowSets(ids, request).catch((error: unknown) => {
+      throw markRunRefusal(error);
+    }),
+    readMapRowSets: (groups) => store.readMapRowSets(groups).catch((error: unknown) => {
       throw markRunRefusal(error);
     }),
     readReduces: (subjects, limit) => store.readReduces(subjects, limit).catch((error: unknown) => {

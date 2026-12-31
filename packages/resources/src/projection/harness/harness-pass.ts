@@ -27,7 +27,7 @@
 
 import { countWork, forEachInOrder } from '@vibe-agent-toolkit/utils';
 
-import type { ContentKey, MeasuredContent } from '../../content-key.js';
+import { type ContentKey, contentKeyParts, type MeasuredContent, WITHHELD_KIND } from '../../content-key.js';
 import type { ParseDispatcher } from '../../parse-dispatcher.js';
 import { isPerRunParseRefusal } from '../../parse-limits.js';
 import type { HarnessBlobFactsRow, HarnessBlobImportRow } from '../../schemas/projection-harness.js';
@@ -274,11 +274,16 @@ async function derivePair(
     tally.refused += 1;
     return;
   }
-  const rows = harnessRowsFor(contentKey, profile.id, facts);
+  const rows = harnessRowsFor(contentKey, profile.id, statedFacts(contentKey, facts));
   for (const row of rows.imports) builder.addHarnessBlobImport(row);
   builder.addHarnessBlobFacts(rows.facts);
   tally.derived += 1;
   countWork('harness.pairsDerived', 1);
+}
+
+/** What is filed of a harness's reading: of a withheld file only what it costs, never an import or a glob it writes. */
+function statedFacts(contentKey: ContentKey, facts: HarnessContentFacts): HarnessContentFacts {
+  return contentKeyParts(contentKey).parserKind === WITHHELD_KIND ? { ...facts, imports: [], paths: null } : facts;
 }
 
 /** A stored projection's harness rows, held to what the harnesses reach in it. */

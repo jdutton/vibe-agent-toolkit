@@ -25,16 +25,22 @@ import { countWork, deepFreeze, type FsSide, withFsFault } from '@vibe-agent-too
 import { readEnv } from '@vibe-agent-toolkit/utils/io';
 
 import {
+  type FileDecision,
   type KeyedContent,
-  NO_PARSER_KIND,
+  hasParser,
   type ParsableContent,
+  isHeldForRun,
+  isWithheldKey,
   keyContent,
   type MeasuredContent,
+  type ParserDecision,
   type ParserKind,
   readContentWithKey,
 } from './content-key.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
+import { compiledOnce } from './modules/compiled-modules.js';
+import { MAPS_A_FILE, type RunModuleJob } from './modules/jobs.js';
 import { defaultParseCache, type ParseCache } from './parse-cache.js';
 import { inputBytesBreach, outputBreach, ParseLimitError, type ParseLimits, resolveParseLimits } from './parse-limits.js';
 import type { ParsableRemainder } from './parse-pool-width.js';
@@ -43,17 +49,16 @@ import {
   defaultParsePoolSize,
   type ParsePool,
   type ParsePoolOptions,
+  type RowSetJob,
+  type RowSetJobAnswer,
 } from './parse-pool.js';
+import { LISTED_DOES_NOT_PARSE } from './parser-error.js';
 import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
-import type { DataRowsAnswer } from './projection/data-extractor.js';
 import type { HarnessContentFacts, HarnessId } from './projection/harness/profile.js';
-import type { TsRowsAnswer } from './projection/ts-extractor.js';
 import type { TsconfigJobAnswer, TsconfigJobInput } from './projection/tsconfig-parse.js';
-import type { DataVariant } from './schemas/projection-data.js';
-import type { TsVariant } from './schemas/projection-ts.js';
 
 /**
- * What {@link ParseDispatcher.dataRows} extracts from: decoded content measured in
+ * What {@link ParseDispatcher.rowSets} extracts from: decoded content measured in
  * its raw bytes, and its decode, whose `encodingSource` is the row set's `bom`. A
  * read's {@link KeyedContent} is one.
  */
@@ -276,7 +281,7 @@ export function tallyParsable<Target>(
   const count = (from: number, to: number, by: 1 | -1): void => {
     for (const item of items.slice(from, to)) {
       const kind = kindOf(item);
-      if (kind !== NO_PARSER_KIND) remainder[kind] += by;
+      if (hasParser(kind)) remainder[kind] += by;
     }
   };
   return (from) => {
@@ -358,14 +363,12 @@ function resolveKnob(fromPolicy: number | undefined, fromEnv: string | undefined
  * byte-identical to the sequential loop each lane replaced: one target prepared,
  * one target emitted, in the lane's own output order.
  */
-/** A run's content reads: a file's content and key, read once per run and served after. */
+/** A run's content reads: a file's content and key, the same whenever it is asked. */
 export interface ParseContentSource {
   /**
-   * @param absolutePath - The file
-   * @param parserKind - The parser its content will be handed to
    * @returns The content, its key and the parser it routes to
    */
-  read(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent>;
+  read(file: FileDecision): Promise<KeyedContent>;
 }
 
 export class ParseDispatcher {
@@ -395,13 +398,14 @@ export class ParseDispatcher {
   readonly #createPool: (options?: ParsePoolOptions) => ParsePool;
   /**
    * A run's dispatcher only (one carrying the run's {@link ParsePoolPolicy.content},
-   * so it lives exactly as long as the run): every parse it has answered, by
-   * content key. A run parses (or looks up) each content once, whichever lane
-   * asks, so the population's blob stage and the registry's admission of the same
-   * file share one answer (content-keying-and-git.md, "Decision: content identity
-   * is per source", rule 4). A key names the bytes and the parser, and the limits
-   * are this dispatcher's own, so one key has one answer for the dispatcher's
-   * life. A refusal is an answer too and is held the same way.
+   * so it lives exactly as long as the run): each parse it is running, by
+   * content key, so the lanes that ask for one content together share one answer,
+   * and each it has answered that a run holds ({@link isHeldForRun}): a content
+   * git holds is parsed, or looked up, again for a lane that asks later
+   * (content-keying-and-git.md, "Decision: content identity is per source", rule
+   * 4). A key names the bytes and the parser, and the limits are this
+   * dispatcher's own, so one key has one answer for the dispatcher's life. A
+   * refusal is an answer too, and is held whatever the key.
    *
    * `undefined` for a dispatcher that serves no run: it holds nothing it has
    * answered, so a long-lived one never grows.
@@ -416,6 +420,8 @@ export class ParseDispatcher {
   #pool: ParsePool | null = null;
   #width = 1;
   #closed = false;
+  /** Told of every file settled, once a caller asks: see {@link reportFilesTo}. */
+  #fileSettled: ((isMapped: boolean) => void) | undefined;
   /** The misses this run must have before its width is decided: see {@link PARSES_BEFORE_SIZING}. */
   readonly #missThreshold: number;
 
@@ -521,8 +527,36 @@ export class ParseDispatcher {
   }
 
   /**
+   * Tell `listener` of every file this dispatcher settles from now on, answered or refused, whichever
+   * job reads it: what a supervised run shows its supervisor while it works. A document is told once
+   * for each parse it runs, so again when a lane asks for one no longer held ({@link #parsed}): each
+   * telling is still a parse that ended, so a run in which nothing ends tells nothing. Each wave of a tsconfig parse is told once. A listener that
+   * throws changes no job's answer: that file goes untold, and the next is told as any other.
+   *
+   * @param listener - Called as each settles: with true when an adopter's maps ran on the file
+   */
+  reportFilesTo(listener: (isMapped: boolean) => void): void {
+    this.#fileSettled = listener;
+  }
+
+  /**
+   * Run one job and tell the listener once it settles. Every job is run by this, and is handed the
+   * pool by nothing else, so none goes untold.
+   */
+  #job<Answer>(run: (pool: () => ParsePool) => Promise<Answer>, isMapped = false): Promise<Answer> {
+    const job = run(() => this.#poolForMiss());
+    const settled = this.#fileSettled;
+    // Beside the job, never in its chain: a report that fails is not the file's failure.
+    if (settled !== undefined) {
+      const tell = (): void => { settled(isMapped); };
+      job.then(tell, tell).catch(() => undefined);
+    }
+    return job;
+  }
+
+  /**
    * Parse one document, off-thread once a pool is active: on a run's dispatcher,
-   * once per content key for the run, and frozen (see {@link #parsed}).
+   * shared by the lanes that ask as {@link #parsed} says, and frozen.
    *
    * Content past {@link inputBytes} is refused BEFORE the cache is consulted: content handed over
    * in memory had no read to refuse it, and an entry a run under a larger cap filed would
@@ -533,22 +567,27 @@ export class ParseDispatcher {
    * @throws A `ParseLimitError` (`inputBytes`) for content past the cap
    */
   parse(keyed: ParsableContent): Promise<ParseResult> {
-    if (this.#parsed === undefined) return this.#parseOnce(keyed);
-    const held = this.#parsed.get(keyed.key);
+    if (this.#parsed === undefined) return this.#job((pool) => this.#parseOnce(keyed, pool));
+    const reading = `${keyed.parserKind} ${keyed.key}`;
+    const held = this.#parsed.get(reading);
     if (held !== undefined) return held;
-    const parsed = this.#parseOnce(keyed).then(deepFreeze);
-    this.#parsed.set(keyed.key, parsed);
+    const parsed = this.#job((pool) => this.#parseOnce(keyed, pool).then(deepFreeze));
+    this.#parsed.set(reading, parsed);
+    if (!isHeldForRun(keyed.key)) parsed.then(() => this.#parsed?.delete(reading)).catch(() => undefined);
     return parsed;
   }
 
   /** {@link parse}, for a key this dispatcher has not answered yet. */
-  #parseOnce(keyed: ParsableContent): Promise<ParseResult> {
+  #parseOnce(keyed: ParsableContent, pool: () => ParsePool): Promise<ParseResult> {
     const breach: Error | undefined = inputBytesBreach(keyed.byteLength, this.#inputBytes);
     if (breach !== undefined) {
       countWork('parse.refused.inputCap.dispatch', 1);
       return Promise.reject(breach);
     }
-    return parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, () => this.#poolForMiss(), this.#transport);
+    const parsed = parseKeyedInPool(keyed, { cache: this.#cache, limits: this.#limits }, pool, this.#transport);
+    // A contract document on the credentials list is parsed all the same, and what YAML says of its frontmatter quotes it.
+    if (!isWithheldKey(keyed.key)) return parsed;
+    return parsed.then((facts) => (facts.frontmatterError === undefined ? facts : { ...facts, frontmatterError: LISTED_DOES_NOT_PARSE }));
   }
 
   /**
@@ -564,49 +603,38 @@ export class ParseDispatcher {
    *   refuses the file, and a parser-unavailable error for a broken install
    */
   async harnessFacts(harness: HarnessId, input: MeasuredContent): Promise<HarnessContentFacts> {
-    const facts = await this.#poolForMiss().harnessFacts(harness, input.content, input.byteLength);
-    return facts;
+    return await this.#job((pool) => pool().harnessFacts(harness, input.content, input.byteLength));
   }
 
   /**
-   * Extract one JSON, JSONC, JSON Lines, YAML or `.npmrc` file's row set on the run's pool, under its
-   * limits — the data stage's {@link parse}. Never cached here: the projection
-   * store files the rows per content key and variant, so an extraction reaching
-   * this is one the store could not answer. Content past {@link inputBytes} is
-   * refused before the pool is built, as a parse is.
+   * Parse one file once on the run's pool, under its limits, and extract the row set of each instance
+   * that reads it: the row-set stage's {@link parse}. Never cached here: the projection store files
+   * the rows per row set, so an extraction reaching this is one the store could not answer. Content
+   * past {@link inputBytes} is refused before the pool is built, as a parse is.
    *
-   * @param variant - Strict JSON, JSON with comments and trailing commas, JSON Lines, a YAML 1.2 stream, or an `.npmrc`
+   * @param job - The parser, the variant and the consumers
    * @param input - The decoded file, measured in the bytes it was read from, and its decode (a BOM is a column)
-   * @returns The rows, or the document's `DATA_PARSE_ERROR` or `DATA_LONE_SURROGATE`
-   * @throws A `ParseLimitError` for content past the input cap, an output cap or a run limit;
-   *   a `ParseWorkerDiedError`; a parser-unavailable error for a broken install
+   * @returns One answer per consumer, in the job's order: its rows, the document's defect, or the
+   *   output cap its rows breach
+   * @throws A `ParseLimitError` for content past the input cap or a run limit; a
+   *   `ParseWorkerDiedError`; a parser-unavailable error for a broken install
    */
-  dataRows(variant: DataVariant, input: DataContent): Promise<DataRowsAnswer> {
-    const refused = this.#refusedAtDispatch(input.byteLength);
-    if (refused !== undefined) return refused;
-    const bom = input.decoding.encodingSource === 'bom';
-    return this.#poolForMiss().dataRows(variant, input.content, input.byteLength, bom);
+  rowSets(job: RowSetJob, input: DataContent): Promise<readonly RowSetJobAnswer[]> {
+    return this.#job((pool) => this.#refusedAtDispatch(input.byteLength)
+      ?? pool().rowSets(job, input.content, input.byteLength, input.decoding.encodingSource === 'bom'));
   }
 
   /**
-   * Extract one TypeScript or JavaScript file's row set on the run's pool with the vendored
-   * TypeScript, under its document limits — the `ts` instance's {@link dataRows}. Never cached
-   * here: the projection store files the rows per content key and variant. Content past
-   * {@link inputBytes} is refused before the pool is built.
-   *
-   * @param variant - `ts`, `dts`, `tsx` or `js`
-   * @param input - The decoded file, measured in the bytes it was read from
-   * @returns The rows, or the document's `TS_PARSE_ERROR`
-   * @throws A `ParseLimitError` for content past the input cap, an output cap (nesting past
-   *   `outputDepth` among them) or a run limit; a `ParseWorkerDiedError`; a parser-unavailable
-   *   error for a broken install
+   * Run one job over an adopter's module on the run's pool: compile it, read what it declares, or map
+   * one file. A file past {@link inputBytes} is refused before the pool is built. Only what is compiled is held, by
+   * {@link compiledOnce}.
    */
-  tsRows(variant: TsVariant, input: MeasuredContent): Promise<TsRowsAnswer> {
-    return this.#refusedAtDispatch(input.byteLength) ?? this.#poolForMiss().tsRows(variant, input.content, input.byteLength);
-  }
+  readonly moduleJob: RunModuleJob = (job, byteLength) => this.#job(
+    (pool) => this.#refusedAtDispatch(byteLength) ?? compiledOnce(job, this.#limits, () => pool().runModuleJob(job, byteLength)), MAPS_A_FILE[job.task],
+  );
 
   /**
-   * The input cap, held before a row-set job reaches (or builds) the pool: counted, and the
+   * The input cap, held before a row-set or module job reaches (or builds) the pool: counted, and the
    * rejection the job answers with.
    *
    * @param byteLength - The raw bytes the file was read from
@@ -631,7 +659,7 @@ export class ParseDispatcher {
    *   error when the vendored TypeScript cannot be loaded
    */
   tsconfig(input: TsconfigJobInput): Promise<TsconfigJobAnswer> {
-    return this.#poolForMiss().tsconfig(input);
+    return this.#job((pool) => pool().tsconfig(input));
   }
 
   /**
@@ -829,16 +857,14 @@ function parseOnRoute(keyed: ParsableContent, route: ParseRoute): Promise<ParseR
  * pool, under its limits (ADR I8): there is no other route, and nothing parses
  * on the calling thread.
  *
- * ⚠ `parserKind` states which parser runs — it is **not** derived from the
- * path, because at least one shipped caller deliberately parses `.html`
- * documents as markdown. Pass the kind you actually parse with, or the entry
- * lands under a key another lane will read (see content-key.ts).
+ * ⚠ The decision states which parser runs — it is **not** derived from the
+ * path here, because at least one shipped caller deliberately parses `.html`
+ * documents as markdown (`decideMarkdown`) — and whether the parse is filed at
+ * all: a file on the credentials list is parsed for the run and filed nowhere.
  *
  * `sizeBytes` is the length of the bytes this call read: the byte count of what
  * was actually parsed, and the number the key covers.
  *
- * @param filePath - Absolute path to the document
- * @param parserKind - The parser to hand the content to
  * @param options - The {@link ParseRoute}, and `side`: which side of the calling
  *   verb the document is on — `source` (the default: an input the verb reads) or
  *   `destination` / `environment` when the caller re-reads VAT's own output or
@@ -852,13 +878,12 @@ function parseOnRoute(keyed: ParsableContent, route: ParseRoute): Promise<ParseR
  *   for a file too large to decode, as `readContentWithKey` does
  */
 export async function parseFileCached(
-  filePath: string,
-  parserKind: DocumentParserKind,
+  file: FileDecision<DocumentParserKind>,
   options: ParseRoute & { side?: FsSide },
 ): Promise<ParseResult> {
   const side = options.side ?? 'source';
-  const keyed = await withFsFault({ side, origin: 'content', action: `read ${filePath}`, path: filePath }, () =>
-    readContentForParse(filePath, parserKind, options),
+  const keyed = await withFsFault({ side, origin: 'content', action: `read ${file.path}`, path: file.path }, () =>
+    readContentForParse(file, options),
   );
   return parseOnRoute(keyed, options);
 }
@@ -870,23 +895,20 @@ export async function parseFileCached(
  * makes, so a file past the cap is the same `ParseLimitError` on each, never read and refused
  * later by the length of what was handed over.
  *
- * @param filePath - Absolute path to the document
- * @param parserKind - The parser its content will be handed to
  * @param route - The {@link ParseRoute} the parse will take; `{ dispatcher: undefined }` for the default one
  * @returns The content, its key, and the parser it routes to
  * @throws A `ParseLimitError` (`inputBytes`) for a file past the cap, and whatever
  *   `readContentWithKey` throws otherwise
  */
 export function readContentForParse<K extends DocumentParserKind>(
-  filePath: string,
-  parserKind: K,
+  file: FileDecision<K>,
   route: ParseRoute,
 ): Promise<KeyedContent<K>> {
   const content = route.dispatcher?.content;
   // The run's read of this file, when the route serves a run: `read` hands back
   // the kind it was asked for, as `readContentWithKey` does.
-  if (content !== undefined) return content.read(filePath, parserKind) as Promise<KeyedContent<K>>;
-  return readContentWithKey(filePath, parserKind, parseInputBytesOf(route));
+  if (content !== undefined) return content.read(file) as Promise<KeyedContent<K>>;
+  return readContentWithKey(file, parseInputBytesOf(route));
 }
 
 /**
@@ -921,7 +943,8 @@ export function parseInputRefusal(byteLength: number, route: ParseRoute): ParseL
  * their count.
  *
  * @param content - The document
- * @param parserKind - The parser to hand it to
+ * @param decided - The router's decision for where the text came from: `decisionOfText` for a cut of
+ *   a read, so a block cut from a file nothing may file is filed nowhere either
  * @param route - The run's dispatcher, or the cache a one-shot pool files into
  * @returns The parse result, from an entry or from the worker
  * @throws A `ParseLimitError` / `ParseWorkerDiedError` when the worker refuses
@@ -929,10 +952,10 @@ export function parseInputRefusal(byteLength: number, route: ParseRoute): ParseL
  */
 export function parseContentCached(
   content: string,
-  parserKind: DocumentParserKind,
+  decided: ParserDecision<DocumentParserKind>,
   route: ParseRoute,
 ): Promise<ParseResult> {
-  return parseOnRoute(keyContent(content, parserKind), route);
+  return parseOnRoute(keyContent(content, decided), route);
 }
 
 /**
@@ -980,9 +1003,9 @@ async function parseKeyedInPool(
   }
   countWork('parse.dispatched', 1);
 
-  // Content, never a path: `RunContentCache` guarantees one read per file per
-  // run, and a worker re-reading by path would break that and could parse bytes
-  // nobody else in the run ever saw.
+  // Content, never a path: `RunContentCache` guarantees one read of a file on
+  // disk per run, and a worker re-reading by path would break that and could
+  // parse bytes nobody else in the run ever saw.
   const pool = poolForMiss();
   if (transport === 'cache') return parseThroughCache(keyed, cache, pool);
 

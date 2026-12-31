@@ -34,7 +34,7 @@ import { ResourceRegistry, type RegistryCrawl } from '../src/resource-registry.j
 
 import { extentKeyOf, FakeFactStore, noDatabaseFile, WIDE_STORE_BUDGETS } from './fake-fact-store.js';
 import { NO_REDUCES } from './helpers/no-reduces.js';
-import { readNoRowSets, writeNoRowSets } from './helpers/no-row-sets.js';
+import { readNoMapRowSets, readNoRowSets, writeNoRowSets } from './helpers/no-row-sets.js';
 import { inOwnRun, noStoredDocument } from './helpers/population-run.js';
 import { setupSubdirTestSuite } from './test-helpers.js';
 
@@ -300,6 +300,7 @@ class CapturingStore implements FactStore {
 
   /** The row-set tier: this store holds none. */
   readonly readRowSets = readNoRowSets;
+  readonly readMapRowSets = readNoMapRowSets;
 
   /** The row-set tier: this store keeps none. */
   readonly writeRowSets = writeNoRowSets;

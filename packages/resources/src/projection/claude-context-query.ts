@@ -81,7 +81,7 @@
 import { strongerSeverity, type Severity } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
 
-import type { ContentKey } from '../content-key.js';
+import { type ContentKey, isWithheldKey } from '../content-key.js';
 import { estimateTokens } from '../link-classify.js';
 import type { ParseRefusedResource } from '../resource-registry.js';
 import { ExtentDeclarationSchema } from '../schemas/project-config.js';
@@ -154,6 +154,8 @@ export interface LoadedRow {
   readonly tokens: number | null;
   /** `blobs.bytes`, or null when this realization has no blob. */
   readonly bytes: number | null;
+  /** Whether the file is on the credentials list: `tokens` is its size, and its imports and `paths:` were not seen. */
+  readonly isUnread: boolean;
   readonly loadClass: LoadClass;
   readonly admissions: readonly Admission[];
   /**
@@ -786,6 +788,7 @@ function rowsFor(
         ? null
         : index.facts.requireFacts(blob.contentKey, realization.path).injectedTokens,
       bytes: blob?.bytes ?? null,
+      isUnread: realization.contentKey !== null && isWithheldKey(realization.contentKey),
       loadClass,
       admissions: list,
       headerTokens: headerTokensFor(rootAbsolutePath, realization.path, list, loadClass, localRoots),

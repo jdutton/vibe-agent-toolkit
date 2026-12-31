@@ -120,6 +120,7 @@
  * fussy.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Stats } from 'node:fs';
 import { threadId } from 'node:worker_threads';
 
@@ -127,7 +128,7 @@ import { countWork, fsFaultOf, isPathAbsentError, isVatError, parseEnvBoolean, s
 import { CACHE_ENV, markVatCacheRoot, outside, readEnv, renameFileAtomicAs } from '@vibe-agent-toolkit/utils/io';
 
 import { parseCacheDirectory } from './cache-namespace.js';
-import { type ContentKey, contentKeyParts, type KeyedContent, parseContentKey } from './content-key.js';
+import { type ContentKey, contentKeyParts, isWithheldKey, type KeyedContent, parseContentKey } from './content-key.js';
 import { decodeFrontmatterValue, encodeFrontmatterValue, FRONTMATTER_VALUE_MALFORMED } from './frontmatter-codec.js';
 import type { ParseResult } from './link-parser.js';
 import type { DocumentParserKind } from './mime-type.js';
@@ -162,11 +163,15 @@ const SHARD_LENGTH = 2;
  * below. No well-formed key holds `..`, so the real shape rules that out
  * structurally. An unexpected shape is treated as a miss/no-op.
  *
+ * So is a key that says `withheld`: no entry is written or read for a file on the credentials list,
+ * whichever parser a lane ran over it. Every write of this cache, the worker's included, asks here.
+ *
  * @param key - What a caller handed in as a key
- * @returns Whether it is a well-formed key, safe to join into a path
+ * @returns Whether an entry may be filed under it: well formed, safe to join into a path, and not withheld
  */
-function isSafeKey(key: string): boolean {
-  return parseContentKey(key) !== undefined;
+function isFileable(key: string): boolean {
+  const parsed = parseContentKey(key);
+  return parsed !== undefined && !isWithheldKey(parsed);
 }
 
 /**
@@ -407,7 +412,7 @@ export class ParseCache {
     // the operator meant to disable, not a run that silently changes behaviour.
     // The linkAuth kill switch reads the same `undefined` as "deny" because it
     // gates a capability; the parser deliberately picks neither for you.
-    this.enabled = options.enabled ?? parseEnvBoolean(setting) ?? true;
+    this.enabled = !keepsNothing() && (options.enabled ?? parseEnvBoolean(setting) ?? true);
     this.directory = options.cacheDir ?? parseCacheDirectory();
     // Compared rather than "was cacheDir omitted": a parse worker is handed the
     // parent's default directory explicitly, and its writes must tag the root
@@ -473,7 +478,7 @@ export class ParseCache {
     // Before the brackets, deliberately: a disabled cache and an unusable key
     // touch no disk, so charging `cache-read-io` here would publish a
     // per-document read cost for a run that never read anything.
-    if (!this.enabled || !isSafeKey(keyed.key)) return null;
+    if (!this.enabled || !isFileable(keyed.key)) return null;
 
     let raw: string;
     const readStartedAt = parseTimingStart();
@@ -571,7 +576,7 @@ export class ParseCache {
    */
   async [PERSIST](key: ContentKey, result: ParseResult): Promise<boolean> {
     // Outside the bracket for the same reason `get`'s guards are — see there.
-    if (!this.enabled || !isSafeKey(key)) return false;
+    if (!this.enabled || !isFileable(key)) return false;
     if (!storableUnderDefaultLimits(result.sizeBytes, result)) return false;
 
     const startedAt = parseTimingStart();
@@ -720,7 +725,10 @@ const PARSER_UNAVAILABLE_CODE = 'VAT_PARSER_UNAVAILABLE';
  * What a parse worker loads to run a job: a document parser by its kind, a
  * harness's memory-file reader by the harness's id, the `data` instance's
  * extractor (`projection/data-extractor.ts`), the `ts` instance's extractor
- * (`projection/ts-extractor.ts`), or VAT's vendored TypeScript
+ * (`projection/ts-extractor.ts`), what runs an adopter's module (`maps`,
+ * `modules/run-program.ts`), the TypeScript whose trees its maps are given (`maps-ts`,
+ * `modules/closed-typescript.ts`) and what gives them a Markdown file and its fences (`maps-markdown`,
+ * `modules/markdown-tree.ts` with what reads data and that TypeScript, still to be run), or VAT's vendored TypeScript
  * (`vendored-typescript.ts`, which owns its own specifier). Every one is a
  * module loaded lazily, so a load that fails is a broken install either way.
  * `ts` and `typescript` are two kinds because they are two modules: the pool
@@ -728,7 +736,7 @@ const PARSER_UNAVAILABLE_CODE = 'VAT_PARSER_UNAVAILABLE';
  * clear the other's count. A failure inside the vendored load still names
  * `typescript`, whichever job asked for it.
  */
-export type ParserModuleKind = DocumentParserKind | HarnessId | 'data' | 'ts' | 'typescript';
+export type ParserModuleKind = DocumentParserKind | HarnessId | 'data' | 'ts' | 'maps' | 'maps-ts' | 'maps-markdown' | 'typescript';
 
 /**
  * A parser module could not be loaded — the INSTALL is broken, not a document.
@@ -861,12 +869,28 @@ function describeLoaderError(error: unknown): string {
  */
 let sharedCache: ParseCache | undefined;
 
+const keepingNothing = new AsyncLocalStorage<true>();
+
+/**
+ * Runs `work` with every cache VAT keeps on disk turned off, whatever the environment selects: for files no later run
+ * will see. The parse cache and the projection store both ask {@link keepsNothing}.
+ */
+export function withoutDiskCaches<T>(work: () => Promise<T>): Promise<T> {
+  return keepingNothing.run(true, work);
+}
+
+/** Whether this is inside {@link withoutDiskCaches}. */
+export function keepsNothing(): boolean {
+  return keepingNothing.getStore() === true;
+}
+
 /**
  * The cache `parseFileCached` (`parse-dispatcher.ts`) uses when the caller supplies none.
  *
- * @returns The process-wide instance, created on first use
+ * @returns The process-wide instance, created on first use, or one that keeps nothing inside {@link withoutDiskCaches}
  */
 export function defaultParseCache(): ParseCache {
+  if (keepsNothing()) return new ParseCache();
   sharedCache ??= new ParseCache();
   return sharedCache;
 }

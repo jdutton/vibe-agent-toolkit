@@ -193,3 +193,30 @@ describe('analyzeCompatibility — a file the analyzer cannot parse', () => {
     expect(result.unchecked).toEqual([]);
   });
 });
+
+describe('analyzeCompatibility: a file on the credentials list', () => {
+  it('is left unread, whatever scanner would read it, and named with the fix that works, unless Claude Code reads it as an agent', async () => {
+    const root = getFixture().root;
+    const plugin = safePath.join(root, 'listed');
+    const token = 'vatMadeUpToken06';
+    const files = {
+      '.claude-plugin/plugin.json': '{"name": "listed"}', 'README.md': '# Read me\n',
+      'agents/.env.md': '---\nname: a\ndescription: An agent.\ntools: Bash\n---\n# Agent\n', '.ssh/notes.md': `# ${token}\n`,
+      '.ssh/tool.py': `import ${token}\n`, 'agents/.env.py': `import ${token}\n`, 'hooks/.env.json': `{"token": ${token}}`,
+    };
+    for (const [name, text] of Object.entries(files)) {
+      await fs.mkdir(safePath.join(plugin, name, '..'), { recursive: true });
+      await fs.writeFile(safePath.join(plugin, name), text);
+    }
+
+    const result = await analyzeCompatibility(plugin, root, parseDispatcher(), nothingLeftOut);
+
+    const move = expect.stringMatching(/^Move the file .*, then re-run\.$/) as unknown;
+    const rename = expect.stringMatching(/^Rename the file .*, then re-run\.$/) as unknown;
+    expect(Object.fromEntries(result.unchecked.map(({ path, fix }) => [path, fix]))).toEqual({
+      'listed/.ssh/notes.md': move, 'listed/.ssh/tool.py': move, 'listed/agents/.env.py': rename, 'listed/hooks/.env.json': rename,
+    });
+    expect(result.fileCounts).toMatchObject({ skillFiles: 2, scriptFiles: 0, hookFiles: 0 });
+    expect(JSON.stringify(result)).not.toContain(token);
+  });
+});

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ExtractedDataNode, ExtractedDataRows } from '../src/projection/data-extractor.js';
-import { NPMRC_ALLOWED_KEYS } from '../src/projection/data-ini.js';
+import { NPMRC_ALLOWED_KEYS } from '../src/projection/data-kept-keys.js';
 
 import { extractUnder, nodeAt, rowsOf } from './helpers/data-rows.js';
 

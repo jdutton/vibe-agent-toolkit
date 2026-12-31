@@ -12,7 +12,7 @@
  * a `require` or `createRequire` row: a plain name binds the whole module (`*`), an object pattern
  * binds each property it names directly (`{ a: b }` is `imported = 'a'`, `local = 'b'`). A rest
  * element, a nested pattern, a computed key and an array pattern bind nothing nameable, so they are
- * no row. `typeOnly` is the statement's `type` or the element's inline `type`.
+ * no row, and neither is what an `import()` call is assigned to. `typeOnly` is the statement's `type` or the element's inline `type`.
  *
  * ## Exports
  *

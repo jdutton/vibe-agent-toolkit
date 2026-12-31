@@ -101,7 +101,7 @@ describe('isGitIgnored', () => {
 
     // Walk: file(128) -> data/symlink/deep(128) -> data/symlink(128) -> data(0=ignored)
     mockRunByPath({
-      [filePath]: 128,
+      [safePath.resolve(CWD, filePath)]: 128,
       [safePath.resolve(CWD, 'data/symlink/deep')]: 128,
       [safePath.resolve(CWD, 'data/symlink')]: 128,
       [safePath.resolve(CWD, 'data')]: 0,
@@ -155,7 +155,7 @@ describe('isGitIgnored', () => {
     // Walk: file(128) -> src/symlink/deep(128) -> src/symlink(1=tracked, stop)
     // src should NOT be reached — exit 1 means parent is tracked, stop walking
     mockRunByPath({
-      [filePath]: 128,
+      [safePath.resolve(CWD, filePath)]: 128,
       [safePath.resolve(CWD, 'src/symlink/deep')]: 128,
       [safePath.resolve(CWD, 'src/symlink')]: 1,
       [safePath.resolve(CWD, 'src')]: 0, // should never reach this
@@ -188,7 +188,7 @@ describe('isGitIgnored', () => {
     vi.mocked(runGit).mockReturnValue(makeRunResult(0));
     vi.spyOn(process, 'cwd').mockReturnValue(CWD);
     expect(isGitIgnored('file.md')).toBe(true);
-    expect(vi.mocked(runGit)).toHaveBeenCalledWith(['check-ignore', '-q', 'file.md'], { cwd: CWD });
+    expect(vi.mocked(runGit)).toHaveBeenCalledWith(['check-ignore', '-q', safePath.join(CWD, 'file.md')], { cwd: CWD });
   });
 
   it('throws what process.cwd() throws when no cwd is given and the current directory is gone', () => {

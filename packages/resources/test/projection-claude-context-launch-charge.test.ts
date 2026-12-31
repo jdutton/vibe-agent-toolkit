@@ -77,6 +77,7 @@ function makeRow(overrides: Partial<AccountedRow> = {}): AccountedRow {
     path: ROOT,
     tokens: 100,
     bytes: 400,
+    isUnread: false,
     loadClass: 'always',
     sizeCliff: 'loaded',
     admissions: [{ kind: 'ancestry', dir: DIR, local: false }],

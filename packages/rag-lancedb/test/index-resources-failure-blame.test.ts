@@ -19,7 +19,7 @@
  */
 
 import { type EmbeddingProvider, partialIndexResultOf } from '@vibe-agent-toolkit/rag';
-import { type KeyedContent, NO_GIT_MEMBERS, type ParserKind, type ResourceMetadata, RunContentCache } from '@vibe-agent-toolkit/resources';
+import { type FileDecision, type KeyedContent, NO_GIT_MEMBERS, type ResourceMetadata, RunContentCache } from '@vibe-agent-toolkit/resources';
 import { isVatError, RAG_DATABASE_UNREADABLE_CODE, safePath, VatError } from '@vibe-agent-toolkit/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -67,9 +67,9 @@ vi.mock('@lancedb/lancedb', () => {
  * rather than because a stub said so.
  */
 class ArmedReader extends RunContentCache {
-  override read(absolutePath: string, parserKind: ParserKind): Promise<KeyedContent> {
+  override read(file: FileDecision): Promise<KeyedContent> {
     const next = failures.queue.shift();
-    return next ? Promise.reject(next) : super.read(absolutePath, parserKind);
+    return next ? Promise.reject(next) : super.read(file);
   }
 }
 

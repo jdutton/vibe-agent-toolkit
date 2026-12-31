@@ -10,7 +10,7 @@ import {
   ClosureExtentContributor,
 } from '../src/projection/contributors/closure-extent.js';
 import { extentContextId } from '../src/projection/contributors/context-id.js';
-import { rootIdFor } from '../src/projection/identity.js';
+import { runRootOf } from '../src/projection/identity.js';
 import { ProjectionBuilder, type ProjectionBase } from '../src/projection/projection.js';
 import { ExtentDeclarationSchema, ProjectConfigSchema } from '../src/schemas/project-config.js';
 import { CONDITION_WITHOUT_REFERENCE } from '../src/schemas/projection-resources.js';
@@ -391,7 +391,7 @@ describe('ClosureExtentContributor', () => {
 
   it('declares one extent whose id carries the root and the extent name', async () => {
     const contribution = await contributeOver(CHAIN, declarationOf());
-    const extentId = extentContextId(SKILL_KIND, rootIdFor(ROOT), EXTENT_NAME);
+    const extentId = extentContextId(SKILL_KIND, runRootOf(ROOT).id, EXTENT_NAME);
     expect(contribution.contexts).toHaveLength(1);
     expect(contribution.contexts[0]?.contextId).toBe(extentId);
     expect(contribution.memberships.every((row) => row.extentId === extentId)).toBe(true);

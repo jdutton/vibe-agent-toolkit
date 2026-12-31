@@ -29,6 +29,7 @@ import { classifyParseFailure } from '../src/parse-failure.js';
 import { ParseDecodeDefectError } from '../src/parse-limits.js';
 import { BLOB_PARSE_FAILED } from '../src/projection/blob-condition-codes.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
+import { testDecision } from '../src/testing/test-content-key.js';
 
 import { baseBuilderForRoot, conditionsWithCode, populateBlobsOnOwnDispatcher } from './blob-fixture-population.js';
 import { setupSubdirTestSuite } from './test-helpers.js';
@@ -112,7 +113,7 @@ async function expectLoudDefect(run: Promise<unknown>): Promise<void> {
 
 /** The test document, parsed and filed in a fresh cache that serves it back. */
 async function cachedDocument(): Promise<{ cache: ParseCache; cacheDir: string; keyed: KeyedContent }> {
-  const keyed = await readContentWithKey(safePath.join(suite.tempDir, 'doc.md'), 'markdown', null);
+  const keyed = await readContentWithKey(testDecision(safePath.join(suite.tempDir, 'doc.md'), 'markdown'), null);
   const cacheDir = safePath.join(suite.tempDir, 'cache');
   const cache = new ParseCache({ cacheDir, enabled: true });
   await cache.set(keyed, parseMarkdownContent(keyed.content, keyed.byteLength));

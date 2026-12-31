@@ -1,10 +1,11 @@
 {
   "name": "@vibe-agent-toolkit/utils",
-  "version": "0.2.0-rc.22",
+  "version": "0.2.0-rc.23",
   "type": "module",
   "description": "Core utility functions shared across the vibe-agent-toolkit packages",
   "sideEffects": [
-    "./dist/crawl-timing.js"
+    "./dist/crawl-timing.js",
+    "./dist/yaml/library.js"
   ],
   "keywords": [
     "typescript",
@@ -118,11 +119,11 @@
   "dependencies": {
     "@vibe-validate/git": "0.20.2",
     "adm-zip": "^0.6.1",
-    "glob": "14.0.9",
+    "glob": "15.0.20",
     "ignore": "^7.0.5",
     "picomatch": "^4.0.3",
     "proxy-agent": "^8.0.3",
-    "tar": "^8.1.2",
+    "tar": "^8.2.3",
     "which": "^5.0.0",
     "yaml": "^2.9.0"
   },

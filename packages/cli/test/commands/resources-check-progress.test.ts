@@ -31,6 +31,8 @@ import {
   endWhenSupervisorGone,
   letSupervisorLossSurface,
   parseProgressLog,
+  reducesOf,
+  rowsWatchOf,
   unitInFlight,
   type ProgressEntry,
 } from '../../src/commands/resources/check-progress.js';
@@ -214,6 +216,75 @@ function listen(): { stdin: PassThrough; exit: MockInstance; stderr: MockInstanc
   endWhenSupervisorGone('resources check', SUPERVISOR_PID);
   return { stdin, exit, stderr };
 }
+
+describe('the reduces of a run in its log', () => {
+  const RAN = { state: 'ran', rowsIn: 3, rowsOut: 2, ms: 41 } as const;
+
+  it('each open a unit and close it, one that gave no rows too', () => {
+    const directory = createTestTempDir('vat-check-reduces-');
+    try {
+      const progressLog = `${directory}/progress.jsonl`;
+      const watch = rowsWatchOf({ progressLog });
+      watch.moduleEnds('It is no map.');
+      watch.moduleEnds('It is no reduce.');
+      watch.reduceStarts('all_words');
+      watch.reduceEnds('all_words', RAN);
+      watch.reduceStarts('all_loops');
+      watch.reduceEnds('all_loops', { refusal: 'CONFIG_INVALID', refused: 'It is no reduce.' });
+      watch.reduceStarts('all_last');
+      // One that did not load is refused as its module ends and again as it would run, and told once.
+      const refused = ['It is no map.', 'It is no reduce.'];
+      const entries = [STARTED, POPULATION, ...parseProgressLog(readFileSync(progressLog, 'utf-8'))];
+
+      expect(entries).toHaveLength(9);
+      expect(entries.map((_, at) => unitInFlight(entries.slice(0, at + 1)))).toEqual([{ kind: 'population' }, { kind: 'idle' }, { kind: 'idle' }, { kind: 'idle' }, { kind: 'reduce', name: 'all_words', refused }, { kind: 'idle' }, { kind: 'reduce', name: 'all_loops', refused }, { kind: 'idle' }, { kind: 'reduce', name: 'all_last', refused }]);
+      expect(reducesOf(entries)).toEqual({ all_words: RAN });
+    } finally {
+      cleanupTestTempDir(directory);
+    }
+  });
+});
+
+describe('the modules of a run in its log', () => {
+  it('each open a unit as they load and close it, before the population and within it', () => {
+    const directory = createTestTempDir('vat-check-modules-');
+    try {
+      const progressLog = `${directory}/progress.jsonl`;
+      const watch = rowsWatchOf({ progressLog });
+      watch.moduleStarts('maps', 'all_words');
+      watch.moduleEnds('It is no map.');
+      watch.moduleStarts('reduces', 'all_loops');
+      watch.madeRows();
+      const entries = [STARTED, ...parseProgressLog(readFileSync(progressLog, 'utf-8'))];
+
+      const reduce = { kind: 'module', of: 'reduces', name: 'all_loops', refused: ['It is no map.'] };
+      expect(entries.map((_, at) => unitInFlight(entries.slice(0, at + 1)))).toEqual([{ kind: 'population' }, { kind: 'module', of: 'maps', name: 'all_words', refused: [] }, { kind: 'population' }, reduce, reduce]);
+      expect(unitInFlight([...entries, POPULATION])).toEqual({ kind: 'idle' });
+    } finally {
+      cleanupTestTempDir(directory);
+    }
+  });
+});
+
+describe('rowsWatchOf', () => {
+  it('reports each file computed again on a line of its own, and leaves the population in flight', () => {
+    const directory = createTestTempDir('vat-check-recompute-');
+    try {
+      const progressLog = `${directory}/progress.jsonl`;
+      const watch = rowsWatchOf({ progressLog });
+
+      watch.madeRows();
+      watch.madeRows();
+
+      const entries = parseProgressLog(readFileSync(progressLog, 'utf-8'));
+      expect(entries).toEqual([{ kind: 'madeRows' }, { kind: 'madeRows' }]);
+      expect(unitInFlight([{ kind: 'started' }, ...entries])).toEqual(unitInFlight([{ kind: 'started' }]));
+      expect(watch.directory, 'the directory the supervisor removes').toBe(directory);
+    } finally {
+      cleanupTestTempDir(directory);
+    }
+  });
+});
 
 describe('endWhenSupervisorGone', () => {
   // 🚨 A supervisor killed where none of its code runs (SIGKILL, an OOM killer, a Windows

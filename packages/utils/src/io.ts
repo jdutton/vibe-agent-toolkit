@@ -44,9 +44,11 @@ export {
   realpathNativeSync,
   requireFollowedStat,
   requireFollowedStatSync,
+  statWalkedTo,
   withoutPlaceKindSnapshot,
   withPlaceKindSnapshot,
   withWalkPlaceKindSnapshot,
+  walkedPlaceSync,
 } from './io/fs/link-following.js';
 export type { FsBoundary, FsRoots } from './io/fs/fs-boundary.js';
 export {

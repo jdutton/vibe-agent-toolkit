@@ -86,8 +86,30 @@ describe('extractDataRows yarnrc: the allowlist', () => {
     ]);
   });
 
-  it('keeps only the root of a document whose root is not a map', () => {
-    expect(yarnrcRows(`- ${TOKEN}\n`).nodes.map(({ pointer, childCount }) => [pointer, childCount])).toEqual([['', 0]]);
+  it.each([
+    ['keys and values with no colon, which YAML reads as one text', `npmAuthToken "${TOKEN}"\nnodeLinker "node-modules"\n`],
+    ['an ini line', `npmAuthToken=${TOKEN}\n`],
+    ['a tagged text', `!${TOKEN} x\n`],
+    ['a number', '12345\n'],
+    ['a list', `- ${TOKEN}\n`],
+    ['a second document that is no map', `nodeLinker: pnp\n---\n${TOKEN}\n`],
+  ])('answers a root that is not a map with a defect in fixed words: %s', (_case, text) => {
+    const answer = extractUnder(text, {}, 'yarnrc');
+    expect(answer).toMatchObject({ outcome: 'defect', code: 'DATA_PARSE_ERROR' });
+    expect(JSON.stringify(answer)).not.toMatch(new RegExp(`${TOKEN}|12345`));
+  });
+
+  it.each(['', '# nothing set\n', '~\n', '!!null null\n'])('keeps an empty root of a file that sets nothing: %j', (text) => {
+    const rows = yarnrcRows(text);
+    expect(rows.nodes.filter(({ type, value, lexeme, tag }) => type !== 'null' || value !== null || lexeme !== null || tag !== null)).toEqual([]);
+    expect(JSON.stringify(rows)).not.toContain(TOKEN);
+  });
+
+  it('keeps no tag, which is text of the file on a kept node too', () => {
+    const rows = yarnrcRows(`!${TOKEN}\nnodeLinker: !${TOKEN} pnp\nnpmScopes: !${TOKEN} {a: {x: 1}}\n`);
+    expect(rows.nodes.map(({ tag }) => tag)).toEqual(rows.nodes.map(() => null));
+    expect(rows.nodes.map(({ pointer }) => pointer)).toContain('/npmScopes/a/x');
+    expect(JSON.stringify(rows)).not.toContain(TOKEN);
   });
 
   it('answers a defect without quoting the text', () => {

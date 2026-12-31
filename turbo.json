@@ -449,8 +449,20 @@
       "env": ["VAT_TEST_SHARD"]
     },
     // resources: `external-url-validation.system.test.ts` runs the cli's `dist/bin/vat.js`.
+    // `names-checker.system.test.ts` compares every name in half of the files that ship, so those are its input.
+    // `names-in-javascript.system.test.ts` reads ESLint's own files, which its version decides.
     "@vibe-agent-toolkit/resources#test:system": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/cli#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/*/src/**",
+        "$TURBO_ROOT$/packages/*/eslint/**",
+        "!$TURBO_ROOT$/packages/*/src/vendor/**",
+        "!$TURBO_ROOT$/packages/{dev-tools,lab}/**",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "$TURBO_ROOT$/packages/{schema,utils,resources}/tsconfig.json",
+        "$TURBO_ROOT$/node_modules/eslint/package.json"
+      ],
       "outputs": [],
       "cache": true,
       "env": ["VAT_TEST_SHARD"]
@@ -459,6 +471,21 @@
     // counter (`lab/dist/facets/io/counter.cjs`).
     "@vibe-agent-toolkit/resources#test:integration": {
       "dependsOn": ["^build", "build", "@vibe-agent-toolkit/lab#build"],
+      "outputs": [],
+      "cache": true,
+      "env": ["CI", "VAT_TEST_SHARD"]
+    },
+    // vibe-agent-toolkit: `readme-blocks.integration.test.ts` compiles the `ts` blocks of every published
+    // README against each package's built types. `^build` orders the cli's closure; the two edges order
+    // the published packages outside it. A new one left out of here fails a cold run: its module is not found.
+    "vibe-agent-toolkit#test:integration": {
+      "dependsOn": ["^build", "build", "@vibe-agent-toolkit/rag-lancedb#build", "@vibe-agent-toolkit/resource-compiler#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/*/README.md",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/dev-tools/src/workspace-graph.ts"
+      ],
       "outputs": [],
       "cache": true,
       "env": ["CI", "VAT_TEST_SHARD"]

@@ -46,7 +46,7 @@ import {
 } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { computeContentKey, type KeyedContent, keyContent } from '../src/content-key.js';
+import { computeContentKey, type KeyedContent } from '../src/content-key.js';
 import { parseHtmlContent } from '../src/html-link-parser.js';
 import { type ParseResult, parseMarkdownContent } from '../src/link-parser.js';
 import type { DocumentParserKind } from '../src/mime-type.js';
@@ -84,8 +84,10 @@ import {
   __writeParseTimingDumpForTest,
   type ParseTimingDump,
 } from '../src/parse-timing.js';
+import { testKeyed } from '../src/testing/test-content-key.js';
 
-import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled, tsOnPool } from './helpers/ts-nesting.js';
+import { dataOnPool, tsOnPool } from './helpers/row-set-jobs.js';
+import { BRACKET_NESTINGS, CONFIGURED_NESTING, firstRefusal, nested, settled } from './helpers/ts-nesting.js';
 import { missingCache } from './parse-dispatcher-fixture.js';
 import { limitStoppedAt, sharedPool, TIGHT_LIMITS } from './parse-limit-fixtures.js';
 import { stubParkingMachine, widestLiveWorkerThreads, workerThreadCount } from './test-helpers.js';
@@ -727,6 +729,20 @@ describe('who threw a failure', () => {
     expect(outcome).toMatchObject({ name: 'TypeError', message: 'bad bytes', code: 'ERR_X' });
   });
 
+  it.each([
+    ['ends the thread of one the parser threw', ', fromDocument: true', 2],
+    ['keeps the thread of any other', '', 1],
+  ])('%s', async (_what, brand, threads) => {
+    await seedWorkerEntry(failingWith(`{ name: 'Error', message: 'thrown'${brand} }`));
+    const pool = trackedPool(1);
+    const before = readWorkCounters()['io.process.threads'];
+
+    const outcomes = [await outcomeOf(pool, '# a\n'), await outcomeOf(pool, '# b\n')];
+
+    expect(outcomes.map((outcome) => (outcome as Error).message)).toStrictEqual(['thrown', 'thrown']);
+    expect(readWorkCounters()['io.process.threads'] - before).toBe(threads);
+  });
+
   it('never revives an unbranded failure as the parser\'s', async () => {
     await seedWorkerEntry(failingWith("{ name: 'Error', message: 'could not post the reply' }"));
     const pool = trackedPool(1);
@@ -981,7 +997,7 @@ function blockUntil(done: () => boolean): void {
 
 describe('a thread that dies holding a row-set job', () => {
   it.each([
-    ['data', (pool: ParsePool): Promise<unknown> => pool.dataRows('json', '{"a": 1}', 8, false)],
+    ['data', (pool: ParsePool): Promise<unknown> => dataOnPool(pool, '{"a": 1}')],
     ['ts', (pool: ParsePool): Promise<unknown> => tsOnPool(pool, "import './a';\n")],
   ])('refuses a %s job as a worker death, never as the document\'s defect', async (_type, job) => {
     // Says its module loaded (so the death is the job's, not a broken install's), then exits — as a
@@ -1241,7 +1257,7 @@ function scriptedHeap(script: (bounds: HeapBounds, youngMb: number) => number[],
       const geometry = workerHeapGeometry(this.resourceLimits, v8HeapFlags(process.env['NODE_OPTIONS'], process.execArgv));
       const youngMb = geometry.youngMb;
       const limitBytes = ceiling === 'as-read' ? stats.heap_size_limit : (ceiling.ceilingMb + youngMb) * BYTES_PER_MIB;
-      if (loading(this)) return { ...stats, heap_size_limit: limitBytes, used_heap_size: 0 };
+      if (loading(this)) return { ...stats, heap_size_limit: limitBytes, used_heap_size: 0, external_memory: 0 };
       if (read === undefined) {
         read = heapBounds({ heap_size_limit: limitBytes }, geometry, resolveParseLimits(undefined).heapMb);
         try {
@@ -1255,7 +1271,7 @@ function scriptedHeap(script: (bounds: HeapBounds, youngMb: number) => number[],
       }
       const usedBytes = undecided === undefined ? (usedMb[Math.min(served, usedMb.length - 1)] ?? 0) * BYTES_PER_MIB : limitBytes;
       served += 1;
-      return { ...stats, heap_size_limit: limitBytes, used_heap_size: usedBytes };
+      return { ...stats, heap_size_limit: limitBytes, used_heap_size: usedBytes, external_memory: 0 };
     });
   });
   return { served: () => served, bounds: () => read, undecided: () => undecided };
@@ -1682,7 +1698,7 @@ async function seedScriptedHeapEntry(preamble: readonly string[] = []): Promise<
     'const read = v8.getHeapStatistics;',
     `const ceilingBytes = (${String(UNFLAGGED.ceilingMb)} + (resourceLimits.maxYoungGenerationSizeMb ?? 0)) * ${String(BYTES_PER_MIB)};`,
     'let usedBytes;',
-    'v8.getHeapStatistics = () => ({ ...read(), heap_size_limit: ceilingBytes, ...(usedBytes === undefined ? {} : { used_heap_size: usedBytes }) });',
+    'v8.getHeapStatistics = () => ({ ...read(), heap_size_limit: ceilingBytes, ...(usedBytes === undefined ? {} : { used_heap_size: usedBytes, external_memory: 0 }) });',
     'const held = new Set();',
     'const checkHeld = new Set();',
     'const answerLate = new Set();',
@@ -2603,7 +2619,7 @@ describe('a run whose expensive documents come last', () => {
     const { widest } = await widestLiveWorkerThreads(() => driveInOrder(
       documents,
       dispatcher,
-      (content) => dispatcher.parse(keyContent(content, 'markdown')),
+      (content) => dispatcher.parse(testKeyed(content, 'markdown')),
       ({ content }) => {
         emitted.push(content);
         widths.push(dispatcher.width);
@@ -2710,7 +2726,7 @@ describe('a thread that dies uncontrolled', () => {
 });
 
 /** A heap read small enough that the thread it is taken from may be parked. */
-const PARKABLE_HEAP_READ = { ...getHeapStatistics(), used_heap_size: BYTES_PER_MIB };
+const PARKABLE_HEAP_READ = { ...getHeapStatistics(), used_heap_size: BYTES_PER_MIB, external_memory: 0 };
 
 /**
  * Shut a pool down while a dead thread's `exit` is held, and count what it parked by the time it
@@ -3478,7 +3494,10 @@ function markdownDocuments(dump: ParseTimingDump, index: number): number {
 }
 
 describe('the parse-timing seam', () => {
-  it('reports a worker thread’s counters to the parent, which writes the only dump', async () => {
+  it.each([
+    ['', 0],
+    [', a thread the pool ended after an overflow included', 1],
+  ])('reports a worker thread’s counters to the parent, which writes the only dump%s', async (_what, overflows) => {
     const directory = await fs.mkdtemp(safePath.join(normalizedTmpdir(), 'vat-pool-timing-'));
     const previous = process.env['VAT_PARSE_TIMING'];
     // The worker reads this at ITS module load, from the copy of `process.env`
@@ -3492,8 +3511,10 @@ describe('the parse-timing seam', () => {
 
     try {
       stubParkingMachine();
-      const pool = createParsePool({ size: 1 });
+      const pool = createParsePool({ size: 1, limits: TIGHT_LIMITS });
       await pool.parse('markdown', MARKDOWN_RICH, Buffer.byteLength(MARKDOWN_RICH));
+      const deep = `${'!'.repeat(100_000)}a;`;
+      for (let each = 0; each < overflows; each += 1) expect(await limitStoppedAt(pool.rowSets({ parser: 'ts', variant: 'ts', consumers: ['ts'] }, deep, deep.length, false))).toBe('stackMb');
       await pool.shutdown();
       // A timed run parks nothing: a parked thread's counters would reach no dump.
       expect(__parkedParseWorkerCountForTest()).toBe(0);

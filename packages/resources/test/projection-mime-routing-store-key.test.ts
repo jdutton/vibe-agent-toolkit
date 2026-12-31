@@ -35,6 +35,8 @@ import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache, type RunMembe
 import { ContributorRegistry } from '../src/projection/contributor.js';
 import { FilesystemExtentContributor } from '../src/projection/contributors/filesystem-extent.js';
 import { crawlSourceFor } from '../src/projection/crawl-source.js';
+import { credentialsListDigest } from '../src/projection/data-credential-files.js';
+import { canonicalJson } from '../src/projection/digest.js';
 import { CONTENT_PARSING_SKIP, populate, type PopulateOptions } from '../src/projection/merge.js';
 import { createCollectionMimeResolver } from '../src/projection/router.js';
 import type {
@@ -126,6 +128,11 @@ class KeyRecordingStore implements FactStore {
 
   /** @returns Never: no arm here reads data rows */
   readRowSets(): never {
+    throw new Error('no arm reads the row-set tier');
+  }
+
+  /** @returns Never: no arm here has a map */
+  readMapRowSets(): never {
     throw new Error('no arm reads the row-set tier');
   }
 
@@ -303,12 +310,22 @@ describe('the projection store key and the input cap', () => {
 });
 
 describe('the routing fingerprint itself', () => {
-  it('is the named constant when nothing declares a type', () => {
+  it('says in words that nothing declares a type, and carries the credentials list', () => {
     // Pinned as a VALUE, not merely as "equal to the empty case", so a store key
-    // someone is debugging carries a legible reason rather than a hash of
-    // nothing. Both spellings of "no declarations" reach it.
-    expect(createCollectionMimeResolver(undefined).fingerprint).toBe(NO_DECLARED_MIME_TYPES);
-    expect(createCollectionMimeResolver({}).fingerprint).toBe(NO_DECLARED_MIME_TYPES);
+    // someone is debugging carries a legible reason. Both spellings of "no declarations" reach it.
+    const fingerprint = canonicalJson({ declared: NO_DECLARED_MIME_TYPES, credentialsList: credentialsListDigest() });
+
+    expect(createCollectionMimeResolver(undefined, undefined).fingerprint).toBe(fingerprint);
+    expect(createCollectionMimeResolver({}, undefined).fingerprint).toBe(fingerprint);
+  });
+
+  it('is another one for a list with another glob, stance or order, and not for another description', () => {
+    const kind = { globs: ['**/.env'], what: 'a', stance: 'refuse' } as const;
+    const other = { ...kind, globs: ['**/.npmrc'] };
+    const digests = [[kind], [{ ...kind, globs: ['**/.env', '**/.envrc'] }], [{ ...kind, stance: 'ini' as const }], [kind, other], [other, kind]].map((kinds) => credentialsListDigest(kinds));
+
+    expect(new Set(digests).size).toBe(digests.length);
+    expect(credentialsListDigest([{ ...kind, what: 'b' }])).toBe(digests[0]);
   });
 
   it('preserves declaration ORDER, because order decides which conflict is named', () => {
@@ -319,11 +336,11 @@ describe('the routing fingerprint itself', () => {
     const first = createCollectionMimeResolver({
       a: { include: [TS_GLOB], mimeType: AS_PROSE },
       b: { include: [TS_GLOB], mimeType: AS_PLAIN },
-    });
+    }, undefined);
     const reversed = createCollectionMimeResolver({
       b: { include: [TS_GLOB], mimeType: AS_PLAIN },
       a: { include: [TS_GLOB], mimeType: AS_PROSE },
-    });
+    }, undefined);
 
     expect(first.fingerprint).not.toBe(reversed.fingerprint);
   });

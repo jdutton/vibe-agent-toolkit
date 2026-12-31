@@ -105,7 +105,7 @@ export function gateOptionsFor(
     debug: request.debug,
     cores,
     childHomeKey: RunPopulation.homeKey([]),
-    routing: parseRoutingFor(request.config, run.population.root),
+    routing: parseRoutingFor(request.config, run.population.root, run.population.content.rootOf(run.population.root)),
   };
 }
 

@@ -200,7 +200,7 @@ describe('the lens registry against the derived relations', () => {
  * @returns The lens
  */
 function lensReturning(rows: LensRows, population: LensEvaluation['population'] = null): ProjectionLens {
-  return { name: 'stub', relations: ['edges', 'edgeResolutions'], evaluate: () => ({ rows, population }) };
+  return { name: 'stub', relations: ['edges', 'edgeResolutions'], readsDocuments: true, evaluate: () => ({ rows, population }) };
 }
 
 describe('evaluateLens', () => {
@@ -223,7 +223,7 @@ describe('evaluateLens', () => {
   });
 
   it('hands back a lens\'s refusal as it is, with no rows to check', async () => {
-    const refusing: ProjectionLens = { name: 'stub', relations: ['edges'], evaluate: () => ({ refused: 'no base', refusal: 'USAGE_INVALID' }) };
+    const refusing: ProjectionLens = { name: 'stub', relations: ['edges'], readsDocuments: true, evaluate: () => ({ refused: 'no base', refusal: 'USAGE_INVALID' }) };
     await expect(evaluateLens(refusing, input)).resolves.toStrictEqual({ refused: 'no base', refusal: 'USAGE_INVALID' });
   });
 

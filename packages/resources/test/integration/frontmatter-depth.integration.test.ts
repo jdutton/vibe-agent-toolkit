@@ -30,6 +30,7 @@ import type { ParseResult } from '../../src/link-parser.js';
 import { ParseCache } from '../../src/parse-cache.js';
 import { ParseDispatcher, type ParsePoolPolicy } from '../../src/parse-dispatcher.js';
 import { isParseLimitError, type ParseLimitError } from '../../src/parse-limits.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { countFilesUnder, setupSubdirTestSuite } from '../test-helpers.js';
 
 const suite = setupSubdirTestSuite('vat-frontmatter-depth-');
@@ -59,7 +60,7 @@ function depthOf(value: unknown): number {
 async function keyedDocument(name: string, content: string): Promise<ParsableContent> {
   const path = safePath.join(suite.tempDir, name);
   await writeFile(path, content, 'utf-8');
-  const keyed = await readContentWithKey(path, 'markdown', null);
+  const keyed = await readContentWithKey(testDecision(path, 'markdown'), null);
   if (!isParsableContent(keyed)) throw new Error('a markdown document routed to no parser');
   return keyed;
 }

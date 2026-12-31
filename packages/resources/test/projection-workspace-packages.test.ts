@@ -8,9 +8,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { type RowSetDemand, type DataStageResult } from '../src/projection/data-stage.js';
+import type { DataStageResult } from '../src/projection/data-stage.js';
 import { isStoredRowsEvicted } from '../src/projection/query-projection.js';
 import { dataRoutingFor } from '../src/projection/router.js';
+import type { RowSetDemand } from '../src/projection/row-set-instances.js';
 import { runStoredReads } from '../src/projection/stored-reads.js';
 
 import { FakeFactStore, WIDE_STORE_BUDGETS } from './fake-fact-store.js';

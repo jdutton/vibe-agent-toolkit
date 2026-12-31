@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { declaredTypeScriptVersion } from '../helpers/declared-typescript-version.js';
 
 import {
+  commentsReadWhenFull,
   declaredProbeResult,
   expectProbeLoadsDeclaredVersion,
   importedShape,
@@ -46,6 +47,13 @@ describe('the vendored TypeScript, loaded from the build by plain node', () => {
   it('loads through the built loader inside a worker_threads worker, at the declared version, and parses', () => {
     expectProbeLoadsDeclaredVersion(BUILT_LOADER, 'worker');
   });
+});
+
+it('compiles no regular expression for a comment that it reads where the stack is full', () => {
+  const { read, RangeError: full, SyntaxError: compiled } = commentsReadWhenFull(BUILT_LOADER);
+  expect(compiled).toBe(0);
+  expect(full).toBeGreaterThan(0);
+  expect(read).toBeGreaterThan(0);
 });
 
 describe('positive control: the file\'s extension decides whether it loads at all', () => {

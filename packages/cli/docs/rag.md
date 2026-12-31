@@ -58,6 +58,8 @@ vat rag clear
 
 A `RAG_METADATA_NOT_STORED` warning names a metadata field a document is indexed without, because the metadata schema does not accept its value or a required one is absent; a `RAG_CHUNKING_CONFIG_ADJUSTED` warning says the chunk budget was adjusted. Neither changes the exit code.
 
+**Files that hold credentials are not indexed.** A document on the credentials list (`.env.md`, anything in a `.ssh` folder; the list is under [`DATA_CREDENTIAL_FILE_NOT_ROUTED`](../../../docs/validation-codes.md#data_credential_file_not_routed)) is left out, counted in `resourcesWithheld` and named by a `RAG_DOCUMENT_WITHHELD` warning, which does not change the exit code. An index built by an earlier version may hold its text: the next `vat rag index` removes the rows, but LanceDB keeps the old versions on disk, so run `vat rag clear` and index again.
+
 **Output:** the report envelope as YAML on stdout (schema `packages/cli/schemas/rag-index.json`). `examined` counts the files submitted, read or not; `data` holds the counters.
 
 **Example:**
@@ -79,6 +81,7 @@ vat rag index docs/
 #   resourcesSkipped: 0
 #   resourcesEmpty: 0      # frontmatter-only or blank files: counted, not stored
 #   resourcesUpdated: 0
+#   resourcesWithheld: 0   # on the credentials list: left out, each a warning
 #   chunksCreated: 48
 #   chunksDeleted: 0
 ```
@@ -513,6 +516,7 @@ data:
   resourcesIndexed: 2
   resourcesSkipped: 0
   resourcesEmpty: 0
+  resourcesWithheld: 0
   resourcesUpdated: 0
   chunksCreated: 2
   chunksDeleted: 0

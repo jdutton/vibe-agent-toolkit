@@ -277,6 +277,8 @@ function refusedIssue(refused: NonNullable<SkillsPackageReportInput['refused']>)
     : packagingFailedIssue(refused.message, refused.location, 're-run vat skills package', refused.thrown);
 }
 
+const isLeftUnread = ({ code }: ValidationIssue): boolean => code === 'DOCUMENT_WITHHELD';
+
 /**
  * THE document of one run. `examined` is the one skill; every validation
  * finding is published whatever its severity, so the status is the literal
@@ -284,10 +286,12 @@ function refusedIssue(refused: NonNullable<SkillsPackageReportInput['refused']>)
  * block (no `--strict`), an error does.
  */
 export function buildSkillsPackageReport(input: SkillsPackageReportInput): Report<SkillsPackageData> {
+  const isNamed = new Set(input.validation.issues.filter(isLeftUnread).map(({ location }) => location));
   const issues = [
     ...input.validation.issues,
     ...(input.refused === undefined ? [] : [refusedIssue(input.refused)]),
-    ...input.runFindings,
+    // The gate and the packager each name a document left unread: once a report.
+    ...input.runFindings.filter((issue) => !isLeftUnread(issue) || !isNamed.has(issue.location)),
   ];
   return buildReport({ examined: 1, findings: toFindings(issues), data: input.data, gate: PACKAGE_GATE });
 }
@@ -507,7 +511,8 @@ async function packageAndReport(
     return buildSkillsPackageReport({
       validation,
       data: { skill: result.skill.name, version: result.skill.version ?? null, outputPath: reportPath(result.outputPath), dryRun: false },
-      runFindings: leftovers,
+      // The packager would rewrite an HTML page, which the gate follows no link into: it names one the gate did not.
+      runFindings: [...collectPostBuildIssues(result).filter(isLeftUnread), ...leftovers],
     });
   } catch (error) {
     if (isVatError(error, SKILL_PACKAGE_CHECKS_FAILED_CODE)) return failedChecksReport(error as SkillPackageChecksFailedError, validation, logger);

@@ -187,7 +187,9 @@ Checks bound:
   The checks phase runs the supervised child of 'vat resources check' under
   that command's default bound: the child is killed after ${DEFAULT_BUDGET_SECONDS}s WITHOUT
   PROGRESS (each check finishing resets it; the population reports only when it
-  finishes, so for the population it is a total bound). This release has no
+  finishes, so for the population it is a total bound, except that a run reports
+  each file a map runs on, and each file it computes once it finds its cache
+  failed, or too full for the rows of data and TypeScript files). This release has no
   way to give 'vat validate' more time. 'vat resources check --budget <seconds>'
   runs the same checks on their own with a larger bound, so they can pass
   there, but that does not make 'vat validate' pass.
@@ -307,7 +309,7 @@ export function selectValidateSurfaces(
 /**
  * Run every surface inside ONE run (`withRunContext`): one projection-store
  * scope, so the in-process lanes share one database and one `git write-tree`,
- * and one run population, so each file is read, keyed, parsed and admitted once
+ * and one run population, so each file is keyed and admitted once
  * for both in-process phases. The measurement, and why the hoist is admissible
  * here and nowhere else, are in `docs/architecture/resource-scanning-and-caching.md` §3.7.
  *

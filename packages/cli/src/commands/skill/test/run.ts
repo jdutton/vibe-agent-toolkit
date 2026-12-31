@@ -48,6 +48,7 @@ import {
 import { CommandRefusalError, errorMessageOf, refusalCodeOf } from '../../../utils/command-refusal.js';
 import { loadConfig, loadConfigCached } from '../../../utils/config-loader.js';
 import { endWithRefusal, endWithReport, leftoverIssueOf, NOTHING_FINISHED } from '../../../utils/document-writer.js';
+import { formatIssueLines } from '../../../utils/issue-rendering.js';
 import { collectRepeated } from '../../../utils/repeatable-option.js';
 import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
 import { isSkillPublished } from '../../../utils/skill-packaging-config.js';
@@ -1008,11 +1009,12 @@ async function runDeclaredSkillBuild(ref: BuildableReference): Promise<void> {
     );
     // One run per build, rooted at the skill's declaring project, as `vat skills build` is.
     // What the package writes is planned inside `packageSkill`, whose crawls pass it.
-    await withRunContext({ verb: VERB, projectionStore: 'on-demand', root: ref.configRoot, tree: 'writes', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
+    const { postBuildIssues = [] } = await withRunContext({ verb: VERB, projectionStore: 'on-demand', root: ref.configRoot, tree: 'writes', outputs: [], homeSettledListener: NO_HOME_SETTLED_LISTENER }, (run) =>
       packageSkill(ref.sourcePath, { ...options, registries: runSkillRegistries(run) }),
     ).catch((error: unknown) => {
       throw asPackagerRefusal(error);
     });
+    for (const issue of postBuildIssues.filter(({ code }) => code === 'DOCUMENT_WITHHELD')) process.stderr.write(`${formatIssueLines(issue).join('\n')}\n`);
     return;
   }
   // This run built no `dist/skills` of its own: the pool the marketplace copies in is an input.

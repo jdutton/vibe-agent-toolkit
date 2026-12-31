@@ -465,7 +465,7 @@ const SUPERVISED_WARNED = { code: 'CUSTOM:warn-a' as const, severity: 'warning' 
 const SUPERVISED_REPORT = buildCheckOutputData({
   root: '/corpus',
   durationMs: 200,
-  populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], membersEnumerated: 1 },
+  populated: { population: 'store', lensPopulation: 'none', populationMs: 100, lensMs: 0, lensesEvaluated: [], maps: {}, reduces: {}, membersEnumerated: 1 },
   issues: [SUPERVISED_WARNED],
   costs: [],
 });

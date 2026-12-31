@@ -26,7 +26,7 @@ export type RAGStats = z.infer<typeof RAGStatsSchema>;
 const count = (description: string) => z.int().nonnegative().describe(description);
 
 const IndexWarningSchema = z.strictObject({
-  code: z.enum(['RAG_CHUNKING_CONFIG_ADJUSTED', 'RAG_METADATA_NOT_STORED']).describe('Which finding it is: the provider adjusted or doubts its own configuration, or a document is indexed without a metadata field'),
+  code: z.enum(['RAG_CHUNKING_CONFIG_ADJUSTED', 'RAG_METADATA_NOT_STORED', 'RAG_DOCUMENT_WITHHELD']).describe('Which finding it is: the provider adjusted or doubts its own configuration, a document is indexed without a metadata field, or one is left out for being on the credentials list'),
   message: z.string().describe('What happened'),
   resourceId: z.string().optional().describe('Resource ID it is about; absent when it is about the whole run'),
 });
@@ -44,8 +44,8 @@ export type IndexWarning = z.infer<typeof IndexWarningSchema>;
  * their descriptions and the published JSON Schema cannot drift apart.
  *
  * Every resource in the batch lands in exactly one of `resourcesIndexed`,
- * `resourcesSkipped`, `resourcesEmpty` or `errors`. `resourcesUpdated` is not a
- * fifth bucket: it counts resources whose previous chunks were deleted because
+ * `resourcesSkipped`, `resourcesEmpty`, `resourcesWithheld` or `errors`. `resourcesUpdated` is not a
+ * bucket: it counts resources whose previous chunks were deleted because
  * their content changed, and each of those is ALSO indexed (new chunks written)
  * or empty (the new content has no prose).
  *
@@ -57,8 +57,9 @@ export const IndexResultSchema = z.strictObject({
   resourcesSkipped: count('Resources left untouched because their content hash matched the index'),
   resourcesUpdated: count('Resources whose previous chunks were deleted because their content changed; each is also counted in resourcesIndexed or resourcesEmpty'),
   resourcesEmpty: count('Resources that chunked to nothing (frontmatter-only or blank); not an error, not indexed, and not skipped'),
+  resourcesWithheld: count('Resources left out for being on the list of files that hold credentials; each is one RAG_DOCUMENT_WITHHELD warning'),
   chunksCreated: count('Chunks written this run'),
-  chunksDeleted: count('Chunks removed this run, all belonging to resourcesUpdated'),
+  chunksDeleted: count('Chunks removed this run, all belonging to resourcesUpdated or resourcesWithheld'),
   durationMs: count('Wall-clock time for the whole batch, in milliseconds'),
   errors: z.array(z.strictObject({
     resourceId: z.string().describe('Resource ID that failed'),

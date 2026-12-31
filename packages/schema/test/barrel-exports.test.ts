@@ -104,6 +104,13 @@ describe('@vibe-agent-toolkit/schema — the `.` barrel export surface', () => {
 /** The whole of `./exit-code`, which the root mirrors: a process that only needs an exit code loads no Zod. */
 const EXIT_CODE_EXPORTS = ['ExitCode', 'errorDiagnostics', 'exitCodeForReport', 'exitCodeOfChild', 'installLastResortExit', 'isExitCode'];
 
+describe('@vibe-agent-toolkit/schema — the entries for a module an adopter writes', () => {
+  it('export the declaration schema and the comparison with config, and types that load nothing', async () => {
+    expect(findBarrelDrift(await import('../src/module-parameters.js'), ['AdopterNameSchema', 'OneOfSchema', 'ParameterSpecsSchema', 'ReadColumnSchema', 'readParameters'])).toEqual({ added: [], removed: [], unsorted: [] });
+    expect(findBarrelDrift(await import('../src/module-types.js'), [])).toEqual({ added: [], removed: [], unsorted: [] });
+  });
+});
+
 describe('@vibe-agent-toolkit/schema/exit-code', () => {
   it('exports exactly the recorded set, each the very value the root exports', async () => {
     const entry: Record<string, unknown> = await import('../src/exit-code.js');

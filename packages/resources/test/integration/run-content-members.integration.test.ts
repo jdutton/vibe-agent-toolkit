@@ -27,6 +27,7 @@ import { NO_GIT_MEMBERS, POPULATION_PARSE_LIMITS, RunContentCache, type RunMembe
 import { populate } from '../../src/projection/merge.js';
 import { collectRealization } from '../../src/projection/realizations.js';
 import { type PopulationRun, withPopulationRun } from '../../src/projection/run-population.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 import { dataStageOverCache } from '../helpers/data-stage-over-cache.js';
 import { filesystemExtentRegistry } from '../helpers/filesystem-population.js';
@@ -122,7 +123,7 @@ describe('RunContentCache over members', () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(treeMembers());
 
-    const key = await cache.key(safePath.join(dir, DOC), 'markdown');
+    const key = await cache.key(testDecision(safePath.join(dir, DOC), 'markdown'));
 
     expect(key).toBe(formatContentKey({ parserKind: 'markdown', keyKind: 'git-sha1', hex: oidOf(DOC) }));
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
@@ -133,24 +134,68 @@ describe('RunContentCache over members', () => {
     const cache = new RunContentCache(treeMembers());
     const path = safePath.join(dir, DOC);
 
-    const key = await cache.key(path, 'markdown');
-    const keyed = await cache.read(path, 'markdown');
+    const key = await cache.key(testDecision(path, 'markdown'));
+    const keyed = await cache.read(testDecision(path, 'markdown'));
 
     expect(keyed.key).toBe(key);
     expect(keyed.content).toBe(LF_TEXT);
     expect(keyed.byteLength).toBe(LF_TEXT.length);
-    expect(await cache.read(path, 'markdown')).toBe(keyed);
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 1, refused: 0 });
   });
 
-  it('reads one object once for every path that holds it, each read keyed and held at its own path', async () => {
+  it('holds no member\'s text once its read settles, and answers a later ask the same from git, never from disk', async () => {
+    committed({ [DOC]: LF_TEXT });
+    const cache = new RunContentCache(treeMembers());
+    const path = safePath.join(dir, DOC);
+
+    const first = await cache.read(testDecision(path, 'markdown'));
+    expect(cache.stats).toMatchObject({ entries: 0, bytesHeld: 0 });
+    writeFileSync(path, 'rewritten during the run\n');
+
+    await expect(cache.read(testDecision(path, 'markdown'))).resolves.toStrictEqual(first);
+    expect(cache.stats).toMatchObject({ entries: 0, bytesHeld: 0 });
+    expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 2, refused: 0 });
+  });
+
+  it('holds the text of a file git does not hold, whose bytes nothing else could give again', async () => {
+    committed({ [DOC]: LF_TEXT, '.gitignore': 'ignored.md\n', 'ignored.md': '# ignored\n' });
+    const cache = new RunContentCache(treeMembers());
+    const ignored = safePath.join(dir, 'ignored.md');
+
+    await cache.read(testDecision(safePath.join(dir, DOC), 'markdown'));
+    const first = await cache.read(testDecision(ignored, 'markdown'));
+    writeFileSync(ignored, 'rewritten during the run\n');
+
+    expect(await cache.read(testDecision(ignored, 'markdown'))).toBe(first);
+    expect(cache.stats).toMatchObject({ entries: 1, bytesHeld: '# ignored\n'.length });
+    expect(readCounts()).toStrictEqual({ read: 1, hashed: 1, gitRead: 1, refused: 0 });
+  });
+
+  it('gives a member\'s undecoded bytes with its read, each time, though it holds neither', async () => {
+    const bytes = Buffer.from('\uFEFF# marked\n', 'utf-8');
+    git(dir, 'init', '-q');
+    writeFileSync(safePath.join(dir, DOC), bytes);
+    git(dir, 'add', '-A');
+    const cache = new RunContentCache(treeMembers());
+
+    for (const ask of ['first', 'second']) {
+      const read = await cache.readWithBytes(testDecision(safePath.join(dir, DOC), 'markdown'));
+      expect(Buffer.from(read.bytes ?? []).equals(bytes), ask).toBe(true);
+      expect(read.keyed.content, ask).toBe('# marked\n');
+    }
+    expect(cache.stats).toMatchObject({ entries: 0, bytesHeld: 0 });
+  });
+
+  it('reads one object once for the lanes that ask for it together, at every path that holds it', async () => {
     committed({ 'a/package.json': LF_TEXT, 'b/tsconfig.json': LF_TEXT });
     const cache = new RunContentCache(treeMembers());
 
-    const first = await cache.read(safePath.join(dir, 'a/package.json'), 'none');
-    const second = await cache.read(safePath.join(dir, 'b/tsconfig.json'), 'none');
+    const [first, second] = await Promise.all([
+      cache.read(testDecision(safePath.join(dir, 'a/package.json'), 'none')),
+      cache.read(testDecision(safePath.join(dir, 'b/tsconfig.json'), 'none')),
+    ]);
 
-    expect(second.key).toBe(first.key);
+    expect(second).toBe(first);
     expect(second.content).toBe(LF_TEXT);
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 1, refused: 0 });
   });
@@ -164,13 +209,13 @@ describe('RunContentCache over members', () => {
     git(dir, 'commit', '-qm', 'init');
     const cache = new RunContentCache(treeMembers());
 
-    await expect(cache.key(big, 'markdown')).rejects.toMatchObject({ limit: 'inputBytes' });
-    await expect(cache.read(big, 'markdown')).rejects.toMatchObject({ limit: 'inputBytes' });
-    await expect(cache.key(big, 'markdown')).rejects.toMatchObject({ limit: 'inputBytes' });
+    await expect(cache.key(testDecision(big, 'markdown'))).rejects.toMatchObject({ limit: 'inputBytes' });
+    await expect(cache.read(testDecision(big, 'markdown'))).rejects.toMatchObject({ limit: 'inputBytes' });
+    await expect(cache.key(testDecision(big, 'markdown'))).rejects.toMatchObject({ limit: 'inputBytes' });
 
     expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 1 });
     // A kind no parser reads is never held to the cap: its key is the object name.
-    await expect(cache.key(big, 'none')).resolves.toBe(`none.git-sha1.${oidOf('big.md')}`);
+    await expect(cache.key(testDecision(big, 'none'))).resolves.toBe(`none.git-sha1.${oidOf('big.md')}`);
   });
 
   // Every route that meets a missing object refuses the run the same way: the error reaches the
@@ -190,10 +235,10 @@ describe('RunContentCache over members', () => {
     ])));
 
     expect(asked, 'only the members under the root asked about').toStrictEqual([[markdownKey('sub/other.md')]]);
-    expect(await cache.key(safePath.join(dir, held), 'markdown')).toBe(markdownKey(held));
-    await expect(cache.key(safePath.join(dir, oversize), 'markdown'), 'refused by its stored size').rejects.toThrow();
+    expect(await cache.key(testDecision(safePath.join(dir, held), 'markdown'))).toBe(markdownKey(held));
+    await expect(cache.key(testDecision(safePath.join(dir, oversize), 'markdown')), 'refused by its stored size').rejects.toThrow();
     expect(readWorkCounters()['content.gitSized'], 'neither held object is sized').toBe(0);
-    await cache.key(safePath.join(dir, DOC), 'markdown');
+    await cache.key(testDecision(safePath.join(dir, DOC), 'markdown'));
     expect(readWorkCounters()['content.gitSized'], 'the new one is').toBe(1);
     expect(readWorkCounters()['fs.stat'], 'one open per file, held or not').toBe(3);
   });
@@ -204,7 +249,7 @@ describe('RunContentCache over members', () => {
 
     await cache.learnSizes(dir, () => 'markdown', () => Promise.reject(new Error('the store was asked')));
 
-    expect(await cache.key(safePath.join(dir, DOC), 'markdown')).toBe(computeContentKey(Buffer.from(LF_TEXT), 'markdown'));
+    expect(await cache.key(testDecision(safePath.join(dir, DOC), 'markdown'))).toBe(computeContentKey(Buffer.from(LF_TEXT), 'markdown'));
   });
 
   it('refuses the run when a member\'s object is missing, keying it eagerly', async () => {
@@ -225,7 +270,7 @@ describe('RunContentCache over members', () => {
       realizations: [realization],
       cache,
       demand: { tables: ['dataFiles'], dataRoutes: true, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: false, tsResolve: false },
-      extractor: { dataRows: () => Promise.reject(new Error('nothing is extracted')), tsRows: () => Promise.reject(new Error('nothing is extracted')) },
+      extractor: { rowSets: () => Promise.reject(new Error('nothing is extracted')) },
     })).rejects.toSatisfy((error) => isVatError(error, GitObjectMissingError.code));
   });
 
@@ -239,8 +284,8 @@ describe('RunContentCache over members', () => {
     try {
       const cache = new RunContentCache({ root: dir, resolve: () => members });
 
-      await expect(cache.key(path, 'markdown')).rejects.toMatchObject({ code: 'EACCES' });
-      await expect(cache.read(path, 'markdown')).rejects.toMatchObject({ code: 'EACCES' });
+      await expect(cache.key(testDecision(path, 'markdown'))).rejects.toMatchObject({ code: 'EACCES' });
+      await expect(cache.read(testDecision(path, 'markdown'))).rejects.toMatchObject({ code: 'EACCES' });
       // One probe for both asks, and no byte read from disk or from git.
       expect(readWorkCounters()['fs.stat']).toBe(1);
       expect(readCounts()).toStrictEqual({ read: 0, hashed: 0, gitRead: 0, refused: 0 });
@@ -256,14 +301,14 @@ describe('RunContentCache over members', () => {
     rmSync(path);
     const cache = new RunContentCache({ root: dir, resolve: () => members });
 
-    await expectOpenRefused(() => cache.key(path, 'markdown'), () => cache.read(path, 'markdown'));
+    await expectOpenRefused(() => cache.key(testDecision(path, 'markdown')), () => cache.read(testDecision(path, 'markdown')));
   });
 
   it('reads and hashes from disk, exactly as before, with no members', async () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(NO_GIT_MEMBERS);
 
-    const key = await cache.key(safePath.join(dir, DOC), 'markdown');
+    const key = await cache.key(testDecision(safePath.join(dir, DOC), 'markdown'));
 
     expect(readCounts()).toStrictEqual({ read: 1, hashed: 1, gitRead: 0, refused: 0 });
     expect(cache.stats.misses).toBe(1);
@@ -274,24 +319,24 @@ describe('RunContentCache over members', () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(treeMembers());
 
-    await cache.key(safePath.join(dir, DOC), 'markdown');
+    await cache.key(testDecision(safePath.join(dir, DOC), 'markdown'));
     plantFiles(dir, { 'later.md': '# after the snapshot\n' });
-    const key = await cache.key(safePath.join(dir, 'later.md'), 'markdown');
+    const key = await cache.key(testDecision(safePath.join(dir, 'later.md'), 'markdown'));
 
     expect(key).toBe(computeContentKey(Buffer.from('# after the snapshot\n'), 'markdown'));
   });
 });
 
 describe('RunContentCache stats over members', () => {
-  it('counts a member read from git as a miss, as a disk read is, and its second ask as a hit', async () => {
+  it('counts each read of a member from git as a miss: it is held for none to be a hit', async () => {
     committed({ [DOC]: LF_TEXT });
     const cache = new RunContentCache(treeMembers());
 
-    await cache.read(safePath.join(dir, DOC), 'markdown');
-    await cache.read(safePath.join(dir, DOC), 'markdown');
+    await cache.read(testDecision(safePath.join(dir, DOC), 'markdown'));
+    await cache.read(testDecision(safePath.join(dir, DOC), 'markdown'));
 
-    expect(readCounts()).toMatchObject({ read: 0, gitRead: 1 });
-    expect(cache.stats).toMatchObject({ misses: 1, hits: 1, entries: 1 });
+    expect(readCounts()).toMatchObject({ read: 0, gitRead: 2 });
+    expect(cache.stats).toMatchObject({ misses: 2, hits: 0, entries: 0 });
   });
 });
 
@@ -368,7 +413,7 @@ describe('withPopulationRun', () => {
 
     const content = await withPopulationRun({ root: dir, resolve: (readers) => membersOf(dir, readers) }, async (run) => {
       held = run;
-      return (await run.content.read(safePath.join(dir, DOC), 'markdown')).content;
+      return (await run.content.read(testDecision(safePath.join(dir, DOC), 'markdown'))).content;
     });
 
     expect(content).toBe(LF_TEXT);
@@ -395,7 +440,7 @@ describe('RunContentCache.readPastCap', () => {
   it('reads a member past the cap from git, never from disk, and holds and keys nothing', async () => {
     const { path, gitText } = oversizeAutocrlfMember();
     const cache = new RunContentCache(treeMembers());
-    await expect(cache.read(path, 'markdown')).rejects.toMatchObject({ limit: 'inputBytes' });
+    await expect(cache.read(testDecision(path, 'markdown'))).rejects.toMatchObject({ limit: 'inputBytes' });
 
     expect(await cache.readPastCap(path)).toBe(gitText);
     expect(await cache.readPastCap(path)).toBe(gitText);

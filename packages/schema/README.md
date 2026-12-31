@@ -17,7 +17,7 @@ bun add @vibe-agent-toolkit/schema
 JSON Schema files are available in the `schemas/` directory:
 
 ```typescript
-import vatPackageMetadataSchema from '@vibe-agent-toolkit/schema/schemas/vat-package-metadata.json';
+import vatPackageMetadataSchema from '@vibe-agent-toolkit/schema/schemas/vat-package-metadata.json' with { type: 'json' };
 ```
 
 Available schemas:
@@ -36,6 +36,17 @@ Available schemas:
 `@vibe-agent-toolkit/schema/exit-code` exports `ExitCode`, `isExitCode`, `exitCodeForReport`, `exitCodeOfChild`,
 `errorDiagnostics` and `installLastResortExit`. The root exports the same names; import the subpath from a process that
 must start fast, because it does not load Zod.
+
+## Modules an adopter writes
+
+- `@vibe-agent-toolkit/schema/module-types` - types only: the words a module declares its tables and parameters in, the
+  type each declaration stands for, a parsed data file, and what a name in a script refers to. Modules import them from `vibe-agent-toolkit/authoring`,
+  which adds what a map and a reduce receive, the trees of scripts and Markdown among it.
+- `@vibe-agent-toolkit/schema/module-parameters` - `AdopterNameSchema` is the rule for every name an adopter writes,
+  `ParameterSpecsSchema` checks the parameters a module declares, `ReadColumnSchema` a column of the rows a reduce reads, and
+  `OneOfSchema` the closed list of texts of either or of a column it writes.
+  `readParameters` holds the parameters config gives to it: every unknown, missing and misfit one is in one problem,
+  which never quotes a value.
 
 ## Validate package.json VAT metadata
 

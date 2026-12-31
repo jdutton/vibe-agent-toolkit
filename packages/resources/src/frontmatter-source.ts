@@ -14,7 +14,7 @@
  * this module. Neither `parse-cache.ts` nor `parse-pool.ts` imports it.
  */
 
-import * as yaml from 'yaml';
+import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 
 import { isPlainMapping } from './frontmatter-codec.js';
 import { isStackOverflow } from './parse-limits.js';

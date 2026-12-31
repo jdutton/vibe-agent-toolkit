@@ -35,6 +35,7 @@ import { ProjectionBuilder, REALIZATION_PROMOTION_UNREADABLE } from '../../src/p
 import { collectRealization } from '../../src/projection/realizations.js';
 import { ResourceRegistry } from '../../src/resource-registry.js';
 import { ResourceRealizationRowSchema } from '../../src/schemas/projection-resources.js';
+import { testDecision } from '../../src/testing/test-content-key.js';
 import { inOwnRun } from '../helpers/population-run.js';
 
 /** Past `readFile`'s own 2 GiB ceiling — see the module docstring. */
@@ -78,13 +79,13 @@ async function thrownBy(run: () => Promise<unknown>): Promise<unknown> {
 describe('readContentWithKey refuses an undecodable size by stat, before any read', () => {
   it('throws TextTooLargeError one byte past the limit', async () => {
     const file = await sparse(HUGE, MAX_DECODABLE_BYTES + 1);
-    const error = await thrownBy(() => readContentWithKey(file, 'none', null));
+    const error = await thrownBy(() => readContentWithKey(testDecision(file, 'none'), null));
     expect(isVatError(error, TextTooLargeError.code)).toBe(true);
   });
 
   it('throws the same error past 2 GiB, where a read would have failed differently', async () => {
     const file = await sparse(HUGE, PAST_READFILE_LIMIT);
-    const error = await thrownBy(() => readContentWithKey(file, 'none', null));
+    const error = await thrownBy(() => readContentWithKey(testDecision(file, 'none'), null));
     expect(isVatError(error, TextTooLargeError.code)).toBe(true);
   });
 });
@@ -97,14 +98,14 @@ describe('readContentWithKey holds a parsed kind to the input cap at its boundar
   it('admits a document of exactly the cap', async () => {
     const file = safePath.join(root, NOTES);
     await writeFile(file, '#'.repeat(CAP));
-    const keyed = await readContentWithKey(file, 'markdown', CAP);
+    const keyed = await readContentWithKey(testDecision(file, 'markdown'), CAP);
     expect(keyed.content).toHaveLength(CAP);
   });
 
   it('refuses a document one byte past the cap, before reading it', async () => {
     const file = safePath.join(root, NOTES);
     await writeFile(file, '#'.repeat(CAP + 1));
-    const error = await thrownBy(() => readContentWithKey(file, 'markdown', CAP));
+    const error = await thrownBy(() => readContentWithKey(testDecision(file, 'markdown'), CAP));
     // The read lane names the cap alone, as the projection's oversize realization does: neither has
     // read the bytes it refuses, so one sentence serves both.
     expect(error).toMatchObject({ code: 'PARSE_LIMIT_EXCEEDED', limit: 'inputBytes', bound: new ParseLimitError('inputBytes', CAP).bound });
@@ -140,7 +141,7 @@ async function expectCapRefusal(name: string, size: number): Promise<void> {
   const { dispatcher, poolsAsked } = capOnlyDispatcher();
 
   try {
-    await expect(parseFileCached(file, 'markdown', { dispatcher })).rejects.toMatchObject({
+    await expect(parseFileCached(testDecision(file, 'markdown'), { dispatcher })).rejects.toMatchObject({
       code: 'PARSE_LIMIT_EXCEEDED', limit: 'inputBytes', bound: new ParseLimitError('inputBytes', POPULATION_PARSE_LIMITS.inputBytes).bound,
     });
   } finally {

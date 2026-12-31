@@ -28,11 +28,13 @@ import {
   RAGQuerySchema,
 } from '@vibe-agent-toolkit/rag';
 import {
-  contentKeyParts,
+  decideKeyed,
+  isWithheld,
   transformContent,
   type ContentTransformOptions,
   type ResourceMetadata,
   type RunContentCache,
+  wayOffCredentialsList,
 } from '@vibe-agent-toolkit/resources';
 import {
   appendAll,
@@ -161,6 +163,7 @@ function progressAfter(
     resourcesSkipped: result.resourcesSkipped,
     resourcesUpdated: result.resourcesUpdated,
     resourcesEmpty: result.resourcesEmpty,
+    resourcesWithheld: result.resourcesWithheld,
     chunksCreated: result.chunksCreated,
     elapsedMs: at.elapsedMs,
     // Extrapolated from the average so far, and zero once nothing is left —
@@ -611,6 +614,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
       resourcesSkipped: 0,
       resourcesUpdated: 0,
       resourcesEmpty: 0,
+      resourcesWithheld: 0,
       chunksCreated: 0,
       chunksDeleted: 0,
       durationMs: 0,
@@ -874,6 +878,23 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
   }
 
   /**
+   * Leave out a file on the credentials list, and remove what an index built before it was listed holds
+   * of it. Rows go only when there are some: a delete commits a table version whatever it matches.
+   */
+  private async leaveOutWithheld(resource: ResourceMetadata, result: IndexResult, documented: DocumentedResources): Promise<void> {
+    const { existing } = await this.detectResourceChangeStatus(resource.id, '', documented);
+    if (existing.length > 0 || documented?.has(resource.id) === true) await this.removeResource(resource.id);
+    result.chunksDeleted += existing.length;
+    result.resourcesWithheld++;
+    result.warnings ??= [];
+    result.warnings.push({
+      code: 'RAG_DOCUMENT_WITHHELD',
+      resourceId: resource.id,
+      message: `Not indexed: this document is on the list of files that hold credentials, so its content is not searchable. ${wayOffCredentialsList(resource.filePath)} to have it indexed.`,
+    });
+  }
+
+  /**
    * Index a single resource
    */
   private async indexResource(
@@ -882,6 +903,9 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     documented: DocumentedResources,
     reader: RunContentCache,
   ): Promise<void> {
+    const file = decideKeyed(resource.filePath, resource.contentKey);
+    if (isWithheld(file)) return this.leaveOutWithheld(resource, result, documented);
+
     // The text only, never a parse. The registry already parsed this resource
     // on the one bounded route — in a worker, under its limits, with the parser
     // its type names — and `resource` carries those facts (links, headings).
@@ -897,7 +921,7 @@ export class LanceDBRAGProvider<TMetadata extends Record<string, unknown> = Defa
     // are under the run's input cap, which the registry already admitted them by.
     const keyed = await withFsFault(
       { side: 'source', origin: 'content', action: `read ${resource.filePath}`, path: resource.filePath },
-      () => reader.read(resource.filePath, contentKeyParts(resource.contentKey).parserKind),
+      () => reader.read(file),
     );
     const text = keyed.content;
 

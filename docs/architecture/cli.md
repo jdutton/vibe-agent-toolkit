@@ -17,14 +17,17 @@ The `vat` CLI provides command-line access to vibe-agent-toolkit capabilities fo
 
 ### Umbrella Package: `vibe-agent-toolkit`
 
-User-facing package that provides the `vat` command.
+User-facing package that provides the `vat` command, and `vibe-agent-toolkit/authoring`, which an
+adopter's modules import: `defineMap`, `defineReduce` and their types. `vibe-agent-toolkit/testing` runs one map, one reduce or one check in an
+adopter's tests; the check half is `@vibe-agent-toolkit/cli/testing`.
 
 **Installation:**
 ```bash
 npm install -g vibe-agent-toolkit
 ```
 
-**Responsibility:** Lightweight delegation to `@vibe-agent-toolkit/cli`
+**Responsibility:** Lightweight delegation to `@vibe-agent-toolkit/cli`, and the published address of the
+authoring types: `src/authoring.ts` has what a map receives, and the rest live in `@vibe-agent-toolkit/schema`
 
 ### Implementation Package: `@vibe-agent-toolkit/cli`
 
@@ -548,9 +551,10 @@ parses.
 
 #### A narrowed run answers its check whole and says less about inputs
 
-`--check <name>` runs one check, declared or built in, and plans from that check's statements alone
-(`plannedFor`): its `sql` and its `examined`. It hydrates, extracts and evaluates only the relations
-they name, so it costs what that check costs. A built-in names none.
+`--check <name>` runs one check, declared or built in, or each one named when it is given more than once,
+and plans from the statements of those alone (`plannedFor`): their `sql` and their `examined`. It hydrates, extracts and
+evaluates only the relations they name, so it costs what those checks cost. A built-in plans none; which
+listed documents it could not see is told from its SQL twin.
 
 - **The check answers as it does in a full run**: the same findings, codes and severities, the same
   row count and examined count, `RESOURCE_CHECK_EXAMINED_NOTHING` included. A statement reads only
@@ -559,7 +563,8 @@ they name, so it costs what that check costs. A built-in names none.
   message of one that quotes a relation's name as a string (`FROM 'blobs'`) depends on whether
   another check prepared that relation. The code, severity and exit are the same.
 - **Findings about inputs are said only for an instance the check reads**: `DATA_FILE_NO_ROWS`,
-  `TS_FILE_NO_ROWS`, `DATA_INCLUDE_GLOB_INERT`, `DATA_CREDENTIAL_FILE_NOT_ROUTED`, and the
+  `TS_FILE_NO_ROWS`, `DATA_INCLUDE_GLOB_INERT`, `DATA_CREDENTIAL_FILE_NOT_ROUTED`, for a map it reaches
+  `MAP_FILE_NO_ROWS` and `MAP_GLOB_INERT` (`MAP_UNUSED`, about every check, is a full run's alone), and the
   `CONFIG_INVALID` refusal of a declared instance that routes nothing (with two such instances, it
   names the one the run reads). The run never says a finding a full run does not, and a file's remedy
   is the same in both. A file the population did not admit is said by every run, since every check

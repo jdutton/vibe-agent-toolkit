@@ -200,6 +200,14 @@ export function formatConfigValidationError(
 }
 
 /**
+ * Whether an issue is a key VAT ignores with a warning. A map's or a reduce's own keys are not: one was never silently
+ * dropped before, and one misread would answer a check from the wrong rows.
+ */
+function isIgnoredKey(issue: z.core.$ZodIssue): issue is z.core.$ZodIssueUnrecognizedKeys {
+  return issue.code === 'unrecognized_keys' && !(issue.path[0] === 'resources' && (issue.path[1] === 'maps' || issue.path[1] === 'reduces'));
+}
+
+/**
  * Reorder issues so the ones that actually REFUSE the config are rendered first.
  *
  * 🚨 The defect this exists to stop. {@link formatConfigValidationError} caps the
@@ -222,8 +230,7 @@ export function formatConfigValidationError(
  *   group's relative order preserved
  */
 function fatalIssuesFirst(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
-  const isUnknownKey = (issue: z.core.$ZodIssue): boolean => issue.code === 'unrecognized_keys';
-  return [...issues.filter((issue) => !isUnknownKey(issue)), ...issues.filter(isUnknownKey)];
+  return [...issues.filter((issue) => !isIgnoredKey(issue)), ...issues.filter(isIgnoredKey)];
 }
 
 /**
@@ -311,7 +318,7 @@ export const CONFIG_LOAD_CODE = 'CONFIG_LOAD';
  * {@link formatConfigValidationError}) and still wrong: legibility is not the
  * same as proportionality.
  *
- * ⚠️ **Only unrecognized keys are downgraded.** A missing required field, a
+ * ⚠️ **Only unrecognized keys are downgraded, and not a map's or a reduce's ({@link isIgnoredKey}).** A missing required field, a
  * wrong type, a bad enum — anything that means VAT would act on a config it
  * misread — still throws. The distinction is exactly the one the old behaviour
  * collapsed: "I do not know this word" is not "I misunderstood your
@@ -343,9 +350,7 @@ export function parseConfigAllowingUnknownKeys<S extends z.ZodType>(
   if (strict.success && issues.length === 0) return strict.data;
 
   const { configPath } = options;
-  const onlyUnknownKeys = issues.every(
-    (issue) => issue.code === 'unrecognized_keys',
-  );
+  const onlyUnknownKeys = issues.every(isIgnoredKey);
   if (!onlyUnknownKeys) {
     // Rendered from a REORDERED issue list, so the issue that made the config
     // fatal survives the cap — see {@link fatalIssuesFirst}.

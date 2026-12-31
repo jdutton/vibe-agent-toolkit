@@ -4,6 +4,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { NO_GIT_MEMBERS, RunContentCache } from '../src/projection/content-cache.js';
+import { runRootOf } from '../src/projection/identity.js';
 import { ProjectionBuilder, REALIZATION_PROMOTION_UNREADABLE } from '../src/projection/projection.js';
 import { collectRealization, type ContentDemand } from '../src/projection/realizations.js';
 import { type CollectionMimeResolver, createCollectionMimeResolver } from '../src/projection/router.js';
@@ -58,7 +59,7 @@ async function builderWith(
   demand: ContentDemand = 'deferred',
   mimeResolver?: CollectionMimeResolver,
 ): Promise<ProjectionBuilder> {
-  const builder = new ProjectionBuilder({ root: suite.tempDir, contentCache: cache });
+  const builder = new ProjectionBuilder({ root: suite.tempDir, contentCache: cache, mimeResolver });
   for (const extentId of extentIds) {
     // Sequential: `collectRealization` reads through the shared cache, and the
     // miss/hit counts these tests assert on are the point.
@@ -292,7 +293,7 @@ describe('ProjectionBuilder.ensureContentKey', () => {
     const cache = new RunContentCache(NO_GIT_MEMBERS);
     const resolver = createCollectionMimeResolver({
       prose: { include: ['**/*.ts'], mimeType: 'text/markdown' },
-    });
+    }, undefined);
     const builder = await builderWith(cache, TYPED_SOURCE, [EXTENT_A], 'deferred', resolver);
 
     // Positive control, both halves. Without the first the fixture might be
@@ -308,6 +309,14 @@ describe('ProjectionBuilder.ensureContentKey', () => {
     expect(rowsFor(builder, TYPED_SOURCE)).toEqual([
       { extentId: EXTENT_A, state: 'keyed', key },
     ]);
+  });
+
+  it('keys a deferred file as withheld when the root as typed lies in a credentials folder', async () => {
+    await writeDoc(DOC, DOC_CONTENT);
+    const root = { ...runRootOf(suite.tempDir), typed: '/home/me/.ssh/notes' };
+    const builder = await builderWith(new RunContentCache(NO_GIT_MEMBERS), DOC, [EXTENT_A], 'deferred', createCollectionMimeResolver(undefined, root));
+
+    expect(await builder.ensureContentKey(DOC)).toMatch(/^withheld\./);
   });
 
   it('rewrites rows in place, leaving the table in its insertion order', async () => {

@@ -10,9 +10,12 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const gitChangedFiles = vi.hoisted(() => vi.fn());
-vi.mock('@vibe-agent-toolkit/utils/git', () => ({ gitChangedFiles }));
+vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => ({ ...(await importOriginal<object>()), gitChangedFiles }));
 
+const { runRootOf } = await import('@vibe-agent-toolkit/resources');
 const { evaluateChangedFilesLens, NO_BASE_REFUSAL } = await import('../../src/utils/changed-files-lens.js');
+
+const CORPUS = runRootOf('/corpus');
 
 describe('evaluateChangedFilesLens', () => {
   beforeEach(() => {
@@ -20,7 +23,7 @@ describe('evaluateChangedFilesLens', () => {
   });
 
   it('refuses with the fix when the run was given no base, and asks git nothing', () => {
-    expect(evaluateChangedFilesLens('/corpus', undefined)).toStrictEqual({ refused: NO_BASE_REFUSAL, refusal: 'USAGE_INVALID' });
+    expect(evaluateChangedFilesLens(CORPUS, undefined)).toStrictEqual({ refused: NO_BASE_REFUSAL, refusal: 'USAGE_INVALID' });
     expect(NO_BASE_REFUSAL).toContain('--base <ref>');
     expect(gitChangedFiles).not.toHaveBeenCalled();
   });
@@ -32,7 +35,7 @@ describe('evaluateChangedFilesLens', () => {
   ])('refuses with git\'s reason, and a %s fault as %s', (kind, refusal) => {
     gitChangedFiles.mockReturnValue({ ok: false, kind, reason: 'The reason.' });
 
-    expect(evaluateChangedFilesLens('/corpus', 'nope')).toStrictEqual({
+    expect(evaluateChangedFilesLens(CORPUS, 'nope')).toStrictEqual({
       refused: 'changed_files cannot be evaluated: The reason.',
       refusal,
     });
@@ -45,17 +48,17 @@ describe('evaluateChangedFilesLens', () => {
     ];
     gitChangedFiles.mockReturnValue({ ok: true, baseCommit: 'abc123', files });
 
-    expect(evaluateChangedFilesLens('/corpus', 'origin/main')).toStrictEqual({
+    expect(evaluateChangedFilesLens(CORPUS, 'origin/main')).toStrictEqual({
       rows: { changedFiles: files },
       population: null,
     });
-    expect(gitChangedFiles).toHaveBeenCalledWith({ root: '/corpus', base: 'origin/main' });
+    expect(gitChangedFiles).toHaveBeenCalledWith({ root: CORPUS.real, base: 'origin/main' });
   });
 
   it('hands back an EMPTY relation when git answered that nothing changed: an answer, not a refusal', () => {
     gitChangedFiles.mockReturnValue({ ok: true, baseCommit: 'abc123', files: [] });
 
-    expect(evaluateChangedFilesLens('/corpus', 'HEAD')).toStrictEqual({ rows: { changedFiles: [] }, population: null });
+    expect(evaluateChangedFilesLens(CORPUS, 'HEAD')).toStrictEqual({ rows: { changedFiles: [] }, population: null });
   });
 });
 
@@ -101,13 +104,13 @@ describe('the documented changed_files refusal table', () => {
       gitChangedFiles.mockReset();
       gitChangedFiles.mockReturnValue({ ok: false, kind, reason: 'The reason.' });
 
-      expect(evaluateChangedFilesLens('/corpus', 'main')).toMatchObject({ refusal: code });
+      expect(evaluateChangedFilesLens(CORPUS, 'main')).toMatchObject({ refusal: code });
     },
   );
 
   it('documents no --base with the code the lens refuses it with', () => {
     const noBase = DOCUMENTED.reference.find((row) => row.cause === 'no `--base`');
 
-    expect(evaluateChangedFilesLens('/corpus', undefined)).toMatchObject({ refusal: noBase?.code });
+    expect(evaluateChangedFilesLens(CORPUS, undefined)).toMatchObject({ refusal: noBase?.code });
   });
 });

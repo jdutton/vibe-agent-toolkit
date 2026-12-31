@@ -67,7 +67,7 @@
 
 import { constants } from 'node:buffer';
 
-import { isNoSuchEntryError } from '../../errors/errno-table.js';
+import { isNoSuchEntryError, isTimedOutError } from '../../errors/errno-table.js';
 import { decodeTextContent } from '../../text-content.js';
 import { envSnapshot } from '../env.js';
 
@@ -371,7 +371,11 @@ export function runGitOrThrow(args: readonly string[], options: GitRunOptions = 
   // The subcommand only: a commit message can be hundreds of KB, and
   // interpolating the whole argv buries the actual error in CI output.
   const label = args[0] ?? '<no args>';
-  const detail = result.stderr || `exit ${String(result.status)}`;
+  // git may have written warnings before it was stopped: alone, they read as the failure.
+  const stopped = result.error !== undefined && isTimedOutError(result.error)
+    ? `stopped after ${String((options.timeout ?? DEFAULT_TIMEOUT_MS) / 1000)} seconds, its time limit`
+    : result.error?.message;
+  const detail = [...new Set([stopped, result.stderr])].filter(Boolean).join(': ') || `exit ${String(result.status)}`;
   throw new Error(`git ${label} failed: ${detail}`);
 }
 

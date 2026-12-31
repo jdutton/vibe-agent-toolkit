@@ -23,13 +23,14 @@
  */
 
 import type { DataRouteRow, DataVariant } from '../schemas/projection-data.js';
-import type { TsRouteRow, TsVariant } from '../schemas/projection-ts.js';
+import type { TsVariant } from '../schemas/projection-ts.js';
 
+import type { RootedExtents } from './extent-roots.js';
 import { dataRouteDecision, tsRouteDecision } from './router.js';
-import { rowSetIdOf, rowSetIdText, type RowSetId, type RowSetIdText, type RowSetInstanceId } from './row-set-id.js';
+import { rowSetIdText, type RowSetId, type RowSetInstanceId } from './row-set-id.js';
 import type { RowSetRoutings } from './row-set-instances.js';
-import { ROW_SET_TABLES, type RowSetRows, type RowSetTableName } from './row-set-table-registry.js';
-import type { RowSetRequest } from './store.js';
+import type { RowSetRows, RowSetTableName } from './row-set-table-registry.js';
+import type { RowSetRead, RowSetRequest } from './store.js';
 
 /** One pair of one instance a step declares it reads: its own variants only, as {@link RowSetId} pairs them. */
 export type DeclaredPair = {
@@ -109,7 +110,8 @@ export interface DeclaredReads {
    * Some declared pairs' identities, reading no rows: a stored answer that read them is valid while
    * these are equal, and the declared set is the same one `read` holds, so a served subject still
    * declares its places. A routed pair's identity is its row-set id text; a pair with no rows has the
-   * code of its absence (`DATA_REQUEST_UNROUTED`, or its `data__routes` code).
+   * code of its absence (`DATA_REQUEST_UNROUTED`, or its `data__routes` code), marked when the
+   * credentials rule is the reason.
    *
    * @param pairs - The pairs, each in the declared set
    * @returns Each pair's identity, by {@link declaredPairKey}
@@ -122,22 +124,30 @@ export interface DeclaredReads {
 export type DeclaredReadsFor = (declared: readonly DeclaredPair[], replayOnly?: readonly DeclaredPair[]) => DeclaredReads;
 
 /**
- * The data stage's one read of its `facts` row sets: the requested tables, in primary-key order,
- * through the run's reader or over the rows in hand.
+ * The data stage's one read of its `facts` row sets, by row set: the requested tables, each in
+ * primary-key order, through the run's reader or over the rows in hand.
  */
-type HeldRowSetRead = <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>) => Promise<Pick<RowSetRows, Table>>;
+type HeldRowSetRead = <Table extends RowSetTableName>(ids: readonly RowSetId[], request: RowSetRequest<Table>) => Promise<RowSetRead<Table>>;
 
-/** Any instance's routes row. */
-type RouteRow = DataRouteRow | TsRouteRow;
+/** Any instance's routes row: every instance's routes relation has the one shape, its variant one the instance's own routing named. */
+export type RouteRow = Omit<DataRouteRow, 'variant'> & { readonly variant: string };
+
+/** One statically routed pair: its routes row, and the id of its row set, undefined when its bytes gave none. */
+export interface RoutedPair {
+  readonly row: RouteRow;
+  readonly id: RowSetId | undefined;
+}
 
 /** What the handle is built over: the run's routing, its routes' states and its one read. */
 interface DeclaredReadsBasis {
   /** Each instance's static routing. */
   readonly routing: RowSetRoutings;
-  /** Every statically routed pair's `data__routes` row. */
-  readonly routes: readonly DataRouteRow[];
-  /** Every statically routed pair's `ts__routes` row; undefined when the run did not stage the `ts` instance. */
-  readonly tsRoutes: readonly TsRouteRow[] | undefined;
+  /** Every root of the run. */
+  readonly roots: RootedExtents['roots'];
+  /** Every statically routed pair of the `data` instance. */
+  readonly routes: readonly RoutedPair[];
+  /** Every statically routed pair of the `ts` instance; undefined when the run did not stage it. */
+  readonly tsRoutes: readonly RoutedPair[] | undefined;
   readonly read: HeldRowSetRead;
   /** A `defective` or `refused` route's remedy and retryability, as the stage reports them for its instance. */
   readonly noRows: (instance: RowSetInstanceId, route: RouteRow) => { readonly remedy: string; readonly retryable: boolean };
@@ -171,7 +181,7 @@ export function declaredReadsOver(declared: readonly DeclaredPair[], basis: Decl
     throw new Error(`The pair '${unstaged.path}' as ${unstaged.variant} under root ${unstaged.root} is declared for the ts instance, and the ts instance is not staged in this run: the step's demand must stage it.`);
   }
   const declaredSet = new Set([...declared, ...replayOnly].map((pair) => declaredPairKey(pair)));
-  const routeAt: ReadonlyMap<RowSetInstanceId, ReadonlyMap<string, RouteRow>> = new Map([
+  const routeAt: RoutesByInstance = new Map([
     ['data', routesByPlace(basis.routes)],
     ['ts', routesByPlace(basis.tsRoutes ?? [])],
   ]);
@@ -186,10 +196,10 @@ export function declaredReadsOver(declared: readonly DeclaredPair[], basis: Decl
       assertDeclared(pairs);
       const resolved = pairs.map((pair) => resolvePair(pair, routeAt, basis));
       const ids = distinct(resolved.flatMap((entry) => ('id' in entry ? [entry.id] : [])));
-      const byId = ids.length === 0 ? new Map<RowSetIdText, Pick<RowSetRows, Table>>() : rowsById(await basis.read(ids, request), request.tables);
+      const byId: RowSetRead<Table> = ids.length === 0 ? new Map() : await basis.read(ids, request);
       return resolved.map((entry): DeclaredAnswer<Table> => {
         if (!('id' in entry)) return entry.absent;
-        const rows = byId.get(rowSetIdText(entry.id)) ?? emptyTables(request.tables);
+        const rows = rowsOfFacts(byId, entry.id, entry.pair.path) as Pick<RowSetRows, Table>;
         return entry.pair.variant === entry.id.variant ? { state: 'present', pair: entry.pair, rows } : { state: 'present', pair: entry.pair, rows, readAs: 'jsonc' };
       });
     },
@@ -198,17 +208,47 @@ export function declaredReadsOver(declared: readonly DeclaredPair[], basis: Decl
       assertDeclared(pairs);
       const identities = pairs.map((pair) => {
         const entry = resolvePair(pair, routeAt, basis);
-        return [declaredPairKey(pair), 'id' in entry ? rowSetIdText(entry.id) : entry.absent.code] as const;
+        return [declaredPairKey(pair), 'id' in entry ? rowSetIdText(entry.id) : absenceIdentity(entry.absent)] as const;
       });
       return new Map<string, string>(identities);
     }),
   };
 }
 
-/** @returns One instance's routes by place */
-function routesByPlace(routes: readonly RouteRow[]): ReadonlyMap<string, RouteRow> {
-  return new Map(routes.map((row) => [placeText(row.root, row.path), row] as const));
+/** An absence's identity: its code, and apart from every other unrouted pair one the credentials rule refuses, which a step may answer differently. */
+function absenceIdentity(absent: Extract<DeclaredAnswer<never>, { state: 'absent' }>): string {
+  return isRefusedCredential(absent) ? `${absent.code} credentials` : absent.code;
 }
+
+/** Whether a pair is absent because the credentials rule keeps its text from being read. */
+export function isRefusedCredential(absent: Extract<DeclaredAnswer<never>, { state: 'absent' }>): boolean {
+  return absent.cause === 'unrouted' && absent.reason.kind === 'credentials';
+}
+
+/**
+ * One `facts` pair's rows in what the stage's read answered.
+ *
+ * @param read - The answer
+ * @param id - The pair's row set
+ * @param path - The pair's path, for the message
+ * @returns The rows of the tables read
+ * @throws Error when the answer holds none: never read as a file with no rows
+ */
+export function rowsOfFacts<Table extends RowSetTableName>(read: RowSetRead<Table>, id: RowSetId, path: string): NonNullable<ReturnType<typeof read.get>> {
+  const rows = read.get(rowSetIdText(id));
+  if (rows === undefined) throw new Error(`The run holds no rows of the routed pair '${path}', which is facts.`);
+  return rows;
+}
+
+/** Each instance's routed pairs, by place. */
+type RoutesByInstance = ReadonlyMap<RowSetInstanceId, ReadonlyMap<string, RoutedPair>>;
+
+/** @returns One instance's routed pairs by place */
+function routesByPlace(routes: readonly RoutedPair[]): ReadonlyMap<string, RoutedPair> {
+  return new Map(routes.map((routed) => [placeText(routed.row.root, routed.row.path), routed] as const));
+}
+
+const NOT_IN_RUN = { kind: 'not-in-run' } as const satisfies DataRequestUnroutedReason;
 
 /** A declared pair with its row set, or its absence. */
 type ResolvedPair = { readonly pair: DeclaredPair; readonly id: RowSetId } | { readonly absent: Extract<DeclaredAnswer<never>, { state: 'absent' }> };
@@ -221,13 +261,16 @@ type ResolvedPair = { readonly pair: DeclaredPair; readonly id: RowSetId } | { r
  * @param basis - The run's routing, and a route's remedy when it has no rows
  * @returns The resolved pair
  */
-function resolvePair(pair: DeclaredPair, routeAt: ReadonlyMap<RowSetInstanceId, ReadonlyMap<string, RouteRow>>, basis: Pick<DeclaredReadsBasis, 'routing' | 'noRows'>): ResolvedPair {
-  const routed = routedAs(pair, basis.routing);
+function resolvePair(pair: DeclaredPair, routeAt: RoutesByInstance, basis: Pick<DeclaredReadsBasis, 'routing' | 'roots' | 'noRows'>): ResolvedPair {
+  const routed = routedAs(pair, basis);
   if ('reason' in routed) return unrouted(pair, routed.reason);
-  const route = routeAt.get(pair.instance)?.get(placeText(pair.root, pair.path));
-  if (route?.variant !== routed.readAs) return unrouted(pair, { kind: 'not-in-run' });
-  if (route.state === 'facts' && route.blob !== null) return { pair, id: rowSetIdOf(route.blob, pair.instance, route.variant) };
-  if (route.state === 'facts') throw new Error(`The routed pair '${pair.path}' is facts with no blob.`);
+  const held = routeAt.get(pair.instance)?.get(placeText(pair.root, pair.path));
+  if (held?.row.variant !== routed.readAs) return unrouted(pair, NOT_IN_RUN);
+  const { row: route, id } = held;
+  if (route.state === 'facts') {
+    if (id === undefined) throw new Error(`The routed pair '${pair.path}' is facts with no row set.`);
+    return { pair, id };
+  }
   return { absent: { state: 'absent', cause: 'no-rows', pair, code: route.code ?? '', routeState: route.state, ...basis.noRows(pair.instance, route) } };
 }
 
@@ -237,16 +280,18 @@ function resolvePair(pair: DeclaredPair, routeAt: ReadonlyMap<RowSetInstanceId, 
  * parses to the same nodes under either; no other crossing exists, and the `ts` instance has none.
  *
  * @param pair - The pair
- * @param routing - Each instance's routing
+ * @param basis - Each instance's routing, and the run's roots
  * @returns The variant to read, or the reason it is not routed
  */
-function routedAs(pair: DeclaredPair, routing: RowSetRoutings): { readonly readAs: DataVariant | TsVariant } | { readonly reason: DataRequestUnroutedReason } {
+function routedAs(pair: DeclaredPair, { routing, roots }: Pick<DeclaredReadsBasis, 'routing' | 'roots'>): { readonly readAs: DataVariant | TsVariant } | { readonly reason: DataRequestUnroutedReason } {
+  const root = roots.find(({ id }) => id === pair.root);
+  if (root === undefined) return { reason: NOT_IN_RUN };
   if (pair.instance === 'ts') {
-    const decision = tsRouteDecision(pair.path, routing.ts);
+    const decision = tsRouteDecision({ root, path: pair.path }, routing.ts);
     if (!('variant' in decision)) return { reason: decision.unrouted === 'extension' ? { kind: 'unrouted' } : { kind: decision.unrouted } };
     return decision.variant === pair.variant ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
   }
-  const decision = dataRouteDecision(pair.path, routing.data);
+  const decision = dataRouteDecision({ root, path: pair.path }, routing.data);
   if (!('variant' in decision)) return { reason: { kind: decision.unrouted } };
   return answeredFrom(pair.variant, decision.variant) ? { readAs: decision.variant } : { reason: { kind: 'routed-as', variant: decision.variant } };
 }
@@ -285,33 +330,4 @@ function unrouted(pair: DeclaredPair, reason: DataRequestUnroutedReason): Resolv
 /** @returns Each id once, in first-seen order */
 function distinct(ids: readonly RowSetId[]): RowSetId[] {
   return [...new Map(ids.map((id) => [rowSetIdText(id), id] as const)).values()];
-}
-
-/** @returns Every requested table, empty */
-function emptyTables<Table extends RowSetTableName>(tables: readonly Table[]): Pick<RowSetRows, Table> {
-  return Object.fromEntries(tables.map((table) => [table, []])) as unknown as Pick<RowSetRows, Table>;
-}
-
-/**
- * One read's rows split by row set, each table keeping the read's primary-key order.
- *
- * @param answer - The read's rows
- * @param tables - The requested tables
- * @returns Each row set's rows
- */
-function rowsById<Table extends RowSetTableName>(answer: Pick<RowSetRows, Table>, tables: readonly Table[]): Map<RowSetIdText, Pick<RowSetRows, Table>> {
-  const byId = new Map<RowSetIdText, Record<string, unknown[]>>();
-  for (const table of tables) {
-    const { instance } = ROW_SET_TABLES[table];
-    for (const row of answer[table] as ReadonlyArray<{ readonly blob: RowSetId['contentKey']; readonly variant: string }>) {
-      const text = rowSetIdText(rowSetIdOf(row.blob, instance, row.variant));
-      let held = byId.get(text);
-      if (held === undefined) {
-        held = emptyTables(tables) as unknown as Record<string, unknown[]>;
-        byId.set(text, held);
-      }
-      held[table]?.push(row);
-    }
-  }
-  return byId as unknown as Map<RowSetIdText, Pick<RowSetRows, Table>>;
 }

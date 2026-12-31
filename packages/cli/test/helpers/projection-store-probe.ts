@@ -42,6 +42,14 @@ import { isProjectionTable, quoteIdentifier, storedRelationSpecs } from '@vibe-a
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 
+/** Every file under a directory, recursively; a symbolic link is refused (nothing here makes one, and a byte scan must not skip one). */
+export function filesUnder(root: string): string[] {
+  return readdirSync(root, { recursive: true, withFileTypes: true }).flatMap((entry) => {
+    if (entry.isSymbolicLink()) throw new Error(`a symbolic link under ${root}: ${entry.name}`);
+    return entry.isFile() ? [safePath.join(entry.parentPath, entry.name)] : [];
+  });
+}
+
 /**
  * Every `projection.db` under one isolated temp directory.
  *

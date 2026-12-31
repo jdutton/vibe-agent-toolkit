@@ -7,7 +7,7 @@ import type {
 	LspRef,
 	McpRef,
 } from '@vibe-agent-toolkit/agent-skills';
-import { type ResourceRegistry, withParseDispatcher } from '@vibe-agent-toolkit/resources';
+import { type ResourceRegistry, withParseDispatcher, quotableParserError } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, memoized, parseShippedJson, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 
 import { type InputPurpose, listInput, readTreeText } from '../input-reads.js';
@@ -167,7 +167,7 @@ async function readManifest(manifestFilePath: string, pluginRoot: string, parseE
 	try {
 		parsed = parseShippedJson(raw, 'claude-loads-a-mark') as Record<string, unknown> | null;
 	} catch (e) {
-		parseErrors.push({ path: manifestFilePath, message: (e as Error).message });
+		parseErrors.push({ path: manifestFilePath, message: quotableParserError(e, manifestFilePath).message });
 	}
 	if (parsed === undefined) return { rawManifest: undefined, manifest: {} };
 
@@ -577,7 +577,7 @@ export async function shippedJsonErrors(pluginDir: string, file: typeof SHIPPED_
 		parseShippedJson(raw, 'claude-refuses-a-mark');
 		return [];
 	} catch (e) {
-		return [{ path, message: `${file} is not valid JSON: ${(e as Error).message}` }];
+		return [{ path, message: `${file} is not valid JSON: ${quotableParserError(e, path).message}` }];
 	}
 }
 
