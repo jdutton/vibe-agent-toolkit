@@ -4,11 +4,14 @@
  * collections' worth of documents, and a run that reads the verb's published document.
  *
  * Every run is isolated in the scratch it is given: `HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR` and
- * the temp directory (`TMPDIR`, `TEMP`, `TMP`) all point into it, and no projection store is
- * selected, so every run derives.
+ * the temp directory (`TMPDIR`, `TEMP`, `TMP`) all point into it. The cache is the test file's own,
+ * which its runs share unless they are {@link publishedAlone}.
  */
 
+import { mkdtempSync } from 'node:fs';
+
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import yaml from 'yaml';
 
 import { writeCommittedCorpus } from '../test-helpers.js';
@@ -91,8 +94,16 @@ export async function published(
 }
 
 /**
+ * As {@link published}, with a cache no other run uses, for runs side by side: over one cache, a run on a slow
+ * machine waits for another's write past the store's busy limit, which a test does not forgive.
+ */
+export function publishedAlone(scratch: string, root: string, args: string[]): ReturnType<typeof published> {
+  return published(scratch, root, args, { [VAT_CACHE_DIR_ENV]: mkdtempSync(safePath.join(scratch, 'cache-')) });
+}
+
+/**
  * Run each verb in one corpus, side by side, and read each one's published document. The runs
- * share nothing but the corpus they read, so the order they finish in decides nothing.
+ * share no cache, only the corpus they read, so the order they finish in decides nothing.
  *
  * @param scratch - The isolated scratch the runs are aimed at
  * @param root - The corpus root
@@ -104,7 +115,7 @@ export function publishedEach(
   root: string,
   verbs: readonly string[][],
 ): Promise<Array<{ args: string[]; status: number | null; report: Published; stderr: string }>> {
-  return Promise.all(verbs.map(async (args) => ({ args, ...(await published(scratch, root, args)) })));
+  return Promise.all(verbs.map(async (args) => ({ args, ...(await publishedAlone(scratch, root, args)) })));
 }
 
 /** The refusal findings of a report. */

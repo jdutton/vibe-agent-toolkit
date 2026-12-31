@@ -7,7 +7,7 @@
 
 import { keyedRecord } from '@vibe-agent-toolkit/schema';
 import { shownUrl } from '@vibe-agent-toolkit/utils';
-import * as yaml from 'yaml';
+import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 import { z } from 'zod';
 
 import { CommandRefusalError, errorMessageOf } from '../../utils/command-refusal.js';

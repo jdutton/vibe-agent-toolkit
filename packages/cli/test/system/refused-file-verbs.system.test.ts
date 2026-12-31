@@ -6,8 +6,7 @@
  * excuses it, is `population-refusal-report.system.test.ts`.
  *
  * Isolation: `HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR` and the temp directory (`TMPDIR`,
- * `TEMP`, `TMP`) all point into scratch, and no projection store is selected, so every run
- * derives.
+ * `TEMP`, `TMP`) all point into scratch. The cache is the test file's own.
  */
 
 import { chmodSync, rmSync, truncateSync } from 'node:fs';

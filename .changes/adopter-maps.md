@@ -17,9 +17,12 @@
 - **`vat resources check --check` may be given more than once,** and runs each check named.
 - **Text search:** a map with `module: vat:text-search` finds the patterns its `parameters` name, a table for each, with the
   line and column of every match and never its text.
+- **Library: `@vibe-agent-toolkit/utils/yaml`** also exports what VAT uses of the YAML library, `parse` and `parseDocument` among
+  it, with its regular expressions compiled before a text is read.
 
 ### Changed
 
+- **A module that hangs as it loads ends the run with exit 2** when `--budget` is shorter than VAT's own limit on it; under a longer one only the checks that reach it break.
 - **`vibe-agent-toolkit` installs `typescript` 6.0.3**, 24 MB on disk, also where no map is written: `vibe-agent-toolkit/authoring`
   takes from it the types of the trees a map is given. It installs `@types/mdast` for the tree of a Markdown file.
 - **Two `data` messages no longer quote the file:** a YAML alias that names no anchor, and a `%YAML` directive of another
@@ -35,6 +38,9 @@
   one file to the next, so a file nested too deep for its thread could give a later one wrong rows or a false `TS_PARSE_ERROR`, or end
   the run. The thread is now ended after such a file. Wrong rows may be stored: if a run ever refused a script for its `stackMb`,
   run `vat cache clear`.
+- **One file could end the whole run on Node 22:** a script with a comment where the parser's stack was almost full, some ten thousand `!` deep,
+  or a Markdown file whose front matter nested some three thousand `[` around a word that is not Latin. The process died and named no file. The
+  file is now refused by name and the others are read. A file of some 600 KB nested as deep can still do it.
 - **A project inside a credentials folder had its secrets stored as `data` rows:** the rule missed `config.json` when the
   project itself lay in `.docker`, or `gh/hosts.yml` in `.config`. If yours does: rotate those tokens, delete its CI
   caches and run `vat cache clear`. Now a file is judged by its real path and by the path you give the

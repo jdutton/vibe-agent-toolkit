@@ -21,6 +21,8 @@ type Made = ReturnType<ContextHost['parseFence']>;
 
 /** Each fence is parsed once as each kind, for all the maps of the file. */
 export function fencesOfFile(fences: readonly FenceInFile[], starts: () => readonly number[], readTree: ReadTree): FencesOfFile {
+  // A map may ask from deep in its own calls. Reading YAML here has the parser's expressions in use by then (`utils/yaml`).
+  if (fences.length > 0) readTree({ task: 'data', kind: 'yaml', content: '' });
   const parsed = new Map<string, Made>();
   let failure: { readonly error: unknown } | undefined;
   const parse = (fence: number, kind: DataKind | TsKind): Made => {

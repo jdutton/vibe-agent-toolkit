@@ -28,9 +28,16 @@ export const README_EXAMPLE: Readonly<Record<string, string>> = filesOf(README);
 const inFolder = (folder: string): readonly string[] => Object.keys(README_EXAMPLE).filter((path) => dirname(path) === folder);
 export const EXAMPLE_SERVICES = inFolder('services');
 export const EXAMPLE_TESTS = inFolder('test');
-/** All but the services: the map, the reduce, the config and the test. */
+/** All but the services: the map, the reduce, the config and the test, and the reduce that follows imports. */
 export const EXAMPLE_PARTS = Object.fromEntries(Object.entries(README_EXAMPLE).filter(([path]) => !EXAMPLE_SERVICES.includes(path)));
 
 /** The files of the skill's example, which shows no service, and the table of codes of each. */
 export const SKILL_EXAMPLE: Readonly<Record<string, string>> = filesOf(SKILL);
+/** What each shows of a file's imports and of packages: the config of a rule that follows them, whose module says its path, the query of what is re-exported, and that of packages no map reads. */
+const importsOf = (text: string): readonly string[] => ['FROM ts_import_targets', 'JOIN ts__routes', 'FROM workspace_packages'].map((sql) => blocksOf(text).find((code) => code.includes(sql)) ?? '');
+export const TS_IMPORTS = { readme: importsOf(README), skill: importsOf(SKILL) };
+/** The condition that leaves out of that rule what no compiler reads. */
+export const WITHOUT_ASSETS = /`(WHERE \(specifier [^`]+)`/.exec(README)?.[1] ?? '';
+/** The `tsconfig.json` that the README has modules checked by. */
+export const TYPE_CHECK = blocksOf(README).find((code) => code.includes('allowImportingTsExtensions')) ?? '{}';
 export const CODES = { readme: codesOf(README), skill: codesOf(SKILL) };

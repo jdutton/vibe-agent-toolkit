@@ -15,7 +15,7 @@
  * a rewrite that changes no href must leave the document byte-identical.
  */
 
-import { isNode } from 'yaml';
+import { isNode } from '@vibe-agent-toolkit/utils/yaml';
 
 import type { FrontmatterEditor } from './frontmatter-editor.js';
 import { jsonPointerToPath } from './json-pointer-path.js';

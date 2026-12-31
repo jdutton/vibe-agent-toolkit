@@ -16,7 +16,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import { classifyFsFault, type FsSide, isFsFaultError, isUnresolvableLinkError, isVatError, refusedPathOf, safePath, sideWithin, VatError } from '@vibe-agent-toolkit/utils';
 import { readEnv, requireConfirmedAbsent, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
-import * as yaml from 'yaml';
+import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 
 import { errorMessageOf } from './command-refusal.js';
 import { noticeToOperator, resetUnscopedNoticeLedger } from './operator-notices.js';

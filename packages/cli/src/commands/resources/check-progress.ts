@@ -109,9 +109,28 @@ const PopulationEntrySchema = z.strictObject({
   maps: z.record(z.string(), MapTallySchema).optional(),
 });
 
+const MODULE_START = 'module-start';
+const MODULE_END = 'module-end';
+
+/**
+ * A module of the adopter's is ABOUT to be loaded, mostly before the tree is read: a kill from here on names it, and
+ * says nothing against the tree. A map whose stored rows still serve is loaded within the population, or never.
+ */
+const ModuleStartEntrySchema = z.strictObject({
+  kind: z.literal(MODULE_START),
+  of: z.enum(['maps', 'reduces']),
+  name: z.string(),
+});
+
+/** It is loaded, or it cannot be used, and why. */
+const ModuleEndEntrySchema = z.strictObject({
+  kind: z.literal(MODULE_END),
+  refused: z.string().nullable(),
+});
+
 const REDUCE_START = 'reduce-start';
 
-/** A reduce of the adopter's is ABOUT to have its module loaded and its statements run: a kill from here on names it. */
+/** A reduce of the adopter's, its module loaded, is ABOUT to have its statements run: a kill from here on names it. */
 const ReduceStartEntrySchema = z.strictObject({
   kind: z.literal(REDUCE_START),
   name: z.string(),
@@ -250,6 +269,8 @@ const ProgressEntrySchema = z.discriminatedUnion('kind', [
   MadeRowsEntrySchema,
   NotAdmittedEntrySchema,
   PopulationEntrySchema,
+  ModuleStartEntrySchema,
+  ModuleEndEntrySchema,
   ReduceStartEntrySchema,
   ReduceEntrySchema,
   StartEntrySchema,
@@ -277,7 +298,9 @@ export type ProgressEntry = z.infer<typeof ProgressEntrySchema>;
 export type UnitInFlight =
   | { readonly kind: 'startup' }
   | { readonly kind: 'population' }
-  /** `refused`: why each reduce before it that has no rows has none. */
+  /** `refused`: why each module before it cannot be used. */
+  | { readonly kind: 'module'; readonly of: 'maps' | 'reduces'; readonly name: string; readonly refused: readonly string[] }
+  /** `refused`: that, and why each reduce before it that has no rows has none. */
   | { readonly kind: 'reduce'; readonly name: string; readonly refused: readonly string[] }
   | { readonly kind: 'check'; readonly name: string }
   | { readonly kind: 'examining'; readonly name: string; readonly rows: number }
@@ -353,6 +376,14 @@ function readLine(line: string): ProgressEntry | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+/** Why each module or reduce that was refused was, once each: a reduce whose module is refused is told of twice. */
+function refusedIn(entries: readonly ProgressEntry[]): readonly string[] {
+  return [...new Set(entries.flatMap((entry) => {
+    if (entry.kind === MODULE_END && entry.refused !== null) return [entry.refused];
+    return entry.kind === 'reduce' && entry.did.state === 'refused' ? [entry.did.refused] : [];
+  }))];
+}
+
 /**
  * Which unit was running when the log stopped growing.
  *
@@ -371,6 +402,9 @@ function readLine(line: string): ProgressEntry | undefined {
  */
 export function unitInFlight(entries: readonly ProgressEntry[]): UnitInFlight {
   if (!entries.some((entry) => entry.kind === 'population')) {
+    // One module loads at a time.
+    const module = entries.findLast((entry) => entry.kind === MODULE_START || entry.kind === MODULE_END);
+    if (module?.kind === MODULE_START) return { kind: 'module', of: module.of, name: module.name, refused: refusedIn(entries) };
     return entries.some((entry) => entry.kind === 'started')
       ? { kind: 'population' }
       : { kind: 'startup' };
@@ -378,7 +412,7 @@ export function unitInFlight(entries: readonly ProgressEntry[]): UnitInFlight {
   // Every reduce runs before the first check, one after another.
   const reduce = entries.findLast((entry) => entry.kind === REDUCE_START || entry.kind === 'reduce');
   if (reduce !== undefined && reduce.kind !== 'reduce') {
-    return { kind: 'reduce', name: reduce.name, refused: entries.flatMap((entry) => (entry.kind === 'reduce' && entry.did.state === 'refused' ? [entry.did.refused] : [])) };
+    return { kind: 'reduce', name: reduce.name, refused: refusedIn(entries) };
   }
 
   const completed = new Set(
@@ -437,16 +471,18 @@ export function createProgressWriter(
 }
 
 /**
- * What a supervised child gives the query lane for rows it computes again, or by an adopter's maps, and for its reduces.
+ * What a supervised child gives the query lane for rows it computes again, or by an adopter's maps, and for its modules and reduces.
  *
  * @param child - Where the supervisor is watching
- * @returns The directory the supervisor removes, and a report into the progress log for each file and each reduce
+ * @returns The directory the supervisor removes, and a report into the progress log for each file, module and reduce
  */
 export function rowsWatchOf(child: Pick<SupervisedChild, 'progressLog'>): RowsWatch {
   const write = createProgressWriter(child);
   return {
     directory: dirname(child.progressLog),
     madeRows: () => { write({ kind: 'madeRows' }); },
+    moduleStarts: (of, name) => { write({ kind: MODULE_START, of, name }); },
+    moduleEnds: (refused) => { write({ kind: MODULE_END, refused }); },
     reduceStarts: (name) => { write({ kind: REDUCE_START, name }); },
     reduceEnds: (name, did) => { write({ kind: 'reduce', name, did: 'refused' in did ? { state: 'refused', refused: did.refused } : did }); },
   };

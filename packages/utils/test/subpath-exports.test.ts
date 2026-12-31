@@ -339,9 +339,23 @@ const ZOD_EXPORTS = [
 ];
 
 const YAML_EXPORTS = [
+  'Composer',
+  'Document',
+  'Parser',
+  'YAMLError',
   'YAML_EDIT_INPUT_REFUSED_CODE',
+  'isAlias',
+  'isCollection',
+  'isMap',
+  'isNode',
+  'isScalar',
+  'isSeq',
+  'parse',
+  'parseDocument',
+  'stringify',
   'updateYamlIn',
   'verifyConfinedYamlEdit',
+  'visit',
 ];
 
 const WORKER_IO_EXPORTS = [
@@ -738,6 +752,7 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'WorkerIo',
   ],
   './yaml': [
+    'Node',
     'YamlPath',
     'YamlScalarValue',
   ],

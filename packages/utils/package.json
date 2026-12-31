@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Core utility functions shared across the vibe-agent-toolkit packages",
   "sideEffects": [
-    "./dist/crawl-timing.js"
+    "./dist/crawl-timing.js",
+    "./dist/yaml/library.js"
   ],
   "keywords": [
     "typescript",

@@ -17,8 +17,8 @@
  * levels deep as JSON, past `outputDepth`: a real refusal, quick to produce.
  *
  * Isolation: `HOME`, `USERPROFILE`, `CLAUDE_CONFIG_DIR` and the temp directory (`TMPDIR`,
- * `TEMP`, `TMP`) all point into scratch, and no projection store is selected, so every run
- * derives.
+ * `TEMP`, `TMP`) all point into scratch. The cache is the test file's own, which its
+ * runs share unless they are `publishedAlone`.
  */
 
 import { rmSync } from 'node:fs';
@@ -27,7 +27,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 
-import { corpus, PNG_BYTES, published, REFUSED_CODE, refusedCorpus, refusedIn } from './population-refusal-fixtures.js';
+import { corpus, PNG_BYTES, published, publishedAlone, REFUSED_CODE, refusedCorpus, refusedIn } from './population-refusal-fixtures.js';
 import { createIsolatedScratch, executeCli, getBinPath, isolatedScratchEnv } from './test-common.js';
 
 const binPath = getBinPath(import.meta.url);
@@ -151,10 +151,10 @@ describe('a file the crawl refused, in every verb that crawls (system test)', ()
     ['resources validate', ['resources', 'validate', '--collection']],
     ['resources scan', ['resources', 'scan', '--collection']],
   ])('%s --collection counts it only in the collection whose patterns match it', async (_verb, args) => {
-    // Two runs that share nothing but the corpus they read: run side by side.
+    // Two runs that share only the corpus they read: run side by side.
     const [docs, notes] = await Promise.all([
-      published(scratch, warned, [...args, 'docs']),
-      published(scratch, warned, [...args, 'notes']),
+      publishedAlone(scratch, warned, [...args, 'docs']),
+      publishedAlone(scratch, warned, [...args, 'notes']),
     ]);
 
     expect(docs.report.examined, docs.stderr).toBe(2);
@@ -211,10 +211,10 @@ describe('one allow entry for a refused file, in every verb that reports it (sys
   ];
 
   it.each(verbs)('%s exits 0 with the entry and 1 without it', async (verb, args) => {
-    // Two corpora and two databases: the runs share nothing, so they run side by side.
+    // Two corpora, two databases and two caches: the runs share nothing, so they run side by side.
     const [excused, failed] = await Promise.all([
-      published(scratch, allowed, args(`allowed-${verb.replaceAll(' ', '-')}-db`)),
-      published(scratch, strict, args(`strict-${verb.replaceAll(' ', '-')}-db`)),
+      publishedAlone(scratch, allowed, args(`allowed-${verb.replaceAll(' ', '-')}-db`)),
+      publishedAlone(scratch, strict, args(`strict-${verb.replaceAll(' ', '-')}-db`)),
     ]);
 
     expect(refusedIn(excused.report), excused.stderr).toStrictEqual([]);

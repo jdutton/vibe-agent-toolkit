@@ -97,8 +97,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { compareCodeUnits, countWork, fsFaultOf, isUnresolvableLinkError, isVatError, safePath, toForwardSlash, VatError } from '@vibe-agent-toolkit/utils';
 import { homeDirectory, readTextContentSync, isLinkChainRefusedError, realpathNativeSync, untrustedTextRefusal, ASSET_REFERENCE_UNREADABLE_CODE, resolveAssetReference, ASSET_REFERENCE_UNRESOLVED_CODE } from '@vibe-agent-toolkit/utils/io';
+import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
 import { Ajv, type Options as AjvOptions, type ValidateFunction } from 'ajv';
-import { parse as parseYaml } from 'yaml';
 
 import { createAjvWithUriFormats } from './ajv-factory.js';
 import { ajvKey, normalizeId, resolveRef, type UriResolver } from './ajv-keys.js';

@@ -6,7 +6,7 @@
 
 import { type FsFaultContext, type FsSide, VatError, withFsFault, withFsFaultSync } from '@vibe-agent-toolkit/utils';
 import { readTextContent, readTextContentSync, findConfigFile } from '@vibe-agent-toolkit/utils/io';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
 
 import { CONFIG_LOAD_CODE, parseConfigAllowingUnknownKeys } from './config-issues.js';
 import { ProjectConfigSchema, type ProjectConfig } from './schemas/project-config.js';

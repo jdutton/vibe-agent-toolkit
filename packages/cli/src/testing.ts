@@ -5,7 +5,7 @@
 
 import { fileURLToPath } from 'node:url';
 
-import { parseConfigFile, type ProjectConfig, type SqlRow, withoutDiskCaches } from '@vibe-agent-toolkit/resources';
+import { checkStatements, parseConfigFile, type ProjectConfig, reachOf, type ResourceCheck, type SqlRow, withoutDiskCaches } from '@vibe-agent-toolkit/resources';
 import { appendAll, forEachInOrder } from '@vibe-agent-toolkit/utils';
 import { runGit } from '@vibe-agent-toolkit/utils/git';
 import { withTempDir, writeFileUnder } from '@vibe-agent-toolkit/utils/io';
@@ -15,6 +15,7 @@ import { runOutcome } from './commands/resources/check.js';
 import { brokenByConfig, checkResultOf, type CheckResult } from './utils/check-result.js';
 import { CommandRefusalError } from './utils/command-refusal.js';
 import { withGivenConfig } from './utils/config-loader.js';
+import { blocksRead } from './utils/projection-query.js';
 
 export type { CheckResult } from './utils/check-result.js';
 
@@ -58,6 +59,18 @@ async function plant(root: string, files: Files): Promise<void> {
   git(root, ['add', '--all', '--force']);
 }
 
+/** `config` with each `extractors` block that `check` does not read as a tree without a file for it may have it: a block says which files the whole project has. */
+function forAFewFiles(config: ProjectConfig, check: ResourceCheck): ProjectConfig {
+  const { data, ts } = config.resources?.extractors ?? {};
+  if (data === undefined && ts === undefined) return config;
+  const read = new Set(blocksRead(reachOf(checkStatements(check), config.resources ?? {}).statements));
+  const extractors = {
+    ...(data && { data: read.has('data') ? data : { ...data, allowEmpty: true as const } }),
+    ...(ts && { ts: read.has('ts') ? ts : { ...ts, allowEmpty: true as const } }),
+  };
+  return { ...config, resources: { ...config.resources, extractors } };
+}
+
 async function runOver(root: string, { config }: Parameters<typeof withGivenConfig>[1], name: string): Promise<CheckResult> {
   const printed: string[] = [];
   const checks = config.resources?.checks ?? {};
@@ -81,7 +94,9 @@ async function runOver(root: string, { config }: Parameters<typeof withGivenConf
  *
  * The repository is a real one, in a temporary folder, removed after. The check, its maps and reduces and their parameters are the
  * ones `config`, the adopter's config file, names; their modules are read where they stand. Nothing is stored, in either cache VAT keeps on disk. What a
- * run withholds of a credential file is withheld here too. An `unmapped` glob that meets none of `files` is not reported.
+ * run withholds of a credential file is withheld here too. A map, or a declared `data` or `ts` block, that the check reads
+ * and that gets none of `files` breaks it, unless config says it may be empty. An `include` glob of `data` that meets
+ * none is in `printed`, as is a `data` or `ts` that config does not declare and that has no file; a map's glob is not reported.
  *
  * @throws When git gives no answer, or a path is not one a repository can hold. A config file that is missing or wrong is a `broken` result
  */
@@ -91,8 +106,11 @@ export async function runCheckOnFiles(options: { readonly config: URL; readonly 
   const configPath = fileURLToPath(options.config);
   let config: ProjectConfig;
   try {
-    config = await parseConfigFile(configPath);
-    if (!Object.hasOwn(config.resources?.checks ?? {}, check)) throw new CommandRefusalError('CONFIG_INVALID', `resources.checks has no \`${check}\` in ${configPath}.`);
+    const whole = await parseConfigFile(configPath);
+    const checks = whole.resources?.checks ?? {};
+    const declared = Object.hasOwn(checks, check) ? checks[check] : undefined;
+    if (declared === undefined) throw new CommandRefusalError('CONFIG_INVALID', `resources.checks has no \`${check}\` in ${configPath}.`);
+    config = forAFewFiles(whole, declared);
   } catch (error) {
     return brokenByConfig(error, []);
   }

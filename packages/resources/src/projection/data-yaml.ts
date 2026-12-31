@@ -136,7 +136,7 @@ import {
   type YAMLError,
   type YAMLMap,
   type YAMLSeq,
-} from 'yaml';
+} from '@vibe-agent-toolkit/utils/yaml';
 
 import type { OutputLimitName, ParseLimits } from '../parse-limits.js';
 import type { DataNodeType } from '../schemas/projection-data.js';

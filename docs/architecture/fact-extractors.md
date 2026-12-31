@@ -234,7 +234,12 @@ A plain overview for a newcomer is [Map and Reduce: An Overview](./map-and-reduc
     an iterator's `return()` while another error is thrown. The time limit stops a thread only between the engine's own steps, so one long call, such as a sort,
     ends late. A promise settled with an object whose `then` is itself a method of a TypeScript tree is never settled, so the rows a map would
     add after that `await` are missing without an error; a function of the map's own as `then` works. And the engine can still end the whole process: at its own ceiling, when a thread takes memory
-    faster than the pool samples it, and on a regular expression nested many thousands deep;
+    faster than the pool samples it, on a regular expression nested many thousands deep, and on Node 22 where a map calls itself
+    until its stack is almost full and only there uses a regular expression for the first or the second time, which the engine then has to
+    compile. Of 71 depths tried there with one expression, one apart, five ended the process, and at the others the file was read or failed. VAT cannot compile a map's
+    expressions for it. Those of TypeScript and of the YAML parser it can, and does as it loads them (`useExpressions`, `vendored-typescript.ts`; `packages/utils/src/yaml/library.ts`),
+    so a map may read a fence from there. The YAML parser makes two of its own anew each time, and the engine drops them once two collections
+    find them unused: VAT renews them before a file's maps run, but a map that has that much collected and only then reads a YAML fence from there can still end the process, and so can a YAML document so large, some 600 KB, that this happens while it is read;
   - **no path**: `error.stack` holds a name and message only, and VAT names the module's own line.
 
   Later and optional: a

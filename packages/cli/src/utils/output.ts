@@ -4,7 +4,7 @@
  */
 
 import { writeOutput } from '@vibe-agent-toolkit/utils/process';
-import * as yaml from 'yaml';
+import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 
 /**
  * Write `content` to stdout SYNCHRONOUSLY, every byte handed over before it returns.

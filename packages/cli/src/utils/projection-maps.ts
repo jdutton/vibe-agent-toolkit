@@ -9,6 +9,7 @@ import {
   dataStageContentOf,
   type filesOfModules,
   gitContentPathsOf,
+  type LoadingOne,
   loadMaps,
   type MapRelations,
   type MapStage,
@@ -113,20 +114,58 @@ export function unusedMapFindings(root: string): readonly ValidationIssue[] {
   return resolveFindings(mapUnusedFindings(config), config?.resources?.validation ?? {});
 }
 
-/** What of a populated run its maps are run over. */
 interface MapsRun {
   readonly root: string;
   /** The maps the run's statements reach. */
   readonly names: readonly string[];
-  readonly projection: PathProjection;
   readonly populationRun: PopulationRun;
+  /** The refusal of every map when git gives no answer; throws an error that is not git's. */
+  readonly gitNoAnswer: (error: unknown) => LensRefusal;
+  readonly modulesPrinted: PrintedSink | undefined;
+}
+
+/** Told of each module of the adopter's as its load starts and once it ends: one after another, and never two at once. */
+export interface ModulesWatch {
+  readonly moduleStarts: (of: 'maps' | 'reduces', name: string) => void;
+  /** Given why it cannot be used, or null. */
+  readonly moduleEnds: (refused: string | null) => void;
+}
+
+/** What is told of the modules of a run as each loads. */
+export interface ModulesTold {
+  readonly watched: ModulesWatch | undefined;
+  /** Takes why one cannot be used, as soon as that is known. */
+  readonly refusedModule: (why: string) => void;
+}
+
+/** Loads a module of `of` as a unit of its own under the run's bound: its top level is code nothing here can hurry. */
+export const loadingAsUnit = ({ watched, refusedModule }: ModulesTold, of: 'maps' | 'reduces'): LoadingOne => async (name, load) => {
+  watched?.moduleStarts(of, name);
+  let refused: string | null = null;
+  try {
+    const answer = await load();
+    if (!answer.ok) refused = answer.refusal.message;
+    return answer;
+  } finally {
+    watched?.moduleEnds(refused);
+    if (refused !== null) refusedModule(refused);
+  }
+};
+
+/** What of a run its maps are loaded by. */
+interface MapsToLoad extends MapsRun, ModulesTold {
   /** Where what each map declares is kept, or undefined for a run that keeps nothing. Asked only by a run that reaches a map. */
   readonly store: () => Promise<MapStore | undefined>;
   /** The files the modules of the run are among. */
   readonly around: ReturnType<typeof filesOfModules>;
-  /** The refusal of every map when git gives no answer; throws an error that is not git's. */
-  readonly gitNoAnswer: (error: unknown) => LensRefusal;
-  readonly modulesPrinted: PrintedSink | undefined;
+}
+
+/** The maps a run's statements reach, loaded, before any file is known. */
+export interface LoadedMaps {
+  /** Undefined when there are none, or git gave no answer about any. */
+  readonly loaded: Awaited<ReturnType<typeof loadMaps>>['loaded'] | undefined;
+  /** By map: why it cannot be used. */
+  readonly refusals: RunMaps['refusals'];
 }
 
 /** The maps a run's statements reach, before any row is served or made. */
@@ -136,36 +175,45 @@ interface ReachedMaps {
   readonly refusals: RunMaps['refusals'];
 }
 
-const NONE_REACHED: ReachedMaps = { routed: undefined, refusals: new Map() };
-
-/** Finds what each of these maps declares, and its files. */
-export async function reachMaps(run: MapsRun): Promise<ReachedMaps> {
-  const { names } = run;
-  if (names.length === 0) return NONE_REACHED;
+/** What `work` gives, or the refusal of every map when git gives it no answer. */
+async function unlessGitIsSilent<Answer>({ names, gitNoAnswer }: MapsRun, work: () => Promise<Answer>): Promise<Answer | { readonly refusals: RunMaps['refusals'] }> {
   try {
-    return await mapsOver(run);
+    return await work();
   } catch (error) {
-    const refused = run.gitNoAnswer(error);
-    return { routed: undefined, refusals: new Map(names.map((name) => [name, refused])) };
+    const refused = gitNoAnswer(error);
+    return { refusals: new Map(names.map((name) => [name, refused])) };
   }
 }
 
-async function mapsOver({ root, names, projection, populationRun, around, store, modulesPrinted }: MapsRun): Promise<ReachedMaps> {
-  const config = loadConfigCached(root, 'source');
-  const runJob = populationRun.dispatcher.moduleJob;
-  const settled = populationRun.content.rootOf(root);
-  const { loaded, refused } = await loadMaps({ names, maps: resourcesIn(root).maps ?? {}, configDir: mapModulesDirFor(root), around, runJob, store: await store() });
-  modulesPrinted?.([...refused.values()].flatMap(({ printed }) => printed));
-  const routed = await routeMaps({
-    projection: { ...projection, roots: [settled] },
-    maps: loaded,
-    routing: mapsRoutingFor(config),
-    gitContentPaths: gitContentPathsOf,
-    content: dataStageContentOf(populationRun.content),
-    runJob,
-    keepsPrinted: modulesPrinted !== undefined,
+/** Finds what each of these maps declares. It asks nothing of the population, so it comes first: what is wrong with a module is known in seconds. */
+export async function loadReachedMaps(run: MapsToLoad): Promise<LoadedMaps> {
+  const { root, names, populationRun, around, store, modulesPrinted } = run;
+  if (names.length === 0) return { loaded: undefined, refusals: new Map() };
+  const load = await unlessGitIsSilent(run, async () => {
+    const { loaded, refused } = await loadMaps({ names, maps: resourcesIn(root).maps ?? {}, configDir: mapModulesDirFor(root), around, runJob: populationRun.dispatcher.moduleJob, store: await store(), loading: loadingAsUnit(run, 'maps') });
+    modulesPrinted?.([...refused.values()].flatMap(({ printed }) => printed));
+    return { loaded, refusals: lensRefusalsOf(refused) };
   });
-  return { routed, refusals: lensRefusalsOf(refused) };
+  return { loaded: undefined, ...load };
+}
+
+/** Finds the files of each loaded map, once the tree is populated. */
+export async function routeReachedMaps(run: MapsRun & { readonly projection: PathProjection }, { loaded, refusals }: LoadedMaps): Promise<ReachedMaps> {
+  if (loaded === undefined) return { routed: undefined, refusals };
+  const { root, projection, populationRun, modulesPrinted } = run;
+  const route = await unlessGitIsSilent(run, async () => ({
+    refusals,
+    routed: await routeMaps({
+      projection: { ...projection, roots: [populationRun.content.rootOf(root)] },
+      maps: loaded,
+      routing: mapsRoutingFor(loadConfigCached(root, 'source')),
+      gitContentPaths: gitContentPathsOf,
+      content: dataStageContentOf(populationRun.content),
+      runJob: populationRun.dispatcher.moduleJob,
+      keepsPrinted: modulesPrinted !== undefined,
+    }),
+  }));
+  return { routed: undefined, ...route };
 }
 
 const lensRefusalsOf = (refused: ReadonlyMap<string, { readonly code: 'CONFIG_INVALID'; readonly message: string }>): RunMaps['refusals'] =>

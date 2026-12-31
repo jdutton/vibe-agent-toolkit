@@ -372,7 +372,6 @@ const REGISTRY_ITERATION_ALLOW = { allowFiles: [
 export const NO_UNSAFE_BACKLOG = [
   'packages/agent-skills/src/skill-test/pipeline.ts', // 1
   'packages/cli/src/bin.ts', // 1
-  'packages/cli/src/utils/config-loader.ts', // 1
   BUMP_VERSION_FILE, // 15
   PRE_PUBLISH_CHECK_FILE, // 3
   'packages/resource-compiler/src/language-service/completions.ts', // 20
@@ -718,6 +717,14 @@ const YAML_LIBRARY_BAN = [
   { name: 'front-matter', message: OPEN_FRONTMATTER_MESSAGE },
 ];
 
+// What ships reads YAML only through the module that has the library's expressions in use first:
+// on Node 22 one compiled where the stack is almost full ends the process.
+const YAML_HOME = 'packages/utils/src/yaml/library.ts';
+const YAML_HOME_BAN = {
+  regex: String.raw`^yaml($|\u002f)`,
+  message: 'Import from @vibe-agent-toolkit/utils/yaml: see packages/utils/src/yaml/library.ts.',
+};
+
 // The ONE owner of "which code may open an archive". Every tarball and ZIP VAT
 // reads, extracts or writes goes through `packages/utils/src/io/archive/`
 // (`@vibe-agent-toolkit/utils/archive`): one entry policy, one set of limits,
@@ -788,20 +795,23 @@ const IO_TIMER = {
   specifier: String.raw`(^|\u002f)io-timing\.js$`,
   message: 'Only the io module, its exit dump and the worker reply use the io timer, by a static import. An elapsed value goes to the exit dump alone.',
 };
-const IO_TIMER_USERS = ['packages/utils/src/io/**/*.ts', 'packages/utils/src/exit-dumps.ts', 'packages/utils/src/worker-io.ts', 'packages/utils/test/**/*.ts'];
+const IO_TIMER_USERS = ['packages/utils/src/io/**/*.ts', 'packages/utils/src/exit-dumps.ts', 'packages/utils/src/worker-io.ts'];
+const IO_TIMER_TESTS = ['packages/utils/test/**/*.ts'];
 const ELAPSED_VALUE_BANS = [WORKER_IO, IO_TIMER];
 const ELAPSED_VALUE_RESTRICTED_SYNTAX = ELAPSED_VALUE_BANS.flatMap(({ specifier, message }) => restrictedSpecifierSyntax(`/${specifier}/`, message));
 
+const YAML_HOME_RESTRICTED_SYNTAX = restrictedSpecifierSyntax(`/${YAML_HOME_BAN.regex}/`, YAML_HOME_BAN.message);
+
 // Every file carries the dynamic half; only the archive primitives file drops the archive ban's.
-const RESTRICTED_SPECIFIER_SYNTAX = [...ARCHIVE_LIBRARY_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX];
+const RESTRICTED_SPECIFIER_SYNTAX = [...ARCHIVE_LIBRARY_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX, ...YAML_HOME_RESTRICTED_SYNTAX];
 
 /** The static half of each elapsed-value ban but `lifted`. */
 const elapsedValuePatterns = (lifted) => ELAPSED_VALUE_BANS.filter((ban) => ban !== lifted).map(({ specifier, message }) => ({ regex: specifier, message }));
 
 /** What a file may not import statically, but for the elapsed-value ban `lifted` in it. */
-const restrictedImports = (lifted) => ['error', {
+const restrictedImports = (lifted, bans = []) => ['error', {
   paths: [...YAML_LIBRARY_BAN, ...ARCHIVE_LIBRARY_BAN],
-  patterns: [...ARCHIVE_LIBRARY_SUBPATH_BAN, ...elapsedValuePatterns(lifted)],
+  patterns: [...ARCHIVE_LIBRARY_SUBPATH_BAN, ...elapsedValuePatterns(lifted), ...bans],
 }];
 const noRestrictedImportsConfig = restrictedImports(null);
 
@@ -1120,16 +1130,18 @@ export default [
     files: ['packages/utils/src/io/process/kill-process-tree.ts'],
     rules: { 'no-restricted-syntax': ['error', ...ERROR_CONTRACT_RESTRICTED_SYNTAX, ...NUMBERED_SQL_PARAMETER_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...RESTRICTED_SPECIFIER_SYNTAX] },
   },
+  { files: [PACKAGE_SOURCE_SCRIPTS], ignores: [...NOT_SHIPPED, YAML_HOME], rules: { 'no-restricted-imports': restrictedImports(null, [YAML_HOME_BAN]) } },
   // The files each elapsed-value ban lets through (see ELAPSED_VALUE_BANS).
-  { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO) } },
-  { files: IO_TIMER_USERS, rules: { 'no-restricted-imports': restrictedImports(IO_TIMER) } },
+  { files: WORKER_IO_ENDS, rules: { 'no-restricted-imports': restrictedImports(WORKER_IO, [YAML_HOME_BAN]) } },
+  { files: IO_TIMER_USERS, rules: { 'no-restricted-imports': restrictedImports(IO_TIMER, [YAML_HOME_BAN]) } },
+  { files: IO_TIMER_TESTS, rules: { 'no-restricted-imports': restrictedImports(IO_TIMER) } },
   // The archive primitives: the one file `tar` and `adm-zip` may be imported in (see
   // ARCHIVE_LIBRARY_BAN). It keeps every other restriction its neighbours carry.
   {
     files: [ARCHIVE_PRIMITIVES_FILE],
     rules: {
-      'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN, patterns: elapsedValuePatterns(IO_TIMER) }],
-      'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX],
+      'no-restricted-imports': ['error', { paths: YAML_LIBRARY_BAN, patterns: [...elapsedValuePatterns(IO_TIMER), YAML_HOME_BAN] }],
+      'no-restricted-syntax': ['error', ...SOURCE_RESTRICTED_SYNTAX, ...GIT_NO_ANSWER_RESTRICTED_SYNTAX, ...ELAPSED_VALUE_RESTRICTED_SYNTAX, ...YAML_HOME_RESTRICTED_SYNTAX],
     },
   },
   // `existsSync` folds "could not look" into "absent", over product `src/` (the rule

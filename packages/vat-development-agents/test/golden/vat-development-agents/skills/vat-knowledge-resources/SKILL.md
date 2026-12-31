@@ -406,6 +406,8 @@ error at its path that fails the run while every other file answers, as for `dat
 check's subjects from `ts__routes WHERE state = 'facts'`, or from `ts_imports`, which holds only
 those.
 
+Do not resolve imports yourself: `ts_import_targets` has the file each one leads to, `paths` and workspace packages included. There is an example of a rule that [follows them](#a-rule-that-follows-imports).
+
 ### Relations that are COMPUTED, not stored — and are skipped unless you name them
 
 Beside the materialised tables, `query` and `check` expose relations a lens computes for the run:
@@ -630,10 +632,32 @@ When a rule follows a chain from file to file (what depends on what, however far
 - A **map** is a module that turns ONE file into rows. It never sees another file. Its rows are stored, so a later run maps only the files that changed.
 - A **reduce** is a module that turns rows of ALL files into rows. It gets them from SQL statements in config, one for each list
   it declares under `input.rows`. It runs on every run in which a check or a query reaches it.
-- A **check** is SQL over the tables of either, each named `<map or reduce>__<table>`.
+- A **check** is SQL over the tables of either, each named `<map or reduce>__<table>`. A map's or reduce's name is two words or more joined by `_`.
+
+A use may lie inside its own declaration, so a map that follows `declarationsOf` into bodies puts them on a list and reads each later, once, or it loses rows
+without a word.
+
+An `include` that lists packages by hand misses the next one. This check finds each package of which the map `long_lines_raw` reads no file:
+
+```sql
+SELECT path FROM workspace_packages
+WHERE NOT workspaceRoot AND NOT EXISTS (SELECT 1 FROM long_lines_raw__routes r WHERE r.path GLOB dir || '/*')
+```
+
+For a rule about what imports what, start from `ts_imports` and `ts_import_targets` ([an example](#a-rule-that-follows-imports)), not from a map.
 
 To know only WHAT is reached, `WITH RECURSIVE` in the check is enough. Write a reduce when you need the path itself, or a result SQL
 cannot build up. A rule that one map and SQL can say needs none.
+
+Three limits decide what the tables can hold, so count before you design them:
+
+- **Free text, one file:** half the file's size, less its indentation and line breaks, plus 256 bytes. It is what `text` columns
+  without a `oneOf` hold, and a text repeated in one table counts once.
+- **Rows, one file:** 16,384, all tables of the map together.
+- **Rows into a reduce:** 1,000,000 for each root, all its lists together.
+
+Two things that keep a map of scripts below them: do not copy what VAT has rows of, such as imports and exports (`ts_imports`,
+`ts__exports`); and write a set that many rows share once, in a table of its own, and have each row name it by a number.
 
 This example finds services that need each other in a loop. `services/a.yaml` says `name: a` and `needs: [b]`; `b.yaml` needs `a` back.
 
@@ -740,7 +764,10 @@ const straight = await runCheckOnFiles({ config, check: 'no-service-loops', file
 assert.equal(straight.outcome, 'passed');
 ```
 
-Prove both ways: files that break the rule must fail, and files that keep it must pass. The functions withhold nothing of a
+Prove both ways: files that break the rule must fail, and files that keep it must pass. Assert the `outcome` before the `rows`: a
+`broken` check mostly has no rows, just as one that found nothing. A check that reads
+`ts_import_targets` needs a `package.json` among its files whose script runs `tsc` over a `tsconfig.json` that includes the others: without, the table
+has no rows, and the check passes on a file it should report. `printed` warns when none is compiled, when the check reads `data` or `ts` rows and none of the files has any, and when an `include` glob of `data` meets none; a block that config declares breaks the check when it gets none, unless it says `allowEmpty`, and then nothing is printed either. Other misspelt paths are not noticed, so state `examined`. The functions withhold nothing of a
 text or a row, so use made-up tokens. A run drops what a module prints: read `printed` from these functions. The project needs
 `vibe-agent-toolkit` in its `devDependencies` for them and for the types.
 
@@ -759,8 +786,98 @@ text or a row, so use made-up tokens. A run drops what a module prints: read `pr
 | `RUN_INCOMPLETE` | Run again: the reduce ran out of time or lost its thread. If it stays, the reduce is too slow for its rows: select fewer. |
 
 Modules are held to strict rules: git content of this repository, relative imports with their extension, no clock, no file, no
-network, no npm package except types and `defineMap`/`defineReduce` from `vibe-agent-toolkit/authoring`. A reduce's statements may call only functions with a fixed
+network, no npm package except types and `defineMap`/`defineReduce` from `vibe-agent-toolkit/authoring`, and no TypeScript that leaves more than types to
+take out (a constructor's `private name: string`, an `enum`, a `namespace`). A run does not check types: run
+`tsc` first, with `strict`, `noEmit`, `module: nodenext`, `allowImportingTsExtensions` and `erasableSyntaxOnly`. A reduce's statements may call only functions with a fixed
 answer, so no `random()` and no `date('now')`. The repository's `packages/cli/docs/resources.md` has every key.
+
+### A rule that follows imports
+
+`ts_import_targets` has the file each import leads to. This is a whole rule over it, that nothing `site/` imports, however far, is in `server/`:
+
+```yaml
+resources:
+  reduces:
+    site_imports:
+      module: ./tools/site-imports.reduce.ts
+      rows:
+        steps: |
+          SELECT DISTINCT root, path, ordinal, target, targetKind AS kind FROM ts_import_targets
+          UNION ALL
+          SELECT *, NULL, 'unanswered' FROM (
+            SELECT root, path, ordinal FROM ts_imports WHERE kind <> 'ambient' AND NOT builtin
+            EXCEPT
+            SELECT root, path, ordinal FROM ts_import_targets)
+  checks:
+    site-without-server:
+      description: Nothing that site/ imports, however far, is in server/
+      sql: |
+        SELECT path, line AS finding_line, specifier, target, f.kind
+        FROM site_imports__found f JOIN ts_imports USING (root, path, ordinal)
+      examined: SELECT count(*) FROM ts_imports WHERE path GLOB 'site/*'
+```
+
+```ts
+// tools/site-imports.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text', max: 1024 } as const;
+/** The kinds of an import without a target that this rule passes over. */
+const PASSED = ['external', 'builtin', 'lib'];
+
+export default defineReduce({
+  input: { rows: { steps: { path: { type: 'text' }, ordinal: { type: 'integer' }, target: { type: 'text', nullable: true }, kind: { type: 'text' } } } },
+  tables: { found: { path: text, ordinal: { type: 'integer' }, target: { ...text, nullable: true }, kind: text } },
+  reduce({ rows }) {
+    const stepsOf = Map.groupBy(rows.steps, ({ path }) => path);
+    const files = new Set([...stepsOf.keys()].filter((path) => path.startsWith('site/')));
+    const found: typeof rows.steps[number][] = [];
+    for (const file of files) { // also visits the files added below
+      for (const step of stepsOf.get(file) ?? []) {
+        if (step.target === null ? !PASSED.includes(step.kind) : step.target.startsWith('server/')) found.push(step);
+        else if (step.target !== null) files.add(step.target);
+      }
+    }
+    return { found };
+  },
+});
+```
+
+It follows the imports that VAT resolves to a file of the repository, and reports those that VAT could not resolve. Those have no `target`, and their `kind` says why:
+
+- `memberUndeclared`: a workspace package that no `package.json` above the file declares.
+- `outputUnmapped`: one whose build output no config makes. If git has that output file, the row has it as its `target`, and the rule follows it.
+- `unresolved`: that too, or a file that is not there, or one the compiler does not read, such as CSS or an image. To leave those out by extension, end the
+  check's `sql` with `WHERE (specifier GLOB '*.css' OR specifier GLOB '*.svg') IS NOT TRUE`.
+- `unanswered`, this statement's own word: an import in a file that no config compiles, or one the compiler does not follow, such as
+  `createRequire`. The configs are those that a `package.json` script or `resources.typescript.configs` names.
+
+Some of what it does not see:
+
+- `external` is a bare name that is no workspace member and that no `paths` matches. That is a `file:` or `link:` dependency and a bundler's alias too, and the rule passes over them.
+  A name in your own scope gets it too when no member has it, such as a package since removed.
+- Only files with `ts_imports` rows are read, so no `.vue` or `.svelte`.
+- What only asks where a file is has no row: `require.resolve('a')`, `createRequire(u).resolve('a')`, `import.meta.resolve('a')`.
+- The answers are the compiler's, with the `types` condition. A `.d.ts`, beside a `.js` or in a member, may stand for one that imports more, and Node or a bundler may load another file.
+
+Look for what is missing with `EXCEPT`, as here: `NOT EXISTS` by `root` and `path` reads the whole table again for each row, because `config`
+comes between them in its key.
+
+`ts_*` tables are by path and `ts__*` tables by a file's text, so use `ts_*`. Only for what they lack, such as the names a file exports or imports,
+join `ts__routes` on `blob` and `variant` for the path. `blob` is for joins only: its form changes with the cache, so never compare it with a hash of your own.
+This finds each name a file re-exports with `export ... from` at its top level, and what it is from:
+
+```sql
+SELECT path, e.line AS finding_line, name, specifier
+FROM ts__exports e
+JOIN ts__routes USING (blob, variant)
+JOIN ts__imports i ON i.blob = e.blob AND i.variant = e.variant AND i.ordinal = e.import
+WHERE e.kind IN ('reexport', 'star', 'namespace')
+ORDER BY path, e.seq
+```
+
+`ts__import_names` joins `ts__routes` the same way, and its `import` is the `ordinal` of its `ts__imports` row. A name imported and then exported
+(`import { a } from './a.js'; export { a }`) is no `export ... from`: join the two tables on `blob`, `variant` and `local`.
 
 ### Declare what a check examined — an empty scan never passes
 
@@ -844,7 +961,7 @@ vat resources check --budget 0     # remove the bound; CAN then hang forever
 
 **Default 300 s, and it is time WITHOUT PROGRESS, not total runtime.** ⚠️ In practice those are
 nearly the same thing today: the population reports only when it is done, so for a cold run the
-budget IS effectively a total-runtime bound (it also reports each file a map runs on, each reduce is a unit of its own, and a run
+budget IS effectively a total-runtime bound (it also reports each file a map runs on, each load of a map's or reduce's module and each reduce is a unit of its own, and a run
 that finds its cache failed, or too full for the rows of data and TypeScript files, reports each file from then on). Size it against your population, not against your SQL —
 on a large adopter tree the population is essentially the whole check run while the SQL itself is
 milliseconds; `vat resources check --help` states the reference timings.

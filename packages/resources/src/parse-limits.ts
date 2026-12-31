@@ -880,14 +880,20 @@ export function isStackOverflow(error: unknown): boolean {
   // By its name, not its class: TypeScript may have thrown it in a context of its own.
   const { name, code, message } = (error ?? {}) as { readonly name?: unknown; readonly code?: unknown; readonly message?: unknown };
   if (name === 'YAMLParseError') return code === 'RESOURCE_EXHAUSTION';
-  const signature = overflowMessage();
-  if (name === 'SyntaxError') return isOverflowOfPattern(String(message), signature);
-  return name === 'RangeError' && signature !== '' && message === signature;
+  return saysStackIsFull(name, message, overflowMessage());
 }
 
-/** The engine ends its message with either of two reasons, by how far it got. */
-function isOverflowOfPattern(message: string, signature: string): boolean {
-  return message.startsWith('Invalid regular expression: ') && ['Stack overflow', signature].some((reason) => reason !== '' && message.endsWith(`: ${reason}`));
+/**
+ * Whether the engine throws an error of this name and message when a stack is full. A context for modules compiles
+ * its text for itself (`openModuleContext`), so it names nothing outside itself.
+ *
+ * @param signature - {@link overflowMessage}. The engine ends what it says of a pattern with that or with words of its own, by how far it got
+ */
+export function saysStackIsFull(name: unknown, message: unknown, signature: string): boolean {
+  if (typeof message !== 'string') return false;
+  if (name === 'RangeError') return signature !== '' && message === signature;
+  return name === 'SyntaxError' && message.startsWith('Invalid regular expression: ')
+    && (message.endsWith(': Stack overflow') || (signature !== '' && message.endsWith(`: ${signature}`)));
 }
 
 /** The `code` every {@link ParseWorkerDiedError} carries. */

@@ -29,6 +29,7 @@ import { createLogger } from '../../src/utils/logger.js';
 import { planHydration } from '../../src/utils/projection-lenses.js';
 import { askPopulatedProjection, withQueriedProjection } from '../../src/utils/projection-query.js';
 import { hydrateRunDatabase } from '../../src/utils/projection-store.js';
+import { NO_MODULES } from '../helpers/data-stage-ask.js';
 
 const NAMES_BLOBS = 'SELECT COUNT(*) AS n FROM blobs';
 const NAMES_REALIZATIONS = 'SELECT path FROM resource_realizations';
@@ -89,6 +90,7 @@ describe('hydrateRunDatabase: a run that left the per-file rows in the store', (
 
 /** A run that nothing supervises, with no store and no base. */
 const ALONE = {
+  modules: NO_MODULES,
   base: undefined, cache: undefined, keepsRowSetsPrivately: false, privateDirectory: undefined, foundTooFull: () => undefined,
   watched: undefined, onPopulated: undefined, modulesPrinted: undefined,
 } as const;

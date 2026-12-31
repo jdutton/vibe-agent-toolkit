@@ -3,10 +3,10 @@
  * over one demands and counts, how a refusal below one passes up, and what a run that names none does for them: nothing.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { type ResourceCheck, runReduceOnRows } from '@vibe-agent-toolkit/resources';
+import { NO_GIT_MEMBERS, type ResourceCheck, runReduceOnRows, withPopulationRun } from '@vibe-agent-toolkit/resources';
 import { readWorkCounters, safePath } from '@vibe-agent-toolkit/utils';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,8 @@ import { parseProgressLog, reducesOf } from '../../src/commands/resources/check-
 import { buildCheckOutputData, buildInterruptedCheckInput } from '../../src/commands/resources/check.js';
 import { queryCommand } from '../../src/commands/resources/query.js';
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
-import { ask, askAll, checkRun, queryLaneDirs } from '../helpers/query-lane-asks.js';
+import { loadReachedReduces } from '../../src/utils/projection-reduces.js';
+import { ask, askAll, checkRun, NO_MODULES, queryLaneDirs } from '../helpers/query-lane-asks.js';
 import { captureCommand } from '../helpers/stdout-capture.js';
 
 const TOKEN = 'made-up-token-41';
@@ -248,7 +249,7 @@ describe('the run', () => {
   });
 
   it('writes each reduce as a unit of its own once the population is done, and a run killed in one names it and keeps what was ready', () => {
-    const kinds = log.map(({ kind }) => kind).filter((kind) => kind !== 'madeRows');
+    const kinds = log.map(({ kind }) => kind).filter((kind) => kind !== 'madeRows' && !kind.startsWith('module-'));
     const starts = log.filter((entry) => entry.kind === 'reduce-start').map(({ name }) => name);
     expect(kinds.slice(0, 2 + 2 * starts.length)).toEqual(['not-admitted', 'population', ...starts.flatMap(() => ['reduce-start', 'reduce'])]);
     expect(starts).toHaveLength(31);
@@ -278,7 +279,7 @@ describe('the run', () => {
     expect(printed).toEqual(expect.arrayContaining(['made two rows', 'loading']));
   });
 
-  it('says it is at a reduce before its module is loaded, and counts the time from there', async () => {
+  it('says it is at a reduce as its turn comes, its module already loaded, and counts the load in its time', async () => {
     // A clock that a module's load moves, and nothing else.
     const loads = (): number => readWorkCounters()['reduce.modulesLoaded'];
     const clock = vi.spyOn(performance, 'now').mockImplementation(loads);
@@ -286,21 +287,23 @@ describe('the run', () => {
       const start = loads();
       const seen: unknown[] = [];
       await askAll(root, ['SELECT n FROM sum_data__total'], { watched: {
-        directory: dirs.freshCache(), madeRows: () => undefined,
+        ...NO_MODULES, directory: dirs.freshCache(), madeRows: () => undefined,
         reduceStarts: (name) => { seen.push([name, loads() - start]); }, reduceEnds: (name, did) => { seen.push([name, loads() - start, did]); },
       } });
-      expect(seen).toEqual([['sum_data', 0], ['sum_data', 1, expect.objectContaining({ state: 'ran', ms: 1 })]]);
+      expect(seen).toEqual([['sum_data', 1], ['sum_data', 1, expect.objectContaining({ state: 'ran', ms: 1 })]]);
     } finally {
       clock.mockRestore();
     }
   });
 
-  it('breaks the checks of a reduce alone when git says nothing as it is loaded', async () => {
-    const other = dirs.plantTree({ 'a.txt': 'a', 'tools/sum.ts': TREE['tools/sum.ts'], 'vibe-agent-toolkit.config.yaml': configOf({ checks: {}, maps: {}, reduces: { sum_one: sum('SELECT 1 AS n') } }) });
-    const ended: unknown[] = [];
-    const asked = askAll(other, ['SELECT 1 AS x', 'SELECT n FROM sum_one__total'], { watched: { directory: dirs.freshCache(), madeRows: () => undefined, reduceStarts: () => { writeFileSync(safePath.join(other, '.git/config'), '[no'); }, reduceEnds: (_name, did) => { ended.push(did); } } });
-    const refusal = await asked.catch((error: unknown) => error);
-    expect([ended, refusalCodeOf(refusal)]).toEqual([[expect.objectContaining({ refusal: 'INPUT_UNREADABLE' })], 'INPUT_UNREADABLE']);
+  it('refuses a reduce alone when git says nothing as it is loaded', async () => {
+    const silent = new Error('git says nothing');
+    const refused = { refusal: 'INPUT_UNREADABLE', refused: 'No answer.' } as const;
+    const asked: unknown[] = [];
+    const loaded = await withPopulationRun(NO_GIT_MEMBERS, (populationRun) => loadReachedReduces({
+      root, names: ['sum_data', 'sum_top'], populationRun, watched: undefined, refusedModule: () => undefined, around: () => { throw silent; }, gitNoAnswer: (error) => { asked.push(error); return refused; },
+    }));
+    expect([asked, [...loaded].map(([name, { load }]) => [name, load])]).toEqual([[silent, silent], ['sum_data', 'sum_top'].map((name) => [name, { ok: false, refused, printed: [] }])]);
   });
 
   it('breaks a check whose reduce would be given a text with a NUL, on every Node', async () => {

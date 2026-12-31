@@ -41,6 +41,7 @@ const REDUCES = {
   place_count: count('SELECT root, path FROM raw_lines__lines UNION ALL SELECT root, path FROM text_token__any_match'),
   broken_count: count('SELECT root, path FROM raw_broken__lines'),
   above_count: count('SELECT root, path FROM broken_count__counts'),
+  target_count: count('SELECT root, path FROM ts_import_targets'),
 };
 const CHECKS = Object.fromEntries(Object.entries({
   'option-name-home': { sql: `SELECT path, line AS finding_line, 'named outside its home' AS problem FROM repo_text__option_name
@@ -61,6 +62,8 @@ const CHECKS = Object.fromEntries(Object.entries({
   imports: { sql: 'SELECT path, name FROM import_names__imports ORDER BY path' },
   misspelt: { sql: `${EVERY} repo_text__home_paths` },
   anything: { sql: 'SELECT path FROM git_content' },
+  targets: { sql: 'SELECT path FROM ts_import_targets' },
+  'targets-reduced': { sql: 'SELECT path FROM target_count__counts' },
   broken: { sql: 'SELECT path FROM raw_broken__lines' },
 }).map(([name, check]) => [name, { description: name, ...check } as ResourceCheck]));
 
@@ -90,9 +93,6 @@ beforeAll(() => { project = dirs.plantTree(PROJECT); });
 afterEach(() => { vi.unstubAllEnvs(); });
 afterAll(() => { dirs.removeAll(); });
 
-/** One of `repo_text`'s two globs meets no file, which is a warning and no more. */
-const INERT = { severity: 'warning', code: 'MAP_GLOB_INERT', path: null, message: expect.stringContaining('nowhere/**') };
-
 const run = (check: string, files: Readonly<Record<string, string>>, config = CONFIG): Promise<CheckResult> =>
   runCheckOnFiles({ config: pathToFileURL(safePath.join(project, config)), check, files });
 
@@ -102,23 +102,78 @@ describe('a check over a few files', () => {
     const before = snapshots();
     // With these settings of the machine's, git refuses to add a file whose lines end as these do.
     vi.stubEnv('GIT_CONFIG_GLOBAL', safePath.join(project, 'tools/gitconfig'));
-    // Every file counts, one `.gitignore` names too. The `unmapped` glob of config meets none of them, and no finding says so.
-    expect(await run('option-name-home', { ...NOTES, '.gitignore': '*.log\n', 'a.log': 'one\n' })).toEqual({ outcome: 'passed', rows: [], findings: [INERT], examined: 5, printed: [] });
+    // Every file counts, one `.gitignore` names too. An `include` and the `unmapped` glob of config meet none of them, and no finding says so.
+    expect(await run('option-name-home', { ...NOTES, '.gitignore': '*.log\n', 'a.log': 'one\n' })).toEqual({ outcome: 'passed', rows: [], findings: [], examined: 5, printed: [] });
     // The project the config is in is not listed: its search is no file.
     expect(snapshots() - before).toBe(1);
     const renamed = await run('option-name-home', { ...NOTES, [README]: 'Set my-notes.\n' });
-    expect(renamed).toEqual({ outcome: 'failed', rows: [{ path: README, finding_line: null, problem: 'the search no longer finds the option' }], findings: [INERT], examined: 3, printed: [] });
+    expect(renamed).toEqual({ outcome: 'failed', rows: [{ path: README, finding_line: null, problem: 'the search no longer finds the option' }], findings: [], examined: 3, printed: [] });
   });
 
   it('is broken by no file at all, whatever its SQL selects, and by a map that no file reaches', async () => {
     expect(await run('anything', {})).toMatchObject({ outcome: 'broken', findings: [{ code: 'RESOURCE_CHECK_BROKEN' }] });
     // A map that no file reaches, and that does not say it may be empty.
-    expect(await run('no-home-paths', { [CONFIG]: '' })).toMatchObject({ outcome: 'broken', findings: [INERT, { code: 'CONFIG_INVALID', message: expect.stringContaining('repo_text') }] });
+    expect(await run('no-home-paths', { [CONFIG]: '' })).toMatchObject({ outcome: 'broken', findings: [{ code: 'CONFIG_INVALID', message: expect.stringContaining('repo_text') }] });
+  });
+
+  describe('over files that `extractors.data` or `extractors.ts` may be for', () => {
+    const sql = {
+      data: 'SELECT r.path FROM data__documents JOIN data__routes r USING (blob, variant)', ts: 'SELECT path FROM ts_imports', none: 'SELECT path FROM git_content WHERE 0',
+      reduced: 'SELECT path FROM ts_count__counts', 'data-routes': 'SELECT path FROM data__routes', 'ts-routes': 'SELECT path FROM ts__routes',
+    };
+    const checks = Object.fromEntries(Object.entries(sql).map(([name, each]) => [name, { description: name, sql: each }]));
+    const reduces = { ts_count: { module: './tools/count.ts', rows: { of: 'SELECT root, path FROM ts_imports' } } };
+    const over = (extractors: object | undefined, check: string, files: Readonly<Record<string, string>>, validation: object = {}): Promise<CheckResult> => {
+      const other = dirs.plantTree({ ...PROJECT, [CONFIG]: JSON.stringify({ resources: { ...(extractors && { extractors }), reduces, checks, validation } }) });
+      return runCheckOnFiles({ config: pathToFileURL(safePath.join(other, CONFIG)), check, files });
+    };
+    const DECLARED = { data: { include: ['settings/*.json'] }, ts: { exclude: ['dist/**'] } };
+    const MISSPELT = { 'setings/a.json': '{}', 'src/a.tss': 'export {};\n' };
+
+    it.each([['data', 'data'], ['ts', 'ts'], ['reduced', 'ts']])('is broken where %s reads a declared block that is for none of them: a path misspelt is no answer', async (check, block) => {
+      expect(await over(DECLARED, check, MISSPELT)).toMatchObject({ outcome: 'broken', findings: [{ code: 'CONFIG_INVALID', message: expect.stringContaining(`resources.extractors.${block} is declared, but it routed no file`) }] });
+    });
+
+    it('says nothing of a block that the check does not read, or that says itself that it may be empty', async () => {
+      expect(await over(DECLARED, 'none', MISSPELT)).toMatchObject({ outcome: 'passed', printed: [] });
+      // The other block is still for none of them.
+      expect(await over(DECLARED, 'ts', { 'src/a.ts': 'export {};\n' })).toMatchObject({ outcome: 'passed', printed: [] });
+      const empty = { data: { ...DECLARED.data, allowEmpty: true }, ts: { ...DECLARED.ts, allowEmpty: true } };
+      for (const check of ['data', 'reduced']) expect((await over(empty, check, MISSPELT)).printed.filter((line) => !line.startsWith('counting'))).toEqual([]);
+    });
+
+    it('prints which `include` globs of a block it reads meet none of them, whatever severity config gives that', async () => {
+      const globs = { data: { include: ['package.json', 'settings/*.json'] } };
+      const files = { ...MISSPELT, 'package.json': '{}' };
+      const severity = { severity: { DATA_INCLUDE_GLOB_INERT: 'error', MAP_GLOB_INERT: 'error' } };
+      expect(await over(globs, 'data-routes', files, severity)).toMatchObject({ outcome: 'failed', rows: [{ path: 'package.json' }], findings: [], printed: [expect.stringContaining('include glob "settings/*.json" matches no')] });
+      expect((await over(globs, 'data-routes', { ...files, 'settings/a.json': '{}' }, severity)).printed).toEqual([]);
+      expect((await over(globs, 'none', files, severity)).printed).toEqual([]);
+    });
+
+    it.each(['data', 'ts'])('prints that none of them has rows of `%s`, where the check reads those and config declares no such block', async (block) => {
+      expect(await over(undefined, block, MISSPELT)).toMatchObject({ outcome: 'passed', printed: [expect.stringContaining(`\`${block}\``)] });
+      expect((await over(undefined, block, { 'package.json': '{}', 'src/a.ts': 'export {};\n' })).printed).toEqual([]);
+    });
   });
 
   it('is broken by a misspelt pattern name in its SQL', async () => {
     const { outcome, findings } = await run('misspelt', { 'a.txt': 'one' });
     expect([outcome, JSON.stringify(findings)]).toEqual(['broken', expect.stringContaining('repo_text__home_paths')]);
+  });
+
+  it('warns that no config compiles the files, where the check or its reduce reads what imports lead to', async () => {
+    const source = { 'a.ts': "import './b.js';\n", 'b.ts': 'export {};\n', 'tsconfig.json': '{ "include": ["*.ts"] }' };
+    const compiled = { ...source, 'package.json': '{ "scripts": { "build": "tsc -p ." } }' };
+    const warning = expect.stringContaining('`ts_import_targets`') as unknown;
+    expect(await run('targets', source)).toEqual({ outcome: 'passed', rows: [], findings: [], examined: null, printed: [warning] });
+    expect((await run('targets-reduced', source)).printed).toEqual(['counting 0', warning]);
+    expect(await run('targets', compiled)).toMatchObject({ outcome: 'failed', rows: [{ path: 'a.ts' }], printed: [] });
+    // A file that imports nothing has no rows for a good reason.
+    expect((await run('targets', { ...compiled, 'a.ts': 'export {};\n' })).printed.join('')).not.toContain('ts_import_targets');
+    // The refusal says more than the warning would.
+    const refused = await run('targets', { ...compiled, 'tsconfig.json': '{' });
+    expect([refused.outcome, refused.printed.join('').includes('ts_import_targets')]).toEqual(['broken', false]);
   });
 
   it('is broken by a map that cannot be used, and gives what its module printed first', async () => {
@@ -190,11 +245,13 @@ describe('the same check from `vat resources check`', () => {
     expect(left).toEqual({ cached: [], temporary: [] });
   });
 
-  it('selects the same rows and finds the same beside them', () => {
+  it('selects the same rows and finds the same beside them, but for the globs that match nothing', () => {
     const isOwn = ({ code }: { readonly code: string }): boolean => code === 'CUSTOM:everything';
+    const isGlob = ({ code }: { readonly code: string }): boolean => code === 'MAP_GLOB_INERT';
+    expect(ran.issues.filter(isGlob).map(({ message }) => message)).toEqual([expect.stringContaining('raw_throws')]);
     expect(helped.rows.map(({ path, finding_line: line }) => [path, line ?? undefined])).toEqual(ran.issues.filter(isOwn).map(({ location, line }) => [location, line]));
-    expect(helped.findings).toEqual(ran.issues.filter((issue) => !isOwn(issue)).map(({ severity, code, location, message }) => ({ severity, code, path: location ?? null, message })));
-    expect([helped.rows.length, helped.findings.length, helped.examined, helped.outcome]).toEqual([7, 11, ran.costs[0]?.examined, 'failed']);
+    expect(helped.findings).toEqual(ran.issues.filter((issue) => !isOwn(issue) && !isGlob(issue)).map(({ severity, code, location, message }) => ({ severity, code, path: location ?? null, message })));
+    expect([helped.rows.length, helped.findings.length, helped.examined, helped.outcome]).toEqual([7, 10, ran.costs[0]?.examined, 'failed']);
   });
 
   it('withholds the same: a search reads credential files, and nothing a module keeps, prints or throws of one is told', () => {

@@ -124,8 +124,8 @@ import {
   type LensRows,
   type StatementRefusal,
 } from './projection-lenses.js';
-import { idleRelationsIn, mapsGiven, type MapTallies, moduleCteOf, modulesRootOf, namesModule, type PrintedSink, reachIn, reachMaps, refusalByModules, requireModules } from './projection-maps.js';
-import { type AskableModules, type ReducesWatch, type ReduceTallies, runReduces } from './projection-reduces.js';
+import { idleRelationsIn, type LoadedMaps, loadReachedMaps, mapsGiven, type MapTallies, moduleCteOf, modulesRootOf, type ModulesTold, namesModule, type PrintedSink, reachIn, refusalByModules, requireModules, routeReachedMaps } from './projection-maps.js';
+import { type AskableModules, type LoadedReduces, loadReachedReduces, refuseUnusable, type ReducesWatch, type ReduceTallies, runReduces } from './projection-reduces.js';
 import { dataStageSeamsFor, hydrateRunDatabase, openCompileProbe, openPrivateStore, PrivateStoreError, runtimeDigest, settledRoot, storeLossOfScope, storeMembersOf, withPopulationCache } from './projection-store.js';
 import type { RunVerb } from './run-lanes.js';
 
@@ -576,7 +576,7 @@ interface Populated {
   readonly inertMapGlobs: readonly ValidationIssue[];
 }
 
-/** What a supervised run tells its supervisor of the rows it makes and the reduces it runs. */
+/** What a supervised run tells its supervisor of the modules it loads, the rows it makes and the reduces it runs. */
 export interface RowsWatch extends ReducesWatch {
   /** The directory the supervisor removes however the run ends: where the run's private file goes. */
   readonly directory: string;
@@ -596,7 +596,7 @@ export interface RowsWatch extends ReducesWatch {
  *   (stderr, so a parseable document on stdout stays parseable)
  * @param options.preflight - Every statement this run intends to ask, compiled
  *   against the empty schema BEFORE the population starts. See
- *   {@link assertQueriesCompile}
+ *   {@link assertQueriesCompile}. One that reaches a module that cannot be used ends the run there too
  * @param options.statements - Every statement this run may ask, for HYDRATION
  *   and LENS SELECTION only — never compiled, never bound, and deliberately
  *   separate from `preflight`. Required: a relation no statement names is absent
@@ -669,7 +669,12 @@ export async function withQueriedProjection<T>(
     // before: while the store has room without pushing rows out, the budget holds the run as a whole.
     // A file an adopter's maps run on is always told: how long a first run over all of them takes is theirs to decide.
     if (watched !== undefined) populationRun.dispatcher.reportFilesTo((isMapped) => { if (isMapped || tooFull || lost()) watched.madeRows(); });
-    const run = { root, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull, modulesPrinted, watched, onPopulated };
+    const around = filesOfModules(() => modulesRootOf(root, populationRun));
+    // Once, however often the run populates: only the maps have anything to ask of its store.
+    let reduces: LoadedReduces | undefined;
+    const gitNoAnswer = gitNoAnswerRefusal.bind(undefined, root);
+    const loadReduces: ModulesToLoad['loadReduces'] = async (refusedModule) => (reduces ??= await loadReachedReduces({ root, names: reachIn(root, options.statements).reduces, populationRun, around, gitNoAnswer, watched, refusedModule }));
+    const run = { root, preflight: options.preflight ?? [], around, loadReduces, statements: options.statements, base: options.base, cache, populationRun, populationStart, privateDirectory: watched?.directory, foundTooFull, modulesPrinted, watched, onPopulated };
     // A hit copies `blob_references` inside SQLite. A lens that populates after it reads, through
     // the run's one reader, only the reference forms the query population left out.
     const unrepeated = sayingOnce(logger);
@@ -731,10 +736,13 @@ interface QueryRun {
  * @returns What `work` returns
  */
 async function populateThenAsk<T>(
-  run: QueryRun & { readonly blobRows: QueryBlobRows },
+  run: QueryRun & ModulesToLoad & { readonly blobRows: QueryBlobRows },
   work: QueriedProjectionWork<T>,
 ): Promise<T> {
   const { root, logger, cache, populationRun, blobRows } = run;
+  const modules = await loadModules(run);
+  // A reduce's own time holds its load, so the population's does not.
+  const populationStart = run.populationStart + [...modules.reduces.values()].reduce((sum, { ms }) => sum + ms, 0);
   // The cache tell is `populate()`'s own outcome — see `ProjectionProvenance.population`.
   const { projection, outcome, blobReferences } = await populateAndReport(
     { root, run: populationRun, cache, logger, population: 'resources' },
@@ -742,7 +750,53 @@ async function populateThenAsk<T>(
     (result) => result.projection,
     (result) => storeMissOf(result.outcome),
   );
-  return askPopulatedProjection({ ...run, projection, blobReferences, outcome }, work);
+  return askPopulatedProjection({ ...run, modules, populationStart, projection, blobReferences, outcome }, work);
+}
+
+/** What a run loads its adopter's modules by. */
+interface ModulesToLoad {
+  /** As {@link withQueriedProjection} is given it. */
+  readonly preflight: readonly PreflightStatement[];
+  /** The files the modules of the run are among. */
+  readonly around: ReturnType<typeof filesOfModules>;
+  readonly loadReduces: (refusedModule: ModulesTold['refusedModule']) => Promise<LoadedReduces>;
+}
+
+/** The maps and reduces a run's statements reach, loaded. */
+interface LoadedModules {
+  readonly maps: LoadedMaps;
+  readonly reduces: LoadedReduces;
+}
+
+/**
+ * Loads what the run's statements reach, and says at once which modules cannot be used: that waits for nothing the
+ * population finds, which may take a minute. A check that reaches one breaks alone.
+ *
+ * @throws RelationRefusedError `CONFIG_INVALID` for a preflight statement that reaches one, unless what the tree holds may refuse it first
+ */
+async function loadModules(run: QueryRun & ModulesToLoad): Promise<LoadedModules> {
+  const { root, cache, populationRun, around, logger, modulesPrinted } = run;
+  const reach = reachIn(root, run.statements);
+  const isDecidedByConfig = reach.statements.every((sql) => relationsNamedBy(sql, REFUSABLE_RELATIONS).length === 0);
+  const warn = (why: string): void => { logger.warn(`No statement that reaches this module is answered. ${why}`); };
+  // The run is about to end with it, and would say it twice.
+  const held: string[] = [];
+  const refusedModule = isDecidedByConfig && run.preflight.length > 0 ? (why: string): void => { held.push(why); } : warn;
+  const maps = await loadReachedMaps({
+    root, around, names: reach.maps, populationRun, modulesPrinted, watched: run.watched, refusedModule,
+    store: async () => (cache === undefined ? undefined : { reads: populationRun.stored.of(cache.store), runtimeDigest: await runtimeDigest() }),
+    gitNoAnswer: (error) => gitNoAnswerRefusal(root, error),
+  });
+  const reduces = await run.loadReduces(refusedModule);
+  const refusals = new Map(maps.refusals);
+  const refusedBy = (sql: string): RelationRefusedError | undefined => refusedStatement(sql, new Map()) ?? refusedByModules(root, sql, refusals);
+  refuseUnusable(reduces, refusals, refusedBy);
+  if (isDecidedByConfig) {
+    const refused = run.preflight.map(({ sql }) => refusedBy(sql)).find((each) => each?.refusal === 'CONFIG_INVALID');
+    if (refused !== undefined) throw refused;
+  }
+  for (const why of held) warn(why);
+  return { maps, reduces };
 }
 
 /**
@@ -776,6 +830,7 @@ type QueriedProjectionWork<T> = (
  * test can hold what a run database contains without a population.
  *
  * @param run - The populated run
+ * @param run.modules - What its statements reach of the adopter's maps and reduces
  * @param run.projection - The run's own populated projection: what hydration fills every relation
  *   from but `blob_references`
  * @param run.blobReferences - Where `blob_references` come from: the projection's own rows, or the
@@ -799,6 +854,7 @@ type QueriedProjectionWork<T> = (
  */
 export async function askPopulatedProjection<T>(
   run: QueryRun & {
+    readonly modules: LoadedModules;
     readonly projection: QueryProjection | PathProjection;
     readonly blobReferences: QueryReferenceSource | undefined;
     readonly outcome: Pick<PopulationOutcome, 'population'>;
@@ -819,17 +875,14 @@ export async function askPopulatedProjection<T>(
   // no listing neither the tsconfig nor the resolve step runs, and their relations are refused with `git_content`.
   const unlisted = listed !== undefined && 'refused' in listed ? listed : undefined;
   const demand = unlisted === undefined ? plan.rowSets : withoutGitContentSteps(plan.rowSets);
-  const around = filesOfModules(() => modulesRootOf(root, run.populationRun));
-  const reached = await reachMaps({
+  const reached = await routeReachedMaps({
     root,
-    around,
     names: reach.maps,
     projection,
     populationRun: run.populationRun,
-    store: async () => (cache === undefined ? undefined : { reads: run.populationRun.stored.of(cache.store), runtimeDigest: await runtimeDigest() }),
     gitNoAnswer: (error) => gitNoAnswerRefusal(root, error),
     modulesPrinted: run.modulesPrinted,
-  });
+  }, run.modules.maps);
   const { data, runDatabase, maps } = await withRowSetStore(run, demand !== undefined || reached.routed !== undefined, async (holding) => {
     const mapStage = reached.routed === undefined ? undefined : new MapStage(reached.routed);
     const staged = await stageData({ ...run, ...holding }, demand, mapStage, gitContent ?? []);
@@ -917,16 +970,14 @@ export async function askPopulatedProjection<T>(
     // After the lenses: a reduce may read what one derived.
     const reduces = await runReduces({
       root,
-      names: reach.reduces,
+      loaded: run.modules.reduces,
       roots: projection.roots.map(({ id }) => id),
       populationRun: run.populationRun,
       database: runDatabase,
       askable,
-      around,
       refusedBy,
       failureOf,
       readsCredentials: maps.readsCredentials,
-      gitNoAnswer: (error) => gitNoAnswerRefusal(root, error),
       modulesPrinted: run.modulesPrinted,
       watched: run.watched,
     });
@@ -1286,6 +1337,16 @@ export function dataRoutingFindings(
     ...dataIncludeGlobInertFindings(projection.resourceRealizations, routing),
     ...dataCredentialFileFindings({ ...projection, roots: [settledRoot(root)] }, routing),
   ], config?.resources?.validation ?? {});
+}
+
+const ROW_SET_BLOCKS = ['data', 'ts'] as const;
+/** A `resources.extractors` block that says which files the rows of an instance come from. */
+type RowSetBlock = (typeof ROW_SET_BLOCKS)[number];
+
+/** The `resources.extractors` blocks whose rows these statements read, by any relation made of them. */
+export function blocksRead(statements: readonly string[]): readonly RowSetBlock[] {
+  const demand = planHydration({ statements, roots: [] }).rowSets;
+  return demand === undefined ? [] : ROW_SET_BLOCKS.filter((block) => instanceDemanded(demand, block));
 }
 
 /** The derived relations the row-set stage, the workspace and tsconfig steps over it and the git-content listing fill, by registry key. */

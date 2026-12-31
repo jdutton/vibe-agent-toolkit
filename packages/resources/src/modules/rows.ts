@@ -28,7 +28,7 @@ interface OverFreeText { readonly outcome: 'free-text'; readonly found: number; 
 export type RowsAnswer = HeldRows | OverFreeText;
 
 /** The bytes of free text every file may give, beside half of its own. */
-const FREE_TEXT_BYTES = 256;
+export const FREE_TEXT_BYTES = 256;
 
 class Misfit extends VatError {
   constructor(problem: string) {

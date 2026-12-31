@@ -6,8 +6,11 @@
  * `integration/data-output-caps.integration.test.ts`.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
+import { FREE_TEXT_BYTES } from '../src/modules/rows.js';
 import { DATA_OUTPUT_CAPS, DEFAULT_PARSE_LIMITS, factsOutputSize, REDUCE_CAPS, resolveDataOutputCaps } from '../src/parse-limits.js';
 
 import { dataCapFixture } from './helpers/data-cap-fixture.js';
@@ -15,6 +18,14 @@ import { extractDataRows } from './helpers/data-rows.js';
 
 it('REDUCE_CAPS are the ones the limits record holds', () => {
   expect(REDUCE_CAPS).toStrictEqual({ inputRows: 1_000_000, inputTextBytes: 512 * 1024 * 1024, outputRows: 100_000, outputBytes: 16 * 1024 * 1024 });
+});
+
+it.each(['vibe-agent-toolkit/README.md', 'vat-development-agents/resources/skills/vat-knowledge-resources.md'])('%s states the limits of a map and a reduce that hold', (path) => {
+  const text = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  const stated = (limit: number): string => limit.toLocaleString('en-US');
+  expect(text).toContain(`plus ${stated(FREE_TEXT_BYTES)} bytes.`);
+  expect(text).toContain(`**Rows, one file:** ${stated(DEFAULT_PARSE_LIMITS.outputRows)}, all tables`);
+  expect(text).toContain(`**Rows into a reduce:** ${stated(REDUCE_CAPS.inputRows)} for each root`);
 });
 
 describe('resolveDataOutputCaps', () => {

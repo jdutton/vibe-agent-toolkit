@@ -175,12 +175,26 @@ export function evaluateVendoredTypeScript(evaluate: (code: string) => unknown):
 function checkedShape(loaded: Partial<VendoredTypeScript> | undefined): VendoredTypeScript {
   if (!isTypeScriptModule(loaded)) {
     const shapeError = new Error(
-      'the file imported, but its default export has no createSourceFile function and string version ' +
+      'the file imported, but its default export has no createSourceFile function, string version, ScriptTarget and JSDocParsingMode ' +
         '(an empty, truncated or wrong-format file)',
     );
     throw vendoredTypeScriptUnavailable(shapeError);
   }
+  useExpressions(loaded);
   return loaded;
+}
+
+/**
+ * Has TypeScript use its regular expressions before it reads a file. The engine compiles one at its first use and at its
+ * second, for one-byte and for wider text apart, and Node 22 ends the process if the stack is then full: a comment deep
+ * in a file could do it. `typescript-expressions.test.ts` holds the script to each one in the scanner and the parser.
+ */
+export function useExpressions(typescript: Pick<VendoredTypeScript, 'createSourceFile' | 'ScriptTarget' | 'JSDocParsingMode'>): void {
+  const options = { languageVersion: typescript.ScriptTarget.Latest, jsDocParsingMode: typescript.JSDocParsingMode.ParseForTypeErrors };
+  for (const word of ['a', 'a', '\u65E5', '\u65E5']) {
+    // The bracket left open has it word an error, which takes one more.
+    typescript.createSourceFile('a.ts', `#!${word}\n/// <reference path="${word}"/>\n/// <amd-dependency path="${word}" name="${word}"/>\n// ${word}\n/** @jsx ${word} */\n(a`, options);
+  }
 }
 
 /**
@@ -188,8 +202,9 @@ function checkedShape(loaded: Partial<VendoredTypeScript> | undefined): Vendored
  * relies on first.
  *
  * @param loaded - The module's `default`
- * @returns True when it has a `createSourceFile` function and a string `version`
+ * @returns True when it has what {@link useExpressions} reads, and a string `version`
  */
 function isTypeScriptModule(loaded: Partial<VendoredTypeScript> | undefined): loaded is VendoredTypeScript {
-  return typeof loaded?.createSourceFile === 'function' && typeof loaded.version === 'string';
+  return typeof loaded?.createSourceFile === 'function' && typeof loaded.version === 'string'
+    && typeof loaded.ScriptTarget === 'object' && typeof loaded.JSDocParsingMode === 'object';
 }

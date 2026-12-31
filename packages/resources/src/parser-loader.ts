@@ -162,6 +162,12 @@ export function loadDataExtractor(): Promise<DataExtractor> {
 export function loadDataTreeReader(): Promise<typeof readDataTree> {
   return memoizedLoad(dataTreeReaderLoads, 'data', () => importThenLoad('data', PARSER_MODULE_SPECIFIERS.data, async () => {
     const { readDataTree: read } = await import('./projection/data-extractor.js');
+    // A map may have a fence read from deep in its own calls, so VAT's expressions are used first, as `utils/yaml` uses its library's.
+    const limits = { outputDepth: 9, outputRows: 0, outputBytes: 0 };
+    for (const word of ['a', 'a', '\u65E5', '\u65E5']) {
+      read(`- [1, 0x1, 1.5, 1.5e3]\n- |\n  ${word}\n`.repeat(8), 'yaml', limits);
+      read(` \n"${word}"`, 'jsonl', limits);
+    }
     return () => Promise.resolve(read);
   }));
 }

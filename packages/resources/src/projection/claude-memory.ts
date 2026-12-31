@@ -57,8 +57,8 @@
  * @vendor-claim reviewed=2026-09-23 verify=Re-extract `q7e`, `kyn`, `ts`, `Sge` and `Ayn` from the current Claude Code binary per docs/external/claude-code-memory-loader.md, confirm the bundled marked is still 15.0.6, and diff them against this module
  */
 
+import { parseDocument } from '@vibe-agent-toolkit/utils/yaml';
 import { Lexer, type Token } from 'marked';
-import { parseDocument } from 'yaml';
 
 import { estimateTokens } from '../link-classify.js';
 

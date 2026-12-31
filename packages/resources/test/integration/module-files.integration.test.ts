@@ -35,6 +35,7 @@ beforeAll(() => {
   git(root, 'init', '-q');
   git(root, 'add', '-A');
   write('tools/untracked.ts');
+  write('tools/module.mts');
   write('tools/bom.json', '\u{FEFF}{}');
   rmSync(safePath.join(root, 'tools/gone.ts'));
   const listed = new Set([...gitLsFiles({ cwd: root, includeUntracked: true, unreadable: { degrade: () => undefined } }) ?? [], 'tools/folder/inner.json']);
@@ -79,6 +80,17 @@ describe('a refused file', () => {
     const refusal = await load(module, files);
     expect(refusal).toContain(`${module}: ${problem}`);
     for (const absent of [root, 'PLANTED', ...others]) expect(refusal).not.toContain(absent);
+  });
+
+  it.each<readonly [specifier: string, path: string, told: string]>([
+    ['./tracked.js', 'tools/tracked.js', '. Write `./tracked.ts`: that file is there'],
+    ['../tools/untracked.js', 'tools/untracked.js', '. Write `../tools/untracked.ts`: that file is there'],
+    ['./module.mjs', 'tools/module.mjs', '. Write `./module.mts`: that file is there'],
+    ['./none.js', 'tools/none.js', ''], ['./tracked.mjs', 'tools/tracked.mjs', ''], ['../ignored/rule.js', 'ignored/rule.js', ''], ['./gone.js', 'tools/gone.js', ''],
+    ...LINKS === null ? [] : [['./link.js', 'tools/link.js', ''] as const],
+  ])('imported as %s, is told the TypeScript file that is there, and of no other', async (specifier, path, told) => {
+    const importing: ModuleFiles = { read: (asked) => (asked === ENTRY ? filesOf({ [ENTRY]: `import x from '${specifier}'; void x;` }) : files).read(asked) };
+    expect(await loadMap({ files: importing, runJob: jobsHere() }, { module: ENTRY, parameters: {} })).toMatchObject({ refusal: { message: `${path}: There is no such file, or git ignores it. tools/rule.ts:1 imports it${told}` } });
   });
 
   it.skipIf(LINKS === null)('imported, JSON included, is named by its own path and its importer', async () => {

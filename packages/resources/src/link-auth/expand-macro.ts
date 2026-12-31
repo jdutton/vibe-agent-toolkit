@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { VatError } from '@vibe-agent-toolkit/utils';
 import { outside } from '@vibe-agent-toolkit/utils/io';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
 
 let macrosCache: Record<string, Record<string, unknown>> | undefined;
 

@@ -1564,7 +1564,7 @@ export function interruptionMessage(inFlight: UnitInFlight, ending: RunEnding): 
     ? budgetKillMessage(inFlight, ending, where)
     : deathMessage(ending.death, where, ending.invocation);
   // No check ran, so nothing else of the report says it.
-  return inFlight.kind === 'reduce' && inFlight.refused.length > 0 ? `${message} Refused before that: ${inFlight.refused.join(' ')}` : message;
+  return 'refused' in inFlight && inFlight.refused.length > 0 ? `${message} Refused before that: ${inFlight.refused.join(' ')}` : message;
 }
 
 /**
@@ -1607,6 +1607,7 @@ function raiseBoundSentence(invocation: RunInvocation): string {
 function inFlightPhrase(inFlight: UnitInFlight, invocation: RunInvocation): string {
   if (inFlight.kind === 'startup') return 'before the child process had finished starting';
   if (inFlight.kind === 'population') return 'before its population completed';
+  if (inFlight.kind === 'module') return `while the module of \`resources.${inFlight.of}.${inFlight.name}\` was loading`;
   if (inFlight.kind === 'reduce') return `while \`resources.reduces.${inFlight.name}\` was running`;
   if (invocation === 'query') {
     return inFlight.kind === 'reporting'
@@ -1942,8 +1943,8 @@ function budgetKillMessage(
   const { budgetSecs, invocation } = ending;
   const raise = raiseBoundSentence(invocation);
   const killed = `This run made no progress for ${budgetSecs}s and was killed ${where}`;
-  if (inFlight.kind === 'startup' || inFlight.kind === 'population') {
-    const remedy = inFlight.kind === 'startup' ? startupRemedy(raise) : populationRemedy(raise);
+  if (inFlight.kind === 'startup' || inFlight.kind === 'population' || inFlight.kind === 'module') {
+    const remedy = REMEDIES_WITH_NO_PROJECTION[inFlight.kind](raise);
     return invocation === 'query'
       ? `${killed}, so there is no answer.${remedy}`
       : `${killed}, so no check ran and this document is not a verdict. There is no projection, so the`
@@ -2011,6 +2012,19 @@ function startupRemedy(raise: string): string {
 }
 
 /**
+ * What to do about a kill that landed as a module of the adopter's was loading. VAT's own limit on a load is shorter
+ * than the default bound, so mostly a tighter bound gets here.
+ *
+ * @param raise - How to raise the bound, from {@link raiseBoundSentence}
+ * @returns The remedy sentence
+ */
+function moduleRemedy(raise: string): string {
+  return ' Either its code does not finish at its top level, or what comes before that code took this long: git listing the'
+    + ' files of the repository, starting a thread, loading TypeScript. Under a bound'
+    + ` of ${String(DEFAULT_BUDGET_SECONDS)}s VAT stops a module that does not finish, and what does not reach it is still answered.${raise}`;
+}
+
+/**
  * What to do about a kill that landed during the population.
  *
  * 🔑 The measured numbers are labelled as someone else's trees. An operator
@@ -2028,6 +2042,9 @@ function populationRemedy(raise: string): string {
     + ' warm and 33-35s with a cold parse cache; a 10,000-file adopter tree is ~5s warm and'
     + ' 16.5s cold. Your tree is a third number.';
 }
+
+/** What to do about a kill before there was a projection, by what was in flight. */
+const REMEDIES_WITH_NO_PROJECTION = { startup: startupRemedy, population: populationRemedy, module: moduleRemedy } as const;
 
 /** Test-facing seam: the pure decisions of this module, reached by its unit tests. */
 export const __internal = {

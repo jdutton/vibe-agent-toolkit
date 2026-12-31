@@ -197,7 +197,7 @@ export class OpenProgram {
     for (let file = this.#waiting[0]; file !== undefined; file = this.#waiting[0]) {
       const { path, code } = file;
       const compiled = attempt(() => vm.compileFunction(code, [PASS_ON, NAMED], { parsingContext: this.#context.global, filename: path }));
-      if (!compiled.ok) return (compiled.thrown as Error).message === overflowMessage() ? past('stackMb', limits.stackMb) : syntaxErrorOf(compiled.thrown, file);
+      if (!compiled.ok) return isStackOverflow(compiled.thrown) ? past('stackMb', limits.stackMb) : syntaxErrorOf(compiled.thrown, file);
       this.#context.given.take(path, compiled.value);
       this.#waiting.shift();
     }

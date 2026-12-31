@@ -53,7 +53,7 @@
   fixture tree from a path-to-contents map, and read the work counters a store-hydration suite
   compares (content reads, hashes, parse lookups, admissions) as one snapshot and its difference
   across a run. A parse lookup is one per document the parse lane answered (a cache hit, a
-  dispatch or a refusal); a second dispatch of the same document (`parse.redispatched`) is not one.
+  dispatch or a refusal); a second dispatch of the same document is counted apart.
 
 ### Changed
 

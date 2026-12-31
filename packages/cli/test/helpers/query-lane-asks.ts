@@ -135,8 +135,8 @@ export function onStore(cache: string, body: (database: DatabaseSync) => void): 
 
 type CheckRun = Awaited<ReturnType<typeof runOutcome>>;
 
-/** What a supervised run is told of its reduces, which a test that counts files looks past. */
-export const NO_REDUCES = { reduceStarts: (): void => undefined, reduceEnds: (): void => undefined };
+/** What a supervised run is told of its modules and its reduces, which a test that counts files looks past. */
+export const NO_MODULES = { moduleStarts: (): void => undefined, moduleEnds: (): void => undefined, reduceStarts: (): void => undefined, reduceEnds: (): void => undefined };
 
 /** What `vat resources check` finds at `root`, the logger's lines pushed on `shown`: its progress written to `progressLog`, and what its modules print kept in `printed`, where they are given. */
 export function checkRun(root: string, checks: Readonly<Record<string, ResourceCheck>>, shown: string[], only?: readonly string[], { progressLog, printed }: { readonly progressLog?: string; readonly printed?: string[] } = {}): Promise<CheckRun> {

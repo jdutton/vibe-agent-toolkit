@@ -198,6 +198,9 @@ function valueLoadsOf(body: string, file: string): ValueLoads {
   return loads;
 }
 
+/** The library, and VAT's own entry to it, which is all that shipped code imports. */
+const YAML_SPECIFIERS: ReadonlySet<string> = new Set(['yaml', '@vibe-agent-toolkit/utils/yaml']);
+
 /**
  * The parser modules `body` value-imports, parsed by `file`'s extension (a
  * `.cjs` body as JavaScript). `yaml` counts only in a module that splits a
@@ -208,7 +211,7 @@ function valueLoadsOf(body: string, file: string): ValueLoads {
 function parserImports(body: string, file = 'module.ts'): string[] {
   const { specifiers, frontmatter } = valueLoadsOf(body, file);
   return specifiers
-    .filter((specifier) => isTypeScript(specifier, file) || isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && specifier === 'yaml'));
+    .filter((specifier) => isTypeScript(specifier, file) || isParserLibrary(specifier) || isParserModule(specifier) || (frontmatter && YAML_SPECIFIERS.has(specifier)));
 }
 
 /** Why the `resource-compiler` transformer may import the npm `typescript`. */
@@ -535,5 +538,6 @@ describe('the detector', () => {
     expect(parserImports("import yaml from 'yaml';\nwrite(`---\\n${yaml.stringify(x)}`);")).toEqual([]);
     expect(parserImports("import yaml from 'yaml';\nconst FENCE = /^---\\r?\\n/;")).toEqual(['yaml']);
     expect(parserImports("import yaml from 'yaml';\nif (s.startsWith('---\\n')) yaml.parse(s);")).toEqual(['yaml']);
+    expect(parserImports("import * as yaml from '@vibe-agent-toolkit/utils/yaml';\nif (s.startsWith('---\\n')) yaml.parse(s);")).toEqual(['@vibe-agent-toolkit/utils/yaml']);
   });
 });

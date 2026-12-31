@@ -115,7 +115,7 @@ describe('vendoredTypeScriptVersion', () => {
     vi.doMock('../src/vendor/typescript.cjs', () => ({
       get default() {
         evaluations.count += 1;
-        return { version: 'stub', createSourceFile: () => undefined };
+        return { version: 'stub', createSourceFile: () => undefined, ScriptTarget: {}, JSDocParsingMode: {} };
       },
     }));
     const fresh = await import('../src/vendored-typescript.js');

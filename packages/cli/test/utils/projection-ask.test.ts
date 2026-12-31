@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest';
 import { createLogger } from '../../src/utils/logger.js';
 import { askPopulatedProjection, RelationRefusedError } from '../../src/utils/projection-query.js';
 import { hydrateRunDatabase } from '../../src/utils/projection-store.js';
+import { NO_MODULES } from '../helpers/data-stage-ask.js';
 
 /** A projection with one root and no other row. */
 function emptyProjection(): QueryProjection {
@@ -35,6 +36,7 @@ const NO_REFERENCES: QueryReferenceSource = { rows: [] };
 function askEmpty<T>(statements: readonly string[], work: Parameters<typeof askPopulatedProjection<T>>[1]): Promise<T> {
   return withPopulationRun(NO_GIT_MEMBERS, (populationRun) => askPopulatedProjection(
     {
+      modules: NO_MODULES,
       projection: emptyProjection(),
       blobReferences: NO_REFERENCES,
       outcome: { population: 'derived' },

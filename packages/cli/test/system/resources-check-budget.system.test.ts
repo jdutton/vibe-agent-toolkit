@@ -320,6 +320,23 @@ describe('vat resources check --budget', () => {
     expect(message).toContain('Refused before that: The reduce `bad_one` cannot be used.');
   });
 
+  it('names the module a run was killed in as it loaded and what was refused before it, and does not blame the tree', () => {
+    const { budgetSeconds } = measureThisBudget();
+    fs.writeFileSync(safePath.join(projectDir, 'slow.ts'), 'let turns = 0;\nwhile (true) turns++;\n', 'utf-8');
+    fs.writeFileSync(safePath.join(projectDir, 'bad.ts'), "throw new Error('as it loads');\n", 'utf-8');
+    writeChecks(['quick', TXT_ROWS], ['bad', 'SELECT n FROM bad_one__all'], ['slow', 'SELECT n FROM slow_one__all']);
+    fs.appendFileSync(safePath.join(projectDir, 'vibe-agent-toolkit.config.yaml'), '  reduces:\n    bad_one: { module: ./bad.ts, rows: { of: SELECT 1 AS n } }\n    slow_one: { module: ./slow.ts, rows: { of: SELECT 1 AS n } }\n');
+
+    const { status, doc } = check('--budget', String(budgetSeconds));
+
+    expect(status).toBe(2);
+    const { code, message } = doc['error'] as { code: string; message: string };
+    expect(code).toBe('RUN_INCOMPLETE');
+    expect(message).toContain('was killed while the module of `resources.reduces.slow_one` was loading');
+    expect(message).toContain('Refused before that: The reduce `bad_one` cannot be used.');
+    expect(message).not.toContain('Population');
+  });
+
   it('ends a run killed BEFORE its population as an ERROR — exit 2 — and still publishes it', () => {
     // 🚨 The defect: the same kill had two exit codes decided by timing, and the
     // earlier one THREW — no document at all. The code now follows the CAUSE,

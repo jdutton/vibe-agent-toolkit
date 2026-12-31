@@ -39,6 +39,7 @@ export interface ContextHost {
 export interface InsideOptions {
   /** What the engine says when a stack is full, or nothing if VAT could not find out. */
   readonly overflow: string;
+  readonly saysStackIsFull: (name: unknown, message: unknown, signature: string) => boolean;
   readonly bufferBytesMax: number;
   /** The most of a module's own words that VAT keeps, in UTF-16 units. */
   readonly wordsMax: number;
@@ -142,7 +143,7 @@ interface Made {
  * @param global - The context's own global object
  * @param ownErrors - What tells the context's own errors
  */
-export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes, fenceKinds }: InsideOptions, ownErrors: ErrorsOfContext): Made {
+export function insideContext(global: Record<string, unknown>, host: ContextHost, { overflow, saysStackIsFull, bufferBytesMax, wordsMax, printedMax, declarationDepth, nodeTypes, fenceKinds }: InsideOptions, ownErrors: ErrorsOfContext): Made {
   type Loose = Record<PropertyKey, unknown>;
   type Callable = (...given: unknown[]) => unknown;
   type Read = () => unknown;
@@ -170,13 +171,13 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
 
   /** Whether `thrown` is the engine's stack overflow, or a failed release that holds one. What cannot be read is not. */
   const isOverflow = (thrown: unknown): boolean => {
-    if (!isObject(thrown) || overflow === '') return false;
+    if (!isObject(thrown)) return false;
     const found = new Set<unknown>([thrown]);
     for (const each of found) {
       if (!isObject(each)) continue;
       try {
         const { name, message } = each;
-        if (name === 'RangeError' && message === overflow) return true;
+        if (saysStackIsFull(name, message, overflow)) return true;
         if (name === 'SuppressedError') found.add(each['error']).add(each['suppressed']);
       } catch (error_) {
         found.add(error_);
@@ -560,7 +561,7 @@ export function insideContext(global: Record<string, unknown>, host: ContextHost
   };
   const markdownFile = (packed: string): object => {
     const { tree, fences } = frozenJson(packed) as { readonly tree: object; readonly fences: readonly { readonly info: string; readonly text: string }[] };
-    return { kind: 'markdown', tree, fences: freeze(fences.map(fenceOf)) };
+    return { kind: 'markdown', tree, fences: freeze(fences.map((fence, at) => fenceOf(fence, at))) };
   };
 
   /** The rows of a reduce, made here so that they are objects of its own context, and frozen. No declared name is `__proto__`, so each can be assigned. */

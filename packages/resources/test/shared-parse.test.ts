@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('a job of two consumers makes each parse once', () => {
-  it.each<[DataVariant, string, () => { readonly mock: { readonly calls: readonly unknown[] } }, number]>([
+  it.each<[DataVariant, string, () => { readonly mock: { readonly calls: ReadonlyArray<readonly [text: string, ...unknown[]]> } }, number]>([
     ['json', '{"a":[1,2]}', () => vi.spyOn(jsonc, 'parseTree'), 1],
     ['jsonc', '{"a":1,/* b */}', () => vi.spyOn(jsonc, 'parseTree'), 1],
     // One parse a record.
@@ -56,7 +56,8 @@ describe('a job of two consumers makes each parse once', () => {
     expect(alone.outcome).toBe('rows');
     const parser = spyOnParser();
     expect(extractDataRowSets(input, CAPS, ['data', 'twin'], DATA)).toStrictEqual([alone, alone]);
-    expect(parser.mock.calls).toHaveLength(parses);
+    // The rest are of texts of VAT's own (`utils/yaml`).
+    expect(parser.mock.calls.filter(([read]) => text.includes(read))).toHaveLength(parses);
   });
 
   it('of a ts file', async () => {

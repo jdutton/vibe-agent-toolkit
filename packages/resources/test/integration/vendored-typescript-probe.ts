@@ -8,6 +8,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { normalizePath } from '@vibe-agent-toolkit/utils/io';
@@ -80,7 +81,7 @@ process.stdout.write(JSON.stringify(result));`;
  * @param args - Its `process.argv.slice(1)`
  * @returns What it wrote to stdout
  */
-function runNodeScript(script: string, args: readonly string[]): string {
+export function runNodeScript(script: string, args: readonly string[]): string {
   // `spawnSync` blocks the loop the test's own timeout runs on, so a hung child is bounded here, at
   // that same tier timeout: the probe then fails with the child's stderr instead of hanging the file.
   const result = spawnSync(NODE_EXECUTABLE, ['--input-type=module', '-e', script, ...args], {
@@ -131,6 +132,31 @@ export function declaredProbeResult(entry: string, where: 'main' | 'worker'): Pr
  */
 export function expectProbeLoadsDeclaredVersion(entry: string, where: 'main' | 'worker'): void {
   expect(probeVendoredTypeScript(entry, where)).toEqual(declaredProbeResult(entry, where));
+}
+
+/**
+ * Loads TypeScript, then twelve times calls itself until the stack is full and has the scanner read a comment at every
+ * level it returns through, so that no depth is named: some level has room for the scanner, and too little to compile a
+ * regular expression. The comments are of every sort TypeScript looks into, in text of either width.
+ */
+const READ_COMMENTS_WHEN_FULL = String.raw`const { loadVendoredTypeScript } = await import(process.argv[1]);
+const ts = await loadVendoredTypeScript();
+const scanner = ts.createScanner(ts.ScriptTarget.Latest, true);
+const told = { read: 0, RangeError: 0, SyntaxError: 0 };
+const texts = ['//a', '/** a */', '//\u65E5', '/** \u65E5 */'];
+for (const text of [...texts, ...texts, ...texts]) {
+  const descend = () => {
+    try { descend(); } finally {
+      try { scanner.setText(text); scanner.scan(); told.read += 1; } catch (error) { told[error.name] += 1; }
+    }
+  };
+  try { descend(); } catch {}
+}
+process.stdout.write(JSON.stringify(told));`;
+
+/** Which comments were read, and which met a full stack: `SyntaxError` is an expression that had to be compiled there, where Node 22 ends the process instead. */
+export function commentsReadWhenFull(entry: string): Readonly<Record<'read' | 'RangeError' | 'SyntaxError', number>> {
+  return JSON.parse(runNodeScript(READ_COMMENTS_WHEN_FULL, [pathToFileURL(entry).href])) as Record<'read' | 'RangeError' | 'SyntaxError', number>;
 }
 
 /** What a module namespace held, as a fresh `node` imported it. */

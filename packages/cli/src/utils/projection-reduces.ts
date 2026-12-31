@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { mapModulesDirFor } from './config-loader.js';
 import { formatDurationSecs } from './duration.js';
 import type { LensRefusal, StatementRefusal } from './projection-lenses.js';
-import { type PrintedSink, reachIn, resourcesIn } from './projection-maps.js';
+import { loadingAsUnit, type ModulesTold, type ModulesWatch, type PrintedSink, reachIn, resourcesIn } from './projection-maps.js';
 import type { hydrateRunDatabase } from './projection-store.js';
 
 const count = z.int().nonnegative();
@@ -33,8 +33,8 @@ export const ReduceTallySchema = z.strictObject({ ...TALLY, ms: z.number().nonne
 export type ReduceTally = Readonly<z.infer<typeof ReduceTallySchema>>;
 export type ReduceTallies = Readonly<Record<string, ReduceTally>>;
 
-/** Told of each reduce as its module is about to load, and once its tables are written or it is known to have none. */
-export interface ReducesWatch {
+/** Told of each reduce as its turn comes, its module long loaded, and once its tables are written or it is known to have none. */
+export interface ReducesWatch extends ModulesWatch {
   readonly reduceStarts: (name: string) => void;
   readonly reduceEnds: (name: string, did: ReduceTally | LensRefusal) => void;
 }
@@ -53,15 +53,52 @@ export interface AskableModules {
   readonly relations: DerivedTableSpec[];
 }
 
-interface ReducesRun {
+/** A reduce the run's statements reach, loaded, or why it cannot be used and what its modules printed. */
+type LoadedReduce = { readonly ok: true; readonly reached: ReachedReduce } | { readonly ok: false; readonly refused: LensRefusal; readonly printed: readonly string[] };
+
+/** Each of them by its name, after all it reads, and how long it took to load. */
+export type LoadedReduces = ReadonlyMap<string, { readonly load: LoadedReduce; readonly ms: number }>;
+
+interface ReducesToLoad extends ModulesTold {
   readonly root: string;
   /** The reduces the run's statements reach, each after all it reads. */
   readonly names: readonly string[];
-  /** The id of every root of the run. */
-  readonly roots: readonly string[];
   readonly populationRun: PopulationRun;
   /** The files the modules of the run are among. */
   readonly around: ReturnType<typeof filesOfModules>;
+  readonly gitNoAnswer: (error: unknown) => LensRefusal;
+}
+
+/** Loads them one after another, before the tree is populated, as {@link loadReachedMaps} does the maps. */
+export async function loadReachedReduces({ root, names, populationRun, around, gitNoAnswer, ...told }: ReducesToLoad): Promise<LoadedReduces> {
+  const loadOne = reduceLoader({ reduces: resourcesIn(root).reduces ?? {}, configDir: mapModulesDirFor(root), around, runJob: populationRun.dispatcher.moduleJob });
+  const loading = loadingAsUnit(told, 'reduces');
+  const loaded = new Map<string, { load: LoadedReduce; ms: number }>();
+  await forEachInOrder(names, async (name) => {
+    const start = performance.now();
+    const load = await loading(name, () => loadOne(name)).then(
+      (answer): LoadedReduce => (answer.ok ? answer : { ok: false, refused: { refusal: answer.refusal.code, refused: answer.refusal.message }, printed: answer.refusal.printed }),
+      (error: unknown): LoadedReduce => ({ ok: false, refused: gitNoAnswer(error), printed: [] }),
+    );
+    loaded.set(name, { load, ms: performance.now() - start });
+  });
+  return loaded;
+}
+
+/** Adds to `refusals`, those of the maps, each reduce that has no rows to give whatever the tree holds. */
+export function refuseUnusable(loaded: LoadedReduces, refusals: Map<string, LensRefusal>, refusedBy: ReducesRun['refusedBy']): void {
+  for (const [name, { load }] of loaded) {
+    const refused = load.ok ? refusalBelow(load.reached, refusedBy) : load.refused;
+    if (refused !== undefined) refusals.set(name, refused);
+  }
+}
+
+interface ReducesRun {
+  readonly root: string;
+  readonly loaded: LoadedReduces;
+  /** The id of every root of the run. */
+  readonly roots: readonly string[];
+  readonly populationRun: PopulationRun;
   readonly database: Pick<Awaited<ReturnType<typeof hydrateRunDatabase>>, 'fixedColumns' | 'fixedRows' | 'writeReduce'>;
   readonly askable: AskableModules;
   /** Why a statement is not run, by what it reads and what {@link askable} says of it by now. */
@@ -70,21 +107,18 @@ interface ReducesRun {
   readonly failureOf: (sql: string, error: unknown) => Error;
   /** Whether a map read a credential file. */
   readonly readsCredentials: (map: string) => boolean;
-  readonly gitNoAnswer: (error: unknown) => LensRefusal;
   readonly modulesPrinted: PrintedSink | undefined;
   readonly watched: ReducesWatch | undefined;
 }
 
 /** Runs them one after another, each as one unit of the run's clock. One that has no rows is refused, with whatever reaches it, and the others still run. */
 export async function runReduces(run: ReducesRun): Promise<ReduceTallies> {
-  const { root, names, populationRun, around, askable: { refusals }, watched } = run;
-  if (names.length === 0) return {};
-  const load = reduceLoader({ reduces: resourcesIn(root).reduces ?? {}, configDir: mapModulesDirFor(root), around, runJob: populationRun.dispatcher.moduleJob });
+  const { loaded, askable: { refusals }, watched } = run;
   const tallies: Record<string, ReduceTally> = {};
-  await forEachInOrder(names, async (name) => {
+  await forEachInOrder([...loaded], async ([name, { load, ms }]) => {
     watched?.reduceStarts(name);
-    const start = performance.now();
-    const did = await runOne(run, name, load);
+    const start = performance.now() - ms;
+    const did = await runOne(run, load);
     if ('refused' in did) {
       refusals.set(name, did);
       watched?.reduceEnds(name, did);
@@ -110,19 +144,11 @@ function refusalBelow({ name, statements }: ReachedReduce, refusedBy: ReducesRun
   return { refusal, refused: said, ...(path === undefined ? {} : { path }) };
 }
 
-/** Loads one, gives it its rows and writes its tables: the rows it was given and gave, or why it has none. */
-async function runOne(run: ReducesRun, name: string, load: ReturnType<typeof reduceLoader>): Promise<LensRefusal | Omit<ReduceTally, 'ms' | 'state'>> {
-  const { gitNoAnswer, modulesPrinted, refusedBy } = run;
-  let loaded: Awaited<ReturnType<typeof load>>;
-  try {
-    loaded = await load(name);
-  } catch (error) {
-    return gitNoAnswer(error);
-  }
-  if (loaded.ok) return refusalBelow(loaded.reached, refusedBy) ?? runLoaded(run, loaded.reached);
-  const { code, message, printed } = loaded.refusal;
-  modulesPrinted?.(printed);
-  return { refusal: code, refused: message };
+/** Gives one its rows and writes its tables: the rows it was given and gave, or why it has none. */
+function runOne(run: ReducesRun, load: LoadedReduce): LensRefusal | Promise<LensRefusal | Omit<ReduceTally, 'ms' | 'state'>> {
+  if (load.ok) return refusalBelow(load.reached, run.refusedBy) ?? runLoaded(run, load.reached);
+  run.modulesPrinted?.(load.printed);
+  return load.refused;
 }
 
 async function runLoaded({ root, roots, populationRun, database, askable, failureOf, readsCredentials, modulesPrinted }: ReducesRun, reached: ReachedReduce): Promise<LensRefusal | Omit<ReduceTally, 'ms' | 'state'>> {

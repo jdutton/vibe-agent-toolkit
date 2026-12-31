@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ModuleJob } from '../../src/modules/jobs.js';
 import { runRootOf } from '../../src/projection/identity.js';
-import { absentModule, filesOfModules, loadMaps, reduceLoader } from '../../src/projection/map-loading.js';
+import { absentModule, filesOfModules, loadMaps, reduceLoader, unwatched } from '../../src/projection/map-loading.js';
 import type { RowSetDigests } from '../../src/projection/row-set-id.js';
 import { runStoredReads } from '../../src/projection/stored-reads.js';
 import type { MapConfig } from '../../src/schemas/project-config.js';
@@ -71,7 +71,7 @@ const searchOf = (match: string): MapConfig => ({ module: 'vat:text-search', inc
 /** What came of a map whose config, in `project/`, names this module: loaded, or why not. */
 async function loading(module: string, root = repo, configDir = safePath.join(root, 'project')): Promise<string> {
   const maps = { raw_sizes: { module, include: ['**'] } };
-  const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, around: filesOfModules(() => runRootOf(root)), runJob: jobsHere(), store: undefined });
+  const { loaded, refused } = await loadMaps({ names: ['raw_sizes'], maps, configDir, around: filesOfModules(() => runRootOf(root)), runJob: jobsHere(), loading: unwatched, store: undefined });
   return loaded[0]?.name ?? refused.get('raw_sizes')?.message ?? 'neither';
 }
 
@@ -115,7 +115,7 @@ describe('a map\'s module', () => {
   it('is not looked for when it is the search VAT ships, so no file of the project is listed', async () => {
     const snapshots = (): number | undefined => readWorkCounters()['git.snapshots'];
     const before = snapshots();
-    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, around: filesOfModules(() => runRootOf(repo)), runJob: jobsHere(), store: undefined });
+    const { loaded } = await loadMaps({ names: ['repo_text'], maps: { repo_text: searchOf('a') }, configDir: repo, around: filesOfModules(() => runRootOf(repo)), runJob: jobsHere(), loading: unwatched, store: undefined });
     expect([loaded.map(({ name }) => name), snapshots()]).toEqual([['repo_text'], before]);
   });
 
@@ -166,7 +166,7 @@ let store: FakeFactStore;
 /** Loads both maps as a run does. */
 function loadBoth(seen: (job: ModuleJob) => void, parameters: Record<string, number> = { limit: 1 }, runtimeDigest = 'one'): ReturnType<typeof loadMaps> {
   const maps = { raw_rule: { module: `./${RULE}`, include: ['**'], parameters }, raw_other: { module: './tools/other.ts', include: ['**'] } };
-  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => runRootOf(edited)), runJob: jobsHere(seen), store: { reads: runStoredReads().of(store), runtimeDigest } });
+  return loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => runRootOf(edited)), runJob: jobsHere(seen), loading: unwatched, store: { reads: runStoredReads().of(store), runtimeDigest } });
 }
 /** A run of both maps: what identifies the rows of each, why one is refused, and how many modules it ran. */
 async function reached({ parameters = { limit: 1 }, runtimeDigest = 'one' }: { parameters?: Record<string, number>; runtimeDigest?: string } = {}): Promise<{ rule: RowSetDigests | undefined; other: RowSetDigests | undefined; refusal: string | undefined; ran: number }> {
@@ -250,7 +250,7 @@ describe('what identifies a map\'s rows, over a store that holds what its module
   it('is, for a search, what its patterns make it, and one of the same patterns shares them', async () => {
     let ran = 0;
     const search = async (maps: Record<string, MapConfig>): Promise<(RowSetDigests | undefined)[]> => {
-      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => runRootOf(edited)), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
+      const { loaded } = await loadMaps({ names: Object.keys(maps), maps, configDir: edited, around: filesOfModules(() => runRootOf(edited)), runJob: jobsHere(({ task }) => { if (task === 'describe') ran += 1; }), loading: unwatched, store: { reads: runStoredReads().of(store), runtimeDigest: 'one' } });
       return loaded.map(({ digests }) => digests);
     };
     const [first, same, other] = await search({ text_one: searchOf('a'), text_same: searchOf('a'), text_other: searchOf('b') });

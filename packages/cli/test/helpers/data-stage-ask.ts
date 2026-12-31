@@ -57,6 +57,9 @@ export function askOverRealized<T>(
   return askOverProjection({ root, projection: projectionOf(root, realized), statements, privateDirectory: undefined }, work);
 }
 
+/** The modules of a run whose statements reach no map and no reduce. */
+export const NO_MODULES = { maps: { loaded: undefined, refusals: new Map() }, reduces: new Map() } as const;
+
 /**
  * Run `work` over `projection` with `statements` declared, as a run that has no store.
  *
@@ -77,6 +80,7 @@ export function askOverProjection<T>(
   return withPopulationRun(NO_GIT_MEMBERS, (populationRun) => askPopulatedProjection(
     {
       ...options,
+      modules: NO_MODULES,
       blobReferences: { rows: [] },
       outcome: { population: 'derived' },
       logger: createLogger(),

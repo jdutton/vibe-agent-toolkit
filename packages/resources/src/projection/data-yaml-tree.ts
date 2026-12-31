@@ -5,7 +5,7 @@
  * It runs in the parse worker only: `data-extractor.ts` is its one importer.
  */
 
-import { isAlias, isMap, isScalar, isSeq, type Pair, type Scalar } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, type Pair, type Scalar } from '@vibe-agent-toolkit/utils/yaml';
 
 import type { OutputLimitName, ParseLimits } from '../parse-limits.js';
 

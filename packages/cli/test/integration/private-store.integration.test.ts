@@ -19,7 +19,7 @@ import { freshWatchdog, pollWatchdog } from '../../src/commands/resources/check-
 import { resetUnscopedNoticeLedger } from '../../src/utils/operator-notices.js';
 import { openPrivateStore } from '../../src/utils/projection-store.js';
 import { askOverProjection } from '../helpers/data-stage-ask.js';
-import { askAll, NO_REDUCES, PATHS, queryLaneDirs } from '../helpers/query-lane-asks.js';
+import { askAll, NO_MODULES, PATHS, queryLaneDirs } from '../helpers/query-lane-asks.js';
 import { storeFileIn, zeroPages } from '../helpers/store-faults.js';
 import { captureStderr } from '../projection-store-test-doubles.js';
 
@@ -181,7 +181,7 @@ beforeAll(async () => {
   filled = freshCache();
   otherGood = await askAll(other, DATA_STATEMENTS);
   cpSync(filled, filledByOther, { recursive: true });
-  good = await askAll(tree, STATEMENTS, { watched: { ...NO_REDUCES, directory: filled, madeRows: () => { reportedByFirstRun += 1; } } });
+  good = await askAll(tree, STATEMENTS, { watched: { ...NO_MODULES, directory: filled, madeRows: () => { reportedByFirstRun += 1; } } });
   goodData = { ...good, rows: good.rows.slice(0, DATA_STATEMENTS.length) };
   expect(good.findings, 'the premise: a good store refuses no file').toEqual([]);
   hooks.heldBytes = FITS_IN_HAND;
@@ -271,7 +271,7 @@ function supervised(fileMs: number): { readonly watched: NonNullable<Parameters<
     state = polled.state;
     seen.breached ||= polled.breach;
   };
-  return { watched: { ...NO_REDUCES, directory: temporary, madeRows: () => { bytes += 1; } }, seen };
+  return { watched: { ...NO_MODULES, directory: temporary, madeRows: () => { bytes += 1; } }, seen };
 }
 
 describe('a store too small for two trees', () => {
@@ -379,7 +379,7 @@ describe('the private file', () => {
   it('is not made by a run whose store is good, nor by one whose store is turned off', async () => {
     vi.stubEnv(VAT_CACHE_DIR_ENV, filled);
     const madeRows = vi.fn();
-    await askQuietly({ watched: { ...NO_REDUCES, directory: temporary, madeRows } }, DATA_STATEMENTS);
+    await askQuietly({ watched: { ...NO_MODULES, directory: temporary, madeRows } }, DATA_STATEMENTS);
     vi.stubEnv(PROJECTION_STORE_ENV, 'off');
     const off = await askQuietly({}, DATA_STATEMENTS);
 

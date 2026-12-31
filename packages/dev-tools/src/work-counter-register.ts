@@ -49,9 +49,9 @@ export const COUNTED_COST_ROWS: Readonly<Record<number, readonly [WorkCounter, .
   ],
   139: ['hydration.rows.written', 'hydration.rows.copied'],
   143: ['parse.cache.hit', 'parse.dispatched', 'parse.redispatched'],
-  152: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
-  196: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
-  199: ['resolve.tsconfig.declared'],
+  153: ['parse.refused.keyDetermined', 'parse.refused.inputCap.read', 'parse.refused.inputCap.dispatch'],
+  197: ['schema.files.read', 'dataSchema.verdicts.served', 'dataSchema.verdicts.computed'],
+  200: ['resolve.tsconfig.declared'],
 };
 
 /** I10's own term for the store's write side, which no counted row restates. */
@@ -161,7 +161,7 @@ export const UNCOUNTED_COST_ROWS: Readonly<Record<number, UncountedCostRow>> = {
   77: { mechanism: 'stat memo', status: 'unbuilt' },
   140: { mechanism: 'lens', status: 'unbuilt' },
   141: { mechanism: 'racy re-hash', status: 'unbuilt' },
-  160: {
+  161: {
     mechanism: "worker round trip (measured by the lab's parse-facet tier row, not a work counter)",
     status: 'unbuilt',
   },

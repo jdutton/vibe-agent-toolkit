@@ -1241,6 +1241,8 @@ const BRANCHES: ReadonlyArray<readonly [string, readonly ProgressEntry[], string
   // An empty log is a child that never booted; `started` alone is one that was populating.
   ['startup', [], 'before the child process had finished starting', 'Node and vat were still loading'],
   ['population', [STARTED], 'before its population completed', 'Population is legitimately slow'],
+  ['a module', [STARTED, { kind: 'module-start', of: 'reduces', name: 'all_loops' }], 'while the module of `resources.reduces.all_loops` was loading, so no check ran', 'does not finish at its top level'],
+  ['a module after two that were refused', [STARTED, ...['It is no map.', 'It is no reduce.'].map((refused) => ({ kind: 'module-end', refused }) as const), { kind: 'module-start', of: 'maps', name: 'all_words' }], ' Refused before that: It is no map. It is no reduce.', 'does not finish at its top level'],
   ['a reduce', [POPULATION, { kind: 'reduce-start', name: 'all_loops' }], 'while `resources.reduces.all_loops` was running, so no check ran', 'A statement that will not finish'],
   ['a reduce after two that were refused', [POPULATION, ...['One.', 'Two.'].map((refused) => ({ kind: 'reduce', name: 'all_words', did: { state: 'refused', refused } }) as const), { kind: 'reduce-start', name: 'all_last' }], ' Refused before that: One. Two.', 'A statement that will not finish'],
   ['a statement', [POPULATION, FIRST_COST, HUNG_START], 'while the check "', 'A statement that will not finish'],

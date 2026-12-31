@@ -9,7 +9,7 @@ import { errorMessageOf, refusalCodeOf } from './command-refusal.js';
 export interface CheckResult extends Printed {
   /** `broken` when the check gave no answer, whatever `rows` hold. */
   readonly outcome: 'passed' | 'failed' | 'broken';
-  /** What its SQL selected. */
+  /** What its SQL selected: nothing, for most that are `broken`. */
   readonly rows: readonly SqlRow[];
   /** Every other finding: a file no map could read, or why the check is `broken`. A warning leaves it `passed`. */
   readonly findings: readonly { readonly severity: 'error' | 'warning'; readonly code: string; readonly path: string | null; readonly message: string }[];
@@ -18,10 +18,15 @@ export interface CheckResult extends Printed {
 
 type Outcome = Pick<Awaited<ReturnType<typeof runOutcome>>, 'issues' | 'costs'>;
 
-/** The findings a caller is told: not the check's own rows, nor an `unmapped` glob, which speaks of the whole project. */
+const GLOBS_INERT: ReadonlySet<string> = new Set(['MAP_GLOB_INERT', 'DATA_INCLUDE_GLOB_INERT']);
+
+/** What a run says beside a glob that matches nothing: the globs were written for the whole project, not for a few of its files. */
+const ofTheseFiles = ({ issues, costs }: Outcome): Outcome => ({ costs, issues: issues.filter(({ code }) => !GLOBS_INERT.has(code)) });
+
+/** The findings a caller is told: not the check's own rows. */
 function told({ issues }: Outcome, check: string): CheckResult['findings'] {
-  return issues.flatMap(({ code, severity, message, location, field, reason }) => {
-    if (code === `CUSTOM:${check}` || field === 'resources.unmapped' || (severity !== 'error' && severity !== 'warning')) return [];
+  return issues.flatMap(({ code, severity, message, location, reason }) => {
+    if (code === `CUSTOM:${check}` || (severity !== 'error' && severity !== 'warning')) return [];
     const refusal = reason !== undefined && 'refusal' in reason ? reason.refusal : code;
     return [{ severity, code: refusal, path: location ?? null, message }];
   });
@@ -36,10 +41,13 @@ function outcomeOf({ issues }: Outcome): CheckResult['outcome'] {
 }
 
 /** What a finished run says of `check`, the one check it ran. */
-export function checkResultOf(outcome: Outcome, check: string, { rows, printed }: Pick<CheckResult, 'rows' | 'printed'>): CheckResult {
+export function checkResultOf(ran: Outcome, check: string, { rows, printed }: Pick<CheckResult, 'rows' | 'printed'>): CheckResult {
+  const outcome = ofTheseFiles(ran);
   const [cost] = outcome.costs;
+  // Said only where the check reads `data`, so its SQL may have found nothing for this alone.
+  const inert = ran.issues.filter(({ code }) => code === 'DATA_INCLUDE_GLOB_INERT').map(({ message }) => message);
   const misspelt = cost?.nearMisses === undefined ? [] : [nearMissWarning(check, nearMissesOf(cost.nearMisses))];
-  return { outcome: outcomeOf(outcome), rows, findings: told(outcome, check), examined: cost?.examined ?? null, printed: [...printed, ...misspelt] };
+  return { outcome: outcomeOf(outcome), rows, findings: told(outcome, check), examined: cost?.examined ?? null, printed: [...printed, ...inert, ...misspelt] };
 }
 
 /** What a run that a mistake in config ended says; any other error is thrown on. */

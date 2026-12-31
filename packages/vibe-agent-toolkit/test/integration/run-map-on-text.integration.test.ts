@@ -4,12 +4,16 @@
  * Integration tier: it reads the build, starts parse threads and asks git what the repository holds.
  */
 
+import { basename, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import type * as Testing from '../../src/testing.js';
 import { memberNames } from '../compile-modules.js';
 import { CAN_LINK, linkedAdopter } from '../linked-adopter.js';
-import { CODES, EXAMPLE_PARTS, EXAMPLE_SERVICES, EXAMPLE_TESTS, README, README_EXAMPLE, README_MAPS, SKILL_EXAMPLE } from '../readme-maps.js';
+import { CODES, EXAMPLE_PARTS, EXAMPLE_SERVICES, EXAMPLE_TESTS, README, README_EXAMPLE, README_MAPS, SKILL_EXAMPLE, TS_IMPORTS, TYPE_CHECK, WITHOUT_ASSETS } from '../readme-maps.js';
 
 const MAP = `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({
@@ -69,6 +73,17 @@ const FILES = {
   checks:
     no-home-paths: { description: d, sql: 'SELECT path, line AS finding_line FROM repo_text__home_path' }
 `,
+  'imports.yaml': TS_IMPORTS.readme[0] ?? '',
+  'assets.yaml': (TS_IMPORTS.readme[0] ?? '').replace('      examined:', `        ${WITHOUT_ASSETS}\n      examined:`),
+  'tools/site-imports.reduce.ts': README_EXAMPLE['tools/site-imports.reduce.ts'] ?? '',
+  'reexports.yaml': JSON.stringify({ resources: { checks: {
+    reexports: { description: 'd', sql: TS_IMPORTS.readme[1] },
+    'passed-on': { description: 'd', sql: 'SELECT path, local FROM ts__exports JOIN ts__import_names USING (blob, variant, local) JOIN ts__routes USING (blob, variant)' },
+  } } }),
+  'packages.yaml': JSON.stringify({ resources: {
+    maps: { long_lines_raw: { module: './tools/words.ts', include: ['packages/a/**'], parameters: { limit: 3 } } },
+    checks: { missed: { description: 'd', sql: TS_IMPORTS.readme[2] } },
+  } }),
   'gone.yaml': 'resources: { maps: { raw_words: { module: ./tools/gone.ts, include: ["**"] } } }\n',
   'misspelled.yaml': 'resources: { maps: { raw_words: { modul: ./tools/words.ts, include: ["**"] } } }\n',
   'readme.yaml': JSON.stringify({ resources: { maps: Object.fromEntries(README_CASES.map(({ parameters }, at) => [`readme_${String(at)}`, { module: `./tools/readme-${String(at)}.ts`, include: ['**'], parameters }])) } }),
@@ -111,8 +126,18 @@ const REDUCES = {
   'tools/counts.ts': COUNTS,
 };
 
+/** Every module the README shows, one that imports another, and one that no erasing makes JavaScript. */
+const TYPED = {
+  'typed/tsconfig.json': TYPE_CHECK,
+  ...Object.fromEntries(README_MAPS.map((code, at) => [`typed/readme-${String(at)}.ts`, code])),
+  ...Object.fromEntries(Object.entries(README_EXAMPLE).filter(([path]) => /\.(?:map|reduce)\.ts$/.test(path)).map(([path, code]) => [`typed/${path}`, code])),
+  'typed/shared.ts': 'export const LIMIT = 80;\n',
+  'typed/importer.ts': "import { LIMIT } from './shared.ts';\nexport const twice = LIMIT * 2;\n",
+  'typed/property.ts': 'export class Seen {\n  constructor(readonly name: string) {}\n}\n',
+};
+
 const EXAMPLE = Object.fromEntries(Object.entries(README_EXAMPLE).map(([path, text]) => [`example/${path}`, text]));
-const adopter = linkedAdopter({ ...FILES, ...REDUCES, ...EXAMPLE });
+const adopter = linkedAdopter({ ...FILES, ...REDUCES, ...EXAMPLE, ...TYPED });
 
 const run = (text: string, map = 'raw_words', config = 'vat.yaml', kind = 'raw'): ReturnType<typeof Testing.runMapOnText> =>
   adopter().testing.runMapOnText({ config: adopter().urlOf(config), map, kind: kind as 'raw', text });
@@ -258,8 +283,62 @@ describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
     expect(README).toContain('`services/b.yaml` line 4.');
   });
 
+  it('compiles with every module it shows by its own `tsconfig.json`, which refuses the TypeScript a run refuses', () => {
+    const config = fileURLToPath(adopter().urlOf('typed/tsconfig.json'));
+    const { options, fileNames, errors } = ts.parseJsonConfigFileContent(ts.readConfigFile(config, (path) => ts.sys.readFile(path)).config, ts.sys, dirname(config));
+    const refused = ts.getPreEmitDiagnostics(ts.createProgram(fileNames, options)).map(({ file, messageText }) => [basename(file?.fileName ?? ''), ts.flattenDiagnosticMessageText(messageText, ' ')]);
+    expect([errors, fileNames.length]).toEqual([[], README_MAPS.length + 6]);
+    expect(refused).toEqual([['property.ts', expect.stringContaining('erasableSyntaxOnly')]]);
+  });
+
+  it('finds each re-export, by the query that joins a file\'s rows to its path, once for each file with that text', async () => {
+    const [text, other] = ["import a from './a.js';\nexport { b, c as d } from './b.js';\nexport * from './c.js';\nexport { a };\n", "export * as e from 'e';\n"];
+    const { rows } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('reexports.yaml'), check: 'reexports', files: { 'one.ts': text, 'two.ts': text, 'three.mjs': other } });
+    const found = (path: string): unknown[] => [['b', './b.js', 2], ['d', './b.js', 2], [null, './c.js', 3]].map(([name, specifier, line]) => ({ path, finding_line: line, name, specifier }));
+    expect(rows).toStrictEqual([...found('one.ts'), { path: 'three.mjs', finding_line: 1, name: 'e', specifier: 'e' }, ...found('two.ts')]);
+    expect(TS_IMPORTS.skill).toStrictEqual(TS_IMPORTS.readme);
+    const passedOn = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('reexports.yaml'), check: 'passed-on', files: { 'one.ts': text } });
+    expect(passedOn.rows).toStrictEqual([{ path: 'one.ts', local: 'a' }]);
+  });
+
+  it('reports what `site/` reaches of `server/`, by the rule on imports it shows, and each import it cannot follow', async () => {
+    const compiler = { compilerOptions: { module: 'nodenext', noEmit: true, paths: { '#b': ['./shared/b.ts'] } }, include: ['site'], exclude: ['site/page.ts'] };
+    const member = (name: string): string => JSON.stringify({ name, exports: './dist/index.js' });
+    const files = {
+      'package.json': JSON.stringify({ name: 'made-up', workspaces: ['packages/*'], dependencies: { 'made-bundled': '*' }, scripts: { build: 'tsc -p .', check: 'tsc -p tsconfig.check.json' } }),
+      'tsconfig.json': JSON.stringify(compiler), 'tsconfig.check.json': JSON.stringify(compiler),
+      'packages/undeclared/package.json': member('made-undeclared'), 'packages/bundled/package.json': member('made-bundled'), 'packages/bundled/src/index.ts': 'export {};\n',
+      'site/a.ts': "import 'node:fs';\nimport 'left-pad';\nimport 'made-undeclared';\nimport 'made-bundled';\nimport '#b';\nimport './a.css';\n",
+      'site/page.ts': "import 'node:fs';\nimport '../server/db.js';\nawait import(String(Date.now()));\n",
+      'shared/b.ts': "import '../site/a.js';\nimport '../server/db.js';\n", 'shared/unused.ts': "import '../server/db.js';\n", 'server/db.ts': 'export {};\n',
+      'site/a.css': '',
+    };
+    const found = async (config: string): Promise<unknown> => {
+      const { rows, findings, printed, examined } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf(config), check: 'site-without-server', files });
+      expect([findings, printed, examined]).toEqual([[], [], 9]);
+      return new Set(rows.map(({ path, finding_line: line, specifier, target, kind }) => [path, line, specifier, target, kind]));
+    };
+    const unresolved = [
+      ['shared/b.ts', 2, '../server/db.js', 'server/db.ts', 'file'],
+      ['site/a.ts', 4, 'made-bundled', null, 'unresolved'],
+      ['site/a.ts', 3, 'made-undeclared', null, 'memberUndeclared'],
+      ['site/page.ts', 2, '../server/db.js', null, 'unanswered'],
+      // It names no file as it is written, and the condition below must not drop it.
+      ['site/page.ts', 3, null, null, 'unanswered'],
+    ];
+    expect(await found('imports.yaml')).toEqual(new Set([...unresolved, ['site/a.ts', 6, './a.css', null, 'unresolved']]));
+    expect(await found('assets.yaml')).toEqual(new Set(unresolved));
+  });
+
+  it('finds a new package that no other depends on and an `include` leaves out, by the relation it names', async () => {
+    const { rows } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('packages.yaml'), check: 'missed', files: {
+      'package.json': '{ "name": "made-up", "workspaces": ["packages/*"] }', 'packages/a/package.json': '{ "name": "made-a" }', 'packages/new/package.json': '{ "name": "made-new" }',
+    } });
+    expect(rows).toStrictEqual([{ path: 'packages/new/package.json' }]);
+  });
+
   it('is the example of the skill too, with the same table of what each code asks', () => {
-    expect(Object.keys(EXAMPLE_PARTS)).toHaveLength(4);
+    expect(new Set(Object.keys(EXAMPLE_PARTS))).toEqual(new Set(['tools/site-imports.reduce.ts', 'tools/service-needs.map.ts', 'tools/service-loops.reduce.ts', 'vibe-agent-toolkit.config.yaml', 'test/service-loops.test.mjs']));
     expect(SKILL_EXAMPLE).toMatchObject(EXAMPLE_PARTS);
     expect(CODES.readme.length).toBeGreaterThan(3);
     expect(CODES.skill).toStrictEqual(CODES.readme);

@@ -9,6 +9,7 @@
 
 import vm from 'node:vm';
 
+import { saysStackIsFull } from '../parse-limits.js';
 import { NODE_TYPES } from '../projection/data-tree.js';
 
 import { type ErrorsOfContext, errorsOfContext } from './error-frames.js';
@@ -24,7 +25,7 @@ export interface ModuleContext {
   readonly promises: object;
 }
 
-const OPTIONS: Omit<InsideOptions, 'overflow'> = {
+const OPTIONS: Omit<InsideOptions, 'overflow' | 'saysStackIsFull'> = {
   // As many as the largest file VAT reads eight times over. The engine ends the whole process on a size it cannot
   // count, and the pool can stop a map only between two allocations.
   bufferBytesMax: 64 * 1024 * 1024,
@@ -73,7 +74,7 @@ export function closeContext(global: vm.Context, roots: readonly unknown[], lift
 export function openModuleContext(host: ContextHost, overflow: string): ModuleContext {
   const { global, errors } = newContext();
   const { prototype: promises } = Reflect.get(global, 'Promise') as PromiseConstructor;
-  const { inside, lift, hidden } = compileInside(global, insideContext)(global, host, { ...OPTIONS, overflow }, errors);
+  const { inside, lift, hidden } = compileInside(global, insideContext)(global, host, { ...OPTIONS, overflow, saysStackIsFull: compileInside(global, saysStackIsFull) }, errors);
   closeContext(global, [inside, errors, ...hidden], lift);
   return { global, given: inside, promises };
 }

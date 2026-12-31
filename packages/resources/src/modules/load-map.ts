@@ -81,9 +81,11 @@ function nameProblem(path: string): string | undefined {
 /** A file to read, and who imports it: null for the module config names. */
 interface Wanted {
   readonly path: string;
+  /** As its importer writes it. */
+  readonly specifier: string;
   readonly importer: ModulePlace | null;
 }
-const importsOf = (path: string, { imports }: CompiledModule): Wanted[] => imports.map(({ specifier, line }) => ({ path: pathOf(path, specifier), importer: { path, line } }));
+const importsOf = (path: string, { imports }: CompiledModule): Wanted[] => imports.map(({ specifier, line }) => ({ path: pathOf(path, specifier), specifier, importer: { path, line } }));
 
 /**
  * Loads one map. What is wrong with the module or its parameters is an answer; only a fault of VAT's own throws.
@@ -124,7 +126,7 @@ class ModuleLoader {
   }
 
   async load<Declared extends DeclaredByModule>(given: Readonly<Record<string, unknown>>, kind: MadeBy, readDeclaration: (given: unknown) => ReadDeclaration<Declared>): Promise<Loaded<Declared>> {
-    await this.#read([{ path: this.#entry, importer: null }]);
+    await this.#read([{ path: this.#entry, specifier: this.#entry, importer: null }]);
     const linker = new Linker(this.#loaded);
     const missing = linker.missing();
     if (missing !== undefined) {
@@ -169,10 +171,19 @@ class ModuleLoader {
     await this.#read([...next.values()]);
   }
 
-  async #readOne({ path, importer }: Wanted): Promise<ModuleFile> {
+  /** What to write for the `.js` that TypeScript has an import of a `.ts` file end in, when a module may be read from that file. */
+  #spelledFor({ path, specifier }: Wanted): string {
+    const asTypeScript = (name: string): string => name.replace(/\.(m?)js$/, '.$1ts');
+    const other = asTypeScript(path);
+    if (other === path || nameProblem(other) !== undefined || !this.#from.files.read(other).ok) return '';
+    return `. Write \`${asTypeScript(specifier)}\`: that file is there`;
+  }
+
+  async #readOne(wanted: Wanted): Promise<ModuleFile> {
+    const { path, importer } = wanted;
     const problem = nameProblem(path);
     const read = problem === undefined ? this.#from.files.read(path) : { ok: false as const, problem };
-    if (!read.ok) throw new Refused({ path, line: null }, importer === null ? read.problem : `${read.problem}. ${spelledPlace(importer)} imports it`);
+    if (!read.ok) throw new Refused({ path, line: null }, importer === null ? read.problem : `${read.problem}. ${spelledPlace(importer)} imports it${this.#spelledFor(wanted)}`);
     if (path.endsWith('.json')) return { path, text: read.text };
     const answer = await this.#run({ task: 'compile', path, content: read.text }, read.byteLength, path);
     if (!answer.ok) throw new Refused({ path, line: answer.line }, answer.problem);

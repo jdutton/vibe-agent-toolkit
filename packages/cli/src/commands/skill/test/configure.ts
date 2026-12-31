@@ -14,8 +14,8 @@ import { parseConfigAllowingUnknownKeys, type ProjectConfig, ProjectConfigSchema
 import { buildReport, type Gate } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, isFsFaultError, safePath, toForwardSlash, withFsFault } from '@vibe-agent-toolkit/utils';
 import { currentDirectory, replaceFile, requireFollowedStatSync } from '@vibe-agent-toolkit/utils/io';
+import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 import { Command } from 'commander';
-import * as yaml from 'yaml';
 
 import { CommandRefusalError, refusalCodeOf } from '../../../utils/command-refusal.js';
 import { endWithRefusal, endWithReport, NOTHING_FINISHED, writeArtifact } from '../../../utils/document-writer.js';

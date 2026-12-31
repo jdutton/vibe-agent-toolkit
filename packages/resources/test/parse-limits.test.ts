@@ -295,29 +295,16 @@ describe('isStackOverflow', () => {
     expect(isStackOverflow(error)).toBe(true);
   });
 
-  it('recognises all that a regular expression first used near the end of the stack throws', () => {
-    const thrown: unknown[] = [];
-    let matched = false;
-    // Each level tries as the stack unwinds, by an expression the engine has not compiled.
-    const descend = (depth: number): void => {
-      try {
-        descend(depth + 1);
-      } finally {
-        try {
-          // eslint-disable-next-line security/detect-non-literal-regexp -- each level needs an expression of its own, and only its depth varies
-          if (thrown.length < 200) matched ||= new RegExp(String.raw`(.*?)(?<![ \t])[ \t]*\r?\n${String(depth)}`, 'su').test('a');
-        } catch (error) {
-          thrown.push(error);
-        }
-      }
-    };
-    expect(() => { descend(0); }).toThrow(RangeError);
-    expect(matched).toBe(false);
-    expect(thrown.length).toBeGreaterThan(0);
-    // The engine's words for one, where no level met it.
-    thrown.push(new SyntaxError('Invalid regular expression: /a$/u: Stack overflow'));
-    expect(thrown.filter((error) => !isStackOverflow(error))).toEqual([]);
-    expect(isStackOverflow(new SyntaxError('Invalid regular expression: /(/: Unterminated group'))).toBe(false);
+  // Never the engine's own: compiling one on a full stack ends the process on Node 22.
+  it.each([
+    ['the words of its own', 'SyntaxError', 'Invalid regular expression: /a$/u: Stack overflow', true],
+    ['the words of any overflow', 'SyntaxError', 'Invalid regular expression: /a$/u: Maximum call stack size exceeded', true],
+    ['another fault', 'SyntaxError', 'Invalid regular expression: /(/: Unterminated group', false],
+    ['those words within the expression', 'SyntaxError', 'Invalid regular expression: /: Stack overflow(/: Unterminated group', false],
+    ['those words of something else', 'SyntaxError', 'Unexpected token: Stack overflow', false],
+    ['an error of another name', 'Error', 'Invalid regular expression: /a$/u: Stack overflow', false],
+  ])('reads a regular expression the engine could not compile, for %s', (_what, name, message, overflow) => {
+    expect(isStackOverflow({ name, message })).toBe(overflow);
   });
 
   it("recognises yaml's wrapping of an overflow (a YAMLParseError coded RESOURCE_EXHAUSTION)", () => {

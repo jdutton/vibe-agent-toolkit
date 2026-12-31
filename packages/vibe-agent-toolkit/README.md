@@ -161,6 +161,8 @@ At the top level of a file with no `import` or `export`, a `var`, a function or 
 unless the file has a top-level `using`.
 `globalThis.fetch` is a member, so no use of a name: finding it is the map's own work. The two read one file, with no
 type checker, so where an import leads is a question for SQL over the rows. A map that asks neither pays nothing for them.
+A use may lie inside its own declaration (`const next = () => next()`), so a map that follows `declarationsOf` into bodies puts them on a
+list and reads each later, once: one that reads them at once, and skips those it is in, loses rows without a word.
 
 A map of `markdown` is given the `mdast` tree VAT parses the file into, front matter included as a `yaml` node, and `fences`, its fenced
 blocks in order. Each has the words after its opening marks in `info`, its `text`, and `parse`, which gives what a map of a file of that kind is given:
@@ -188,9 +190,54 @@ export default defineMap({
 The types of the tree are those of `@types/mdast`, which this package depends on; the tree itself is
 `Root` ([all of it](../cli/docs/resources.md#maps-rows-of-your-own)).
 
-What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead.
-Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, and its tables are SQL relations
+### Check its types first
+
+A run takes the types out and does not check them, so run `tsc -p tools` before it, with this as `tools/tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "target": "es2024", "module": "nodenext", "types": [], "skipLibCheck": true,
+    "allowImportingTsExtensions": true, "erasableSyntaxOnly": true
+  },
+  "include": ["**/*.ts"]
+}
+```
+
+The last two options are a run's own rules: an import says the file's real extension (`./shared.ts`), and no TypeScript is used that
+leaves more than types to take out, such as a constructor's `private name: string`, an `enum` or a `namespace`.
+
+It also finds a test that `ts` has not got. `ts.isStringLiteralLike`, `ts.isTypeAssertionExpression`, `ts.isParameter`, `ts.isPropertySignature`
+and `ts.isMethodSignature` are among those left out, because TypeScript 7.1 has none by those names. Compare the kind instead:
+`node.kind === ts.SyntaxKind.Parameter`. Walk a tree with `node.forEachChild`; there is no `ts.forEachChild`.
+
+### Before you design its tables
+
+Three limits decide what a map can keep, so count first:
+
+- **Free text, one file:** half the file's size, less its indentation and line breaks, plus 256 bytes. It is what `text` columns
+  without a `oneOf` hold, and a text repeated in one table counts once.
+- **Rows, one file:** 16,384, all tables of the map together.
+- **Rows into a reduce:** 1,000,000 for each root, all its lists together.
+
+Two things that keep a map of scripts below them: do not copy what VAT has rows of, such as imports and exports (`ts_imports`,
+`ts__exports`); and write a set that many rows share once, in a table of its own, and have each row name it by a number.
+
+Do not resolve imports yourself: `ts_import_targets` has the file each one leads to, `paths` and workspace packages included. There is an example of a rule that [follows them](#a-rule-that-follows-imports).
+
+### Using it
+
+What `defineMap` returns has nothing to call: only VAT calls a map. Share a helper function between modules instead: maps and
+reduces may import local files.
+Name the map under `resources.maps` in `vibe-agent-toolkit.config.yaml`, in two words or more joined by `_`, as for a reduce, and its tables are SQL relations
 ([how](../cli/docs/resources.md#maps-rows-of-your-own)).
+
+An `include` that lists packages by hand misses the next one. This check finds each package of which the map `long_lines_raw` reads no file:
+
+```sql
+SELECT path FROM workspace_packages
+WHERE NOT workspaceRoot AND NOT EXISTS (SELECT 1 FROM long_lines_raw__routes r WHERE r.path GLOB dir || '/*')
+```
 
 `vibe-agent-toolkit/testing` runs one on a text of your own, with the parameters your config gives it:
 
@@ -220,9 +267,13 @@ It gives what `vat resources check --check no-home-paths` would, over a reposito
 stores nothing. `rows` are what the SQL selected, also where a run could not use them and reports none.
 `findings` are all others, such as a file no map could read. The outcome is `broken` when the check gave no answer or
 examined nothing it may not: its map could not be used, say, or no file reached it. It is `failed` when an error is
-left, and `passed` otherwise, warnings or not. `printed` is what the modules print, and a warning when the SQL names a
-column nearly as VAT does (`line` for `finding_line`). What a map prints for a credential file is withheld, and what a reduce prints over rows of one. An
-`unmapped` glob that meets none of the files is not reported, and every file counts, one your `.gitignore` names too.
+left, and `passed` otherwise, warnings or not. A `broken` check mostly has no `rows`, just as one that found nothing: assert
+the `outcome` first, or a test that wants no rows passes on a check that never ran. `printed` is what the modules print, and a warning when the SQL names a
+column nearly as VAT does (`line` for `finding_line`), or reads `ts_import_targets` when no config compiles a file. A check that reads
+`ts_import_targets` needs a `package.json` among its files whose script runs `tsc` over a `tsconfig.json` that includes the others: without, the table
+has no rows, and the check passes on a file it should report. What a map prints for a credential file is withheld, and what a reduce prints over rows of one. A map,
+or a `data` or `ts` block of your config, that the check reads and that gets none of the files breaks it, unless config says `allowEmpty`. Without such a block
+`printed` says so, as it does for an `include` glob of `data` that meets none of them. Other misspelt paths are not noticed, so state `examined`. Every file counts, one your `.gitignore` names too.
 Over no files the outcome is `broken`. A path must be relative, with forward slashes. It needs git, and
 each call makes a small repository, and lists your own when the check reaches a module of yours, so give one call many
 files rather than making many calls.
@@ -384,6 +435,94 @@ A map with no rows for a file fails the run with `MAP_FILE_NO_ROWS`, which names
 about what is missing may report falsely without that file's rows. A map or reduce that no
 check reaches is not run, and is a `MAP_UNUSED` warning. [All codes](../../docs/validation-codes.md#map-codes-of-one-file), and
 [all of what config takes](../cli/docs/resources.md#reduces-rows-from-rows).
+
+## A rule that follows imports
+
+`ts_import_targets` has the file each import leads to. This is a whole rule over it, that nothing `site/` imports, however far, is in `server/`:
+
+```yaml
+resources:
+  reduces:
+    site_imports:
+      module: ./tools/site-imports.reduce.ts
+      rows:
+        steps: |
+          SELECT DISTINCT root, path, ordinal, target, targetKind AS kind FROM ts_import_targets
+          UNION ALL
+          SELECT *, NULL, 'unanswered' FROM (
+            SELECT root, path, ordinal FROM ts_imports WHERE kind <> 'ambient' AND NOT builtin
+            EXCEPT
+            SELECT root, path, ordinal FROM ts_import_targets)
+  checks:
+    site-without-server:
+      description: Nothing that site/ imports, however far, is in server/
+      sql: |
+        SELECT path, line AS finding_line, specifier, target, f.kind
+        FROM site_imports__found f JOIN ts_imports USING (root, path, ordinal)
+      examined: SELECT count(*) FROM ts_imports WHERE path GLOB 'site/*'
+```
+
+```ts
+// tools/site-imports.reduce.ts
+import { defineReduce } from 'vibe-agent-toolkit/authoring';
+
+const text = { type: 'text', max: 1024 } as const;
+/** The kinds of an import without a target that this rule passes over. */
+const PASSED = ['external', 'builtin', 'lib'];
+
+export default defineReduce({
+  input: { rows: { steps: { path: { type: 'text' }, ordinal: { type: 'integer' }, target: { type: 'text', nullable: true }, kind: { type: 'text' } } } },
+  tables: { found: { path: text, ordinal: { type: 'integer' }, target: { ...text, nullable: true }, kind: text } },
+  reduce({ rows }) {
+    const stepsOf = Map.groupBy(rows.steps, ({ path }) => path);
+    const files = new Set([...stepsOf.keys()].filter((path) => path.startsWith('site/')));
+    const found: typeof rows.steps[number][] = [];
+    for (const file of files) { // also visits the files added below
+      for (const step of stepsOf.get(file) ?? []) {
+        if (step.target === null ? !PASSED.includes(step.kind) : step.target.startsWith('server/')) found.push(step);
+        else if (step.target !== null) files.add(step.target);
+      }
+    }
+    return { found };
+  },
+});
+```
+
+It follows the imports that VAT resolves to a file of the repository, and reports those that VAT could not resolve. Those have no `target`, and their `kind` says why:
+
+- `memberUndeclared`: a workspace package that no `package.json` above the file declares.
+- `outputUnmapped`: one whose build output no config makes. If git has that output file, the row has it as its `target`, and the rule follows it.
+- `unresolved`: that too, or a file that is not there, or one the compiler does not read, such as CSS or an image. To leave those out by extension, end the
+  check's `sql` with `WHERE (specifier GLOB '*.css' OR specifier GLOB '*.svg') IS NOT TRUE`.
+- `unanswered`, this statement's own word: an import in a file that no config compiles, or one the compiler does not follow, such as
+  `createRequire`. The configs are those that a `package.json` script or `resources.typescript.configs` names.
+
+Some of what it does not see:
+
+- `external` is a bare name that is no workspace member and that no `paths` matches. That is a `file:` or `link:` dependency and a bundler's alias too, and the rule passes over them.
+  A name in your own scope gets it too when no member has it, such as a package since removed.
+- Only files with `ts_imports` rows are read, so no `.vue` or `.svelte`.
+- What only asks where a file is has no row: `require.resolve('a')`, `createRequire(u).resolve('a')`, `import.meta.resolve('a')`.
+- The answers are the compiler's, with the `types` condition. A `.d.ts`, beside a `.js` or in a member, may stand for one that imports more, and Node or a bundler may load another file.
+
+Look for what is missing with `EXCEPT`, as here: `NOT EXISTS` by `root` and `path` reads the whole table again for each row, because `config`
+comes between them in its key.
+
+`ts_*` tables are by path and `ts__*` tables by a file's text, so use `ts_*`. Only for what they lack, such as the names a file exports or imports,
+join `ts__routes` on `blob` and `variant` for the path. `blob` is for joins only: its form changes with the cache, so never compare it with a hash of your own.
+This finds each name a file re-exports with `export ... from` at its top level, and what it is from:
+
+```sql
+SELECT path, e.line AS finding_line, name, specifier
+FROM ts__exports e
+JOIN ts__routes USING (blob, variant)
+JOIN ts__imports i ON i.blob = e.blob AND i.variant = e.variant AND i.ordinal = e.import
+WHERE e.kind IN ('reexport', 'star', 'namespace')
+ORDER BY path, e.seq
+```
+
+`ts__import_names` joins `ts__routes` the same way, and its `import` is the `ordinal` of its `ts__imports` row. A name imported and then exported
+(`import { a } from './a.js'; export { a }`) is no `export ... from`: join the two tables on `blob`, `variant` and `local`.
 
 ## Documentation
 

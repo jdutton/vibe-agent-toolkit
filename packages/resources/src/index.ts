@@ -643,7 +643,7 @@ export type { RowSetDemand } from './projection/row-set-instances.js';
 // running them over the files each one gets. Their relations' specs are made in the run.
 export { ownerCtesOf, ownersNamedBy } from './projection/statement-relations.js';
 export { type Reach, reachOf } from './projection/adopter-reach.js';
-export { absentModule, filesOfModules, loadMaps, type MapRefusal, reduceLoader } from './projection/map-loading.js';
+export { absentModule, filesOfModules, type LoadingOne, loadMaps, type MapRefusal, reduceLoader } from './projection/map-loading.js';
 export type { MapStore } from './projection/map-declarations.js';
 export { mapsRoutingFor, mapUnusedFindings } from './projection/map-routing.js';
 export type { MapRelations, SqlTable } from './projection/map-relations.js';

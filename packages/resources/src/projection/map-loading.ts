@@ -31,6 +31,11 @@ export interface MapRefusal {
   readonly printed: readonly string[];
 }
 
+interface RefusedLoad {
+  readonly ok: false;
+  readonly refusal: MapRefusal;
+}
+
 type MapConfigs = Readonly<Record<string, MapConfig>>;
 type ReduceConfigs = Readonly<Record<string, ReduceConfig>>;
 
@@ -117,13 +122,19 @@ export interface ReachedMap {
   /** What identifies its rows, beside each file. */
   readonly digests: RowSetDigests;
   /** Its code, compiled now if the store gave what it declares. */
-  readonly load: () => Promise<{ readonly ok: true; readonly map: LoadedMap } | { readonly ok: false; readonly refusal: MapRefusal }>;
+  readonly load: () => Promise<{ readonly ok: true; readonly map: LoadedMap } | RefusedLoad>;
 }
 
 /** Does one thing for each map or reduce after another: each thread that compiles loads TypeScript first, which costs more than compiling them all does. */
 export function oneByOne<Each, Answer>(maps: readonly Each[], work: (map: Each) => Promise<Answer>): Promise<Answer[]> {
   return mapWithConcurrency(maps, work, 1);
 }
+
+/** Runs one load of a named module, and may tell of it as it starts and of why it is refused as it ends. */
+export type LoadingOne = <Answer extends { readonly ok: true } | RefusedLoad>(name: string, load: () => Promise<Answer>) => Promise<Answer>;
+
+/** A load nobody watches. */
+export const unwatched: LoadingOne = (_name, load) => load();
 
 interface MapsToLoad {
   /** The names of the maps to load, each a key of {@link maps}. */
@@ -135,6 +146,8 @@ interface MapsToLoad {
   readonly runJob: RunModuleJob;
   /** Where what each module declares is kept, or undefined for a run that keeps nothing. */
   readonly store: MapStore | undefined;
+  /** Around each load, one the returned {@link ReachedMap.load} runs later too. */
+  readonly loading: LoadingOne;
 }
 
 /**
@@ -143,7 +156,7 @@ interface MapsToLoad {
  *
  * @throws The coded error of git when it gives no answer about the files a module of the project's own is among
  */
-export async function loadMaps({ names, maps, configDir, around, runJob, store }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
+export async function loadMaps({ names, maps, configDir, around, runJob, store, loading }: MapsToLoad): Promise<{ readonly loaded: readonly ReachedMap[]; readonly refused: ReadonlyMap<string, MapRefusal> }> {
   const searches = searchesIn(names, maps);
   const files: ModuleFiles = {
     read: (path) => {
@@ -160,11 +173,11 @@ export async function loadMaps({ names, maps, configDir, around, runJob, store }
     return config === undefined ? [] : [{ name, module: modulePathOf(config.module, around().top, from), given: config.parameters ?? {} }];
   });
   const declarations = await storedDeclarations([...new Set(wanted.map(({ module }) => module))], files, store);
-  const load = async ({ name, module, given }: Wanted, through = files): ReturnType<ReachedMap['load']> => {
+  const load = ({ name, module, given }: Wanted, through = files): ReturnType<ReachedMap['load']> => loading(name, async (): ReturnType<ReachedMap['load']> => {
     countWork('map.modulesLoaded', 1);
     const answer = await loadMap({ files: through, runJob }, { module, parameters: given });
     return answer.ok ? answer : { ok: false, refusal: refusalOf('map', name, answer.refusal) };
-  };
+  });
   const digestsOf = (codeDigest: string, { tables, parameters }: DeclaredMap): RowSetDigests => ({
     codeDigest, tablesDigest: digestOf(tables), parametersDigest: digestOf(parameters), runtimeDigest: store?.runtimeDigest ?? '', mapsBelowDigest: '',
   });
@@ -199,14 +212,14 @@ function listsProblem(name: string, given: readonly string[], asked: readonly st
   return unasked === undefined ? undefined : `${at} gives \`${unasked}\`, which its module does not ask for: it asks for ${lists}`;
 }
 
-type ReduceAnswer = { readonly ok: true; readonly reached: ReachedReduce } | { readonly ok: false; readonly refusal: MapRefusal };
+type ReduceAnswer = { readonly ok: true; readonly reached: ReachedReduce } | RefusedLoad;
 
 /**
  * What loads a reduce by its name in `reduces`, or says why it cannot be used. A module that several import is read once.
  *
  * @returns A function that throws the coded error of git when it gives no answer about the files the modules are among
  */
-export function reduceLoader({ reduces, configDir, around, runJob }: Omit<MapsToLoad, 'maps' | 'names' | 'store'> & { readonly reduces: ReduceConfigs }): (name: string) => Promise<ReduceAnswer> {
+export function reduceLoader({ reduces, configDir, around, runJob }: Omit<MapsToLoad, 'maps' | 'names' | 'store' | 'loading'> & { readonly reduces: ReduceConfigs }): (name: string) => Promise<ReduceAnswer> {
   const at = resolveRootPath(configDir);
   return async (name) => {
     const config = reduces[name];

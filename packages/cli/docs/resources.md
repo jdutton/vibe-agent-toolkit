@@ -1402,10 +1402,16 @@ resources:
   `parse` takes the kinds of data and scripts, not a language's other names: turn `yml` or `typescript` into a kind yourself. It gives null when VAT
   could not read the text as that kind, as when it is nested too deep, not that the text is wrong: an excerpt is no whole file. An empty text is YAML without a document, and not null. One nested so deep that the
   parser runs out of stack fails every map that asked for it, even one that catches the error; other maps keep their rows. TypeScript is loaded only when a fence asks for a script.
+- **A map that calls itself very deep** should, before it starts, use each of its regular expressions twice, on text of the file's, and read its fences.
+  Write the expressions at the top of the module: the engine can drop one that is made with `new RegExp`, or is inside a function that has run only a few times. On Node 22, an
+  expression that has to be compiled when the stack is almost full can end the whole run without naming the file; Node 24 fails the file alone. VAT prepares those of the TypeScript
+  and YAML parsers, but the engine may drop two of the YAML parser's while a map uses much memory.
 - **Nothing runs that no statement reaches.** A map no check reaches, itself or through a reduce, is the
   [`MAP_UNUSED`](../../../docs/validation-codes.md#map_unused) warning.
 - **A map no file reaches breaks the checks that reach it** (`CONFIG_INVALID`), whatever they say they
-  examined; `allowEmpty: true` on the map excuses it. So does a module that cannot be used. Other checks run.
+  examined; `allowEmpty: true` on the map excuses it. So does a module that cannot be used, of a map or a reduce: the run says so
+  on stderr as that module ends its load, before it reads the tree. Other checks run. `vat resources query` ends there,
+  or once it has read the tree when its statement also reads what the tree may refuse: `ts_*`, `tsconfig_*`, `workspace_*`, `git_content` or `changed_files`.
 - **A file with no rows** fails the run as one `MAP_FILE_NO_ROWS`, naming every map it stopped, with the code in its message. Fix the map
   or the file, or keep it out with `exclude` or `unmapped`
   ([its codes](../../../docs/validation-codes.md#map-codes-of-one-file)).
@@ -1509,8 +1515,8 @@ resources:
 
 `data.reduces` in the report has an entry for each reduce that ran: its `state` (`ran`), `rowsIn`, `rowsOut` and `secs`, the time to load its
 module, run its statements and run it. In a run that maps no file, the first one also starts the thread and loads TypeScript in it, so its `secs` are the largest.
-Neither `populationSecs` nor `lensSecs` holds that time, nor does the `durationSecs` of a check: add `populationSecs`, `lensSecs`, each reduce's
-`secs` and each check's `durationSecs` to account for `durationMs`. Each reduce is a unit of `--budget`, and a run killed in one names it, and says why each reduce before it that was refused has no rows.
+Its module is loaded before the tree is read, but the time counts here: neither `populationSecs` nor `lensSecs` holds it, nor does the `durationSecs` of a check: add `populationSecs`, `lensSecs`, each reduce's
+`secs` and each check's `durationSecs` to account for `durationMs`. Each load of a map's or a reduce's module is a unit of `--budget`, and so is each reduce. A run killed in either names it, and says why each one before it was refused.
 
 **Which files become TypeScript rows** (`resources.extractors.ts`). The extension decides, as the
 variant table under **TypeScript relations** (`vat resources query`, above) gives; the block can

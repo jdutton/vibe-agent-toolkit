@@ -112,6 +112,7 @@ describe('queryChildArgs', () => {
 const IN_FLIGHT: ReadonlyArray<readonly [string, UnitInFlight]> = [
   ['startup', { kind: 'startup' }],
   ['population', { kind: 'population' }],
+  ['a module', { kind: 'module', of: 'maps', name: 'all_words', refused: [] }],
   ['a reduce', { kind: 'reduce', name: 'all_loops', refused: [] }],
   ['idle', { kind: 'idle' }],
   ['reporting', { kind: 'reporting' }],
@@ -190,6 +191,8 @@ describe('interruptedQueryRefusal — what a supervised query publishes when it 
   it.each([
     ['a child that never started', '', 'before the child process had finished starting'],
     ['a population that never finished', logOf({ kind: 'started' }), 'before its population completed'],
+    ['a module that never loaded', logOf({ kind: 'started' }, { kind: 'module-start', of: 'maps', name: 'all_words' }), 'while the module of `resources.maps.all_words` was loading, so there is no answer. '],
+    ['a module after one that was refused', logOf({ kind: 'started' }, { kind: 'module-end', refused: 'It is no map.' }, { kind: 'module-start', of: 'maps', name: 'all_words' }), ' Refused before that: It is no map.'],
     ['a reduce that never ended', logOf({ kind: 'started' }, POPULATED, { kind: 'reduce-start', name: 'all_loops' }), 'while `resources.reduces.all_loops` was running'],
     ['a reduce after one that was refused', logOf({ kind: 'started' }, POPULATED, { kind: 'reduce', name: 'all_words', did: { state: 'refused', refused: 'It is no reduce.' } }, { kind: 'reduce-start', name: 'all_loops' }), ' Refused before that: It is no reduce.'],
     ['a statement that never returned', logOf({ kind: 'started' }, POPULATED), 'while the statement was running'],

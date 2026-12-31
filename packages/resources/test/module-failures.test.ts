@@ -1,7 +1,9 @@
 /** What a map gets and how it stops: VAT names the author's line, and its own sentence quotes nothing. */
 
+import vm from 'node:vm';
+
 import type { TableSpecs } from '@vibe-agent-toolkit/schema/module-types';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { MapAnswer } from '../src/modules/jobs.js';
 import { mappedFile, OpenProgram } from '../src/modules/run-program.js';
@@ -163,6 +165,33 @@ describe('a map that runs out of stack', () => {
 
   it('is over the stack when a JSON file it imports is nested too deep', () => {
     expect(mapping(answering('return typeof list;', "import list from './list.json';"), { 'list.json': '['.repeat(100_000) + ']'.repeat(100_000) })('')).toBe('over-limit');
+  });
+
+  const NO_ROOM = 'Invalid regular expression: /a$/u: Stack overflow';
+
+  it.each([
+    ['throws', 'return deep(0);'],
+    ['catches', "try { return deep(0); } catch { return 'hidden'; }"],
+  ])('is over the stack when it %s what the engine says of a pattern it had no room to compile', (_how, body) => {
+    const map = mapping(answering(`if (text !== 'deep') return text; ${body}`, 'function deep(n) { void new RegExp(`(.*?)(?<![ ])[ ]*x${String(n)}`, "su").test("a"); return deep(n + 1) + 1; }'));
+    expect(map('deep')).toBe('over-limit');
+    expect(map('next')).toBe('next');
+    expect(mapping(answering(body, `function deep() { throw new SyntaxError('${NO_ROOM}'); }`))('')).toBe('over-limit');
+  });
+
+  it('is over the stack when the engine has no room for a pattern as it compiles the module', () => {
+    const program = new OpenProgram(programOf(answering('return 1;')));
+    const engine = vi.spyOn(vm, 'compileFunction').mockImplementationOnce(() => { throw new SyntaxError(NO_ROOM); });
+    try {
+      expect(program.map(mappedFile(''), DEFAULT_PARSE_LIMITS, false)).toMatchObject({ outcome: 'over-limit', limit: 'stackMb' });
+    } finally {
+      engine.mockRestore();
+    }
+  });
+
+  it('is not when a pattern is wrong as written, nor when what it catches only looks like one', () => {
+    expect(answered("try { new RegExp('('); } catch ({ name }) { return name; }", '')).toBe('SyntaxError');
+    expect(answered("try { throw { name: 'SyntaxError', message: { startsWith: () => true, endsWith: () => true } }; } catch { return 'caught'; }", '')).toBe('caught');
   });
 
   it('is not when it catches any other error', () => {

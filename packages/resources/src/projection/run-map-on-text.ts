@@ -8,7 +8,7 @@ import { type ParseDispatcher, withParseDispatcher } from '../parse-dispatcher.j
 
 import { BLOB_NOT_TEXT } from './blob-condition-codes.js';
 import { runRootOf } from './identity.js';
-import { filesOfModules, loadMaps } from './map-loading.js';
+import { filesOfModules, loadMaps, unwatched } from './map-loading.js';
 import { failedWith, gave, namedInConfig, type RunResult, unusable } from './named-in-config.js';
 
 interface MapOnText {
@@ -42,7 +42,7 @@ export async function runMapOnText(options: MapOnText): Promise<RunResult> {
   if (!inConfig.ok) return unusable(inConfig.message);
   const { configs: maps, configDir } = inConfig;
   return withParseDispatcher(async (dispatcher) => {
-    const { loaded: [found], refused } = await loadMaps({ names: [name], maps, configDir, around: filesOfModules(() => runRootOf(configDir)), runJob: dispatcher.moduleJob, store: undefined });
+    const { loaded: [found], refused } = await loadMaps({ names: [name], maps, configDir, around: filesOfModules(() => runRootOf(configDir)), runJob: dispatcher.moduleJob, store: undefined, loading: unwatched });
     const answer = await found?.load();
     if (answer?.ok === true) return mapText(answer.map, options, name, dispatcher);
     const refusal = answer?.refusal ?? refused.get(name);

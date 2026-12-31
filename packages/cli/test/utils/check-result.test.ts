@@ -19,9 +19,10 @@ const resultOf = (issues: readonly ValidationIssue[], cost: object = COST): Retu
 describe('the outcome of a check over a few files', () => {
   it.each<readonly [string, readonly ValidationIssue[], string]>([
     ['nothing is found', [], 'passed'],
-    ['only warnings are', [issue(OWN, 'warning'), issue('MAP_GLOB_INERT', 'warning')], 'passed'],
+    ['only warnings are', [issue(OWN, 'warning'), issue('DATA_CREDENTIAL_FILE_NOT_ROUTED', 'warning')], 'passed'],
+    ['a glob that matches nothing is an error in config', [issue('MAP_GLOB_INERT')], 'passed'],
     ['a row of its own is an error', [issue(OWN)], 'failed'],
-    ['an error stands beside a warning', [issue('MAP_GLOB_INERT', 'warning'), issue('MAP_FILE_NO_ROWS')], 'failed'],
+    ['an error stands beside a warning', [issue('DATA_CREDENTIAL_FILE_NOT_ROUTED', 'warning'), issue('MAP_FILE_NO_ROWS')], 'failed'],
     ['no file reaches a map it names', [issue(BROKEN, 'error', { reason: { refusal: 'CONFIG_INVALID' } })], 'broken'],
     ['a file has no rows', [issue('MAP_FILE_NO_ROWS')], 'failed'],
     ['it examined nothing it may not', [issue('RESOURCE_CHECK_EXAMINED_NOTHING')], 'broken'],
@@ -40,14 +41,14 @@ describe('the outcome of a check over a few files', () => {
 });
 
 describe('what is told of a check over a few files', () => {
-  it('is each finding but its own rows and an `unmapped` glob, by the code a map was refused with', () => {
+  it('is each finding but its own rows and a glob that matches nothing, by the code a map was refused with', () => {
     const { findings } = resultOf([
       issue(OWN), issue('MAP_GLOB_INERT', 'warning', { field: 'resources.unmapped' }), issue('MAP_GLOB_INERT', 'info'),
       issue('MAP_GLOB_INERT', 'warning', { field: 'resources.maps.repo_text.include' }), issue('MAP_FILE_NO_ROWS', 'error', { location: 'a.txt' }),
       issue(BROKEN, 'error', { reason: { refusal: 'CONFIG_INVALID' } }),
     ]);
     expect(findings.map(({ severity, code, path }) => [severity, code, path])).toEqual([
-      ['warning', 'MAP_GLOB_INERT', null], ['error', 'MAP_FILE_NO_ROWS', 'a.txt'], ['error', 'CONFIG_INVALID', null],
+      ['error', 'MAP_FILE_NO_ROWS', 'a.txt'], ['error', 'CONFIG_INVALID', null],
     ]);
   });
 
