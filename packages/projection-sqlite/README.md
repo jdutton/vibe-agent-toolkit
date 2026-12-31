@@ -205,10 +205,11 @@ Each tier sums its own ledger on every write and runs the one eviction statement
 (`tierPastBudgetSql`), which reads the ledger twice and sorts the part that goes, only when the sum is over its budget. It evicts down to
 nine tenths of the budget, so that a full tier does not evict on every write; a run that holds more than the budget by itself
 does choose again on each of its writes, and finds nothing to evict.
-**No eviction, and no write of row sets, is one long transaction.** The ledger is read outside the write lock, and the victims go
+**No eviction of blob facts, row sets or reduce answers, and no write of row sets, is one long transaction.** The ledger is read outside the write lock, and the victims go
 in transactions of a few megabytes each, as a write's row sets are filed and re-stamped by a bounded number and size at a time.
 Another run that wants to write waits for one of them and not for all, and a run killed between two leaves a sound store that is
-only over its budget. An eviction that meets another run's lock leaves the rest to the next write. A write of blob facts, of an
+only over its budget. An eviction that meets another run's lock leaves the rest to the next write. Two runs that
+write at once can each evict what only the other holds; a run whose rows are gone derives them again. A write of blob facts, of an
 extent or of reduce answers is still one transaction, however much it holds. Row sets sharing one `writtenAt` go by identity, so
 among those the order they were filed in decides nothing. The option is required:
 the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES`, over twice what one run over a
