@@ -1760,14 +1760,14 @@ export async function checkCommand(
  * store notice only when a standalone `vat resources check` started it: that supervisor opens no
  * store (keying one is a git snapshot, unbounded work it must not do before its watchdog exists),
  * while `vat validate` opened its store scope, and printed the notice, before any phase ran. It says
- * when its own connection to the store failed, whoever started it.
+ * when its own connection to the store failed, and when its own rows pass the store's budget, whoever started it.
  *
  * @param child - The supervised child this process is, or undefined when it is not one
  * @returns The audience
  */
 function noticeAudienceOf(child: SupervisedChild | undefined): NoticeAudience {
   if (child === undefined) return EVERY_NOTICE;
-  return { config: false, store: child.invoker === 'standalone', storeLost: true };
+  return { config: false, store: child.invoker === 'standalone', storeLost: true, storeFull: true };
 }
 
 /**
@@ -1945,7 +1945,7 @@ export function runOutcome(options: {
   const reached = reachIn(root, planned.statements).statements;
   const silences = observed === undefined ? [] : silencesOf(resourcesIn(root).extractors, reached);
   let notAdmitted: readonly ValidationIssue[] = [];
-  const onPopulated: Parameters<typeof withQueriedProjection>[0]['onPopulated'] = ({ provenance, extent, projection, rowSetFindings, inertMapGlobs }) => {
+  const onPopulated: Parameters<typeof withQueriedProjection>[0]['onPopulated'] = ({ provenance, extent, projection, rowSetFindings, mapGlobFindings }) => {
     // 🔑 Emitted HERE, in this callback, because it is the one place where
     // the provenance and the extent are both exactly in hand — and emitted the
     // INSTANT population completes, because its arrival is what tells a
@@ -1966,7 +1966,7 @@ export function runOutcome(options: {
       ...notAdmittedPopulationFindings(projection, root, validation),
       ...rowSetFindings,
       ...rowSetRoutingFindings(root, projection, only === undefined ? undefined : [...reached, ...BUILTIN_CHECKS.filter(({ name }) => only.includes(name)).map(({ sqlTwin }) => sqlTwin)]),
-      ...inertMapGlobs,
+      ...mapGlobFindings,
       // Which maps and reduces no check reaches is a question about every check, so a narrowed run does not ask it.
       ...(only === undefined ? unusedMapFindings(root) : []),
     ];

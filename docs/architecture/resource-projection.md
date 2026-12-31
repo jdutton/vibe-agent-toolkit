@@ -759,7 +759,9 @@ and the config of both are in
   digests once for all its files, is in no budget, and leaves with the instance's last ledger row. The budget is
   `openSqliteFactStore`'s required `rowSetTierBudgetBytes` (the CLI passes
   `DEFAULT_ROW_SET_TIER_BUDGET_BYTES`), independent of the blob tier's: filling either tier evicts
-  nothing from the other. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
+  nothing from the other. It has to exceed what one run holds: a run never evicts its own row sets, but a
+  later one that reaches few files evicts the rest of a full run's down to the budget. A run whose own row sets
+  pass it says so once on stderr, with no finding and no change of exit code. One eviction routine serves all three tiers (blob, row-set and reduce) over a declared tier (its ledger,
   budget and the column naming a member); a row set leaves every table of its instance together with
   its ledger row, in one transaction.
 - **Writer.** `FactStore.writeRowSets({ sets, coveredAtRead, restampsCovered })`, all required. `sets` carries the

@@ -203,7 +203,9 @@ and an instance's row leaves with its last one.
 Each tier sums its own ledger on every write and runs the one eviction statement
 (`tierPastBudgetSql`), which sorts the ledger, only when the sum is over its budget. Row sets sharing one `writtenAt` go by identity, so
 among those the order they were filed in decides nothing. The option is required:
-the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (190,000,000).
+the CLI passes `DEFAULT_ROW_SET_TIER_BUDGET_BYTES` (1,000,000,000), several times what one run over a
+large repository was measured to hold. A write whose run holds more than the budget by itself keeps
+it all and tells `onRowSetsPastBudget`: a later write that holds less then evicts some of it.
 
 **Stored reduce answers have a third budget.** The `reduce_keys` ledger records
 when a write last held each answer and the bytes of its rows, calls and document;
@@ -214,7 +216,7 @@ Every budget is global, and filling one tier evicts nothing from another.
 
 The file is therefore bounded by **three** byte budgets plus the extent tier's
 retention, not by one. The 130 MB figure is the blob tier's alone; a full
-row-set tier adds about 135 MB of pages beyond it, by a measured ratio that is not
+row-set tier adds 700 to 850 MB of pages beyond it, by measured ratios that are not
 a bound either. The reduce tier's 256,000,000 are logical bytes
 too, and their size on disk is not measured.
 

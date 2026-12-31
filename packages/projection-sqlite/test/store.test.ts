@@ -1865,6 +1865,43 @@ describe('the three tiers are bounded independently', () => {
   });
 });
 
+describe('one run\'s row sets over the budget', () => {
+  // Reds, each planted once: the check made before the eviction (the `history` case is told), and left out (the `holds` case is not).
+  it('is told when what a write holds passes the budget by itself, and not when older row sets do', async () => {
+    const [older, first, second] = ['older', 'first', 'second'].map((seed) => contractRowSet(contractRowSetId(seed)));
+    if (older === undefined || first === undefined || second === undefined) throw new Error('three row sets were named');
+    await onRowSetStore(DEFAULT_ROW_SET_TIER_BUDGET_BYTES, async (store) => { await store.writeRowSets(uncoveredRowSetWrite(older)); });
+    const each = Object.values(rowSetLedgerBytes(directory))[0] ?? 0;
+    expect(each, 'premise: the ledger counts bytes').toBeGreaterThan(0);
+
+    const told: string[] = [];
+    // Room for one and a half: `first` pushes `older` out, and `second` beside a held `first` passes it alone.
+    await onRowSetStore(each * 1.5, async (store) => {
+      await store.writeRowSets(uncoveredRowSetWrite(first));
+      expect(told, 'history').toEqual([]);
+      await store.writeRowSets({ sets: [second], coveredAtRead: [first.id], restampsCovered: false });
+      expect(told, 'holds').toEqual(['told']);
+    }, () => { told.push('told'); });
+    expect(Object.keys(rowSetLedgerBytes(directory)).sort(compareCodeUnits)).toEqual([first, second].map(({ id }) => rowSetIdText(id)).sort(compareCodeUnits));
+  });
+});
+
+/** Run `work` on a store under a row-set budget, and close it. */
+async function onRowSetStore(rowSetTierBudgetBytes: number, work: (store: FactStore) => Promise<void>, onRowSetsPastBudget?: () => void): Promise<void> {
+  const bounded = openSqliteFactStore({
+    directory,
+    blobTierBudgetBytes: DEFAULT_BLOB_TIER_BUDGET_BYTES,
+    rowSetTierBudgetBytes,
+    reduceTierBudgetBytes: DEFAULT_REDUCE_TIER_BUDGET_BYTES,
+    ...(onRowSetsPastBudget === undefined ? {} : { onRowSetsPastBudget }),
+  });
+  try {
+    await work(bounded);
+  } finally {
+    await bounded.close();
+  }
+}
+
 /** The database file's page accounting, read outside the store. */
 function filePages(): { pageCount: number; freelist: number; autoVacuum: number } {
   const database = openStoreFile(directory);

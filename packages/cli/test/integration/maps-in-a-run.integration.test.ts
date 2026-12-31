@@ -152,6 +152,15 @@ describe('the run', () => {
     expect(unownedOf(await run(root, CHECKS, ['nuls']))).toEqual([]);
   });
 
+  it('warns of a glob whose files are of kinds the map does not take, at the severity config gives it, and fails nothing by itself', async () => {
+    const maps = { data_text: { module: './tools/data.ts', include: ['docs/*.json', 'docs/*.txt'] } };
+    const checks = { data: { description: 'data', sql: 'SELECT at FROM data_text__hits' } } as Readonly<Record<string, ResourceCheck>>;
+    const over = (validation: object): object => ({ ...TREE, 'tools/data.ts': moduleOf(HITS, 'return { hits: [] };').replace("['raw']", "['json']"), 'vibe-agent-toolkit.config.yaml': configOf({ maps, unmapped: [], checks, validation }) });
+    const { issues } = await run(dirs.plantTree(over({}) as typeof TREE), checks);
+    expect(issues.map(({ code, severity, field }) => [code, severity, field])).toEqual([['MAP_GLOB_KIND_MISMATCH', 'warning', 'resources.maps.data_text.include']]);
+    expect((await run(dirs.plantTree(over({ severity: { MAP_GLOB_KIND_MISMATCH: 'ignore' } }) as typeof TREE), checks)).issues).toEqual([]);
+  });
+
   it('is refused when a module file is not there, though nothing reaches its map', async () => {
     const other = dirs.plantTree({ 'a.txt': 'a', 'vibe-agent-toolkit.config.yaml': configOf({ checks: {}, maps: { raw_gone: { module: './tools/gone.ts', include: ['**'] } } }) });
     const refusal = await run(other, {}).catch((error: unknown) => error);

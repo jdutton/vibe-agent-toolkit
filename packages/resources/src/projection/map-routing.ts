@@ -1,6 +1,6 @@
 /**
  * Which files each map in `resources.maps` gets, decided by path alone, and the findings config and paths alone decide:
- * a glob that matches nothing, a map or reduce no check reaches. What a map then says of a file is `map-stage.ts`'s.
+ * a glob that matches nothing or only files the map skips, a map or reduce no check reaches. What a map then says of a file is `map-stage.ts`'s.
  */
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
@@ -55,8 +55,8 @@ interface MapReads {
 /** What becomes of one file for one map. */
 type MapRoute =
   | { readonly became: 'not chosen' }
-  /** Its config chose the file, and its module takes no file of this kind. */
-  | { readonly became: 'dropped' }
+  /** Its config chose the file, and its module takes no file of this kind: `takenAs` is the kind that would take it. */
+  | { readonly became: 'dropped'; readonly takenAs: MapKind }
   /** A credential file, and the map keeps free text or takes it only parsed: the file gives no rows. */
   | { readonly became: 'withheld'; readonly kind: MapKind; readonly why: 'keeps text' | 'not raw' }
   | { readonly became: 'mapped'; readonly kind: MapKind };
@@ -77,7 +77,7 @@ export function routeForMap({ path, mime, isListed }: MapCandidate, map: string,
   const own = mapKindFor(path, mime, routing.jsonc);
   const parsed = own !== undefined && kinds[own] === true ? own : undefined;
   const kind = parsed ?? (kinds.raw === true ? 'raw' : undefined);
-  if (kind === undefined) return { became: 'dropped' };
+  if (kind === undefined) return { became: 'dropped', takenAs: own ?? 'raw' };
   if ((parsed === undefined && !keepsText) || !isListed()) return { became: 'mapped', kind };
   if (kinds.raw !== true) return { became: 'withheld', kind, why: 'not raw' };
   return keepsText ? { became: 'withheld', kind: 'raw', why: 'keeps text' } : { became: 'mapped', kind: 'raw' };
@@ -103,6 +103,61 @@ export function mapGlobInertFindings(paths: readonly string[], reached: readonly
     }),
     ...inert(routing.unmappedGlobs).map(({ glob }) => issue('resources.unmapped', glob, 'Fix or remove it.')),
   ];
+}
+
+/** The most alternatives a glob in braces is read as; one with more is read as it is written. */
+const MOST_ALTERNATIVES = 64;
+/** Braces that hold no others: a list, `{ts,tsx}`, when there is a comma in them, else a range, `{1..3}`. */
+const INNER_BRACES = /\{[^{}]*\}/gu;
+
+/** The globs a glob in braces stands for: `*.{ts,tsx}` is `*.ts` and `*.tsx`. */
+function alternativesOf(glob: string): readonly string[] {
+  let globs: readonly string[] = [glob];
+  for (;;) {
+    const next = globs.flatMap((each) => {
+      const list = [...each.matchAll(INNER_BRACES)].find(([braces]) => braces.includes(','));
+      if (list === undefined) return [each];
+      const [before, after] = [each.slice(0, list.index), each.slice(list.index + list[0].length)];
+      return list[0].slice(1, -1).split(',').map((item) => `${before}${item}${after}`);
+    });
+    if (next.length === globs.length) return [...new Set(globs)];
+    if (next.length > MOST_ALTERNATIVES) return [glob];
+    globs = next;
+  }
+}
+
+/** The files the config of one map chose, by what its module makes of them. */
+export interface ChosenFiles {
+  readonly taken: readonly string[];
+  readonly skipped: readonly { readonly path: string; readonly takenAs: MapKind }[];
+}
+
+/**
+ * One `MAP_GLOB_KIND_MISMATCH` for each `include` glob of `map` that finds files of which the map takes none. A glob in
+ * braces is judged alternative by alternative, for each names files of its own. One the map takes a single file of says
+ * nothing: a broad glob is meant to find more than the map reads. Nor does a map that takes no file at all, which breaks
+ * what reaches it, or that may be empty.
+ */
+export function mapGlobKindFindings(map: string, { taken, skipped }: ChosenFiles, routing: MapsRouting): ValidationIssue[] {
+  const globs = routing.maps.get(map);
+  if (globs === undefined || globs.allowEmpty || taken.length === 0 || skipped.length === 0) return [];
+  return globs.includeGlobs.flatMap(({ glob, matches }) => {
+    if (!skipped.some(({ path }) => matches(path))) return [];
+    const idle = named(alternativesOf(glob)).filter((each) => skipped.some(({ path }) => each.matches(path)) && !taken.some((path) => each.matches(path)));
+    if (idle.length === 0) return [];
+    const files = skipped.filter(({ path }) => idle.some((each) => each.matches(path)));
+    const kinds = [...Map.groupBy(files, ({ takenAs }) => takenAs)].map(([kind, of]) => `${kind} (${String(of.length)})`).toSorted((a, b) => (a < b ? -1 : 1)).join(', ');
+    const field = `resources.maps.${map}.include`;
+    const own = idle.length === 1 && idle[0]?.glob === glob;
+    const verb = idle.length === 1 ? 'matches' : 'match';
+    const parts = idle.map((each) => `"${each.glob}"`).join(' and ');
+    const which = own ? ' matches' : `: its ${parts} ${verb}`;
+    return [createRegistryIssue(
+      'MAP_GLOB_KIND_MISMATCH',
+      `${field} glob "${glob}"${which} ${String(files.length)} ${files.length === 1 ? 'file' : 'files'}, and the map \`${map}\` takes none of them, for its module's \`input.kinds\` has no kind that would: ${kinds}. Add the kind to the module, or keep the files from the map: fix the glob, or use \`exclude\`.`,
+      { field },
+    )];
+  });
 }
 
 /** One `MAP_UNUSED` for each map and reduce no declared check reaches. Config alone decides, so no module is loaded. */

@@ -393,7 +393,8 @@ The code is in `code` of a test's result or of one of its `findings`, and in a r
 
 A map with no rows for a file fails the run with `MAP_FILE_NO_ROWS`, which names the file. Fix that first: a rule
 about what is missing may report falsely without that file's rows. A map or reduce that no
-check reaches is not run, and is a `MAP_UNUSED` warning. [All codes](../../docs/validation-codes.md#map-codes-of-one-file), and
+check reaches is not run, and is a `MAP_UNUSED` warning. An `include` glob whose files are all of kinds the map does not
+list is a `MAP_GLOB_KIND_MISMATCH` warning. [All codes](../../docs/validation-codes.md#map-codes-of-one-file), and
 [all of what config takes](../cli/docs/resources.md#reduces-rows-from-rows).
 
 ## A rule that follows imports

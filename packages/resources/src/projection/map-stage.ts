@@ -21,7 +21,7 @@ import { contentKeyOf, contentUnder, type DataStageContent, failureOf, gitConten
 import { type PlacedPath, type RootedExtents, rootsByExtent } from './extent-roots.js';
 import { type MapRefusal, oneByOne, type ReachedMap } from './map-loading.js';
 import { keepsText, type MapRelations, mapRoutesSpec, mapTableSpec } from './map-relations.js';
-import { GLOB_HINT, type MapCandidate, mapGlobInertFindings, type MapsRouting, routeForMap } from './map-routing.js';
+import { type ChosenFiles, GLOB_HINT, type MapCandidate, mapGlobInertFindings, mapGlobKindFindings, type MapsRouting, routeForMap } from './map-routing.js';
 import { encodedRows, MAP_INSTANCE, type MapFailureRow, type MapRowRow } from './map-row-sets.js';
 import type { QueryProjection } from './query-projection.js';
 import { isListedRealization } from './router.js';
@@ -60,8 +60,8 @@ export interface MapStageResult {
   readonly refused: ReadonlyMap<string, { readonly code: 'CONFIG_INVALID'; readonly message: string }>;
   /** A `MAP_FILE_NO_ROWS` for each file and code, in the order of the files. */
   readonly noRows: readonly ValidationIssue[];
-  /** A `MAP_GLOB_INERT` for each glob that matches no file. */
-  readonly inertGlobs: readonly ValidationIssue[];
+  /** A `MAP_GLOB_INERT` for each glob that matches no file, and a `MAP_GLOB_KIND_MISMATCH` for each whose files its map all skips. */
+  readonly globFindings: readonly ValidationIssue[];
   /** What the maps printed, by file, if it was to be kept; and what a module that would not load did. */
   readonly printed: readonly string[];
 }
@@ -83,7 +83,8 @@ interface Route {
 interface RoutedMap {
   readonly reached: ReachedMap;
   readonly routes: readonly Route[];
-  readonly dropped: Readonly<Record<string, number>>;
+  /** Those its module takes no kind of. */
+  readonly skipped: ChosenFiles['skipped'];
 }
 
 interface Failure {
@@ -139,17 +140,24 @@ function routed(reached: ReachedMap, at: number, { maps, routing }: MapStageInpu
   const { name, map } = reached;
   const takes = { kinds: map.kinds, keepsText: keepsText(map.tables) };
   const routes: Route[] = [];
-  const dropped = new Map<string, number>();
+  const skipped: ChosenFiles['skipped'][number][] = [];
   for (const [index, file] of files.entries()) {
     const answer = routeForMap(file, name, takes, routing);
-    if (answer.became === 'dropped') dropped.set(extensionOf(file.path), (dropped.get(extensionOf(file.path)) ?? 0) + 1);
+    if (answer.became === 'dropped') skipped.push({ path: file.path, takenAs: answer.takenAs });
     else if (answer.became !== 'not chosen') routes.push({ file, place: index * maps.length + at, kind: answer.kind, withheld: answer.became === 'withheld' ? answer.why : null });
   }
-  return { reached, routes, dropped: Object.fromEntries([...dropped].sort(([a], [b]) => (a < b ? -1 : 1))) };
+  return { reached, routes, skipped };
 }
 
-function emptyMessage({ reached: { name }, dropped }: RoutedMap): string {
-  const counts = Object.entries(dropped).map(([extension, count]) => `${extension} (${String(count)})`);
+/** How many files a map skips, by {@link extensionOf}. */
+function droppedOf({ skipped }: RoutedMap): StagedMap['dropped'] {
+  const counts = [...Map.groupBy(skipped, ({ path }) => extensionOf(path))].map(([extension, files]) => [extension, files.length] as const);
+  return Object.fromEntries(counts.toSorted(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+function emptyMessage(map: RoutedMap): string {
+  const { name } = map.reached;
+  const counts = Object.entries(droppedOf(map)).map(([extension, count]) => `${extension} (${String(count)})`);
   const why = counts.length === 0 ? 'its `include` matches no git-content file that `exclude` and resources.unmapped leave' : `its module takes no file of the kinds it was given: ${counts.join(', ')}`;
   const hint = counts.length === 0 ? ` ${GLOB_HINT}` : '';
   return `No file reaches the map \`${name}\`: ${why}.${hint} Fix resources.maps.${name}, or set allowEmpty: true on it if it may get none.`;
@@ -349,7 +357,7 @@ export interface RoutedMaps {
   readonly asked: readonly Asked[];
   readonly groups: readonly Group[];
   readonly refused: MapStageResult['refused'];
-  readonly inertGlobs: readonly ValidationIssue[];
+  readonly globFindings: readonly ValidationIssue[];
 }
 
 /**
@@ -367,7 +375,10 @@ export async function routeMaps(input: MapStageInput): Promise<RoutedMaps> {
     maps,
     ...askedOf(maps, await identitiesOf(maps, input.content)),
     refused: new Map(all.filter(isEmpty).map((map) => [map.reached.name, { code: 'CONFIG_INVALID', message: emptyMessage(map) }])),
-    inertGlobs: mapGlobInertFindings(files.map(({ path }) => path), input.maps.map(({ name }) => name), input.routing),
+    globFindings: [
+      ...mapGlobInertFindings(files.map(({ path }) => path), input.maps.map(({ name }) => name), input.routing),
+      ...maps.flatMap(({ reached: { name }, routes, skipped }) => mapGlobKindFindings(name, { taken: routes.map(({ file }) => file.path), skipped }, input.routing)),
+    ],
   };
 }
 
@@ -531,7 +542,7 @@ export class MapStage implements MapRowSets {
 
   /** What each map came to, once the row sets are staged: their rows are read from `store`, or from hand when there is none. */
   result(store: FactStore | undefined): MapStageResult {
-    const { maps, asked, refused, inertGlobs } = this.#routed;
+    const { maps, asked, refused, globFindings } = this.#routed;
     const usable = asked.filter(({ name }) => !this.#unusable.has(name));
     const askedBy = Map.groupBy(usable, ({ name }) => name);
     const defects = usable.flatMap((each) => {
@@ -539,14 +550,15 @@ export class MapStage implements MapRowSets {
       return failure === undefined ? [] : [{ map: each.name, file: each.route.file, failure }];
     });
     return {
-      staged: new Map(maps.filter(({ reached: { name } }) => !this.#unusable.has(name)).map(({ reached, dropped }) => {
+      staged: new Map(maps.filter(({ reached: { name } }) => !this.#unusable.has(name)).map((map) => {
+        const { reached } = map;
         const own = askedBy.get(reached.name) ?? [];
         const read = own.filter((each) => this.#failureOf(each) === undefined);
-        return [reached.name, { relations: this.#relationsOf(reached, own, store), examined: read.length, dropped, readsCredentials: () => read.some(({ route: { file } }) => file.isListed()) }];
+        return [reached.name, { relations: this.#relationsOf(reached, own, store), examined: read.length, dropped: droppedOf(map), readsCredentials: () => read.some(({ route: { file } }) => file.isListed()) }];
       })),
       refused: new Map([...refused, ...[...this.#unusable].map(([name, { code, message }]) => [name, { code, message }] as const)]),
       noRows: noRowsFindings(defects),
-      inertGlobs,
+      globFindings,
       printed: [
         ...[...this.#unusable.values()].flatMap(({ printed }) => printed),
         ...[...this.#printed].toSorted(([a], [b]) => a.place - b.place).flatMap(([, lines]) => lines),

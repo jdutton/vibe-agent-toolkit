@@ -20,6 +20,8 @@
  *   supervisor must not do before its watchdog exists — so the child it started prints it.
  * - **The store-lost notice** — every process that lost it: each has a connection of its own, and
  *   what one met says nothing of another.
+ * - **The store-full notice**: every process whose own rows pass the store's budget, for the same
+ *   reason: under `vat validate` the checks' rows are the child's alone.
  *
  * The audience is decided ONCE, at the command's entry, from its explicit argv
  * ({@link isSupervisedChild}), and entered as a scope ({@link withNoticeAudience}) the command's
@@ -44,13 +46,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /** What a notice is about — which decides which process owes it. */
-export type NoticeKind = 'config' | 'store' | 'storeLost';
+export type NoticeKind = 'config' | 'store' | 'storeLost' | 'storeFull';
 
 /** Which notices this process prints. Outside any scope, every one. */
 export type NoticeAudience = Readonly<Record<NoticeKind, boolean>>;
 
 /** Every notice — the audience of any process that is not a supervised child. */
-export const EVERY_NOTICE: NoticeAudience = { config: true, store: true, storeLost: true };
+export const EVERY_NOTICE: NoticeAudience = { config: true, store: true, storeLost: true, storeFull: true };
 
 /** One notice scope: who it prints for, and which `once` notices it has already printed. */
 interface NoticeScope {

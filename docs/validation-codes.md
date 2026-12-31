@@ -1276,6 +1276,15 @@ A rules file with a `paths:` list is **path-scoped**: Claude Code does not load 
 - **Emitted by:** `vat resources check`, and `vat validate`'s `checks` phase, before any check's own findings. `vat resources query` writes it to stderr.
 - **Fix:** Fix or remove the glob. If the map may get no file, set `allowEmpty: true` on it, or set `resources.validation.severity.MAP_GLOB_INERT` to `ignore`.
 
+### `MAP_GLOB_KIND_MISMATCH`
+
+- **Default:** `warning`
+- **What:** An `include` glob of a map matches files, and the map takes none of them, for its module's `input.kinds` lists no kind that would: `include: ['src/**/*.ts', 'src/**/*.tsx']` over `kinds: ['ts']`. A glob in braces is judged one alternative at a time, so `src/**/*.{ts,tsx}` over the same module is reported for `src/**/*.tsx`. The message names the map, the glob, how many files it leaves out, and the kinds that would take them with a count each (`raw` for a file of no kind of its own). Reported once per glob, for the maps the run's statements reach. A file under `exclude` or `resources.unmapped` does not count.
+- **Not reported:** a glob the map takes any file of, however many others it skips, since a broad glob (`**/*`) is meant to match more than the map reads; and a map with `allowEmpty: true`. To see every file a map was given, ask `<map>__routes`. A map that takes no file at all [breaks every check that reaches it](#map-codes-of-one-file) instead, with the skipped files counted by extension. A glob with more than 64 alternatives is judged as a whole.
+- **Why `warning`:** config names the files and the module turns them all away, so a rule over the map passes without having read them; the map's other files still answer.
+- **Emitted by:** `vat resources check`, and `vat validate`'s `checks` phase, before any check's own findings. `vat resources query` writes it to stderr. `runCheckOnFiles` does not report it.
+- **Fix:** Add the kinds the message names to `input.kinds` in the module, or keep the files from the map: fix the glob, or use `exclude`. To accept it, set `resources.validation.severity.MAP_GLOB_KIND_MISMATCH` to `ignore`.
+
 ### `MAP_UNUSED`
 
 - **Default:** `warning`

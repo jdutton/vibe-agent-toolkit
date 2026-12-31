@@ -564,7 +564,7 @@ listed documents it could not see is told from its SQL twin.
   another check prepared that relation. The code, severity and exit are the same.
 - **Findings about inputs are said only for an instance the check reads**: `DATA_FILE_NO_ROWS`,
   `TS_FILE_NO_ROWS`, `DATA_INCLUDE_GLOB_INERT`, `DATA_CREDENTIAL_FILE_NOT_ROUTED`, for a map it reaches
-  `MAP_FILE_NO_ROWS` and `MAP_GLOB_INERT` (`MAP_UNUSED`, about every check, is a full run's alone), and the
+  `MAP_FILE_NO_ROWS`, `MAP_GLOB_INERT` and `MAP_GLOB_KIND_MISMATCH` (`MAP_UNUSED`, about every check, is a full run's alone), and the
   `CONFIG_INVALID` refusal of a declared instance that routes nothing (with two such instances, it
   names the one the run reads). The run never says a finding a full run does not, and a file's remedy
   is the same in both. A file the population did not admit is said by every run, since every check

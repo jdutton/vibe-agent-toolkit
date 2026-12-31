@@ -575,8 +575,8 @@ interface Populated {
    * Beside them, one `MAP_FILE_NO_ROWS` for each file and code a map the statements reach has no rows for.
    */
   readonly rowSetFindings: readonly ValidationIssue[];
-  /** One `MAP_GLOB_INERT` for each glob of those maps that matches nothing: said, and no failure by itself. */
-  readonly inertMapGlobs: readonly ValidationIssue[];
+  /** One `MAP_GLOB_INERT` for each glob of those maps that matches nothing, and one `MAP_GLOB_KIND_MISMATCH` for each whose files its map all skips: said, and no failure by itself. */
+  readonly mapGlobFindings: readonly ValidationIssue[];
 }
 
 /** What a supervised run tells its supervisor of the modules it loads, the rows it makes and the reduces it runs. */
@@ -969,7 +969,7 @@ export async function askPopulatedProjection<T>(
     // exists to survive, and it is the population's size either way.
     const extent = { membersEnumerated: projection.resourceRealizations.length };
     const rowSetFindings = [...data.findings, ...maps.noRows];
-    run.onPopulated?.({ provenance, extent, projection, rowSetFindings, inertMapGlobs: maps.inertGlobs });
+    run.onPopulated?.({ provenance, extent, projection, rowSetFindings, mapGlobFindings: maps.globFindings });
     // After the lenses: a reduce may read what one derived.
     const reduces = await runReduces({
       root,

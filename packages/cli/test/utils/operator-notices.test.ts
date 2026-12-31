@@ -46,7 +46,7 @@ describe('noticeToOperator — the audience is a scope', () => {
   it('prints only the kinds its scope owes', () => {
     const stderr = captureStderr();
 
-    withNoticeAudience({ config: false, store: true, storeLost: false }, () => {
+    withNoticeAudience({ config: false, store: true, storeLost: false, storeFull: false }, () => {
       noticeToOperator('config', 'unknown key `bogus`');
       noticeToOperator('store', 'not inside a readable git repository');
     });
@@ -57,7 +57,7 @@ describe('noticeToOperator — the audience is a scope', () => {
   it('reaches work the scope awaits', async () => {
     const stderr = captureStderr();
 
-    await withNoticeAudience({ config: false, store: false, storeLost: false }, async () => {
+    await withNoticeAudience({ config: false, store: false, storeLost: false, storeFull: false }, async () => {
       await Promise.resolve();
       noticeToOperator('config', 'unknown key `bogus`');
     });
@@ -66,13 +66,13 @@ describe('noticeToOperator — the audience is a scope', () => {
   });
 
   it('ends with its scope: the next notice is printed', () => {
-    withNoticeAudience({ config: false, store: false, storeLost: false }, () => undefined);
+    withNoticeAudience({ config: false, store: false, storeLost: false, storeFull: false }, () => undefined);
     const stderr = captureStderr();
 
     noticeToOperator('config', 'unknown key `bogus`');
 
     expect(stderr).toHaveBeenCalledExactlyOnceWith('unknown key `bogus`\n');
-    expect(EVERY_NOTICE).toStrictEqual({ config: true, store: true, storeLost: true });
+    expect(EVERY_NOTICE).toStrictEqual({ config: true, store: true, storeLost: true, storeFull: true });
   });
 });
 

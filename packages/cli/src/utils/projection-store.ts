@@ -612,6 +612,14 @@ function loadStore(backend: Backend, patience: StorePatience | undefined): FactS
     onSound: (reason) => {
       noticeToOperator('store', `The projection store at ${path} is sound and was kept. A run marked it after "${reason}", which is probably a defect in VAT: please report it.`, path);
     },
+    onRowSetsPastBudget: () => {
+      noticeToOperator(
+        'storeFull',
+        `This run's rows for data files, scripts and your maps take more than the ${backend.DEFAULT_ROW_SET_TIER_BUDGET_BYTES.toLocaleString('en-US')} bytes the projection store at ${path} keeps for them. `
+        + 'It holds them all for now, but a later run that writes may drop some, so later runs may compute them again and take longer. The answers are unaffected.',
+        path,
+      );
+    },
   });
 }
 

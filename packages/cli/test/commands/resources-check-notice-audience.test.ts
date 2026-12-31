@@ -23,8 +23,8 @@ function childOf(invoker: SupervisedChild['invoker']): SupervisedChild {
 describe('noticeAudienceOf', () => {
   it.each([
     ['not a supervised child (the invoked process, or --budget 0)', undefined, EVERY_NOTICE],
-    ['a child of a standalone vat resources check', childOf('standalone'), { config: false, store: true, storeLost: true }],
-    ['a child of vat validate\'s checks phase', childOf('phase'), { config: false, store: false, storeLost: true }],
+    ['a child of a standalone vat resources check', childOf('standalone'), { config: false, store: true, storeLost: true, storeFull: true }],
+    ['a child of vat validate\'s checks phase', childOf('phase'), { config: false, store: false, storeLost: true, storeFull: true }],
   ] as const)('%s', (_invoker, child, audience) => {
     expect(noticeAudienceOf(child)).toStrictEqual(audience);
   });
