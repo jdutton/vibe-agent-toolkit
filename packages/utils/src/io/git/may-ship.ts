@@ -41,9 +41,10 @@ const ASKED_IN_GIT: ReadonlySet<Why> = new Set(['untracked', 'submodule', 'no-an
 
 /**
  * Who names the path: the config by name or by a pattern, a document's text, a file of a plugin's own folder, a name VAT
- * itself looks for (`SKILL.md`, `plugin.json`), or a plugin's `source:`, which names a folder.
+ * itself looks for (`SKILL.md`, `plugin.json`), a plugin's `source:`, which names a folder, or an import from a package,
+ * which a package manager may have made a link: where that leads is no path to write in the import.
  */
-export type ShippingNamer = 'config' | 'pattern' | 'document' | 'plugin' | 'fixed' | 'source';
+export type ShippingNamer = 'config' | 'package' | 'pattern' | 'document' | 'plugin' | 'fixed' | 'source';
 
 export interface ShippingRefusal {
   readonly why: Why;
@@ -422,13 +423,15 @@ const PUT_THE_FILE_THERE = 'Put the file itself where the link is.';
 const POINT_SOURCE = 'Point `source:` at a folder whose files are committed.';
 const REMOVE_LINK = 'Remove the link. If the file is meant to ship,';
 const LINK_TO_DEST = 'under `files:`; a document then links to its `dest:`.';
+const COPY_IT_IN = 'Have your build copy the file into the project, and name the copy instead of the link.';
 const NARROW_PATTERN = 'Have your build put the file itself where the link is, or narrow the pattern so it does not match the link.';
 
 /** What to do about a file kept out for where it is: `end` is where a link leads in the project, undefined outside it. */
 const MOVE_IT: Readonly<Record<ShippingNamer, (end: string | undefined) => string>> = {
   config: (end) => (end === undefined
-    ? 'Have your build copy the file into the project, and name the copy instead of the link.'
+    ? COPY_IT_IN
     : `Name \`${end}\` itself. If that path changes between installs or builds, have your build copy the file into the project and name the copy.`),
+  package: () => COPY_IT_IN,
   pattern: () => NARROW_PATTERN,
   document: (end) => (end === undefined ? `${REMOVE_LINK} have your build copy it into the project and add the copy ${LINK_TO_DEST}` : `${REMOVE_LINK} add \`${end}\` ${LINK_TO_DEST}`),
   plugin: (end) => MOVE_IT.document(end),
@@ -439,6 +442,7 @@ const MOVE_IT: Readonly<Record<ShippingNamer, (end: string | undefined) => strin
 /** What to do about a file or folder of git's own. Never to remove it: it is some repository's history. */
 const LEAVE_GIT_OUT: Readonly<Record<ShippingNamer, string>> = {
   config: 'Remove the entry that names it.',
+  package: 'Remove the import.',
   pattern: 'Narrow the pattern so it does not match it.',
   document: 'Remove the link to it.',
   plugin: "Leave it out with the plugin's `exclude:`.",
@@ -452,7 +456,7 @@ function remedyOf({ why, namedBy, link, isLinkAbove }: ShippingRefusal, end?: st
   if (namedBy === 'fixed' && isLinkAbove) return `The link is the folder \`${link ?? ''}\`. Use the real path, or put the whole folder where the link is.`;
   if (ASKED_IN_GIT.has(why) && askGitIn === undefined) return MOVE_IT[namedBy](undefined);
   switch (why) {
-    case 'no-answer': return `Make \`git status\` work in \`${askGitIn ?? ''}\`.`;
+    case 'no-answer': return `Make \`git status\` work in \`${askGitIn ?? ''}\`. If its \`.git\` is a file that leads nowhere, as in a copy of a worktree or a submodule, leave that file out of the copy.`;
     case 'submodule': return `Run \`git submodule update --init ${askGitIn ?? ''}\`. If its files are now this project's own, run \`git rm --cached ${askGitIn ?? ''}\`, then \`git add ${askGitIn ?? ''}\`.`;
     case 'unreadable': return 'Fix the permissions on the way to it.';
     case IGNORED_LINK: return `Link to \`${end ?? ''}\` itself.`;

@@ -111,9 +111,9 @@ describe.skipIf(capability === null).each(Object.keys(COMMANDS))('%s', (command)
 
 describe.skipIf(capability === null)('the transformer', () => {
   it.each([
-    ['a link to an ignored file', './ignored.md', 'hidden/h.md, a file git ignores'],
+    ['a link to an ignored file', './ignored.md', 'hidden/h.md, a file git ignores, so it does not ship. Name `hidden/h.md` itself.'],
     ['a link out of the project', './outside.md', 'outside the project'],
-    ['a package that is a link into an ignored folder', 'stored/core.md', 'node_modules/.store/stored/core.md, a file git ignores'],
+    ['a package that is a link into an ignored folder', 'stored/core.md', 'node_modules/.store/stored/core.md, a file git ignores, so it does not ship. Have your build copy the file into the project, and name the copy instead of the link.'],
   ])('ends the build on an import through %s, naming it', (_what, specifier, why) => {
     let said = '';
     try { said = transformed(at('in'), specifier); } catch (error) { said = (error as Error).message; }
@@ -162,12 +162,15 @@ describe.skipIf(capability === null).each([['without', ''], ['with', 'vibe-agent
   });
 });
 
-describe.skipIf(capability === null)('in a workspace of packages that is in no repository', () => {
+const CONFIG = 'vibe-agent-toolkit.config.yaml';
+describe.skipIf(capability === null).each([
+  ['nowhere', ''], ['at its root', CONFIG], ['in the importing package', `packages/app/${CONFIG}`],
+])('in a workspace of packages that is in no repository, with a VAT config %s', (where, config) => {
   let app = '';
   beforeAll(() => {
-    const workspace = safePath.join(root, 'workspace');
+    const workspace = safePath.join(root, `workspace ${where}`);
     app = safePath.join(workspace, 'packages/app');
-    plantFiles(workspace, { 'package.json': '{}', 'packages/app/package.json': '{}', 'packages/app/docs/own.md': '# open-text', 'packages/app/node_modules/@w/.keep': '', 'packages/prompts/package.json': '{"name":"@w/prompts"}', 'packages/prompts/core.md': '# open-text' });
+    plantFiles(workspace, { ...(config !== '' && { [config]: '' }), 'package.json': '{"workspaces":["packages/*"]}', 'packages/app/package.json': '{}', 'packages/app/docs/own.md': '# open-text', 'packages/app/node_modules/@w/.keep': '', 'packages/prompts/package.json': '{"name":"@w/prompts"}', 'packages/prompts/core.md': '# open-text' });
     if (capability === null) return;
     createSymlink(capability, '../../../prompts', safePath.join(app, 'node_modules/@w/prompts'), 'dir');
     createSymlink(capability, '../../prompts/core.md', safePath.join(app, 'docs/shared.md'), 'file');
@@ -182,5 +185,28 @@ describe.skipIf(capability === null)('in a workspace of packages that is in no r
     const { results, wrote } = await ranBy('compile', safePath.join(app, 'docs'), '*.md');
     expect(Object.fromEntries(results.map(({ sourcePath, success }) => [safePath.relative(app, sourcePath), success]))).toEqual({ 'docs/own.md': true, 'docs/shared.md': true, 'docs/outside.md': false });
     expect(wrote).not.toContain(SECRET);
+  });
+});
+
+describe.skipIf(capability === null)('in a package in no repository, below a folder with a stray package.json', () => {
+  let project = '';
+  beforeAll(() => {
+    const home = safePath.join(root, 'home');
+    project = safePath.join(home, 'project');
+    plantFiles(home, { 'package.json': '{}', 'notes.md': PRIVATE, 'other/package.json': '{}', 'other/o.md': PRIVATE, 'project/package.json': '{}', 'project/docs/own.md': '# open-text' });
+    if (capability === null) return;
+    createSymlink(capability, '../../notes.md', safePath.join(project, 'docs/beside.md'), 'file');
+    createSymlink(capability, '../other', safePath.join(project, 'other'), 'dir');
+  });
+
+  it('a link to a file beside the stray one is refused, and a file of its own compiles', async () => {
+    const { results, wrote } = await ranBy('compile', safePath.join(project, 'docs'), '*.md');
+    expect(Object.fromEntries(results.map(({ sourcePath, success }) => [safePath.relative(project, sourcePath), success]))).toEqual({ 'docs/own.md': true, 'docs/beside.md': false });
+    expect(wrote).not.toContain(SECRET);
+  });
+
+  it('an input folder that is a link to another package is judged in the package the link stands in', async () => {
+    const { results } = await ranBy('compile', safePath.join(project, 'other'), '*.md');
+    expect(results).toMatchObject([{ success: false, error: expect.stringContaining('outside the project') as unknown }]);
   });
 });

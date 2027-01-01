@@ -10,7 +10,8 @@ import path from 'node:path';
 
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { plantFiles } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 
 import { ResourceRegistry } from '../../src/resource-registry.js';
@@ -341,6 +342,24 @@ describe('ResourceRegistry - Integration Tests', () => {
       // External links no longer generate issues - they're just skipped
       // Verify the file was scanned successfully
       expect(result.totalResources).toBeGreaterThan(0);
+    });
+
+    it('quotes nothing of a file outside the project that a link led to', async ({ skip }) => {
+      const cap = symlinkCapability() ?? skip();
+      const root = await mkdtemp(safePath.join(normalizedTmpdir(), 'registry-linked-'));
+      try {
+        plantFiles(root, { 'project/vibe-agent-toolkit.config.yaml': '', 'private.md': '---\na: |made-up-secret\n---\n' });
+        const linked = safePath.join(root, 'project/linked.md');
+        createSymlink(cap, '../private.md', linked, 'file');
+        await registry.addResource(linked);
+
+        const { issues } = await registry.validate();
+
+        expect(issues).toMatchObject([{ code: 'FRONTMATTER_INVALID_YAML', message: expect.stringContaining('it does not parse at line 1, column 5; a link leads to this file') as unknown }]);
+        expect(JSON.stringify(issues)).not.toContain('made-up-secret');
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
     });
 
     it('should provide statistics', async () => {

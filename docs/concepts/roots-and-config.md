@@ -13,7 +13,7 @@ help block.
 |---|---|---|---|
 | **`projectRoot`** | nearest `vibe-agent-toolkit.config.yaml` → else nearest `.git/` | The VAT authoring boundary for a run. Used for URI-reference resolution (leading-`/` links), asset references, `isWithinProject` gates, validation scope, gitignore-safety scope. | No config and no `.git/` ancestor exist anywhere up the tree. |
 | **`gitRoot`** | nearest `.git/` | Version-control operations only — gitignore filtering, git metadata. Never used as a stand-in for `projectRoot`. | Not in a git repository. |
-| **`nodeWorkspaceRoot`** | nearest `package.json` with a `"workspaces"` key | Node-specific tooling: monorepo binary discovery, locating the dev-mode CLI build, plugin dist build paths. Absent for Python skills, single-skill repos, plain doc projects. | No workspace `package.json` ancestor exists. |
+| **`nodeWorkspaceRoot`** | nearest folder with a `package.json` that has a `"workspaces"` key, or with a `pnpm-workspace.yaml` | Node-specific tooling: monorepo binary discovery, locating the dev-mode CLI build, plugin dist build paths. Absent for Python skills, single-skill repos, plain doc projects. | No folder above declares a workspace. |
 
 **Key principle: each discovery function returns `string | null`.** No internal
 fallbacks. The fallback policy is enforced at the CLI boundary, per command —
@@ -21,7 +21,30 @@ see [Per-command policy](#per-command-policy) below.
 
 All four functions (the three above plus `findConfigFile`) live in
 `@vibe-agent-toolkit/utils`. Library code never invokes them directly; CLI
-dispatch passes the resolved root(s) into the libraries it orchestrates.
+dispatch passes the resolved root(s) into the libraries it orchestrates. The one
+exception is the question below.
+
+## Which project is a path judged in?
+
+A fourth question, asked before a file's bytes are shipped or quoted: which project says whether
+it may be? `projectRoot` does not answer it. A project found through a link would take what the
+link leads to for its own. `judgingProject(path)` in `@vibe-agent-toolkit/utils/git` answers with the
+project that the path's outermost link stands in, else the one the path is in
+([what else asks](../architecture/skill-packaging.md#what-a-bundle-may-hold)). It returns `null` in no
+project, and each of those who ask has its own answer to that:
+
+| Who asks | In no project |
+|---|---|
+| A command given a skill (`vat skills package`, `vat claude org skills`) | the skill's own folder |
+| The resource compiler | the folder that declares a workspace, else that of the nearest `package.json`, else the input folder |
+| A message that a file does not parse | nothing says the file is private, so it is quoted |
+
+Two of them ask inside a library:
+
+- **The resource compiler is its own entry point.** A build runs its transformer, with no VAT command to
+  pass it a root.
+- **A parse message asks only once a parse has failed,** and the answer can only make it say less. A
+  project passed down to every parse would be one more thing to forget, for a path that is almost never taken.
 
 ## The projectRoot ladder
 

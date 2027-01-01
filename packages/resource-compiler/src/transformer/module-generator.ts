@@ -5,6 +5,7 @@
 
 import { dirname } from 'node:path';
 
+import { NON_BARE_SPECIFIER_RE } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 
 import { documentsThatShip } from '../compiler/markdown-text.js';
@@ -33,7 +34,8 @@ export function generateModuleReplacement(
   containingFile: string,
 ): ts.VariableStatement {
   // Read and parse the markdown file
-  const [document] = documentsThatShip([resolvedPath], dirname(containingFile), 'config', `Cannot compile the import of '${importInfo.modulePath}' in ${containingFile}: it`);
+  const namedBy = NON_BARE_SPECIFIER_RE.test(importInfo.modulePath) ? 'config' : 'package';
+  const [document] = documentsThatShip([resolvedPath], dirname(containingFile), namedBy, `Cannot compile the import of '${importInfo.modulePath}' in ${containingFile}: it`);
   if (document === undefined) throw new TypeError(`No document for ${resolvedPath}`);
 
   // Convert resource to AST

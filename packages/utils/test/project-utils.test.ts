@@ -156,6 +156,17 @@ describe('findNodeWorkspaceRoot', () => {
     expect(findNodeWorkspaceRoot(pkgDir)).toBe(root);
   });
 
+  it('returns the directory containing pnpm-workspace.yaml, which declares a pnpm workspace', () => {
+    const root = safePath.join(tempDir, 'pnpm');
+    const pkgDir = safePath.join(root, 'packages', 'my-pkg');
+    mkdirSyncReal(pkgDir, { recursive: true });
+    fs.writeFileSync(safePath.join(root, 'pnpm-workspace.yaml'), 'packages: [packages/*]');
+    fs.writeFileSync(safePath.join(root, PACKAGE_JSON), JSON.stringify({ name: 'monorepo' }));
+    fs.writeFileSync(safePath.join(pkgDir, PACKAGE_JSON), JSON.stringify({ name: 'my-pkg' }));
+
+    expect(findNodeWorkspaceRoot(pkgDir)).toBe(root);
+  });
+
   it('skips invalid JSON package.json and keeps walking', () => {
     const root = safePath.join(tempDir, 'mono');
     const middle = safePath.join(root, 'middle');

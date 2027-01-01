@@ -98,6 +98,8 @@ describe('whetherShips, in a repository of its own', () => {
     writeFileSync(safePath.join(broken, 'a.txt'), 'x\n');
     writeFileSync(safePath.join(broken, '.git'), 'gitdir: ../nowhere\n');
     expect(ask(broken, 'a.txt')).toBe('no-answer');
+    const answer = whetherShips(safePath.join(broken, 'a.txt'), { projectRoot: broken, namedBy: 'document' });
+    expect('why' in answer && shippingRefusalText(answer, broken)).toBe('is a file git gave no answer about, so it does not ship. Make `git status` work in `.`. If its `.git` is a file that leads nowhere, as in a copy of a worktree or a submodule, leave that file out of the copy.');
     rmSync(safePath.join(broken, '.git'));
     resetProjectRootCaches();
     expect(ask(broken, 'a.txt')).toBe(SHIPS);

@@ -202,9 +202,10 @@ If that is the right model, the other routes are wrong; if it is not, it is.
 ### Is a denylist the intended shape for the org skill-upload set?
 
 `vat claude org skills install` walks the skill directory and uploads what it finds, filtered by
-`packages/cli/src/commands/claude/org/skills.ts › NEVER_UPLOADED_DIR_NAMES` — `evals`,
-`node_modules`, `.git` — plus any declared eval-suite input, resolved inside
-`› collectSkillUploadFiles()` so no caller can obtain a set with the exclusion skipped, as that
+`packages/agent-skills/src/validators/packaged-size-limit.ts › isNeverUploaded()` (the folders `evals` and
+`node_modules`, and any `.git` or `.DS_Store`), plus any declared eval-suite input, resolved inside
+`packages/cli/src/commands/claude/org/skills.ts › collectSkillUploadFiles()` so no caller can
+obtain a set with the exclusion skipped, as that
 function's docstring states; and every exclusion is reported rather than silent, which is what
 `› CollectedUploadFiles.excluded` exists for. A file git ignores, such as a stray `.env`, refuses the
 upload, unless the whole folder is ignored, as a build's output is ([what a bundle may

@@ -59,12 +59,12 @@ export function quotableParserError(error: unknown, path: string): Error {
 /**
  * {@link quotableParserError}, of a frontmatter block's error kept as data (`frontmatterError`), which is the message alone.
  * Every message that says one takes it from here (`packages/dev-tools/test/parser-message-boundary.test.ts`). The parse has
- * dealt with a file on the credentials list.
+ * dealt with a file on the credentials list, and what is said of a linked file says no more of one.
  *
  * @param path - The file's own path, or `undefined` for a text that is no file, or a file no link can lead to
  */
 export function quotableFrontmatterError(message: string, path: string | undefined): string {
-  if (message === LISTED_DOES_NOT_PARSE || path === undefined || !isPrivateThroughLink(path)) return message;
+  if (path === undefined || !isPrivateThroughLink(path)) return message;
   const [, line, column] = / at line (\d+), column (\d+):?(?:\n|$)/.exec(message) ?? [];
   return unquoted(line, column);
 }

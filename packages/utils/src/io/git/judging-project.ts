@@ -24,15 +24,16 @@ function isLink(path: string): boolean {
  * only opens what is beneath it. With no such link, it is the project the path is in.
  *
  * @param path - A file or folder, as it is named: a link that only another link leads to is no part of it
+ * @param projectOf - What a project is, for a caller that knows one where there is no config and no repository
  * @returns null where that is no project
  */
-export function judgingProject(path: string): string | null {
+export function judgingProject(path: string, projectOf: (folder: string) => string | null = findProjectRoot): string | null {
   const named = safePath.resolve(path);
   const passed: string[] = [];
   for (let at = named, above = toForwardSlash(dirname(at)); at !== above; at = above, above = toForwardSlash(dirname(at))) passed.unshift(at);
   for (const at of passed) {
-    const project = isLink(at) ? findProjectRoot(dirname(at)) : null;
+    const project = isLink(at) ? projectOf(dirname(at)) : null;
     if (project !== null) return project;
   }
-  return findProjectRoot(named);
+  return projectOf(named);
 }

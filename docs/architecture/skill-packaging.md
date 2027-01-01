@@ -147,9 +147,10 @@ project was opened through it. So a file reached through a link that stands in n
 in, and a path that goes through a link of a home folder that is itself a repository is judged by that repository.
 
 - **The resource compiler:** `compile`, `generate-types` and the transformer, of each document. A refused one fails the
-  command or the import. In no project, the outermost folder above with a `package.json` is asked about: a workspace, where its
-  repository was left out. A pattern's documents, or an import's, ship where no link leads to them, ignored or not. The
-  editor's plugin reads through links: it writes nothing.
+  command or the import. In no repository, as in a container it was left out of, the project is the folder above that declares a
+  workspace, so that one package can import another. With no workspace it is the folder of the nearest config, else that of the
+  nearest `package.json`, else the input folder. A pattern's documents, or an import's, ship where no link leads to them, ignored
+  or not. The editor's plugin reads through links: it writes nothing.
 - **`vat skills package`,** of the `SKILL.md` and of each document it links to, before it says what it found in them.
 - **Every message that a file does not parse,** once the parse has failed (`quotableParserError` and `quotableFrontmatterError` in
   [`parser-error.ts`](../../packages/resources/src/parser-error.ts)). Of a file that a link leads to and that may not ship, it

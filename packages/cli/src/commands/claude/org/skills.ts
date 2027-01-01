@@ -14,8 +14,7 @@ import {
   evalSuiteUnitPath,
   formatBytes,
   hostAddedToSkillZip,
-  NEVER_UPLOADED_DIR_NAMES,
-  NEVER_UPLOADED_NAMES,
+  isNeverUploaded,
   skillProjectOf,
 } from '@vibe-agent-toolkit/agent-skills';
 import {
@@ -552,8 +551,8 @@ export interface ZipInspection {
 	/** The `name` declared by the SKILL.md nearest the archive root, if any. */
 	readonly declaredName: string | undefined;
 	/**
-	 * Entry names carrying a {@link NEVER_UPLOADED_DIR_NAMES} path segment —
-	 * `evals/` above all. The directory lane REFUSES these; this is what lets the
+	 * Files under a name that is never uploaded ({@link isNeverUploaded}) —
+	 * `evals/` above all. The directory lane withholds these; this is what lets the
 	 * ZIP lane reach the same verdict about the same content.
 	 */
 	readonly neverUploaded: readonly string[];
@@ -575,8 +574,8 @@ export interface ZipInspection {
 	 */
 	readonly bundleRoot: string | undefined;
 	/**
-	 * Entries the host that made the archive added beside the skill (`hostAddedToSkillZip`: a
-	 * top-level `__MACOSX/`, a `.DS_Store`). Not part of the skill, so not sent ({@link upload}).
+	 * Entries the host that made the archive added to the skill (`hostAddedToSkillZip`: a
+	 * top-level `__MACOSX/`, any `.DS_Store`). Not part of the skill, so not sent ({@link upload}).
 	 */
 	readonly hostAdded: readonly string[];
 	/** The size of the operator's file, in bytes: what the log reports, never what is sent. */
@@ -704,7 +703,7 @@ export async function inspectZipArchive(zipPath: string): Promise<ZipInspection 
 	const uncompressedBytes = files.reduce((sum, entry) => sum + entry.size, 0);
 	const neverUploaded = files
 		.map(entry => toForwardSlashAnyPlatform(entry.name))
-		.filter(name => name.split('/').some(segment => NEVER_UPLOADED_DIR_NAMES.has(segment)));
+		.filter(name => name.split('/').some((segment, nth, all) => isNeverUploaded(segment, nth < all.length - 1)));
 
 	// PASS 2 — the entries worth inflating, and only once the total says this
 	// archive is not already refused. An over-ceiling archive is about to be
@@ -878,7 +877,7 @@ async function requireDeclaredName(skillMdPath: string, content: Buffer): Promis
 }
 
 /*
- * ── Why NEVER_UPLOADED_DIR_NAMES is imported and not declared here ─────
+ * ── Why isNeverUploaded is imported and not declared here ─────
  *
  * (A plain block comment, not a doc comment: it belongs to the imported
  * symbol, and a `/**` here would attach itself to the next declaration.)
@@ -908,9 +907,8 @@ async function requireDeclaredName(skillMdPath: string, content: Buffer): Promis
  * `node_modules`/`.git` are development detritus that has no meaning inside a
  * published skill and would silently bloat the multipart payload.
  *
- * The set itself belongs to the build-time size check, which must weigh exactly
- * the file set this sends — it was a matching literal in both places, agreeing
- * only by coincidence, and either could have been edited alone.
+ * The list itself belongs to the build-time size check, which must weigh exactly
+ * the file set this sends.
  */
 
 interface CollectedUploadFiles {
@@ -1014,8 +1012,7 @@ function collectFiles(
 
 		if (
 			testInput.has(safePath.resolve(fullPath))
-			|| NEVER_UPLOADED_NAMES.has(entry.name)
-			|| (directoryLike && NEVER_UPLOADED_DIR_NAMES.has(entry.name))
+			|| isNeverUploaded(entry.name, directoryLike)
 		) {
 			collected.excluded.push(relativePath);
 			continue;
@@ -1841,7 +1838,7 @@ Description:
   header is not its own, or one holding an entry VAT cannot inflate. What is
   sent is VAT's own ZIP of the entries it read and checked (its names, order,
   timestamps, compression and 0644/0755 modes) — never your file's bytes — so a
-  top-level __MACOSX/ folder or .DS_Store (what macOS adds) is left out.
+  top-level __MACOSX/ folder and any .DS_Store (what macOS adds) are left out.
   Only bytes that are no ZIP at all (no local-file-header or end-record
   signature anywhere in them) are sent as they are, with a warning that the
   checks below were skipped.
@@ -1853,9 +1850,8 @@ Description:
   .git (a folder, or the file a submodule or a worktree has) and .DS_Store are
   never uploaded either. Each exclusion is reported in the output.
 
-  A ZIP is REFUSED outright when it contains any of those three directory names,
-  rather than having them withheld: the archive is posted as one part, so there
-  is nothing to strip out of it. Rebuild it from the built skill directory, or
+  A ZIP is REFUSED outright when it contains any of those names but .DS_Store,
+  rather than having them withheld. Rebuild it from the built skill directory, or
   upload that directory. (A config-declared suite in some other location is
   invisible to this lane — there is no directory to resolve a config from.)
 

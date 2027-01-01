@@ -451,7 +451,7 @@ interface CopyResourcesOptions {
   sourceDir: string;   // Source directory with generated files
   targetDir: string;   // Target directory in dist (copied into; nothing there is removed)
   verbose?: boolean;   // Enable logging (default: false)
-  exclude?: string[];  // Paths in sourceDir to leave out, with all under them and every link that leads to them
+  exclude?: string[];  // Paths in sourceDir to leave out, with all under them and every link that leads to them; letter case as written
 }
 ```
 

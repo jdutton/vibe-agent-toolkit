@@ -175,6 +175,26 @@ describe('copyResources', () => {
     expect(new Set(readdirSync(targetDir, { recursive: true, encoding: 'utf8' }).map(toForwardSlash))).toEqual(new Set(['kept', 'kept/open.md', 'other.md']));
   });
 
+  it.each([['./private.md', 'priv/'], ['kept/../private.md', './priv']])('takes %s and %s in `exclude` for private.md and priv', async (...exclude) => {
+    plantFiles(sourceDir, { 'private.md': 'made-up-secret', 'priv/case.md': 'made-up-secret', 'kept/open.md': 'open-text' });
+
+    await copyResources({ sourceDir, targetDir, exclude });
+
+    expect(new Set(readdirSync(targetDir, { recursive: true, encoding: 'utf8' }).map(toForwardSlash))).toEqual(new Set(['kept', 'kept/open.md']));
+  });
+
+  it('says of a link to nothing what it says where nothing is excluded', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    plantFiles(sourceDir, { 'private.md': 'made-up-secret' });
+    createSymlink(cap, 'absent.md', safePath.join(sourceDir, 'dangling.md'), 'file');
+    const said = async (exclude: string[]): Promise<string> => copyResources({ sourceDir, targetDir: safePath.join(tempDir, `target${String(exclude.length)}`), exclude }).then(() => 'copied', (error: unknown) => (error as Error).message);
+
+    const plain = await said([]);
+
+    expect(plain).toMatch(/^Failed to copy resources: .*dangling\.md/);
+    expect(await said(['private.md'])).toBe(plain);
+  });
+
   it('should wrap copy errors with context', async () => {
     // Setup source
     mkdirSyncReal(sourceDir);

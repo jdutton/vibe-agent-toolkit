@@ -13,7 +13,7 @@ import { parse } from 'yaml';
 import { keyContent } from '../src/content-key.js';
 import { ParseCache } from '../src/parse-cache.js';
 import { ParseDispatcher } from '../src/parse-dispatcher.js';
-import { quotableFrontmatterError, quotableParserError } from '../src/parser-error.js';
+import { LISTED_DOES_NOT_PARSE, quotableFrontmatterError, quotableParserError } from '../src/parser-error.js';
 import { decideMarkdown } from '../src/projection/router.js';
 
 import { fakePool } from './parse-pool-fixture.js';
@@ -119,5 +119,18 @@ describe.skipIf(LINKS === null)('of a file a link leads to that is outside the p
     expect(quotableFrontmatterError(`${TOLD} at line 7, column 7 ${TOLD}`, safePath.join(project, 'plugin.json'))).toBe(`it does not parse${why}`);
     expect(quotableFrontmatterError(message, safePath.join(project, 'own.json'))).toBe(message);
     expect(quotableFrontmatterError(message, undefined)).toBe(message);
+  });
+
+  it('is said of a linked file on the credentials list too, whose message has nothing of it', () => {
+    expect(quotableFrontmatterError(LISTED_DOES_NOT_PARSE, safePath.join(project, 'plugin.json'))).toBe(`it does not parse${why}`);
+    expect(quotableFrontmatterError(LISTED_DOES_NOT_PARSE, safePath.join(project, 'own.json'))).toBe(LISTED_DOES_NOT_PARSE);
+  });
+
+  // The place is read from the words of the `yaml` in use, which could come to write it otherwise.
+  it.each([`a: [${TOLD}\nb: 1`, `a: "\\${TOLD}"`, `a: |${TOLD}`, `a: 1\na: ${TOLD}`, `- a\n b: '${TOLD}`])('has the place the parser gives beside its message: %j', (text) => {
+    const { message, linePos: [start] = [] } = thrownBy(yaml(text)) as Error & { readonly linePos?: readonly { readonly line: number; readonly col: number }[] };
+    if (start === undefined) throw new Error('the parser gives no place');
+
+    expect(quotableFrontmatterError(message, safePath.join(project, 'plugin.json'))).toBe(`it does not parse at line ${String(start.line)}, column ${String(start.col)}${why}`);
   });
 });

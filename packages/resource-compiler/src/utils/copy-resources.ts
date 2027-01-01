@@ -23,7 +23,7 @@ export interface CopyResourcesOptions {
    * Paths relative to sourceDir to leave out of the copy, along with everything
    * under them. Example: ['resources/skills/evals'] to keep eval fixtures — test
    * input, not distributed skill content — out of the published package. A link
-   * that leads to one of them is left out too, whatever its name.
+   * that leads to one of them is left out too, whatever its name. `./a` and `a/` are `a`; letter case is as written.
    */
   exclude?: string[];
 }
@@ -48,7 +48,8 @@ function leadsTo(root: string, relative: string): string {
 /** What the copy takes: nothing `exclude` names, by its own path or by where a link leads. */
 function keptBy(exclude: readonly string[], sourceDir: string): (relative: string) => boolean {
   const root = realpathNativeSync(sourceDir, sourceDir);
-  return (relative) => !isExcludedPath(relative, exclude) && !isExcludedPath(leadsTo(root, relative), exclude);
+  const named = exclude.map((entry) => safePath.relative(sourceDir, safePath.resolve(sourceDir, entry)));
+  return (relative) => !isExcludedPath(relative, named) && !isExcludedPath(leadsTo(root, relative), named);
 }
 
 /**

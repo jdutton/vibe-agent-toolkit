@@ -11,6 +11,7 @@
  *
  * A frontmatter block's message is kept as data, in `frontmatterError`. Every read of one is looked at too: it asks whether there is
  * one, moves it to a field of the same name, or hands it to `quotableFrontmatterError` with the file's path. Any other is a find.
+ * So is `undefined` given for the path, there or to `parseFrontmatter`: nothing is then held back of a file a link leads to.
  *
  * What it does not see:
  * - a parser under another name (`const { parse } = JSON`), and one this repository wraps, unless {@link RELAYS} names it;
@@ -246,6 +247,36 @@ function frontmatterMessages(body: string): string[] {
 
 it('the message of a frontmatter block that does not parse is said only through the function that knows its file', () => {
   expect(disagreements(shippingFinds(frontmatterMessages, []), new Map())).toEqual([]);
+});
+
+/** Where each function that decides what of a frontmatter message may be said takes the file's path. */
+const PATH_AT: ReadonlyMap<string, number> = new Map([[FRONTMATTER_HELPER, 1], ['parseFrontmatter', 2]]);
+
+/** Every call in `body` that says of a frontmatter block that it is of no file. */
+function pathlessMessages(body: string): string[] {
+  if (![...PATH_AT.keys()].some((name) => body.includes(name))) return [];
+  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return [];
+    const path = node.arguments[PATH_AT.get(node.expression.text) ?? -1];
+    return path !== undefined && ts.isIdentifier(path) && path.text === 'undefined' ? [`${node.expression.text} of no file`] : [];
+  });
+}
+
+/** Reviewed files, at their exact count. */
+const PATHLESS: ReadonlyMap<string, ReviewedSite> = new Map([
+  ['packages/agent-skills/src/skill-identity.ts', { count: 1, reason: 'the message is dropped: the answer is that the file declares no name' }],
+  ['packages/agent-skills/src/validators/compat-detectors.ts', { count: 1, reason: 'the message is dropped: the answer is that there is no frontmatter' }],
+  ['packages/cli/src/pipeline-oracles/parse-fact-snapshot.ts', { count: 1, reason: "a row is keyed by its content, whatever file had it, and only this repository's tests take one" }],
+  ['packages/resources/src/projection/blob-facts.ts', { count: 1, reason: 'a row is of content, and none is made of a file that a link leads to' }],
+]);
+
+it('a frontmatter message is said to be of no file only at a reviewed site', () => {
+  expect(disagreements(shippingFinds(pathlessMessages, []), PATHLESS)).toEqual([]);
+});
+
+it('the detector of a message of no file sees `undefined` for the path, and passes a path', () => {
+  expect(pathlessMessages(`${FRONTMATTER_HELPER}(said, undefined); parseFrontmatter(read, route, undefined); ${FRONTMATTER_HELPER}(undefined, path); parseFrontmatter(read, undefined, path); other(a, undefined);`))
+    .toEqual([`${FRONTMATTER_HELPER} of no file`, 'parseFrontmatter of no file']);
 });
 
 describe('the detector of a frontmatter message', () => {

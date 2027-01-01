@@ -164,8 +164,8 @@ describe('utils package manifest', () => {
    * `./project` was withdrawn and then restored, and the round trip is worth
    * recording. The withdrawal measured whether the four functions were USEFUL to
    * the package's primary real-world consumer, and they largely are not:
-   * `findNodeWorkspaceRoot` returns `null` from every directory in that repo (no
-   * `package.json` there carries a `"workspaces"` key — it is a pnpm workspace),
+   * `findNodeWorkspaceRoot` then returned `null` from every directory in that repo (a
+   * pnpm workspace, whose `pnpm-workspace.yaml` it did not read yet),
    * `findConfigFile` takes no filename parameter and every site there already
    * knows its own root, and `findProjectRoot`'s config-then-`.git` ladder
    * contradicts all six of that repo's own marker walk-ups.

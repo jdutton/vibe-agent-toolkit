@@ -47,7 +47,10 @@ export function skillProjectOf(skillPath: string): string {
   return judgingProject(skillPath) ?? dirname(skillPath);
 }
 
-/** The findings for documents a skill links to that are links to files that may not ship. */
+/**
+ * The findings for documents a skill links to that are links to files that may not ship. Asked as a plugin's own files are,
+ * which says nothing of a document no link leads to: the packager, which asks as a document does, says what becomes of that.
+ */
 export function linkedDocumentIssues(skillPath: string, absFiles: readonly string[], locationRoot: string): ValidationIssue[] {
   return refusedFilesToIssues(filesRefused(undefined, absFiles, { projectRoot: skillProjectOf(skillPath), namedBy: 'plugin' }), locationRoot);
 }
