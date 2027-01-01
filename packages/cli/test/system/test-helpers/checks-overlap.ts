@@ -23,7 +23,7 @@
  * signal equal.
  */
 
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -163,6 +163,8 @@ interface OverlapFixtureOptions {
   readonly files?: Readonly<Record<string, string>>;
   /** The committed config's checks: by default one that selects both markdown files. */
   readonly checks?: Parameters<typeof writeConfig>[1];
+  /** Further lines of the committed config's `resources:`, after its checks. */
+  readonly resources?: string;
   /** The seed run's preloads and environment: a check that never finishes needs its bound scaled. */
   readonly seed?: SeedRun;
 }
@@ -185,6 +187,7 @@ export async function createOverlapFixture(prefix: string, options: OverlapFixtu
   mkdirSyncReal(safePath.join(project, 'docs'), { recursive: true });
   writeFileTree(project, { 'docs/a.md': '# Alpha\n', 'docs/b.md': '# Bravo\n', ...options.files });
   writeConfig(project, options.checks ?? [[CHECK_NAME, MD_ROWS]]);
+  appendFileSync(safePath.join(project, 'vibe-agent-toolkit.config.yaml'), options.resources ?? '', 'utf-8');
   commitTestFixture(project);
   const fixture: OverlapFixture = {
     project,
@@ -236,7 +239,7 @@ export async function runBothModes(fixture: OverlapFixture, args: readonly strin
  * @param label - Names this run's own directory
  * @returns The run
  */
-async function runMode(fixture: OverlapFixture, mode: Mode, args: readonly string[], options: ArmOptions, label: string): Promise<ModeRun> {
+export async function runMode(fixture: OverlapFixture, mode: Mode, args: readonly string[], options: ArmOptions, label: string): Promise<ModeRun> {
   rmSync(fixture.cache, { recursive: true, force: true });
   if (options.store === 'warm') cpSync(fixture.seeded, fixture.cache, { recursive: true });
   options.prepare?.(fixture.cache);
@@ -316,11 +319,11 @@ const GATE_COUNTER: WorkCounter = 'checks.gate.rows.read';
  * - the debug-facts dump's bytes (`io.fs.writtenBytes`): the dump says which mode ran, and the
  *   difference is exactly the two dumps' sizes;
  * - the held stderr ({@link HELD_STDERR_COUNTERS}): only an overlapped run opens `stderr.log`,
- *   once for each end, and copies from it. {@link expectHeldStderrWork} holds each of them.
+ *   once for each end, and copies from it to its own (a sequential run's child writes there itself). {@link expectHeldStderrWork} holds each of them.
  */
 const POLL_COUNTERS = ['io.fs.stat', 'io.place.root'] as const satisfies readonly WorkCounter[];
 const DUMP_BYTES: WorkCounter = 'io.fs.writtenBytes';
-const HELD_STDERR_COUNTERS = ['io.fs.open', 'io.fs.reads', 'io.fs.readBytes', 'io.place.vatState'] as const satisfies readonly WorkCounter[];
+const HELD_STDERR_COUNTERS = ['io.fs.open', 'io.fs.reads', 'io.fs.readBytes', 'io.place.vatState', 'io.process.outputs'] as const satisfies readonly WorkCounter[];
 
 /**
  * The most watchdog polls a run of `elapsedMs` can make: one at every least interval
@@ -336,11 +339,13 @@ function pollsAtMost(run: ModeRun): number {
  * with one empty read, and the turn makes a first and a last copy with one every
  * {@link FOLLOW_INTERVAL_MS} between them: at least three reads for a child that wrote, and at
  * most two for each copy the run's length allows (the child's few bytes fill one read). Every one
- * of them is at the progress directory's place, VAT's own state.
+ * of them is at the progress directory's place, VAT's own state. What the one read found is written
+ * in one output.
  */
 function expectHeldStderrWork(delta: (name: WorkCounter) => number, overlapped: ModeRun): void {
   expect(delta('io.fs.open'), 'stderr.log is opened once to write and once to read').toBe(2);
   expect(delta('io.fs.readBytes'), 'the child\'s stderr is read once').toBe(MARKER_BYTES);
+  expect(delta('io.process.outputs'), 'the child\'s stderr is written once').toBe(1);
   const reads = delta('io.fs.reads');
   expect(reads, 'a first copy that found the child\'s bytes and a last that found none').toBeGreaterThanOrEqual(3);
   expect(reads, 'no more copies than the run\'s length allows').toBeLessThanOrEqual(2 * (Math.ceil(overlapped.elapsedMs / FOLLOW_INTERVAL_MS) + 2));

@@ -94,7 +94,7 @@ describe.skipIf(process.platform === 'win32')('a supervised run stopped and cont
       const startedAt = Date.now();
       spawnSync(NODE_EXECUTABLE, [BIN_PATH, 'resources', 'query', MD_ROWS, '--budget', '0'], { cwd: project });
       return Date.now() - startedAt;
-    });
+    }, undefined);
   }
 
   afterEach(() => {

@@ -20,7 +20,8 @@
  *
  * The child prints every notice (this process loads no config) and leaves its findings and its
  * error line to this process, which prints them once — so the operator reads the same stderr as an
- * in-process run. A completed child's document is forwarded byte for byte, after the supervisor
+ * in-process run. Its document comes on a pipe of its own; anything else that reaches its stdout goes
+ * to stderr. A completed child's document is forwarded byte for byte, after the supervisor
  * has checked it is a query document and that the child's exit agrees with it.
  *
  * ## Not claimed

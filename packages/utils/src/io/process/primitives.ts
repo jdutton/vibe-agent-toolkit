@@ -37,6 +37,7 @@ import { CHILD_RUNNING, ioTimer, type TimedPlace } from '../place/io-timing.js';
 import { performAtGit, performLater, performLookup, performNowhere, performSync } from '../place/primitives.js';
 import type { IoPurpose } from '../place/purposes.js';
 
+import type { REPORT_OUTPUT, STANDARD_ERROR, STANDARD_OUTPUT } from './output-descriptors.js';
 import { filterSqliteWarning } from './sqlite-warning.js';
 import { writeAllSync } from './write-all.js';
 
@@ -261,21 +262,19 @@ export function startWorker(entry: string, options: Omit<WorkerOptions, 'eval'>)
   return performNowhere('io.process.threads', () => new nodeWorkerThreads.Worker(entry, options));
 }
 
-/** Standard output's descriptor. */
-const STANDARD_OUTPUT = 1;
-
 /**
- * Write `bytes` to standard output, and return only once the OS has taken every one: a `process.exit`
+ * Write `bytes` to one of this process's outputs, and return only once the OS has taken every one: a `process.exit`
  * right after it loses nothing, as it does with `process.stdout.write` into a pipe. Counts one output
  * however many writes it took; its time includes waiting for a slow reader. What a command writes
- * through `process.stdout` is not counted.
+ * through `process.stdout` or `process.stderr` is not counted.
  *
+ * @param output - Which output
  * @param bytes - What to write
  * @throws What `writeSync` throws, and, on a pipe that does not block, an `Error` when the reader stops
  *   taking bytes ({@link writeAllSync}). One that blocks (`makeStdioBlocking`) waits as long as the reader does
  */
-export function writeOutput(bytes: Uint8Array): void {
-  performNowhere('io.process.outputs', () => writeAllSync((buffer, offset, length) => nodeFs.writeSync(STANDARD_OUTPUT, buffer, offset, length), bytes));
+export function writeOutput(output: typeof STANDARD_OUTPUT | typeof STANDARD_ERROR | typeof REPORT_OUTPUT, bytes: Uint8Array): void {
+  performNowhere('io.process.outputs', () => writeAllSync((buffer, offset, length) => nodeFs.writeSync(output, buffer, offset, length), bytes));
 }
 
 /**

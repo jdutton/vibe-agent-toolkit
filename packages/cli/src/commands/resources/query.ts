@@ -60,7 +60,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { refusalCodeOf } from '../../utils/command-refusal.js';
-import { endWithRefusal, endWithReport, leaveFindingsToSupervisor, NOTHING_FINISHED, type FinishedWork } from '../../utils/document-writer.js';
+import { endWithRefusal, endWithReport, NOTHING_FINISHED, publishToSupervisor, type FinishedWork } from '../../utils/document-writer.js';
 import { formatDurationSecs } from '../../utils/duration.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
@@ -88,6 +88,7 @@ import {
   type ProgressEntry,
 } from './check-progress.js';
 import {
+  isStartedBySupervisor,
   parseBudgetSeconds,
   requireSupervisableFlags,
   runsInThisProcess,
@@ -327,14 +328,13 @@ export function querySupervisionOf(options: {
 }
 
 /**
- * Set up THIS process as a supervised query child: its findings and error line are the
- * supervisor's to print, it ends itself when the supervisor is gone, and it says it has booted.
+ * Set up THIS process as a supervised query child: it ends itself when the supervisor is gone, and
+ * it says it has booted.
  *
  * @param child - The supervised child this process is
  * @returns The progress writer the run's units are announced through
  */
 function superviseHere(child: SupervisedChild): (entry: ProgressEntry) => void {
-  leaveFindingsToSupervisor();
   endWhenSupervisorGone(QUERY_VERB, child.supervisorPid);
   const progress = createProgressWriter(child);
   progress({ kind: 'started' });
@@ -374,6 +374,8 @@ export async function queryCommand(
   const startTime = Date.now();
   // The two formats this verb offers (Commander refuses any other).
   const format = options.format === 'json' ? 'json' : 'yaml';
+  // Before anything below can refuse: a supervised child's refusal is its supervisor's to read too.
+  if (isStartedBySupervisor(options)) publishToSupervisor();
 
   try {
     if (pathArg !== undefined) assertDirectoryArgument(pathArg);

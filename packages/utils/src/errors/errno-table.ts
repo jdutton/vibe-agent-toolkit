@@ -401,9 +401,14 @@ export function isOutputOverrunError(error: unknown): boolean {
   return hasAnyErrno(error, ['ENOBUFS']);
 }
 
-/** `EPIPE`: the reader of a pipe this process writes has gone (`... | head -1`). */
+/**
+ * The reader of a pipe this process writes has gone (`... | head -1`): `EPIPE`; on Linux `ECONNRESET`
+ * when the pipe is the socket pair Node gives a child and bytes in it were never read; on Windows
+ * also `EOF` (libuv's `ERROR_BROKEN_PIPE`). Ask it of a write to an output only: a network call's
+ * `ECONNRESET` is another question.
+ */
 export function isBrokenPipeError(error: unknown): boolean {
-  return hasAnyErrno(error, ['EPIPE']);
+  return hasAnyErrno(error, ['EPIPE', 'ECONNRESET', 'EOF']);
 }
 
 /** `EAGAIN`: a non-blocking descriptor (stdout on a full pipe) would block. */

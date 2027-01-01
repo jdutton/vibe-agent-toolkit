@@ -867,9 +867,11 @@ Rule 4 holds either way: the checks child is a separate process and holds the ru
 What changes is when it starts. `vat validate` runs resources, then the supervised checks child,
 then skills. The child takes no data from the parent, so on a warm store, once every member of the
 home population has been admitted from the store, the child starts during the resources phase and
-its stderr is held in a file until the checks phase's turn. At the turn the parent prints the
-banner, copies the held stderr from offset 0, follows the file while the child runs, and makes one
-final read after the child ends. The run's stdout, stderr, phase order and exit code are the same as
+its stderr is held in a file until the checks phase's turn. Its report has a pipe of its own, and
+whatever else reaches its stdout is held in the parent's memory beside that file. At the turn the
+parent prints the banner, copies the held stderr from offset 0 and then the held stdout, follows both
+while the child runs, and makes one final read after the child ends. A run that ends without that
+turn shows neither. The run's stdout, stderr, phase order and exit code are the same as
 a sequential run, apart from the exceptions listed below.
 
 **The gate.** All of these must hold, checked in this order; any other outcome spawns at the checks
@@ -910,8 +912,8 @@ directory and the file) opens before the progress directory is minted, ahead of 
 `isArmed` check, and closes after the turn's final read. When that check answers false (the turn
 disarmed the gate during the mint) or throws, the scope closes and nothing is spawned. The two
 remedy texts that say the child's stderr "was inherited" stay word for word: in both modes the child's
-stderr is above the report when the parent writes it. In overlapped mode the 2 s stdout grace after
-the child exits starts at the later of the exit and the turn.
+stderr is above the report when the parent writes it. In overlapped mode the 2 s grace a held
+stdout gets after the child exits starts at the later of the exit and the turn.
 
 **Where an overlapped run differs from a sequential one:**
 
@@ -920,6 +922,8 @@ the child exits starts at the later of the exit and the turn.
   `stderr.log` in the progress directory the dead parent leaves behind, not to the terminal. On
   Windows the job object ends the child with the parent in both modes, before it writes that line or
   after: the parent's handles close in no promised order.
+- What reached the child's stdout before the turn is shown after the stderr held then, whichever was
+  written first.
 - Bytes a grandchild writes to the held stderr after the turn's final read are not shown. On
   Windows, a grandchild that inherited the child's stderr and still holds `stderr.log` when the
   scope closes can leave the progress directory behind with a leftover line: after the turn's

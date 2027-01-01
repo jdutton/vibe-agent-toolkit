@@ -48,7 +48,11 @@
  * what the mode does, so both are exercised here now.
  */
 
+import { spawnSync } from 'node:child_process';
+
 import { BUILTIN_CHECK_NAMES } from '@vibe-agent-toolkit/resources';
+import { REPORT_OUTPUT } from '@vibe-agent-toolkit/utils/process';
+import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 
@@ -56,7 +60,7 @@ import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir, fs, getBinPath, safePath } from './test-common.js';
 import { createMarkdownGitFixture, executeCli } from './test-helpers/index.js';
-import { measureBudget, type MeasuredBudget } from './test-helpers/measure-check-budget.js';
+import { measureBudget, type MeasuredBudget, type RivalLimit } from './test-helpers/measure-check-budget.js';
 
 // ⛔ Disposal paths: TMPDIR / TEMP / TMP point at a scratch tree for every test, and every `vat`
 // child it spawns inherits them, so neither the run nor a mutation of its cleanup can reach the real temp dir.
@@ -210,13 +214,14 @@ interface PublishedCheck {
  *
  * It writes the probe's config, so a caller writes its own checks AFTER.
  *
+ * @param rival - What else would end the work the run is killed in
  * @returns The baseline and the bound
  */
-function measureThisBudget(): MeasuredBudget {
+function measureThisBudget(rival: RivalLimit): MeasuredBudget {
   return measureBudget(() => {
     writeChecks(['quick', TXT_ROWS]);
     return check('--budget', '0').elapsedMs;
-  });
+  }, rival);
 }
 
 /**
@@ -258,7 +263,7 @@ describe('vat resources check --budget', () => {
   it('KILLS a statement that never finishes, and fails the run naming it', () => {
     // 🔑 The whole point. Without the bound this case does not fail — it never
     // returns, and neither does the CI job it stands for.
-    const { baselineMs, budgetSeconds } = measureThisBudget();
+    const { baselineMs, budgetSeconds } = measureThisBudget(undefined);
     writeChecks(['runaway', RUNAWAY_SQL]);
 
     const { status, doc, elapsedMs } = check('--budget', String(budgetSeconds));
@@ -285,7 +290,7 @@ describe('vat resources check --budget', () => {
     // A killed run is still evidence. The cheap rule finished and was priced
     // before the runaway was entered, and that is exactly what the progress log
     // exists to preserve across a SIGKILL.
-    const { budgetSeconds } = measureThisBudget();
+    const { budgetSeconds } = measureThisBudget(undefined);
     writeChecks(['quick', MD_ROWS], ['runaway', RUNAWAY_SQL]);
 
     const { status, doc } = check('--budget', String(budgetSeconds));
@@ -304,7 +309,7 @@ describe('vat resources check --budget', () => {
   });
 
   it('KILLS a reduce that never finishes, naming it, what ran before it and what was refused', () => {
-    const { budgetSeconds } = measureThisBudget();
+    const { budgetSeconds } = measureThisBudget(undefined);
     fs.writeFileSync(safePath.join(projectDir, 'one.ts'), "import { defineReduce } from 'vibe-agent-toolkit/authoring';\nexport default defineReduce({ input: { rows: { of: { n: { type: 'integer' } } } }, tables: { all: { n: { type: 'integer' } } }, reduce: ({ rows }) => ({ all: rows.of }) });\n", 'utf-8');
     const reduces = Object.entries({ ran_one: 'SELECT 1 AS n', bad_one: 'SELECT random() AS n', slow_one: RUNAWAY_SQL.replace('count(*)', 'count(*) AS n') })
       .map(([name, sql]) => `    ${name}: { module: ./one.ts, rows: { of: "${sql}" } }\n`);
@@ -321,7 +326,7 @@ describe('vat resources check --budget', () => {
   });
 
   it('names the module a run was killed in as it loaded and what was refused before it, and does not blame the tree', () => {
-    const { budgetSeconds } = measureThisBudget();
+    const { budgetSeconds } = measureThisBudget('timeMs');
     fs.writeFileSync(safePath.join(projectDir, 'slow.ts'), 'let turns = 0;\nwhile (true) turns++;\n', 'utf-8');
     fs.writeFileSync(safePath.join(projectDir, 'bad.ts'), "throw new Error('as it loads');\n", 'utf-8');
     writeChecks(['quick', TXT_ROWS], ['bad', 'SELECT n FROM bad_one__all'], ['slow', 'SELECT n FROM slow_one__all']);
@@ -410,12 +415,19 @@ describe('vat resources check --budget', () => {
     const logPath = safePath.join(projectDir, 'progress.jsonl');
 
     // As the supervisor this test stands in for writes it: naming this process, the child's parent.
-    // ⚠️ The child ends itself at end-of-file on stdin (its supervisor gone), and `executeCli`
-    // hands it THIS worker's stdin — which vitest holds open as a pipe. Run from a stdin at EOF,
-    // this case would end the child with exit 2 before its first line, and red loudly.
-    const { status, doc } = check(SUPERVISED_BY_FLAG, asOurChild(logPath));
+    // ⚠️ The child ends itself at end-of-file on stdin (its supervisor gone), so it is handed THIS
+    // worker's stdin — which vitest holds open as a pipe. Run from a stdin at EOF, this case would
+    // end the child with exit 2 before its first line, and red loudly.
+    const { status, output } = spawnSync(NODE_EXECUTABLE, [binPath, 'resources', 'check', SUPERVISED_BY_FLAG, asOurChild(logPath)], {
+      cwd: projectDir,
+      encoding: 'utf-8',
+      stdio: ['inherit', 'pipe', 'pipe', 'pipe'],
+    });
+    const doc = (yaml.parse(output[REPORT_OUTPUT] ?? '') ?? {}) as Record<string, unknown>;
 
     expect(status).toBe(1);
+    // Its document is its supervisor's alone.
+    expect(output[1]).toBe('');
     const lines = fs.readFileSync(logPath, 'utf-8')
       .split('\n')
       .filter((line) => line.trim() !== '')

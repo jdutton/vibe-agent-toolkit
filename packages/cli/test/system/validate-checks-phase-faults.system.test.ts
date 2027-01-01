@@ -2,12 +2,12 @@
  * The checks phase with a FAULTY child, and with a child rooted somewhere other than where it runs.
  *
  * Each fault is injected into the child alone by a test-only preload (see
- * `test-helpers/checks-phase.ts`): it exits before publishing, garbles its stdout, exits against its
- * own report, or refuses a config only it reads. The nested-project cases pin the root operand the
- * supervisor hands the child.
+ * `test-helpers/checks-phase.ts`): it exits before publishing, writes more than its report to its
+ * stdout, exits against its own report, or refuses a config only it reads. The nested-project cases
+ * pin the root operand the supervisor hands the child.
  *
- * The garbled and contradicting children under `vat validate` are the checks overlap's same-build
- * differential: `validate-checks-overlap-faults.system.test.ts`.
+ * The stray lines and the contradicting child under `vat validate` are the checks overlap's
+ * same-build differential: `validate-checks-overlap-faults.system.test.ts`.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -18,19 +18,27 @@ import { cleanupTestTempDir, fs, safePath } from './test-common.js';
 import {
   checkNames,
   checksPhase,
+  expectStrayOnStderr,
   MD_ROWS,
   preload,
+  type Run,
   RUN_INTEGRITY,
+  STRAY_PRELOAD,
   TXT_ROWS,
   vat,
   writeConfig,
 } from './test-helpers/checks-phase.js';
 import { createMarkdownGitFixture } from './test-helpers/index.js';
+import { killStillRunning, startVat } from './test-helpers/live-vat.js';
 
 // ⛔ Disposal paths: every `vat` process (and its checks child) inherits the scratch TMPDIR.
 const scratch = useScratchTmpdir('vat-scratch-validate-checks-faults-');
 
 let projectDir: string;
+
+/** The `NODE_OPTIONS` of a child that writes stray lines to its stdout and carries `fault` too. */
+const strayAnd = (...faults: readonly string[]): NodeJS.ProcessEnv =>
+  ({ NODE_OPTIONS: [STRAY_PRELOAD, ...faults].map(preload).join(' ') });
 
 describe('vat validate — the checks phase, a faulty child', () => {
   beforeAll(() => {
@@ -41,28 +49,41 @@ describe('vat validate — the checks phase, a faulty child', () => {
     cleanupTestTempDir(projectDir);
   });
 
-  it('a child that publishes nothing before population is a phase error (exit 2)', () => {
+  it('a child that writes only something else before population published nothing: a phase error, the text on stderr (exit 2)', () => {
     writeConfig(projectDir, [['quick', TXT_ROWS]]);
 
-    const run = vat(projectDir, ['validate'], { NODE_OPTIONS: preload('child-only-exit-at-start.mjs') });
+    const run = vat(projectDir, ['validate'], strayAnd('child-only-exit-at-start.mjs'));
 
     expect(run.status).toBe(2);
     expect(run.error?.code).toBe('RUN_INCOMPLETE');
     const phase = checksPhase(run);
     expect(phase.status).toBe('error');
-    // ITS ending, not any other way to reach RUN_INCOMPLETE: a child that exited 0 having written
+    expectStrayOnStderr(run);
+    // ITS ending, not any other way to reach RUN_INCOMPLETE: a child that exited 0 having published
     // nothing, before it had even reported starting.
     expect(phase.error?.message).toContain('the child process exited 0 and published no report at all');
     expect(phase.error?.message).toContain('before the child process had finished starting');
   });
 
-  it('standalone, the same contradiction is not forwarded as a pass (exit 1)', () => {
+  it('standalone, such text with nobody left to read stderr: the report is published, on its own exit code', async () => {
     writeConfig(projectDir, [['quick', TXT_ROWS]]);
 
-    const run = vat(projectDir, ['resources', 'check'], { NODE_OPTIONS: preload('child-only-exit-disagrees.mjs') });
+    const running = startVat(projectDir, ['resources', 'check'], { nodeOptions: [preload(STRAY_PRELOAD)], env: {} });
+    running.process.stderr?.destroy();
+    const ending = await running.ended.finally(() => { killStillRunning(running, undefined); });
+
+    expect(checkNames(ending.document['data'] as Record<string, unknown>)).toContain('quick');
+    expect(ending.code).toBe(0);
+  });
+
+  it('standalone, such text beside a report its exit contradicts: the contradiction, never a pass (exit 1)', () => {
+    writeConfig(projectDir, [['quick', TXT_ROWS]]);
+
+    const run = vat(projectDir, ['resources', 'check'], strayAnd('child-only-exit-disagrees.mjs'));
 
     expect(run.status, run.stderr).toBe(1);
-    expect(run.findings.some((f) => f.code === RUN_INTEGRITY && f.message.includes('exited 3'))).toBe(true);
+    expect(run.findings.some((f) => f.code === RUN_INTEGRITY && f.message.includes('verdict is exit 0, and then exited 3'))).toBe(true);
+    expectStrayOnStderr(run);
   });
 
   /**
@@ -98,6 +119,9 @@ describe('vat validate — the checks phase, a faulty child', () => {
 describe('vat validate and vat resources check — a nested project', () => {
   let outer: string;
   let inner: string;
+  let ranFromOuter: Run | undefined;
+  /** One run of \`vat resources check inner\` from the outer root, its child writing stray lines: two cases read it. */
+  const fromOuter = (): Run => (ranFromOuter ??= vat(outer, ['resources', 'check', 'inner'], strayAnd()));
 
   beforeAll(() => {
     outer = createMarkdownGitFixture('vat-validate-checks-nested-');
@@ -133,11 +157,31 @@ describe('vat validate and vat resources check — a nested project', () => {
    * resolved root would check the outer project and report it as the inner one.
    */
   it('vat resources check <inner>, run from the outer root, checks the inner project', () => {
-    const run = vat(outer, ['resources', 'check', 'inner']);
+    const run = fromOuter();
 
     expect(run.status, run.stderr).toBe(0);
     const ran = checkNames(run.data);
     expect(ran).toContain('inner-check');
     expect(ran).not.toContain('outer-check');
+  });
+
+  it('and publishes its report beside something else on the child\'s stdout, the rest on stderr', () => {
+    const run = fromOuter();
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(checkNames(run.data)).toContain('inner-check');
+    expectStrayOnStderr(run);
+  });
+
+  it('vat resources check <inner>, its root gone once the child starts: the child\'s own refusal (exit 2)', () => {
+    const gone = safePath.join(outer, 'gone');
+    fs.cpSync(inner, gone, { recursive: true });
+
+    const run = vat(outer, ['resources', 'check', 'gone'], { NODE_OPTIONS: preload('child-only-root-removed.mjs'), TEST_CHILD_ROOT: gone });
+
+    expect(fs.existsSync(gone), 'the child ran, and removed it').toBe(false);
+    expect(run.status, run.stderr).toBe(2);
+    expect(run.error?.code).toBe('USAGE_INVALID');
+    expect(run.error?.message).toContain('gone');
   });
 });

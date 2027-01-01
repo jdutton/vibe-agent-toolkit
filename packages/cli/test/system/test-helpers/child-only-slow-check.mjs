@@ -19,13 +19,16 @@
  * - `TEST_CHILD_PID_FILE`: the child writes its pid there just before it blocks.
  * - `TEST_CHILD_RELEASE_FILE` (required): the check returns once this file exists.
  * - `TEST_CHILD_TRACE_FILE`: the child appends `published` there the first time it writes to
- *   stdout (the document — nothing else in the child writes stdout), and `exit:<code>` as it exits.
+ *   its report's descriptor (`REPORT_OUTPUT`, which carries its document and nothing else), and
+ *   `exit:<code>` as it exits.
  *
  * Acts only in the process whose argv carries `--supervised-by` (the supervised child). VAT's source
  * gains no knob for this.
  */
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+
+import { REPORT_OUTPUT } from '@vibe-agent-toolkit/utils/process';
 
 /** Ceiling on the hold, below the system tier's per-test timeout. */
 const MAX_HOLD_MS = 60_000;
@@ -41,14 +44,14 @@ if (process.argv.includes('--supervised-by')) {
   let blocked = false;
 
   if (trace !== undefined) {
-    const write = process.stdout.write.bind(process.stdout);
+    const write = fs.writeSync;
     let published = false;
-    process.stdout.write = (...args) => {
-      if (!published) {
+    fs.writeSync = (output, ...rest) => {
+      if (output === REPORT_OUTPUT && !published) {
         published = true;
         append(trace, 'published\n', 'utf-8');
       }
-      return write(...args);
+      return write(output, ...rest);
     };
     process.on('exit', (code) => {
       append(trace, `exit:${String(code)}\n`, 'utf-8');

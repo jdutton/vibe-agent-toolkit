@@ -3,13 +3,13 @@
  * `resolveVatBinPath` here). It ignores the supervisor's own flags and acts on its first three
  * arguments: `<mode> <document file> <trigger file>`.
  *
- * - `quick`: writes `early stderr` to stderr and the document to stdout, then exits 0.
+ * - `quick`: writes `early stderr` to stderr, a line to stdout and the document to its report's pipe, then exits 0.
  * - `follow`: writes `early stderr`, waits for `<trigger>`, writes `late stderr`, waits for
  *   `<trigger>.exit`, then publishes the document and exits 0. The supervisor creates the second
  *   trigger only once it has seen `late stderr`, so that line reached it while this process ran.
- * - `grandchild`: starts a grandchild holding this process's stdout and exits 0 at once, writing
- *   nothing; the grandchild publishes the document once `<trigger>` exists. The stdout pipe stays
- *   open after this process exits, so only the post-exit grace decides what was read.
+ * - `grandchild`: starts a grandchild holding this process's stdout, publishes the document and exits
+ *   0; the grandchild writes `late stdout` there once `<trigger>` exists. The stdout pipe stays open
+ *   after this process exits, so only the post-exit grace decides what was read from it.
  * - `hang`: writes `early stderr` and stays alive until killed.
  *
  * Every wait gives up after a bound, so a broken supervisor fails its test instead of leaking a
@@ -17,6 +17,8 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+
+import { REPORT_OUTPUT, writeOutput } from '@vibe-agent-toolkit/utils/process';
 
 const [mode, documentFile, trigger] = process.argv.slice(2);
 const WAIT_BOUND_MS = 8000;
@@ -36,11 +38,12 @@ function waitFor(path) {
 }
 
 function publish() {
-  process.stdout.write(readFileSync(documentFile, 'utf-8'));
+  writeOutput(REPORT_OUTPUT, readFileSync(documentFile));
 }
 
 if (mode === 'quick') {
   process.stderr.write(EARLY);
+  process.stdout.write('early stdout\n');
   publish();
 } else if (mode === 'follow') {
   process.stderr.write(EARLY);
@@ -55,9 +58,10 @@ if (mode === 'quick') {
     stdio: ['ignore', 'inherit', 'ignore'],
     detached: process.platform === 'win32',
   }).unref();
+  publish();
 } else if (mode === 'grandchild-writer') {
   await waitFor(trigger);
-  publish();
+  process.stdout.write('late stdout\n');
 } else if (mode === 'hang') {
   process.stderr.write(EARLY);
   setTimeout(() => undefined, WAIT_BOUND_MS);

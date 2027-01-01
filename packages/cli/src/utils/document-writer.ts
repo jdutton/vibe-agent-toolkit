@@ -1,5 +1,6 @@
 /**
- * The ONE writer of a `vat` command's stdout document.
+ * The ONE writer of a `vat` command's document: on stdout, or, in a supervised child, on the pipe
+ * its supervisor reads it from ({@link publishToSupervisor}).
  *
  * Every shape a command publishes is registered in `report-schemas.ts`, and
  * this module is how it leaves: the document is looked up by verb, passed
@@ -20,6 +21,7 @@ import {
   buildErrorReport,
   CODE_REGISTRY,
   errorDiagnostics,
+  ExitCode,
   exitCodeForReport,
   type Finding,
   type Gate,
@@ -27,8 +29,9 @@ import {
   type Report,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { isBrokenPipeError, isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
+import { isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
 import { TREE_CLEANUP_INCOMPLETE_CODE, writeFileSync, type TreeChangeWarning } from '@vibe-agent-toolkit/utils/io';
+import { REPORT_OUTPUT, writeOutput } from '@vibe-agent-toolkit/utils/process';
 import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
 
 import {
@@ -45,7 +48,7 @@ import {
 import { errorMessageOf, refusalCodeOf, withFsFaultRemedy } from './command-refusal.js';
 import { debugDiagnosticsEnabled } from './debug-diagnostics.js';
 import { formatFindingLine, isLeftover, reportFindings, reportLeftovers } from './issue-rendering.js';
-import { renderYamlDocument, writeStdoutSync } from './output.js';
+import { renderYamlDocument, unlessReaderGone, writeStdoutSync } from './output.js';
 import { findingsAddedByRunIntegrity, withRunIntegrity } from './run-integrity.js';
 import { hideTypedUrlSecrets } from './typed-urls.js';
 
@@ -61,19 +64,42 @@ function renderReportText(report: Report<unknown>, unit: string): string {
   return `${lines.join('\n')}\n`;
 }
 
+/** Set in a supervised child ({@link publishToSupervisor}). */
+let supervised = false;
+
+/**
+ * Put a rendered document where this process publishes it.
+ *
+ * On stdout: the ordinary stream write, not {@link writeStdoutSync}. A document follows progress
+ * written through `console.log`, and a synchronous fd-1 write would jump ahead of anything still
+ * buffered there. `makeStdioBlocking()` at startup makes both channels synchronous, so nothing is lost
+ * at `process.exit`.
+ *
+ * To a supervisor: every byte handed over before it returns. A supervisor that is gone ends this child
+ * in silence on its document's code. A report that cannot be written for any other reason is said on
+ * stderr and ends the child; it is never refused in a second document after the first.
+ */
+function publish(text: string): void {
+  if (!supervised) {
+    process.stdout.write(text);
+    return;
+  }
+  try {
+    unlessReaderGone(() => { writeOutput(REPORT_OUTPUT, Buffer.from(text, 'utf8')); });
+  } catch (error) {
+    writeStderrLine(`This run's report could not be handed to the process supervising it: ${errorMessageOf(error)}`);
+    process.exit(ExitCode.ERROR);
+  }
+}
+
 /**
  * Write `document` in a structured format — `text` has no structure, so it is YAML.
  *
  * YAML opens with `---` and has NO trailing marker: `---` opens a document, so a
  * trailer made every stdout a two-document stream a plain `YAML.parse()` refused.
- *
- * The ordinary stream write, not {@link writeStdoutSync}: a document follows
- * progress written through `console.log`, and a synchronous fd-1 write would
- * jump ahead of anything still buffered there. `makeStdioBlocking()` at startup
- * makes both channels synchronous, so nothing is lost at `process.exit`.
  */
 function writeStructured(document: unknown, format: DocumentFormat): void {
-  process.stdout.write(format === 'json' ? `${JSON.stringify(document, null, 2)}\n` : `---\n${renderYamlDocument(document)}`);
+  publish(format === 'json' ? `${JSON.stringify(document, null, 2)}\n` : `---\n${renderYamlDocument(document)}`);
 }
 
 /**
@@ -118,12 +144,13 @@ function writeStderrLine(line: string): void {
   process.stderr.write(`${line}\n`);
 }
 
-/** Set in a supervised child, whose supervisor reports the findings of the document it forwards. */
-let supervisorSaysFindings = false;
-
-/** Leave this process's findings to the supervisor forwarding its document: printed here too, each would print twice. */
-export function leaveFindingsToSupervisor(): void {
-  supervisorSaysFindings = true;
+/**
+ * Make this process a supervised child: its document goes to {@link REPORT_OUTPUT}, the pipe its
+ * supervisor reads, and its findings and error line are left to that supervisor, which says them as
+ * it forwards the document. Called before anything can be refused, so a refusal arrives there too.
+ */
+export function publishToSupervisor(): void {
+  supervised = true;
 }
 
 /** Error reports whose message stderr already carries: said once by {@link announceErrorOf}, or composed by {@link composeRefusal}. */
@@ -140,24 +167,24 @@ function isErrorDocument(document: unknown): document is { readonly status: 'err
 /**
  * Say an error report's message on stderr, once per report, at every `--format` — the ONE owner of
  * "a refusal says why", for every writer and for `runPhase`. A report {@link composeRefusal} built
- * already said it; a supervised child leaves it to the supervisor ({@link leaveFindingsToSupervisor}).
+ * already said it; a supervised child leaves it to the supervisor ({@link publishToSupervisor}).
  */
 export function announceErrorOf(document: unknown): void {
-  if (!isErrorDocument(document) || errorSaid.has(document) || supervisorSaysFindings) return;
+  if (!isErrorDocument(document) || errorSaid.has(document) || supervised) return;
   errorSaid.add(document);
   writeStderrLine(document.error.message);
 }
 
 /**
  * Whether a document's findings belong on stderr too — the ONE rule, for the writer and every
- * verb: not in a supervised child ({@link leaveFindingsToSupervisor}), and not when stdout is the
+ * verb: not in a supervised child ({@link publishToSupervisor}), and not when stdout is the
  * generic `--format text` rendering, which already lists every one.
  *
  * @param verb - The registered verb
  * @param format - How its document is rendered
  */
 export function findingsGoToStderr(verb: ReportVerb, format: DocumentFormat): boolean {
-  return !supervisorSaysFindings && (format !== 'text' || reportShapeFor(verb).renderText !== undefined);
+  return !supervised && (format !== 'text' || reportShapeFor(verb).renderText !== undefined);
 }
 
 /**
@@ -193,7 +220,7 @@ function publishDocument<T>(verb: ReportVerb, report: Report<T>, format: Documen
     const text = entry.renderText === undefined
       ? renderReportText(written, entry.examined.unit)
       : entry.renderText(written);
-    if (text !== '') process.stdout.write(text);
+    if (text !== '') publish(text);
   } else {
     writeStructured(written, format);
   }
@@ -283,7 +310,7 @@ export function refusalText(code: RefusalCode, error: unknown): { message: strin
 function announceRefusal(code: RefusalCode, error: unknown): string {
   const { message, diagnostics } = refusalText(code, error);
   // A supervised child leaves the message to the supervisor that forwards its document.
-  if (!supervisorSaysFindings) process.stderr.write(`${message}\n`);
+  if (!supervised) process.stderr.write(`${message}\n`);
   if (diagnostics !== undefined) process.stderr.write(`${diagnostics}\n`);
   return message;
 }
@@ -330,7 +357,7 @@ function composeRefusal(parts: RefusalParts): Report<unknown> {
     data: finished.data,
   });
   // Said above, ahead of the finished findings — never again by the writer that publishes it.
-  if (!supervisorSaysFindings) errorSaid.add(report);
+  if (!supervised) errorSaid.add(report);
   return report;
 }
 
@@ -413,14 +440,10 @@ export function readForwardedDocument(verb: ReportVerb, text: string, format: Ex
  */
 export function endWithForwardedDocument(document: ForwardedDocument): never {
   announceErrorOf(document.report);
-  if (!supervisorSaysFindings) reportLeftovers(document.report.findings, writeStderrLine);
-  try {
-    writeStdoutSync(document.text);
-  } catch (error) {
-    // 🔑 The reader is gone (`... | head -1`): end silently on the document's code, as a document
-    // written through the stream does, never as a refusal of a run that finished.
-    if (!isBrokenPipeError(error)) throw error;
-  }
+  if (!supervised) reportLeftovers(document.report.findings, writeStderrLine);
+  // 🔑 With its reader gone: silently on the document's code, as a document written through the
+  // stream ends, never as a refusal of a run that finished.
+  unlessReaderGone(() => { writeStdoutSync(document.text); });
   process.exit(exitCodeForReport(document.report));
 }
 
@@ -446,7 +469,7 @@ function externalWarningsOf(payload: unknown): Finding[] {
  * @param outcome - What the external write did
  */
 export function writeExternalDocument(verb: ExternalVerb, payload: unknown, format: DocumentFormat, outcome: ExternalOutcome): never {
-  if (!supervisorSaysFindings) reportLeftovers(externalWarningsOf(payload), writeStderrLine);
+  if (!supervised) reportLeftovers(externalWarningsOf(payload), writeStderrLine);
   writeStructured(payload, format);
   process.exit(exitCodeForExternal(verb, outcome));
 }
@@ -483,7 +506,7 @@ export function endWithExternalRefusal(verb: ExternalVerb, error: unknown, forma
 export function writeLegacyDocument(_verb: LegacyVerb, document: unknown, format: DocumentFormat, text: string | undefined): void {
   // The verb's TYPE is the guarantee — only a legacy verb compiles here.
   announceErrorOf(document);
-  if (!supervisorSaysFindings && isReportShaped(document)) reportLeftovers(document.findings, writeStderrLine);
+  if (!supervised && isReportShaped(document)) reportLeftovers(document.findings, writeStderrLine);
   if (format === 'text' && text !== undefined) {
     // Synchronously, as `claude context` always wrote it: its text can run long and the verb exits straight after.
     writeStdoutSync(text);

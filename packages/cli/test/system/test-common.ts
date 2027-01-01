@@ -280,6 +280,16 @@ const STARTED_COMMANDS = Symbol.for('vibe-agent-toolkit.test.startedCommands');
  */
 const ENDING_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
+/** What a started command has printed so far, and whether its output has ended. */
+interface CommandOutput {
+  stdout: string;
+  stderr: string;
+  hasEnded: boolean;
+}
+
+/** The characters of each stream, and of the arguments, that {@link sayIfStillOpen} shows. */
+const SHOWN_CHARACTERS = 4000;
+
 /** Every command {@link spawnAndCollect} started that its teardown has not yet ended. */
 const startedCommands = sharedStartedCommands();
 
@@ -333,22 +343,53 @@ function endStartedCommand(child: ChildProcess): void {
   killProcessTree(child, { groupLeader: true, throughChild: false });
 }
 
+/** What ends the commands this file started outside a test. */
+const endsWithFile: Array<() => void> = [];
+
+/**
+ * Say, when a test ends before its command's output has, what the command had done: a test that timed
+ * out says only that it did. Nothing is said of a command whose output ended.
+ *
+ * @param child - A command {@link spawnAndCollect} started
+ * @param output - What it has printed
+ * @param startedAt - When it was started, by `performance.now()`
+ */
+function sayIfStillOpen(child: ChildProcess, output: CommandOutput, startedAt: number): void {
+  if (output.hasEnded) return;
+  const ending = child.exitCode ?? child.signalCode;
+  const state = ending === null ? 'still running' : `exited with ${String(ending)}, its output still open`;
+  const shown = (text: string): string => (text.length > SHOWN_CHARACTERS ? `[${String(text.length - SHOWN_CHARACTERS)} characters before] ${text.slice(-SHOWN_CHARACTERS)}` : text);
+  console.error([
+    `A command was ${state} after ${String(Math.round(performance.now() - startedAt))} ms, when its test ended: ${shown(child.spawnargs.join(' '))}`,
+    `stdout (${String(output.stdout.length)} characters): ${shown(output.stdout)}`,
+    `stderr (${String(output.stderr.length)} characters): ${shown(output.stderr)}`,
+  ].join('\n'));
+}
+
 /**
  * Tie `child` to the test that started it: it ends when that test finishes, whether it passed,
  * failed or timed out (a timed-out test stops awaiting its command but never stopped the command).
  * A command started outside a test (`beforeAll`) ends when its file's tests do, below.
  *
  * @param child - A command {@link spawnAndCollect} just started
+ * @param output - What it prints, for {@link sayIfStillOpen}
  */
-function endWithItsTest(child: ChildProcess): void {
+function endWithItsTest(child: ChildProcess, output: CommandOutput): void {
   startedCommands.add(child);
-  if (getCurrentTest() !== undefined) onTestFinished(() => endStartedCommand(child));
+  const startedAt = performance.now();
+  const end = (): void => {
+    sayIfStillOpen(child, output, startedAt);
+    endStartedCommand(child);
+  };
+  if (getCurrentTest() === undefined) endsWithFile.push(end);
+  else onTestFinished(end);
 }
 
 // Registered on the file that imports this module (each file evaluates it afresh), so a command a
 // `beforeAll` started ends with that file. Not a worker `exit` handler: vitest stops its forks with
 // SIGTERM, whose default action runs none, so a command left to it outlived the file.
 afterAll(() => {
+  for (const end of endsWithFile) end();
   // Deleting the entry being visited is safe in a Set's for-of.
   for (const started of startedCommands) endStartedCommand(started);
 });
@@ -362,10 +403,9 @@ function spawnAndCollect(
 
   return new Promise((resolvePromise) => {
     const child = nodeSpawn(command, args, { ...options, detached: process.platform !== 'win32' });
-    endWithItsTest(child);
+    const output: CommandOutput = { stdout: '', stderr: '', hasEnded: false };
+    endWithItsTest(child, output);
 
-    let stdout = '';
-    let stderr = '';
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let truncated = false;
@@ -384,13 +424,13 @@ function spawnAndCollect(
 
     child.stdout?.on('data', (chunk: string) => {
       stdoutBytes += Buffer.byteLength(chunk, 'utf-8');
-      stdout += chunk;
+      output.stdout += chunk;
       truncateIfNeeded();
     });
 
     child.stderr?.on('data', (chunk: string) => {
       stderrBytes += Buffer.byteLength(chunk, 'utf-8');
-      stderr += chunk;
+      output.stderr += chunk;
       truncateIfNeeded();
     });
 
@@ -399,6 +439,8 @@ function spawnAndCollect(
     });
 
     child.on('close', (status, signal) => {
+      output.hasEnded = true;
+      const { stdout, stderr } = output;
       const result: SpawnSyncReturns<string> = {
         pid: child.pid ?? 0,
         output: [null, stdout, stderr],

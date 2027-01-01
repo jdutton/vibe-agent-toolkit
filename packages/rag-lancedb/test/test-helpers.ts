@@ -297,7 +297,7 @@ export function setupLanceDBTestSuite(autoCreateProvider = false): {
 
 /**
  * A `describe` whose tests embed with the local ONNX model, each over a database of its own. It is skipped where the model
- * is in no cache and huggingface.co, which it is then fetched from, cannot be reached.
+ * is not cached and NET_AVAILABLE=1, which lets it be fetched, is not set.
  *
  * @param name - The name of the group
  * @param tests - Registers its tests, given the suite they share

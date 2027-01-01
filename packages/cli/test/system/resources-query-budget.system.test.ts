@@ -145,7 +145,7 @@ describe('vat resources query --budget', () => {
     // Nothing at all: no git, no config, no file — the run examines nothing and says so.
     empty = createTestTempDir('vat-query-budget-empty-');
     // One complete in-process run sizes the bound: spawn, population and one cheap statement.
-    measured = measureBudget(() => query(project, [MD_ROWS, '--budget', '0']).elapsedMs);
+    measured = measureBudget(() => query(project, [MD_ROWS, '--budget', '0']).elapsedMs, undefined);
   });
 
   afterAll(() => {

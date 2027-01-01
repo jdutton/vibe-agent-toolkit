@@ -133,7 +133,7 @@ describe('the single-errno questions', () => {
     ['isInvalidArgumentError', isInvalidArgumentError, ['EINVAL'], ['ENOTSUP']],
     ['isNotARegularFileError', isNotARegularFileError, ['EFTYPE'], ['EISDIR']],
     ['isWouldBlockError', isWouldBlockError, ['EAGAIN'], ['EBUSY']],
-    ['isBrokenPipeError', isBrokenPipeError, ['EPIPE'], ['EAGAIN', 'ECONNRESET']],
+    ['isBrokenPipeError', isBrokenPipeError, ['EPIPE', 'ECONNRESET', 'EOF'], ['EAGAIN', 'EBADF']],
     ['isProcessGoneError', isProcessGoneError, ['ESRCH', 'EPERM'], ['ENOENT']],
     ['isSymlinkUnsupportedError', isSymlinkUnsupportedError, ['EPERM', 'ENOTSUP', 'EOPNOTSUPP'], ['EACCES']],
     ['isRetryableShortageError', isRetryableShortageError, ['EBUSY', 'ETXTBSY', 'EAGAIN', 'EMFILE', 'ENFILE'], ['ENOSPC', 'EDQUOT', 'EACCES', 'ESTALE']],

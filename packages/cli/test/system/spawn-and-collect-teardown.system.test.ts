@@ -14,12 +14,40 @@
  * its process group id) may already name an unrelated process. The third case runs a command to
  * its exit with `process.kill` stubbed in-process, so no group kill is ever sent; the fourth asserts
  * the teardown attempted none.
+ *
+ * A command whose output had not ended by then is said, with what it had printed: a hang on a
+ * machine nobody can look at is otherwise a time limit and nothing else.
  */
 
-import { afterAll, it, type MockInstance, vi } from 'vitest';
+import { afterAll, beforeAll, it, type MockInstance, vi } from 'vitest';
 
 import { cleanupTestTempDir, createTestTempDir, describe, executeCli, expect, fs, join, writeFileTree } from './test-common.js';
 import { alive, within } from './test-helpers/live-vat.js';
+
+/** What the teardown said of a command still running, in the order it said it. */
+const said: string[] = [];
+const sayStub = vi.spyOn(console, 'error').mockImplementation((text: unknown) => { said.push(String(text)); });
+
+afterAll(() => {
+  sayStub.mockRestore();
+});
+
+/** Prints 20,000 characters and `the end of it`, and `to stderr` on stderr, creates argv[2], and never exits. */
+const TALKING_COMMAND = `
+process.stdout.write('x'.repeat(20000) + 'the end of it');
+process.stderr.write('to stderr');
+require('node:fs').writeFileSync(process.argv[2], '');
+setInterval(() => {}, 1000);
+`;
+
+/** Starts a process that holds its stdout and never exits, writes `<own pid> <its pid>` to argv[2], then exits with 3. */
+const LEAVING_COMMAND = `
+const left = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'ignore'], detached: true });
+left.unref();
+require('node:fs').writeFileSync(process.argv[2], process.pid + ' ' + left.pid);
+process.stdout.write('before it exited');
+process.exitCode = 3;
+`;
 
 /** Starts a grandchild that never exits, writes `<own pid> <grandchild pid>` to argv[2], then never exits. */
 const STALLING_COMMAND = `
@@ -104,5 +132,52 @@ describe('a command that exited before its test ended is not signalled again', (
     stub?.mockRestore();
     expect(exitedPid).toBeGreaterThan(0);
     expect(groupKillsAfterExit, `group kills sent after pid ${String(exitedPid)} exited`).toEqual([]);
+  });
+});
+
+describe('a command whose output has not ended when its test does says what it had done', () => {
+  let dir: string;
+  let leftPid: number | undefined;
+  let unsettled: readonly Promise<unknown>[] = [];
+  const of = (file: string): string[] => said.filter((text) => text.includes(file));
+
+  beforeAll(() => {
+    dir = createTestTempDir('spawn-still-running-');
+    writeFileTree(dir, { 'talks.cjs': TALKING_COMMAND, 'leaves.cjs': LEAVING_COMMAND });
+  });
+
+  afterAll(async () => {
+    if (leftPid !== undefined && alive(leftPid)) process.kill(leftPid, 'SIGKILL');
+    await Promise.all(unsettled);
+    cleanupTestTempDir(dir);
+  });
+
+  it('starts one that prints and never ends, and one that exits while a process it left holds its stdout', async () => {
+    const talked = join(dir, 'talked');
+    const left = join(dir, 'left.pid');
+    // Deliberately not awaited: the case ends with both unsettled.
+    unsettled = [executeCli(join(dir, 'talks.cjs'), [talked]), executeCli(join(dir, 'leaves.cjs'), [left])];
+    expect(await within(20_000, () => fs.existsSync(talked) && fs.existsSync(left) && fs.readFileSync(left, 'utf-8').includes(' '))).toBe(true);
+    const [own = Number.NaN, its] = fs.readFileSync(left, 'utf-8').split(' ').map(Number);
+    leftPid = its;
+    expect(await within(20_000, () => !alive(own)), 'it exited').toBe(true);
+  });
+
+  it('said each once, with its arguments, its time, whether it had exited and a bounded end of what it printed', () => {
+    const [talks, ...moreTalks] = of('talks.cjs');
+    expect(moreTalks).toEqual([]);
+    expect(talks).toMatch(/still running after \d+ ms/);
+    expect(talks).toContain('to stderr');
+    expect(talks).toContain('the end of it');
+    expect(talks?.length).toBeLessThan(10_000);
+
+    const [leaves, ...moreLeaves] = of('leaves.cjs');
+    expect(moreLeaves).toEqual([]);
+    expect(leaves).toMatch(/exited with 3, its output still open after \d+ ms/);
+    expect(leaves).toContain('before it exited');
+  });
+
+  it('said nothing of the command that ended', () => {
+    expect(said.filter((text) => !/stall\.cjs|talks\.cjs|leaves\.cjs/.test(text))).toEqual([]);
   });
 });
