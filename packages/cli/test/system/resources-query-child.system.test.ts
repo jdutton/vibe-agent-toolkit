@@ -9,22 +9,22 @@
  * supervisor's bound is `resources-query-budget.system.test.ts`.
  */
 
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 
 import { REPORT_OUTPUT } from '@vibe-agent-toolkit/utils/process';
 import { gitExecutable, NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { __internal, SUPERVISED_BY_FLAG, supervisedByValue } from '../../src/commands/resources/check-supervisor.js';
 import { useScratchTmpdir } from '../helpers/scratch-tmpdir.js';
 
 import { cleanupTestTempDir, createTestTempDir, safePath, writeFileTree } from './test-common.js';
-import { BIN_PATH, expectStrayOnStderr, preload, STRAY_PRELOAD } from './test-helpers/checks-phase.js';
-import { alive } from './test-helpers/live-vat.js';
+import { BIN_PATH, expectStrayOnStderr, preload, STRAY_PRELOAD, vat } from './test-helpers/checks-phase.js';
+import { alive, killIfRunning, killStillRunning } from './test-helpers/live-vat.js';
 
 // ⛔ Disposal paths: every `vat` child this suite spawns inherits the scratch TMPDIR.
 const scratch = useScratchTmpdir('vat-scratch-query-child-');
@@ -115,6 +115,17 @@ describe('a supervised query child', () => {
     expect(ending.stderr).toMatch(/^vat resources query: the process supervising this query run \(pid \d+\) is gone/);
     expect([ending.report, ending.stdout]).toEqual(['', '']);
   });
+
+  it('refuses a root gone once it starts, and its supervisor publishes that refusal (exit 2)', () => {
+    const gone = safePath.join(scratch(), 'gone');
+    cpSync(project, gone, { recursive: true });
+
+    const run = vat(project, ['resources', 'query', '--budget=600', MD_ROWS, gone], { NODE_OPTIONS: preload('child-only-root-removed.mjs'), TEST_CHILD_ROOT: gone });
+
+    expect(existsSync(gone), 'the child ran, and removed it').toBe(false);
+    expect(run.status, run.stderr).toBe(2);
+    expect(run.error?.code).toBe('USAGE_INVALID');
+  });
 });
 
 /** Rows of 2 KiB, enough of them for a report of a few MB: many times what any pipe holds. */
@@ -124,35 +135,40 @@ const LARGE_RESULT = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FR
 /** How long the process a child leaves behind runs: far past any healthy run here. */
 const LEFT_RUNNING_MS = 60_000;
 
-/** What a supervised query said, and when. */
+/** What a supervised query said, once nothing held its stdout or its stderr any more. */
 interface SupervisedQuery {
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
-  /** When its stdout AND its stderr had ended: nothing holds either any more. */
-  readonly answeredAt: number;
 }
 
+/** The running case's supervisor, and where its child and a process that child leaves write their pids. */
+let supervisor: { readonly process: ChildProcess } | undefined;
+let childPidFile: string;
+let leftPidFile: string;
+const pidIn = (file: string): number | undefined => (existsSync(file) ? Number(readFileSync(file, 'utf-8')) : undefined);
+
 /**
- * Run the large statement under a supervisor, its child given a test-only preload.
+ * Run the large statement under a supervisor, with test-only preloads.
  *
- * @param project - The root it queries
- * @param childPreload - The preload, which acts in the child alone
- * @param env - What the preload reads
+ * @param preloads - The preloads; each acts in one of the two processes
+ * @param env - What they read
  * @returns What the supervisor said
  */
-async function supervisedLargeQuery(project: string, childPreload: string, env: NodeJS.ProcessEnv): Promise<SupervisedQuery> {
-  const supervisor = spawn(NODE_EXECUTABLE, [BIN_PATH, 'resources', 'query', '--format=json', '--budget=600', LARGE_RESULT], {
+async function supervisedLargeQuery(preloads: readonly string[], env: NodeJS.ProcessEnv): Promise<SupervisedQuery> {
+  const options = [process.env['NODE_OPTIONS'] ?? '', ...['child-only-pid.mjs', ...preloads].map(preload)].join(' ');
+  const running = spawn(NODE_EXECUTABLE, [BIN_PATH, 'resources', 'query', '--format=json', '--budget=600', LARGE_RESULT], {
     cwd: project,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...env, NODE_OPTIONS: `${process.env['NODE_OPTIONS'] ?? ''} ${preload(childPreload)}` },
+    env: { ...process.env, ...env, TEST_CHILD_PID_FILE: childPidFile, NODE_OPTIONS: options },
   });
+  supervisor = { process: running };
   const [stdout, stderr, status] = await Promise.all([
-    text(supervisor.stdout),
-    text(supervisor.stderr),
-    once(supervisor, 'close').then(([code]) => code as number | null),
+    text(running.stdout),
+    text(running.stderr),
+    once(running, 'close').then(([code]) => code as number | null),
   ]);
-  return { status, stdout, stderr, answeredAt: Date.now() };
+  return { status, stdout, stderr };
 }
 
 /** How many rows a run's report holds; a report that is not one throws. */
@@ -160,56 +176,60 @@ function rowsReported(run: SupervisedQuery): number | undefined {
   return (JSON.parse(run.stdout) as { data: { rows: unknown[] } | null }).data?.rows.length;
 }
 
-/** The process a child left running, as its preload recorded it: its pid, and when the child ended. */
-const left = (file: string): { pid: number; endedAt: number } => JSON.parse(readFileSync(file, 'utf-8')) as { pid: number; endedAt: number };
-
 /**
  * Run the large statement under a supervisor, its child leaving a process running.
  *
- * @param project - The root it queries
- * @param file - Where the child records that process
  * @param holds - What of the child's that process holds
- * @returns What the supervisor said, and how long after the child's end it had all been said
+ * @param graceRunsMs - How long the wait for the child's outputs runs here: 0 runs out at once
+ * @returns What the supervisor said, and what became of that wait
  */
-async function runLeaving(project: string, file: string, holds: 'stdout' | 'nothing'): Promise<{ run: SupervisedQuery; answeredAfterMs: number }> {
-  const run = await supervisedLargeQuery(project, 'child-only-leaves-process-running.mjs', {
+async function runLeaving(holds: 'stdout' | 'nothing', graceRunsMs: number): Promise<{ run: SupervisedQuery; grace: string }> {
+  const trace = safePath.join(scratch(), `grace-${holds}.trace`);
+  const run = await supervisedLargeQuery(['child-only-leaves-process-running.mjs', 'parent-only-grace-trace.mjs'], {
     TEST_LEFT_HOLDS: holds,
-    TEST_LEFT_FILE: file,
+    TEST_LEFT_PID_FILE: leftPidFile,
     TEST_LEFT_MS: String(LEFT_RUNNING_MS),
+    TEST_GRACE_MS: String(__internal.OUTPUT_GRACE_AFTER_EXIT_MS),
+    TEST_GRACE_TRACE_FILE: trace,
+    TEST_GRACE_RUNS_MS: String(graceRunsMs),
   });
-  expect(alive(left(file).pid), 'the process the child left is still running').toBe(true);
-  return { run, answeredAfterMs: run.answeredAt - left(file).endedAt };
+  expect(alive(pidIn(leftPidFile) ?? Number.NaN), 'the process the child left is still running').toBe(true);
+  return { run, grace: readFileSync(trace, 'utf-8') };
 }
 
 describe('a supervised query, its child\'s report large', () => {
-  let leftFile: string | undefined;
-
-  afterEach(() => {
-    if (leftFile !== undefined && existsSync(leftFile) && alive(left(leftFile).pid)) process.kill(left(leftFile).pid, 'SIGKILL');
-    leftFile = undefined;
+  beforeEach(() => {
+    childPidFile = safePath.join(scratch(), 'large-child.pid');
+    leftPidFile = safePath.join(scratch(), 'left.pid');
+    for (const file of [childPidFile, leftPidFile]) rmSync(file, { force: true });
   });
 
-  it('publishes it whole while a process the child left running holds the child\'s stdout, after the one bounded wait', async () => {
-    leftFile = safePath.join(scratch(), 'left-stdout.json');
-    const { run, answeredAfterMs } = await runLeaving(project, leftFile, 'stdout');
+  afterEach(() => {
+    killStillRunning(supervisor, pidIn(childPidFile));
+    supervisor = undefined;
+    const left = pidIn(leftPidFile);
+    if (left !== undefined) killIfRunning(left);
+  });
+
+  it('publishes it whole while a process the child left running holds the child\'s stdout, its one wait run out', async () => {
+    const { run, grace } = await runLeaving('stdout', 0);
 
     expect(run.status, run.stderr).toBe(0);
     expect(rowsReported(run)).toBe(LARGE_ROWS);
     expect(run.stderr).toBe('line from the process left running\n');
-    expect(answeredAfterMs).toBeLessThan(2 * __internal.OUTPUT_GRACE_AFTER_EXIT_MS);
+    expect(grace).toBe('started\nfired\n');
   });
 
-  it('publishes it whole, without that wait, while such a process holds none of the child\'s streams', async () => {
-    leftFile = safePath.join(scratch(), 'left-nothing.json');
-    const { run, answeredAfterMs } = await runLeaving(project, leftFile, 'nothing');
+  it('publishes it whole, that wait never run out, while such a process holds none of the child\'s streams', async () => {
+    const { run, grace } = await runLeaving('nothing', LEFT_RUNNING_MS / 4);
 
     expect(run.status, run.stderr).toBe(0);
     expect(rowsReported(run)).toBe(LARGE_ROWS);
-    expect(answeredAfterMs).toBeLessThan(__internal.OUTPUT_GRACE_AFTER_EXIT_MS);
+    expect(grace).toBe('started\n');
   });
 
   it('publishes it whole beside something else on the child\'s stdout, the rest on stderr', async () => {
-    const run = await supervisedLargeQuery(project, STRAY_PRELOAD, {});
+    const run = await supervisedLargeQuery([STRAY_PRELOAD], {});
 
     expect(run.status, run.stderr).toBe(0);
     expectStrayOnStderr(run);

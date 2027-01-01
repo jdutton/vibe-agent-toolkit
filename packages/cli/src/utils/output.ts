@@ -3,7 +3,8 @@
  * YAML output on stdout, logs on stderr
  */
 
-import { STANDARD_OUTPUT, writeOutput } from '@vibe-agent-toolkit/utils/process';
+import { isBrokenPipeError } from '@vibe-agent-toolkit/utils';
+import { STANDARD_ERROR, STANDARD_OUTPUT, writeOutput } from '@vibe-agent-toolkit/utils/process';
 import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 
 /**
@@ -18,6 +19,32 @@ import * as yaml from '@vibe-agent-toolkit/utils/yaml';
  */
 export function writeStdoutSync(content: string): void {
   writeOutput(STANDARD_OUTPUT, Buffer.from(content, 'utf8'));
+}
+
+/**
+ * Run a synchronous write, and let it go when its reader is gone (`... | head -1`): nobody is left to
+ * say it to, and the run ends on its own code. Any other failure is thrown.
+ *
+ * @param write - The write
+ * @throws What `write` throws, unless it is a broken pipe
+ */
+export function unlessReaderGone(write: () => void): void {
+  try {
+    write();
+  } catch (error) {
+    if (!isBrokenPipeError(error)) throw error;
+  }
+}
+
+/**
+ * Pass what a supervised child wrote on to this process's stderr. Synchronously: a stream says that
+ * its reader is gone in an event of its own, which would end this process before it published.
+ *
+ * @param bytes - What the child wrote
+ * @throws What the write throws, unless the reader is gone
+ */
+export function passToStderr(bytes: Uint8Array): void {
+  unlessReaderGone(() => { writeOutput(STANDARD_ERROR, bytes); });
 }
 
 /**

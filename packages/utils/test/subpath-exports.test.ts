@@ -203,6 +203,7 @@ const PROCESS_EXPORTS = [
   'CommandExecutionError',
   'REPEAT_SIGNAL_WINDOW_MS',
   'REPORT_OUTPUT',
+  'STANDARD_ERROR',
   'STANDARD_OUTPUT',
   'TERMINATING_SIGNALS',
   'applyDeclaredEnv',

@@ -77,6 +77,7 @@ import { silencesOf } from '../../utils/few-files.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
 import { createLogger, type Logger } from '../../utils/logger.js';
 import { EVERY_NOTICE, type NoticeAudience, withNoticeAudience } from '../../utils/operator-notices.js';
+import { passToStderr } from '../../utils/output.js';
 import { assertDirectoryArgument, projectRootOrLoudCwd, projectRootOrNull } from '../../utils/project-root-policy.js';
 import { filesReadFor, mapsField, type PrintedSink, reachIn, resourcesIn, unusedMapFindings } from '../../utils/projection-maps.js';
 import {
@@ -1536,7 +1537,7 @@ async function overlappedCheckRun(
   run: OverlappedRun,
   options: CheckRun,
 ): Promise<SupervisedEnding<CheckReport>> {
-  const { value, leftover } = await run.atTurn((chunk) => process.stderr.write(chunk));
+  const { value, leftover } = await run.atTurn(passToStderr);
   return withLeftover(checkEndingOf(value, options), leftover);
 }
 

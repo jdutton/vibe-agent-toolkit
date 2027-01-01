@@ -29,7 +29,7 @@ import {
   type Report,
   type ValidationIssue,
 } from '@vibe-agent-toolkit/schema';
-import { isBrokenPipeError, isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
+import { isFsFaultError, suppressedFaultsOf } from '@vibe-agent-toolkit/utils';
 import { TREE_CLEANUP_INCOMPLETE_CODE, writeFileSync, type TreeChangeWarning } from '@vibe-agent-toolkit/utils/io';
 import { REPORT_OUTPUT, writeOutput } from '@vibe-agent-toolkit/utils/process';
 import { parse as parseYaml } from '@vibe-agent-toolkit/utils/yaml';
@@ -48,7 +48,7 @@ import {
 import { errorMessageOf, refusalCodeOf, withFsFaultRemedy } from './command-refusal.js';
 import { debugDiagnosticsEnabled } from './debug-diagnostics.js';
 import { formatFindingLine, isLeftover, reportFindings, reportLeftovers } from './issue-rendering.js';
-import { renderYamlDocument, writeStdoutSync } from './output.js';
+import { renderYamlDocument, unlessReaderGone, writeStdoutSync } from './output.js';
 import { findingsAddedByRunIntegrity, withRunIntegrity } from './run-integrity.js';
 import { hideTypedUrlSecrets } from './typed-urls.js';
 
@@ -85,9 +85,8 @@ function publish(text: string): void {
     return;
   }
   try {
-    writeOutput(REPORT_OUTPUT, Buffer.from(text, 'utf8'));
+    unlessReaderGone(() => { writeOutput(REPORT_OUTPUT, Buffer.from(text, 'utf8')); });
   } catch (error) {
-    if (isBrokenPipeError(error)) return;
     writeStderrLine(`This run's report could not be handed to the process supervising it: ${errorMessageOf(error)}`);
     process.exit(ExitCode.ERROR);
   }
@@ -442,13 +441,9 @@ export function readForwardedDocument(verb: ReportVerb, text: string, format: Ex
 export function endWithForwardedDocument(document: ForwardedDocument): never {
   announceErrorOf(document.report);
   if (!supervised) reportLeftovers(document.report.findings, writeStderrLine);
-  try {
-    writeStdoutSync(document.text);
-  } catch (error) {
-    // 🔑 The reader is gone (`... | head -1`): end silently on the document's code, as a document
-    // written through the stream does, never as a refusal of a run that finished.
-    if (!isBrokenPipeError(error)) throw error;
-  }
+  // 🔑 With its reader gone: silently on the document's code, as a document written through the
+  // stream ends, never as a refusal of a run that finished.
+  unlessReaderGone(() => { writeStdoutSync(document.text); });
   process.exit(exitCodeForReport(document.report));
 }
 

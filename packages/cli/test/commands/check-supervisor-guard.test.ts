@@ -537,7 +537,7 @@ describe('the child\'s death is its exit, not its close', () => {
       // Released at exit: every handler gone, with `close` never emitted.
       expect(listenerCounts()).toStrictEqual(baseline);
       await vi.advanceTimersByTimeAsync(__internal.OUTPUT_GRACE_AFTER_EXIT_MS);
-      // Exit 3 with nothing on stdout: the silent completion, read as the death it is.
+      // Exit 3 with nothing published: the silent completion, read as the death it is.
       await expect(run).resolves.toMatchObject({ outcome: 'abnormal', death: { kind: 'no-output', code: 3 } });
       expect(child.kill).not.toHaveBeenCalled();
     } finally {

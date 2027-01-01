@@ -179,6 +179,7 @@ import {
 } from '../../utils/document-writer.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
 import { isSupervisedChild } from '../../utils/operator-notices.js';
+import { passToStderr } from '../../utils/output.js';
 import { resolveVatBinPath } from '../../utils/vat-bin-path.js';
 
 import type { UnitInFlight } from './check-progress.js';
@@ -988,7 +989,7 @@ export async function superviseRun(options: {
 
   const chunks: Buffer[] = [];
   reportOf(child)?.on('data', (chunk: Buffer) => chunks.push(chunk));
-  const stray = options.stderr === 'inherit' ? (chunk: Buffer): unknown => process.stderr.write(chunk) : options.stderr.stray;
+  const stray = options.stderr === 'inherit' ? passToStderr : options.stderr.stray;
   child.stdout?.on('data', stray);
 
   let exited = false;

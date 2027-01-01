@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import type * as UtilsModule from '@vibe-agent-toolkit/utils/io';
 import type * as ProcessModule from '@vibe-agent-toolkit/utils/process';
+import { STANDARD_ERROR, STANDARD_OUTPUT } from '@vibe-agent-toolkit/utils/process';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import { __internal } from '../../src/commands/resources/check-supervisor.js';
@@ -362,14 +363,17 @@ describe('startOverlappedSupervision', () => {
   });
 
   it('shows nothing a child wrote, to its stdout or its stderr, when abandoned', async () => {
-    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const outputs = [process.stdout, process.stderr].map((output) => vi.spyOn(output, 'write').mockImplementation(() => true));
+    const synchronous = vi.spyOn(nodeFs, 'writeSync');
     try {
       const run = await startArmed('quick');
       await run.exited;
       await run.abandon();
-      expect(stderr).not.toHaveBeenCalled();
+      for (const output of outputs) expect(output).not.toHaveBeenCalled();
+      expect(synchronous.mock.calls.filter(([output]) => output === STANDARD_OUTPUT || output === STANDARD_ERROR)).toEqual([]);
     } finally {
-      stderr.mockRestore();
+      synchronous.mockRestore();
+      for (const output of outputs) output.mockRestore();
     }
   });
 

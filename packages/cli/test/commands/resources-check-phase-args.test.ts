@@ -17,11 +17,15 @@
  * the root, so a dropped operand would go unnoticed there. This argv is the pin.
  */
 
+import nodeFs from 'node:fs';
+
 import type { Report, ValidationIssue, ValidationIssueCode } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
+import { STANDARD_ERROR } from '@vibe-agent-toolkit/utils/process';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as SupervisorModule from '../../src/commands/resources/check-supervisor.js';
+import type { OverlappedRun } from '../../src/commands/resources/overlapped-supervision.js';
 import { NO_COLUMNS } from '../helpers/no-columns.js';
 import { captureProcessExit } from '../test-doubles.js';
 
@@ -156,6 +160,40 @@ describe('runResourcesCheckPhase — the child\'s findings on this process\'s st
 
     expect(stderr).not.toContain('[CUSTOM:warn-a]');
     expect(stderr).toContain('1 warning/info finding(s) not shown');
+  });
+});
+
+describe('runResourcesCheckPhase — what an overlapped child wrote, at its turn', () => {
+  it('goes to stderr, and the child\'s report is the phase\'s with nobody left to read it', async () => {
+    const report = forwarded.report;
+    if (report === undefined) throw new Error('the forwarded report was not built yet');
+    const written = vi.spyOn(nodeFs, 'writeSync').mockImplementation(() => {
+      throw Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' });
+    });
+    const wrote = Buffer.from('stray\n');
+    const run: OverlappedRun = {
+      exited: Promise.resolve(),
+      abandon: () => Promise.resolve(),
+      atTurn: (write) => {
+        write(wrote);
+        return Promise.resolve({
+          value: { outcome: 'completed', document: { text: JSON.stringify(report), report } },
+          leftover: undefined,
+          stderrBytesAtTurn: 0,
+        });
+      },
+    };
+    let published: unknown;
+    try {
+      await captureProcessExit(async () => {
+        published = await runResourcesCheckPhase({ root: ROOT, debug: false, verbose: false, base: undefined, decision: Promise.resolve({ mode: 'overlapped', run }) });
+      });
+      expect(written.mock.calls).toEqual([[STANDARD_ERROR, wrote, 0, wrote.length]]);
+    } finally {
+      written.mockRestore();
+    }
+
+    expect(published).toMatchObject({ report });
   });
 });
 

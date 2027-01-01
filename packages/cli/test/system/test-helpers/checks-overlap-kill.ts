@@ -106,7 +106,7 @@ export function warmBudgetSeconds(fixture: OverlapFixture): number {
     rmSync(fixture.cache, { recursive: true, force: true });
     cpSync(fixture.seeded, fixture.cache, { recursive: true });
     return vat(fixture.project, ['resources', 'check', '--budget', '0'], { [VAT_CACHE_DIR_ENV]: fixture.cache }).elapsedMs;
-  }).budgetSeconds;
+  }, undefined).budgetSeconds;
 }
 
 /**

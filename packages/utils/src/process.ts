@@ -40,7 +40,7 @@ export {
   whenStandardInputEnds,
   writeOutput,
 } from './io/process/primitives.js';
-export { REPORT_OUTPUT, STANDARD_OUTPUT } from './io/process/output-descriptors.js';
+export { REPORT_OUTPUT, STANDARD_ERROR, STANDARD_OUTPUT } from './io/process/output-descriptors.js';
 export { openAhead, type OpensAhead } from './io/fs/open-ahead.js';
 
 export {

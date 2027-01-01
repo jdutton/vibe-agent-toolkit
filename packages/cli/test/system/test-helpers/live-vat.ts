@@ -139,7 +139,7 @@ export async function pidWrittenTo(file: string): Promise<number> {
  * @param supervisor - The supervising `vat`, when the case started one
  * @param child - The checks child's pid, when the case read one
  */
-export function killStillRunning(supervisor: LiveVat | undefined, child: number | undefined): void {
+export function killStillRunning(supervisor: Pick<LiveVat, 'process'> | undefined, child: number | undefined): void {
   if (supervisor?.process.exitCode === null && supervisor.process.signalCode === null) {
     supervisor.process.kill('SIGKILL');
   }
@@ -152,7 +152,7 @@ export function killStillRunning(supervisor: LiveVat | undefined, child: number 
  *
  * @param pid - One of this test's own processes
  */
-function killIfRunning(pid: number): void {
+export function killIfRunning(pid: number): void {
   if (!alive(pid)) return;
   try {
     process.kill(pid, 'SIGKILL');
@@ -163,7 +163,7 @@ function killIfRunning(pid: number): void {
 
 /**
  * Assert how a checks child ended once its supervisor was SIGKILLed — call it once the child is gone.
- * `trace` is the file the child's preload appends `published` (on its first stdout write) and
+ * `trace` is the file the child's preload appends `published` (on its first write to its report's pipe) and
  * `exit:<code>` (in its `exit` handler) to.
  *
  * - **POSIX**: nothing kills the child, so it ends ITSELF on reading end-of-file on the stdin pipe

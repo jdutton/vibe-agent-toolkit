@@ -8,7 +8,7 @@
  * `Atomics.wait` the way a slow statement blocks the thread) while the supervisor is SIGKILLed.
  *
  * What holds, and what `vat resources check --help` says: on POSIX, once that check returns, the
- * child ends — its one stderr line, exit 2 — and it publishes NOTHING: no document reaches stdout.
+ * child ends — its one stderr line, exit 2 — and it publishes NOTHING: no document reaches its report's pipe.
  * On Windows the supervisor's `TerminateProcess` closes libuv's kill-on-close job object, and the
  * OS terminates the child, as a rule mid-check, gone within the bound. The job and the pipe close in
  * no promised order, so the same ending, whole or cut off, is allowed there; publishing never is
@@ -43,6 +43,25 @@ const scratch = useScratchTmpdir('vat-scratch-checks-orphan-loop-');
  */
 const ORPHAN_BOUND_MS = 5000;
 
+/** Where one held child says what it did, and how it is let go. */
+interface HeldFiles {
+  readonly pid: string;
+  readonly trace: string;
+  readonly release: string;
+}
+
+/** Start `vat resources check` over `dir`, its child held inside its first check until `release` exists. */
+function startHeld(name: string): { running: LiveVat; files: HeldFiles } {
+  const at = (what: string): string => safePath.join(scratch(), `${name}.${what}`);
+  const files = { pid: at('pid'), trace: at('trace'), release: at('release') };
+  const running = startVat(dir, ['resources', 'check', '--budget', '600'], {
+    nodeOptions: [preload('child-only-slow-check.mjs')],
+    env: { TEST_CHILD_PID_FILE: files.pid, TEST_CHILD_TRACE_FILE: files.trace, TEST_CHILD_RELEASE_FILE: files.release },
+  });
+  supervisor = running;
+  return { running, files };
+}
+
 let dir: string;
 let supervisor: LiveVat | undefined;
 let child: number | undefined;
@@ -63,16 +82,17 @@ describe('a checks child orphaned inside a check', () => {
     cleanupTestTempDir(dir);
   });
 
+  it('the same child, its supervisor alive, is seen to publish and exit 0', async () => {
+    const { running, files } = startHeld('healthy');
+    fs.writeFileSync(files.release, '', 'utf-8');
+
+    expect((await running.ended).code, running.stderr()).toBe(0);
+    expect(fs.readFileSync(files.trace, 'utf-8')).toBe('published\nexit:0\n');
+  });
+
   it('ends itself once the check returns: its one line, exit 2, and nothing published', async () => {
-    const pidFile = safePath.join(scratch(), 'child.pid');
-    const trace = safePath.join(scratch(), 'child.trace');
-    const release = safePath.join(scratch(), 'child.release');
-    const running = startVat(dir, ['resources', 'check', '--budget', '600'], {
-      nodeOptions: [preload('child-only-slow-check.mjs')],
-      env: { TEST_CHILD_PID_FILE: pidFile, TEST_CHILD_TRACE_FILE: trace, TEST_CHILD_RELEASE_FILE: release },
-    });
-    supervisor = running;
-    child = await pidWrittenTo(pidFile);
+    const { running, files } = startHeld('orphaned');
+    child = await pidWrittenTo(files.pid);
     const childPid = child;
     // The positive control: the child is held inside its check now, and stays held until released.
     expect(alive(childPid)).toBe(true);
@@ -81,10 +101,10 @@ describe('a checks child orphaned inside a check', () => {
 
     await running.ended;
     // Only now does the held check return — however long the kill took to land.
-    fs.writeFileSync(release, '', 'utf-8');
+    fs.writeFileSync(files.release, '', 'utf-8');
     // The bound FIRST, from the release — before anything waits on the child.
     expect(await childEndedWithin(ORPHAN_BOUND_MS, running, childPid), running.stderr()).toBe(true);
     // Its own ending, unpublished; on Windows the job object may have cut it off, or come first.
-    await expectOrphanedChildEnding(running, trace);
+    await expectOrphanedChildEnding(running, files.trace);
   });
 });
