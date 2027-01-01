@@ -319,12 +319,15 @@ describe('the files of a program', () => {
     expect(openHere({ 'a.json': '{', [ENTRY_FILE]: reading(() => 1, { './a.json': 'a.json' }) }).raw()).toStrictEqual(problem('It is not valid JSON', 'a.json'));
   });
 
-  it('run afresh for every file mapped', () => {
-    const here = openHere({ [ENTRY_FILE]: defining(() => {
+  it('run afresh for every file mapped, the imported ones too', () => {
+    const lib = { *code() { const mapped: string[] = []; yield { mapped: () => mapped }; }, exports: [['mapped', { path: 'lib.ts', as: 'mapped' }]] as const };
+    const entry = defining((given: Record<string, Record<string, unknown>>) => {
       const mapped: string[] = [];
-      return { map: ({ text }: { text: string }) => ({ answers: [{ value: mapped.push(text) }] }) };
-    }) });
-    expect([here.raw(), here.raw()]).toStrictEqual([answers({ value: 1 }), answers({ value: 1 })]);
+      const imported = given['./lib']?.['mapped'] as string[];
+      return { map: ({ text }: { text: string }) => ({ answers: [{ value: `${String(mapped.push(text))} ${String(imported.push(text))}` }] }) };
+    });
+    const here = openHere({ 'lib.ts': lib, [ENTRY_FILE]: { ...entry, imports: { './lib': 'lib.ts' } } });
+    expect([here.raw(), here.raw()]).toStrictEqual([answers({ value: '1 1' }), answers({ value: '1 1' })]);
   });
 });
 
@@ -348,9 +351,8 @@ describe('what a module prints', () => {
 
   it('is a line for each call, by any method, and is handed over once', () => {
     const here = mapHere(() => null);
-    here.global.console.warn('a', 1);
-    here.global.console.error('b');
-    expect([here.printed(), here.printed()]).toStrictEqual([['a 1', 'b'], []]);
+    for (const method of ['debug', 'error', 'info', 'log', 'warn'] as const) here.global.console[method](method, 1);
+    expect([here.printed(), here.printed()]).toStrictEqual([['debug 1', 'error 1', 'info 1', 'log 1', 'warn 1'], []]);
   });
 
   it('ends at twenty containers deep', () => {

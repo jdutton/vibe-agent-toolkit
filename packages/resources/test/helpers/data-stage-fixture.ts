@@ -151,6 +151,25 @@ export function extractorOf(
   };
 }
 
+/**
+ * {@link extractorOf} that extracts each text once, for a file that runs the stage over the same files many times and
+ * judges what is made of their rows, not the extraction.
+ *
+ * @returns The extractor, as every run of the file shares it
+ */
+export function rememberingExtractor(): DataStageInput['extractor'] {
+  const extractor = extractorOf();
+  const known = new Map<string, ReturnType<typeof extractor.rowSets>>();
+  return {
+    rowSets: (job, input, ...rest) => {
+      const key = JSON.stringify([job, input.decoding, input.content]);
+      const rows = known.get(key) ?? extractor.rowSets(job, input, ...rest);
+      known.set(key, rows);
+      return rows;
+    },
+  };
+}
+
 /** What {@link stage} takes beside the files. */
 export interface StageOptions {
   readonly demand?: RowSetDemand;

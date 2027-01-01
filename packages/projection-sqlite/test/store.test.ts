@@ -89,11 +89,17 @@ let directory: string;
 let store: FactStore;
 
 const emptyStoreDirectory = emptyStoreDirectories();
+/** The engine's own, whatever a test puts in its place. */
+const exec = Reflect.get(DatabaseSync.prototype, 'exec') as DatabaseSync['exec'];
 
 beforeEach(() => {
   directory = emptyStoreDirectory(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-'));
   // An eviction pauses for another run's write, and there is none here: `write-lock-share.integration.test.ts` holds the pause.
   vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+  // A store waits for the disk so that a power cut loses little, and no test here cuts the power: that wait is most of this file where the disk is slow.
+  vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
+    exec.call(this, sql === 'PRAGMA synchronous = NORMAL' ? 'PRAGMA synchronous = OFF' : sql);
+  });
 });
 
 /** Opens {@link store} on {@link directory} for each test of the calling `describe`: first in it, and only where a test uses it. */
@@ -1984,7 +1990,6 @@ function refusedSwitch(into: string, busyTimeoutMs: number): { readonly failure:
     now += milliseconds ?? 0;
     return 'timed-out';
   });
-  const exec = Reflect.get(DatabaseSync.prototype, 'exec') as DatabaseSync['exec'];
   vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
     patience = Number(/busy_timeout = (\d+)/u.exec(sql)?.[1] ?? patience);
     if (sql !== 'PRAGMA journal_mode = WAL') {

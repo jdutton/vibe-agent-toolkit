@@ -148,6 +148,12 @@ describe('the files a change touched', () => {
 
 describe('a diff that fails in a partial clone', () => {
   const FAILED = { [DIFF]: { stderr: 'fatal: unable to read' } };
+  /** Expects git's own words for why, and nothing of a partial clone. */
+  const expectFailedDiffAlone = (): void => {
+    const result = changed(FAILED);
+    expectRefused(result, 'repository', 'git diff-tree failed', 'unable to read');
+    expect(result).not.toMatchObject({ reason: expect.stringContaining('partial clone') as string });
+  };
 
   it.each([[{ [PARTIAL]: 'origin' }], [{ [PROMISOR]: 'remote.origin.promisor true' }]])('says to fetch what is not there: %j', (clone) => {
     expectRefused(changed({ ...FAILED, ...clone }), 'repository', 'unable to read', 'This is a partial clone', 'git fetch --refetch');
@@ -155,9 +161,10 @@ describe('a diff that fails in a partial clone', () => {
 
   it('does not say so of a whole one, nor where git does not say', () => {
     expect(isPartialClone(ROOT)).toBe(false);
+    expectFailedDiffAlone();
     fake.git.set(PROMISOR, { status: 128, stderr: 'fatal: bad config' });
     expect(isPartialClone(ROOT)).toBeUndefined();
-    expect(changed(FAILED)).not.toMatchObject({ reason: expect.stringContaining('partial clone') as string });
+    expectFailedDiffAlone();
   });
 });
 
@@ -192,7 +199,7 @@ describe('a shallow clone', () => {
 
 describe('a file that git is told not to read', () => {
   it('hides nothing when it is only assumed unchanged, or is on disk and no folder is collapsed', () => {
-    expect(changed({ [FLAGS]: 'h a.md\0S b.md\0', [COLLAPSED]: '100644 1 0\tb.md\0' })).toStrictEqual(ANSWERED);
+    expect(changed({ [FLAGS]: 'h gone.md\0S b.md\0', [COLLAPSED]: '100644 1 0\tb.md\0' })).toStrictEqual(ANSWERED);
   });
 
   it.each<readonly [string, Record<string, Answer>, readonly string[]]>([

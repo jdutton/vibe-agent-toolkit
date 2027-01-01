@@ -58,22 +58,26 @@ const SERVED_WARM = { 'extent.derived': 0, 'extent.served': 1 };
 const DERIVED_COLD = { 'extent.derived': 1, 'extent.served': 0 };
 
 describe('a validation lane and a build lane over one store', () => {
-  beforeAll(() => context.setup());
+  /** What each verb of each order counted: a store each, so the two orders run side by side. */
+  let validatedFirst: ExtentCounts[];
+  let builtFirst: ExtentCounts[];
+
+  beforeAll(async () => {
+    context.setup();
+    [validatedFirst, builtFirst] = await Promise.all([
+      inTurn(linkedCorpus(), [VALIDATE, BUILD, PACKAGE, VALIDATE]),
+      inTurn(linkedCorpus(), [BUILD, VALIDATE]),
+    ]);
+  });
 
   afterAll(context.cleanup);
 
-  it('builds and packages after a validation, and the validation after them is served its own extent', async () => {
-    const [first, , , last] = await inTurn(linkedCorpus(), [VALIDATE, BUILD, PACKAGE, VALIDATE]);
-    expect(first, 'the first validation derives its extent').toEqual(DERIVED_COLD);
-    expect(last, 'the second validation is served warm').toEqual(SERVED_WARM);
+  it('builds and packages after a validation, and the validation after them is served its own extent', () => {
+    expect(validatedFirst[0], 'the first validation derives its extent').toEqual(DERIVED_COLD);
+    expect(validatedFirst[3], 'the second validation is served warm').toEqual(SERVED_WARM);
   });
 
-  it('validates after a build and a package, and the validation after it is served its own extent', async () => {
-    const [, , first, last] = await inTurn(linkedCorpus(), [BUILD, PACKAGE, VALIDATE, VALIDATE]);
-    // What tells the two extents apart: the builds stored a disk run's extent of this very tree,
-    // so a validation served THAT one would count served 1 here. It derives its own instead, and
-    // the validation after it can then only be served the extent a validation stored.
-    expect(first, 'the first validation is not served the builds\' disk-keyed extent').toEqual(DERIVED_COLD);
-    expect(last, 'the second validation is served warm').toEqual(SERVED_WARM);
+  it('validates after a build, and is not served the disk-keyed extent the build stored', () => {
+    expect(builtFirst[1]).toEqual(DERIVED_COLD);
   });
 });

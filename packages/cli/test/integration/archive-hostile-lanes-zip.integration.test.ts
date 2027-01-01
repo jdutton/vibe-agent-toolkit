@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveSkillSource } from '@vibe-agent-toolkit/agent-skills';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { type ArchiveFixtureEntry, entryHoldingMoreThanDeclared, tempDirTracker, withUnlistedLocalEntry, zipFixture } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { installFromLocal } from '../../src/commands/claude/org/skills.js';
 import { createPluginCommand } from '../../src/commands/claude/plugin/index.js';
@@ -21,7 +21,7 @@ import { createSkillsCommand } from '../../src/commands/skills/index.js';
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { skillMd } from '../fault-matrix/cases/tree-files.js';
 import { archiveLane } from '../helpers/archive-lane-registry.js';
-import { type ArchiveLane, describeHostileArchiveLanes, LANE_SKILL, orgLane, runOnArchive, skillZip } from '../helpers/archive-lanes.js';
+import { type ArchiveLane, caseRoots, describeHostileArchiveLanes, LANE_SKILL, orgLane, runOnArchive, skillZip } from '../helpers/archive-lanes.js';
 import { recordingLogger } from '../helpers/upload-logger.js';
 
 const LANES: readonly ArchiveLane[] = [
@@ -63,11 +63,7 @@ describe('a url: skill source whose ZIP member holds more than it declares', () 
 
 // --- the one layout rule ----------------------------------------------------------------------
 
-const scratch = tempDirTracker('vat-skill-zip-layout-');
-afterEach(() => {
-  vi.unstubAllEnvs();
-  scratch.cleanupAll();
-});
+const createRoot = caseRoots('vat-skill-zip-layout-');
 
 const SKILL: ArchiveFixtureEntry = { name: 'SKILL.md', data: skillMd(LANE_SKILL) };
 const under = (folder: string): ArchiveFixtureEntry => ({ name: `${folder}/SKILL.md`, data: skillMd(LANE_SKILL) });
@@ -94,7 +90,7 @@ describe.each(LANES)('what macOS adds to a skill is left out — $name', (lane) 
     ['SKILL.md at the top level', [SKILL, DEEP_STORE, ...HOST_ADDED]],
     ['the skill in its one top-level folder', [under(LANE_SKILL), { ...DEEP_STORE, name: `${LANE_SKILL}/${DEEP_STORE.name}` }, ...HOST_ADDED]],
   ] as const)('%s', async (_what, entries) => {
-    const { outcome, homeChanges } = await runOnArchive(scratch.create(), lane, { fileName: `${LANE_SKILL}.zip`, bytes: zipFixture(entries) });
+    const { outcome, homeChanges } = await runOnArchive(createRoot(), lane, { fileName: `${LANE_SKILL}.zip`, bytes: zipFixture(entries) });
 
     expect(outcome.exitCode ?? 0, outcome.message).toBe(0);
     const carried = 'sent' in lane ? (lane.sent() ?? Buffer.alloc(0)).toString('latin1') : homeChanges.join('\n');
@@ -107,7 +103,7 @@ describe.each(LANES)('what macOS adds to a skill is left out — $name', (lane) 
 
 describe.each(LANES)('the skill ZIP layout rule — $name', (lane) => {
   it.each(LAYOUTS)('%s', async (_what, entries, taken) => {
-    const { outcome, homeChanges } = await runOnArchive(scratch.create(), lane, { fileName: `${LANE_SKILL}.zip`, bytes: zipFixture(entries) });
+    const { outcome, homeChanges } = await runOnArchive(createRoot(), lane, { fileName: `${LANE_SKILL}.zip`, bytes: zipFixture(entries) });
     const landed = 'landed' in lane ? lane.landed() : homeChanges.some((change) => change.includes(`${LANE_SKILL}/SKILL.md`));
 
     if (taken) {
@@ -131,7 +127,7 @@ describe.each(LANES.filter((lane) => 'sent' in lane))('what is sent is what was 
     // The control: the operator's bytes do carry it.
     expect(bytes.toString('latin1')).toContain('evals/answers.json');
 
-    const { outcome } = await runOnArchive(scratch.create(), lane, { fileName: `${LANE_SKILL}.zip`, bytes });
+    const { outcome } = await runOnArchive(createRoot(), lane, { fileName: `${LANE_SKILL}.zip`, bytes });
 
     expect(outcome.exitCode ?? 0, outcome.message).toBe(0);
     const sent = ('sent' in lane ? lane.sent() : undefined)?.toString('latin1') ?? '';

@@ -12,7 +12,7 @@
  * does not hold is refused here.
  */
 
-import { copyFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 
 import type { OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -20,7 +20,7 @@ import { ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { type ArchiveFixtureEntry, diffSnapshots, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, type HostileArchiveRow, snapshotTree, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { packNpmPackage } from '../../src/commands/claude/plugin/npm-pack.js';
 import { errorMessageOf, refusalCodeOf } from '../../src/utils/command-refusal.js';
@@ -173,6 +173,27 @@ export async function runOnArchive(
 }
 
 /**
+ * A case root for each test, made when it asks and gone after it, always at one path. A run that reads a skill parses it
+ * on a thread, which is kept for the next run of the same environment, and the environment names the case root.
+ *
+ * @returns What makes the root of the test that calls it, once
+ */
+export function caseRoots(prefix: string): () => string {
+  const scratch = tempDirTracker(prefix);
+  let root: string | undefined;
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    if (root !== undefined) rmSync(root, { recursive: true, force: true });
+  });
+  afterAll(() => scratch.cleanupAll());
+  return () => {
+    if (root === undefined) root = scratch.create();
+    else mkdirSyncReal(root);
+    return root;
+  };
+}
+
+/**
  * Register, for each lane, the positive control and one test per hostile row its format can express.
  *
  * @param prefix - The suite's temp-directory prefix, so a leaked directory names it
@@ -181,13 +202,9 @@ export async function runOnArchive(
 export function describeHostileArchiveLanes(prefix: string, lanes: readonly ArchiveLane[]): void {
   const unknown = lanes.filter((lane) => !ARCHIVE_LANE_NAMES.has(lane.name)).map((lane) => lane.name);
   if (unknown.length > 0) throw new Error(`describeHostileArchiveLanes: ${unknown.join(', ')} is not a lane ARCHIVE_READ_SITES names — register its call site in archive-lane-registry.ts`);
-  const scratch = tempDirTracker(prefix);
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    scratch.cleanupAll();
-  });
+  const createRoot = caseRoots(prefix);
   const run = (lane: ArchiveLane, row: HostileArchiveRow): Promise<LaneRun> =>
-    runOnArchive(scratch.create(), lane, { fileName: lane.format === 'zip' ? `${LANE_SKILL}.zip` : 'fx-pkg-1.0.0.tgz', bytes: hostileArchive(row, lane.archive(row)) });
+    runOnArchive(createRoot(), lane, { fileName: lane.format === 'zip' ? `${LANE_SKILL}.zip` : 'fx-pkg-1.0.0.tgz', bytes: hostileArchive(row, lane.archive(row)) });
 
   describe.each(lanes)('$name', (lane) => {
     // The positive control: the SAME archive without the hostile entries installs, so a refusal below is the row's.

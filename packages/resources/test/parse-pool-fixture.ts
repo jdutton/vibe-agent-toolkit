@@ -43,8 +43,12 @@ export interface FakePoolBehaviour {
    * argument.
    */
   failWith?: (content: string) => Error | undefined;
-  /** Answer in reverse dispatch order, so completion order ≠ emission order. */
-  reverseCompletion?: boolean;
+  /**
+   * Answer in reverse dispatch order, so completion order ≠ emission order: how many documents the
+   * fixture dispatches. Each waits one {@link COMPLETION_STEP_MS} less than the one before it, down to
+   * one, so one document more could no longer answer before the rest, and throws.
+   */
+  reverseCompletion?: number;
   /**
    * Answer with empty facts instead of running the real parser.
    *
@@ -89,19 +93,6 @@ const FAKE_LOAD_MS = 700;
 const COMPLETION_STEP_MS = 4;
 
 /**
- * How far the reversed ladder counts down from.
- *
- * Larger than the fixtures that care about completion order (the widest
- * dispatches eleven), so the first document dispatched is the last to answer.
- * A reversed fixture that dispatches this many documents throws: from here the
- * delays stop falling, so its later documents would answer in dispatch order
- * and an order assertion over them would pass for the wrong reason. No higher
- * than it needs to be: every reversed fixture's first document waits the whole
- * ladder, on every test that uses one.
- */
-const LADDER_TOP = 16;
-
-/**
  * Pause, so a fake pool can answer out of dispatch order.
  *
  * @param ms - How long to wait
@@ -141,10 +132,9 @@ export function fakePool(
     ): Promise<ParseResult> => {
       record.calls += 1;
       const dispatchIndex = record.calls;
-      if (behaviour.reverseCompletion === true && dispatchIndex >= LADDER_TOP) {
-        throw new Error(
-          `fakePool: reverseCompletion dispatched document ${String(dispatchIndex)}, past the ladder (${String(LADDER_TOP)}); its order is no longer reversed. Raise LADDER_TOP.`,
-        );
+      const reversed = behaviour.reverseCompletion;
+      if (reversed !== undefined && dispatchIndex > reversed) {
+        throw new Error(`fakePool: reverseCompletion dispatched document ${String(dispatchIndex)}, of ${String(reversed)} the fixture stated; its order is no longer reversed.`);
       }
       record.inFlight += 1;
       record.maxInFlight = Math.max(record.maxInFlight, record.inFlight);
@@ -152,11 +142,7 @@ export function fakePool(
         // Always a real timer, never a bare microtask: a fake that answered
         // without yielding to the loop would show `maxInFlight === 1` however
         // wide the fan-out was, and every order assertion would be vacuous.
-        await delay(
-          behaviour.reverseCompletion === true
-            ? (LADDER_TOP - dispatchIndex) * COMPLETION_STEP_MS
-            : 1,
-        );
+        await delay(reversed === undefined ? 1 : (reversed + 1 - dispatchIndex) * COMPLETION_STEP_MS);
         const failure = behaviour.failWith?.(content);
         if (failure !== undefined) throw failure;
         costs[kind].loadMs = FAKE_LOAD_MS;

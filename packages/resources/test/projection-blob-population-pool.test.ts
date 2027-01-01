@@ -224,7 +224,7 @@ describe('the blob stage under a parse pool', () => {
     // The fake pool answers in REVERSE dispatch order. If any `builder.*` call
     // moved into the concurrent half, the rows would land in completion order
     // and this assertion would read the fixture back inside out.
-    const { pool } = fakePool(DOC_COUNT + 2, { reverseCompletion: true });
+    const { pool } = fakePool(DOC_COUNT + 2, { reverseCompletion: DOC_COUNT + 1 });
 
     const { projection } = await derive(pool);
 
@@ -234,8 +234,8 @@ describe('the blob stage under a parse pool', () => {
   });
 
   it('produces the same rows, in the same order, on two runs', async () => {
-    const first = await derive(fakePool(4, { reverseCompletion: true }).pool);
-    const second = await derive(fakePool(4, { reverseCompletion: true }).pool);
+    const first = await derive(fakePool(4, { reverseCompletion: DOC_COUNT + 1 }).pool);
+    const second = await derive(fakePool(4, { reverseCompletion: DOC_COUNT + 1 }).pool);
 
     expect(blobTablesOf(second.projection)).toStrictEqual(blobTablesOf(first.projection));
     expect(second.counts).toStrictEqual(first.counts);
