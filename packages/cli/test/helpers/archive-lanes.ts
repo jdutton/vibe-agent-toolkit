@@ -12,13 +12,13 @@
  * does not hold is refused here.
  */
 
-import { copyFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, writeFileSync } from 'node:fs';
 
 import type { OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { ARCHIVE_LIMITS } from '@vibe-agent-toolkit/utils/archive';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
-import { type ArchiveFixtureEntry, diffSnapshots, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, type HostileArchiveRow, snapshotTree, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { type ArchiveFixtureEntry, diffSnapshots, entryHoldingMoreThanDeclared, hostileArchive, hostileArchiveRows, type HostileArchiveRow, removeTempDir, snapshotTree, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import type { Command } from 'commander';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -183,7 +183,7 @@ export function caseRoots(prefix: string): () => string {
   let root: string | undefined;
   afterEach(() => {
     vi.unstubAllEnvs();
-    if (root !== undefined) rmSync(root, { recursive: true, force: true });
+    if (root !== undefined) removeTempDir(root);
   });
   afterAll(() => scratch.cleanupAll());
   return () => {

@@ -16,7 +16,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -40,6 +40,7 @@ import {
 } from '@vibe-agent-toolkit/resources/testing';
 import { compareCodeUnits, safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, normalizedTmpdir, resolveFromImportMeta } from '@vibe-agent-toolkit/utils/io';
+import { removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { DEFAULT_BLOB_TIER_BUDGET_BYTES, DEFAULT_REDUCE_TIER_BUDGET_BYTES, DEFAULT_ROW_SET_TIER_BUDGET_BYTES, openSqliteFactStore, type SqliteStoreOptions } from '../../src/store.js';
@@ -95,7 +96,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await endWriters();
-  rmSync(directory, { recursive: true, force: true });
+  removeTempDir(directory);
 });
 
 /**
@@ -484,13 +485,13 @@ function killedWriters(cases: Readonly<Record<string, readonly string[]>>): (nam
   // No `afterEach` runs where the hook above failed, so the group ends its own writers.
   afterAll(async () => {
     await endWriters();
-    rmSync(parent, { recursive: true, force: true });
+    removeTempDir(parent);
   });
   return (name) => {
     const result = ended.get(name);
     if (result === undefined) throw new Error(`no writer was started for ${name}`);
     expectKilled(result);
-    rmSync(directory, { recursive: true, force: true });
+    removeTempDir(directory);
     directory = storeOf(name);
   };
 }

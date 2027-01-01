@@ -14,8 +14,7 @@
  * any scale, while nested struct access fails at scale.
  */
 
-import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, inject, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { onnxModelUnreachable } from '../../../rag/test/onnx-model-gate.js';
 import { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
@@ -37,7 +36,7 @@ describe.skipIf(onnxModelUnreachable())('Metadata Filtering with Flattened Schem
     suite.provider = await LanceDBRAGProvider.create({ dbPath: suite.dbPath });
 
     // Generate test resources with diverse metadata for filtering tests
-    // Note: Real embeddings are slow, so we use a moderate number of resources
+    // Note: Real embeddings are slow, so we use few resources: make it fewer before raising the tier's time limit
     // The flattened schema (top-level columns) works at any scale; this test validates
     // the correctness of filtering logic with the new schema structure.
     //
@@ -177,17 +176,5 @@ ${paragraph.repeat(3)}
     console.log(`Found ${unfilteredResult.chunks.length} chunks with ${uniqueTypes.size} unique types`);
 
     console.log('All metadata filtering tests passed!');
-    // 300s, not the 120s this carried, and not because the test got slower.
-    // Indexing runs every chunk through the REAL local embedding model, so its cost
-    // grows with the corpus and with what else the machine is doing: the same run has
-    // taken 97s and over 120s in one hour. A budget with little headroom is not a
-    // timeout, it is a second assertion about the host, and it fails on load
-    // rather than on the behaviour under test. Symptom when it bites: the run
-    // dies mid-index with LanceDB's `Table rag_chunks is closed`, which reads
-    // like a provider defect and is not one.
-    //
-    // ⚠️ This is a ceiling on a REAL HANG, so it is deliberately not unbounded.
-    // If the honest cost ever approaches this, make the corpus smaller or stub
-    // the embedder — do not raise the number again.
-  }, atLeastTierTimeout(inject('tierTestTimeout'), 300_000));
+  });
 });

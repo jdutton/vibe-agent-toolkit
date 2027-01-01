@@ -209,7 +209,7 @@ beforeEach(() => {
 afterEach(() => {
   Object.assign(hooks, { beforeRowSetsWritten: undefined, afterRowSetsWritten: undefined, rowSetBudget: undefined, computing: undefined, privateDirectories: [], privateFailure: undefined, heldBytes: undefined, runtimeDigests: 0, runtimeFailure: undefined, onRunDatabase: undefined });
   vi.unstubAllEnvs();
-  for (const made of [temporary, ownCache]) rmSync(made, { recursive: true, force: true });
+  for (const made of [temporary, ownCache]) removeTempDir(made);
 });
 
 afterAll(() => {

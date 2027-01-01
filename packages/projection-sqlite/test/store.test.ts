@@ -98,7 +98,7 @@ beforeEach(() => {
   vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
   // A store waits for the disk so that a power cut loses little, and no test here cuts the power: that wait is most of this file where the disk is slow.
   vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
-    exec.call(this, sql === 'PRAGMA synchronous = NORMAL' ? 'PRAGMA synchronous = OFF' : sql);
+    exec.call(this, /^PRAGMA synchronous\b/i.test(sql) ? 'PRAGMA synchronous = OFF' : sql);
   });
 });
 
