@@ -16,8 +16,11 @@
  * the child the write end and closes its own copy, so the child and its grandchildren are its only
  * writers. At the turn the parent copies the file from offset 0 as raw bytes, follows it every
  * {@link FOLLOW_INTERVAL_MS} while the child runs, and makes one final read once the run has
- * settled (stdout closed, or the post-exit grace spent), then closes its read end. Grandchild bytes
- * written after that read are not shown.
+ * settled (the child's outputs closed, or the post-exit grace spent), then closes its read end.
+ * Grandchild bytes written after that read are not shown.
+ *
+ * What reached the child's stdout is no part of its report, which has a pipe of its own. It is held in
+ * memory and written beside the stderr at each of those copies; an abandoned run drops both.
  *
  * ## Endings
  *
@@ -67,11 +70,11 @@ export interface OverlappedRun {
    */
   readonly exited: Promise<void>;
   /**
-   * The checks turn: copy the child's stderr so far through `write`, follow it while the child
-   * runs, make the final read once the run settles, then close the scope (guard released,
-   * directory removed). The post-exit stdout grace starts no earlier than this call.
+   * The checks turn: copy what the child wrote to its stderr and stdout so far through `write`,
+   * follow both while the child runs, make the final read once the run settles, then close the scope
+   * (guard released, directory removed). The post-exit grace starts no earlier than this call.
    *
-   * @param write - Where the child's stderr goes, as raw bytes
+   * @param write - Where the child's stderr and stdout go, as raw bytes
    * @returns The recorded ending, with the directory as a `leftover` when the OS would not remove it,
    *   and the bytes the child had written before the turn
    * @throws The supervision's own error, after the scope is closed, when its poll threw
@@ -187,6 +190,7 @@ function spawnInScope(
   const turn = Promise.withResolvers<undefined>();
   const abandoned = Promise.withResolvers<undefined>();
   const exited = Promise.withResolvers<undefined>();
+  const strayOutput: Buffer[] = [];
   let child: ChildProcess | undefined;
   // Set by the turn: from then on the turn alone ends the run.
   let turnStarted = false;
@@ -210,7 +214,7 @@ function spawnInScope(
     log: watched,
     budgetMs: options.budgetMs,
     format: options.format,
-    stderr: { sink, graceFrom: turn.promise, abandoned: abandoned.promise },
+    stderr: { sink, stray: (chunk) => strayOutput.push(chunk), graceFrom: turn.promise, abandoned: abandoned.promise },
   }).then((run) => run, (error: unknown) => ({ outcome: 'supervision-threw', error }));
   // A child that never started (no child, or one with no pid) has no `exit`: the settled run stands
   // in for it. A child that did start resolves `exited` only at its own `exit`, even after a
@@ -225,7 +229,7 @@ function spawnInScope(
     atTurn: async (write) => {
       turnStarted = true;
       turn.resolve(undefined);
-      const replay = await replaySink(sink, write, Promise.race([exited.promise, recorded]), recorded);
+      const replay = await replayOutput({ sink, strayOutput }, write, Promise.race([exited.promise, recorded]), recorded);
       const ending = await recorded;
       sink.closeReadEnd();
       // The supervision's own throw is the run's ending; a replay that failed is secondary to it.
@@ -246,18 +250,20 @@ function spawnInScope(
 }
 
 /**
- * Copy `stderr.log` through `write` from offset 0, follow it until `childGone`, then make the final
- * read once `settled`.
+ * Copy `stderr.log` through `write` from offset 0, and what is held of the child's stdout after it,
+ * follow both until `childGone`, then make the final copy once `settled`.
  *
- * @param sink - The child's stderr, its read end open
+ * @param held - What the child said
+ * @param held.sink - Its stderr, the read end open
+ * @param held.strayOutput - What reached its stdout and is not written yet: emptied as it is written
  * @param write - Where the bytes go
  * @param childGone - When following stops
  * @param settled - When the final read is made
  * @returns After the timer is stopped and `settled` reached: the bytes the first copy found (what
  *   the child wrote before the turn), and the read failure, if any
  */
-async function replaySink(
-  sink: ChildOutput,
+async function replayOutput(
+  held: { readonly sink: ChildOutput; readonly strayOutput: Buffer[] },
   write: (chunk: Buffer) => void,
   childGone: Promise<unknown>,
   settled: Promise<unknown>,
@@ -267,7 +273,8 @@ async function replaySink(
   const copyAvailable = (): void => {
     if (failure !== undefined) return;
     try {
-      position = sink.copyFrom(position, write);
+      position = held.sink.copyFrom(position, write);
+      for (const chunk of held.strayOutput.splice(0)) write(chunk);
     } catch (error) {
       failure = { error };
     }

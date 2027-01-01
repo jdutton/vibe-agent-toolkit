@@ -494,7 +494,7 @@ data:
   runs in the operator's process exactly as before, with no second process and
   `query-supervision.ts` never loaded. With it, the run goes to `vat resources check`'s supervisor
   (`superviseRun`, keyed by verb): a child running the same verb under `--supervised-by`, killed
-  after that long without progress. A run killed or dead before it finished has no answer, so it is
+  after that long without progress, its answer handed over on a pipe of its own. A run killed or dead before it finished has no answer, so it is
   refused as `RUN_INCOMPLETE`, exit 2, never published as a partial result. The child writes
   `started`, the population line and `statements-complete`, so the refusal says where it stopped;
   one statement is one unit, so a healthy statement slower than the budget is killed too
@@ -829,8 +829,11 @@ verbs (`validate-help-files.ts`) throw, and the build runner exits on the uncaug
 - **One writer.** Under `packages/cli/src/commands/`, stdout is written by
   `utils/document-writer.ts` and nothing else — `local/no-stdout-outside-writer` refuses
   `process.stdout.write`, the stdout `console` methods and the stdout helpers (called or handed on),
-  in every command file — the rule takes no exemption list. A
-  supervised child's document is read with `readForwardedDocument` (parsed and validated; one that
+  in every command file — the rule takes no exemption list. The same
+  writer puts a supervised child's document on a pipe of its own, descriptor 3 (`publishToSupervisor`,
+  called before the child can refuse anything), which only its supervisor reads. Whatever reaches the
+  child's stdout (native code, a process it starts) is no part of the report: it goes where the
+  child's stderr goes. That document is read with `readForwardedDocument` (parsed and validated; one that
   is not the verb's document is the child's death, not a forward) and ends through
   `endWithForwardedDocument`, on the code that document derives.
 - **One registry.** `src/report-schemas.ts` `PUBLISHED_SHAPES` lists every published shape — report

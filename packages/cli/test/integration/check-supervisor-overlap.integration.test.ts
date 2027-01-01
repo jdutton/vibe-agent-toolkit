@@ -1,6 +1,6 @@
 /**
  * The overlapped supervision scope: a checks child spawned before its turn, its stderr held in
- * `stderr.log`, and replayed, followed and finally read at the turn. Integration tier: a real child
+ * `stderr.log` and what reaches its stdout held beside it, and replayed, followed and finally read at the turn. Integration tier: a real child
  * (`test/helpers/overlap-child.mjs`, standing in for the vat binary), a real progress directory and
  * real descriptors, read from spies on the default objects the io module calls.
  */
@@ -171,8 +171,8 @@ describe('startOverlappedSupervision', () => {
     const replay = collector();
     const { value, leftover, stderrBytesAtTurn } = await run.atTurn(replay.write);
 
-    expect(replay.text()).toBe('early stderr\n');
-    // Every byte was already buffered when the turn started its copy.
+    expect(replay.text()).toBe('early stderr\nearly stdout\n');
+    // Every byte of it was already buffered when the turn started its copy.
     expect(stderrBytesAtTurn).toBe(Buffer.byteLength('early stderr\n'));
     expect(value).toMatchObject({ outcome: 'completed' });
     expect(leftover).toBeUndefined();
@@ -204,10 +204,10 @@ describe('startOverlappedSupervision', () => {
     expect(value).toMatchObject({ outcome: 'completed' });
   });
 
-  it('starts the stdout grace at the turn, not at an earlier exit', async () => {
-    // The child exits at once; a grandchild holds its stdout and publishes the document only when
-    // the trigger exists, which this case creates at the turn. A grace started at the exit would
-    // have destroyed stdout long before, leaving a silent completion. The grace's timer is faked
+  it('starts the grace at the turn, not at an earlier exit: what a grandchild writes to the child\'s stdout after it is shown', async () => {
+    // The child publishes and exits; a grandchild holds its stdout and writes there only when the
+    // trigger exists, which this case creates at the turn. A grace started at the exit would have
+    // destroyed that pipe long before, and the line with it. The grace's timer is faked
     // from before the spawn, so a grace started at the exit fires when the clock is advanced past
     // it, with no real 2 s wait.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -215,14 +215,16 @@ describe('startOverlappedSupervision', () => {
     try {
       run = await startArmed('grandchild');
       await run.exited;
-      await vi.advanceTimersByTimeAsync(__internal.STDOUT_GRACE_AFTER_EXIT_MS + 100);
+      await vi.advanceTimersByTimeAsync(__internal.OUTPUT_GRACE_AFTER_EXIT_MS + 100);
     } finally {
       vi.useRealTimers();
     }
     writeFileSync(trigger, '');
 
-    const { value } = await run.atTurn(collector().write);
+    const replay = collector();
+    const { value } = await run.atTurn(replay.write);
 
+    expect(replay.text()).toBe('late stdout\n');
     // The whole ending in the message: an `abnormal` one says why (its kind and what was read).
     expect(value, JSON.stringify(value)).toMatchObject({ outcome: 'completed' });
   });
@@ -356,6 +358,18 @@ describe('startOverlappedSupervision', () => {
       expect(existsSync(mintedDir())).toBe(false);
     } finally {
       onlyChild().kill('SIGKILL');
+    }
+  });
+
+  it('shows nothing a child wrote, to its stdout or its stderr, when abandoned', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const run = await startArmed('quick');
+      await run.exited;
+      await run.abandon();
+      expect(stderr).not.toHaveBeenCalled();
+    } finally {
+      stderr.mockRestore();
     }
   });
 

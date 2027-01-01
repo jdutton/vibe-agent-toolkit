@@ -152,6 +152,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import { dirname } from 'node:path';
+import type { Readable } from 'node:stream';
 
 import { ExitCode, exitCodeForReport, type Report, toFindings, withAddedFindings } from '@vibe-agent-toolkit/schema';
 import { isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
@@ -163,6 +164,7 @@ import {
   type KillProcessTreeOptions,
   observeContinueSignal,
   openChildOutput,
+  REPORT_OUTPUT,
   spawn,
 } from '@vibe-agent-toolkit/utils/process';
 
@@ -570,6 +572,24 @@ export function requireSupervisableFlags(options: {
   return child;
 }
 
+/**
+ * Whether the supervisor `--supervised-by` names really started this process, so what it publishes is
+ * that supervisor's to read (`publishToSupervisor`) — asked before anything can be refused.
+ *
+ * It refuses nothing itself: a value passed by hand, and one beside a `--budget` no supervisor
+ * forwards, are {@link requireSupervisableFlags}'s to refuse, on stdout, where the operator reads.
+ *
+ * @param options - The run, as Commander parsed it
+ * @param options.supervisedBy - The hidden `--supervised-by` value, or undefined
+ * @param options.budget - What was typed for `--budget`, or undefined
+ * @returns True in a child a supervisor started
+ */
+export function isStartedBySupervisor(options: { supervisedBy?: string | undefined; budget?: string | undefined }): boolean {
+  if (options.supervisedBy === undefined || options.budget !== undefined) return false;
+  const pid = SUPERVISED_BY_SHAPE.exec(options.supervisedBy)?.groups?.['pid'];
+  return pid !== undefined && Number(pid) === process.ppid;
+}
+
 /** `<invoker>:<supervisor pid>:<progress log>` — the log last, since a Windows path holds a colon. */
 const SUPERVISED_BY_SHAPE = /^(?<invoker>standalone|phase):(?<pid>\d+):(?<progressLog>.+)$/;
 
@@ -649,7 +669,7 @@ export type AbnormalDeath =
    * indistinguishable from an ordinary nonzero exit to
    * {@link resolveChildEnding}, which read it as a COMPLETED run and handed the
    * parent an empty string to forward. Measured on `windows-latest`: exit 134,
-   * zero bytes of stdout, on precisely the runaway the bound exists to catch.
+   * zero bytes published, on precisely the runaway the bound exists to catch.
    *
    * It did not fail OPEN — 134 is not 0 — so a gate still went red. But the
    * report was absent, which is the other half of what the original defect did.
@@ -660,7 +680,7 @@ export type AbnormalDeath =
    */
   | { readonly kind: 'no-output'; readonly code: number }
   /**
-   * The child exited with a code and wrote something that is not this verb's
+   * The child exited with a code and published something that is not this verb's
    * document — cut off mid-write, most often. The sibling of `no-output`: the
    * same situation (no usable report), so the same ending (the interrupted
    * document from the progress log), never an internal error.
@@ -769,34 +789,34 @@ export function resolveChildEnding(ending: {
  * that exited with a code and wrote no document.
  *
  * Every in-process path through `checkCommand` ends at `endWithReport` or at
- * `endWithRefusal`, and both write to stdout — a clean pass, a violation, a
+ * `endWithRefusal`, and both publish — a clean pass, a violation, a
  * bricked config, a mistyped `--check`. There is no exit this command can take
- * that legitimately publishes nothing. So an empty stdout is not a quiet run, it
+ * that legitimately publishes nothing. So an empty report is not a quiet run, it
  * is a run that was cut off before it could say anything, and forwarding its
  * exit code verbatim tells the operator a number and nothing else.
  *
  * ## 🪤 Why this is not folded into {@link resolveChildEnding}
  *
  * That function's branch ORDER is load-bearing and reasoned entirely about
- * process endings and supervisor beliefs. The emptiness of stdout belongs to
+ * process endings and supervisor beliefs. The emptiness of the report belongs to
  * neither, and threading it through would put an artifact test inside an
  * ordering argument that has already been got wrong twice. It runs AFTER, on the
  * one branch it can change, and it changes no other.
  *
- * ⚠️ **Blank, not unparseable.** This asks only whether anything was written.
+ * ⚠️ **Blank, not unparseable.** This asks only whether anything was published.
  * Whether the bytes parse is asked next, by {@link readCompletedDocument}, which
  * knows the format: a truncated document — an abort that landed mid-write — is
  * the sibling `unparseable-output` death, and ends the same way.
  *
  * @param resolution - How the process ended
- * @param stdout - Everything the child wrote to stdout
+ * @param published - Everything the child wrote to its report's pipe
  * @returns The resolution, with a silent completion re-read as abnormal
  */
 export function resolveSilentCompletion(
   resolution: RunResolution,
-  stdout: string,
+  published: string,
 ): RunResolution {
-  if (resolution.kind !== 'completed' || stdout.trim() !== '') return resolution;
+  if (resolution.kind !== 'completed' || published.trim() !== '') return resolution;
   return { kind: 'abnormal', death: { kind: 'no-output', code: resolution.code } };
 }
 
@@ -812,14 +832,14 @@ export type SupervisedRun =
   };
 
 /**
- * An overlapped run's stderr: the sink the child writes (`stderr.log`, whose read
- * end the turn copies from), the turn the post-exit stdout grace
- * waits for, and the run's abandonment. The grace starts at the later of the child's exit and
+ * What an overlapped run says, held for its turn: the sink the child writes its stderr to
+ * (`stderr.log`, whose read end the turn copies from), `stray` for what reaches its stdout, the turn
+ * the post-exit grace waits for, and the run's abandonment. The grace starts at the later of the child's exit and
  * `graceFrom`, so a parent busy with an earlier phase cannot spend it before the turn reads the run.
  * `abandoned` settling kills the child through the watchdog's own kill, so a refused kill is
  * counted and retried as the watchdog's are, never read as a spawn failure.
  */
-type OverlapStderr = { sink: ChildOutput; graceFrom: Promise<void>; abandoned: Promise<void> };
+type OverlapStderr = { sink: ChildOutput; stray: (chunk: Buffer) => void; graceFrom: Promise<void>; abandoned: Promise<void> };
 
 /**
  * Create `stderr.log` beside the progress log, readable by this user alone where files have modes, and open both its ends.
@@ -849,13 +869,16 @@ export function closeOverlapSink(sink: ChildOutput): void {
 /**
  * Run a supervised verb as a child, bounded by the budget.
  *
- * `stdio` is `['pipe', 'pipe', 'inherit']`, or the sink's slot in place of `'inherit'` for an
+ * `stdio` is `['pipe', 'pipe', 'inherit', 'pipe']`, or the sink's slot in place of `'inherit'` for an
  * overlapped run (`options.stderr`). Its stdin is a pipe this process
  * holds open and NEVER writes to or ends: it exists only so that the child reads
  * end-of-file the moment this process is gone, however it went (see
  * `endWhenSupervisorGone`). Node closes this end itself once the child has
- * exited. The child's stdout is accumulated so the parent can forward the
- * document verbatim. Its stderr is INHERITED when the run is sequential, so warnings and
+ * exited. The fourth, {@link REPORT_OUTPUT}, is the child's report and nothing else, accumulated so
+ * the parent can forward the document verbatim. The child's stdout is never the report: anything can
+ * write there (native code, a process the child starts), so it is a pipe this process copies to where
+ * the child's stderr goes, never the operator's own descriptor, which a process the child leaves
+ * running would then hold. Its stderr is INHERITED when the run is sequential, so warnings and
  * blob-stage refusals stream live exactly as they do today. When the run overlaps the resources
  * phase it goes to `stderr.log` in the progress directory instead, and the checks turn copies it
  * from offset 0 and follows it while the child runs (docs/architecture/resource-scanning-and-caching.md,
@@ -920,7 +943,7 @@ export function closeOverlapSink(sink: ChildOutput): void {
  * @param options.log - The progress log both sides agreed on, and the guard {@link withProgressLog} holds over it
  * @param options.budgetMs - How long silence is allowed to last
  * @param options.format - The format the child was asked for, to read its document in
- * @param options.stderr - `'inherit'` leaves the child's stderr on this process's; a sink makes its write end the child's stderr, and this process closes its own copy right after the spawn. The sink's `graceFrom` holds the stdout grace until the turn
+ * @param options.stderr - `'inherit'` leaves the child's stderr on this process's; a sink makes its write end the child's stderr, and this process closes its own copy right after the spawn. The sink's `stray` is given what reaches the child's stdout, and its `graceFrom` holds the grace until the turn
  * @returns How the child ended, and what it left behind
  */
 export async function superviseRun(options: {
@@ -945,7 +968,7 @@ export async function superviseRun(options: {
         // does not stop it, and under `stty tostop` its stderr write stops it with SIGTTOU, so the
         // watchdog false-kills a healthy run. In this process's group it receives a terminal Ctrl-C
         // itself — see `CHECKS_CHILD_TREE` for what that costs.
-        stdio: ['pipe', 'pipe', options.stderr === 'inherit' ? 'inherit' : options.stderr.sink.slot],
+        stdio: ['pipe', 'pipe', options.stderr === 'inherit' ? 'inherit' : options.stderr.sink.slot, 'pipe'],
       });
     } catch (error) {
       // The `error` event's ending, through the same resolver: nothing was started.
@@ -964,7 +987,9 @@ export async function superviseRun(options: {
   }
 
   const chunks: Buffer[] = [];
-  child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  reportOf(child)?.on('data', (chunk: Buffer) => chunks.push(chunk));
+  const stray = options.stderr === 'inherit' ? (chunk: Buffer): unknown => process.stderr.write(chunk) : options.stderr.stray;
+  child.stdout?.on('data', stray);
 
   let exited = false;
   let killed = false;
@@ -1005,12 +1030,12 @@ export async function superviseRun(options: {
     // successful run — see {@link resolveChildEnding}.
     //
     // 🔑 The child's death is its `exit`, never its `close`: `close` waits for every holder of its
-    // stdout, and a grandchild (a `git` it spawned) can hold that for ever — the watchdog then
+    // outputs, and a grandchild (a `git` it spawned) can hold its stdout for ever — the watchdog then
     // went on killing a child already dead and reported a kill that "did not land". `close` only
-    // collects the rest of stdout, and gets a bounded grace to do it (`awaitStdout`).
+    // collects the rest of both, and gets a bounded grace to do it (`awaitOutputs`).
     child.on('exit', (code, signal) => {
       exited = true;
-      awaitStdout(child, options.stderr === 'inherit' ? null : options.stderr.graceFrom, () => {
+      awaitOutputs(child, options.stderr === 'inherit' ? null : options.stderr.graceFrom, () => {
         resolve(resolveChildEnding({ code, signal, killed, spawnError, killFailure }));
       });
     });
@@ -1078,16 +1103,16 @@ export async function superviseRun(options: {
     stopObservingContinues();
   }
 
-  const stdout = Buffer.concat(chunks).toString('utf-8');
+  const published = Buffer.concat(chunks).toString('utf-8');
   // 🚨 AFTER the ending is resolved, never inside it. A child that exited with a
   // code and published nothing did not complete, whatever `exit` said — see
   // {@link resolveSilentCompletion} for the platform this is about.
-  const ending = resolveSilentCompletion(resolution, stdout);
+  const ending = resolveSilentCompletion(resolution, published);
 
   if (ending.kind === 'completed') {
     // Read while the progress log still exists: a document that is not one is
     // a death, and the log is what its interrupted document is built from.
-    const read = readCompletedDocument(options.verb, stdout, ending.code, options.format);
+    const read = readCompletedDocument(options.verb, published, ending.code, options.format);
     return 'document' in read
       ? { outcome: 'completed', document: read.document }
       : { outcome: 'abnormal', death: read.death, ...wreckage() };
@@ -1097,19 +1122,24 @@ export async function superviseRun(options: {
     : { outcome: 'abnormal', death: ending.death, ...wreckage() };
 }
 
+/** The pipe a child publishes its report on, as this process reads it (none on a child that never started). */
+function reportOf(child: ChildProcess): Readable | null {
+  return (child.stdio?.[REPORT_OUTPUT] ?? null) as Readable | null;
+}
+
 /**
- * How long, once the child has exited, the rest of its stdout is given to arrive.
+ * How long, once the child has exited, the rest of its report and of its stdout is given to arrive.
  *
  * The child writes its document synchronously before it exits, so all that can still be in flight
  * is one pipe buffer, read in milliseconds. A wait past this is a GRANDCHILD holding the write end
- * open — and that wait has no end.
+ * of its stdout open — and that wait has no end. Nothing but the child ever holds its report's.
  */
-const STDOUT_GRACE_AFTER_EXIT_MS = 2000;
+const OUTPUT_GRACE_AFTER_EXIT_MS = 2000;
 
 /**
- * Call `settle` once the exited child's stdout has closed — or once
- * {@link STDOUT_GRACE_AFTER_EXIT_MS} has passed, with whatever was read by then, and the stream
- * destroyed so a grandchild holding it cannot hold this process open either.
+ * Call `settle` once the exited child's outputs have closed — or once
+ * {@link OUTPUT_GRACE_AFTER_EXIT_MS} has passed, with whatever was read by then, and both streams
+ * destroyed so a grandchild holding one cannot hold this process open either.
  *
  * 🔑 Overlapped, the grace starts only once `graceFrom` settles (the turn), never during an earlier
  * phase: a synchronous stretch there would let the timer expire before the pipe was read, and a
@@ -1119,7 +1149,7 @@ const STDOUT_GRACE_AFTER_EXIT_MS = 2000;
  * @param graceFrom - The turn the grace waits for; `null` starts it now, as a sequential run does
  * @param settle - Called exactly once
  */
-function awaitStdout(child: ChildProcess, graceFrom: Promise<void> | null, settle: () => void): void {
+function awaitOutputs(child: ChildProcess, graceFrom: Promise<void> | null, settle: () => void): void {
   let grace: NodeJS.Timeout | undefined;
   let closed = false;
   const startGrace = (): void => {
@@ -1127,8 +1157,9 @@ function awaitStdout(child: ChildProcess, graceFrom: Promise<void> | null, settl
     grace = setTimeout(() => {
       child.removeListener('close', onClose);
       child.stdout?.destroy();
+      reportOf(child)?.destroy();
       settle();
-    }, STDOUT_GRACE_AFTER_EXIT_MS);
+    }, OUTPUT_GRACE_AFTER_EXIT_MS);
   };
   function onClose(): void {
     closed = true;
@@ -1409,7 +1440,7 @@ export async function withProgressLog<T>(
 }
 
 /**
- * Read what a COMPLETED child wrote as its verb's document, or name the death
+ * Read what a COMPLETED child published as its verb's document, or name the death
  * when it is not one — or when the child's exit disagrees with it.
  *
  * 🔑 The exit is compared with the one the document itself derives. The parent
@@ -1417,20 +1448,20 @@ export async function withProgressLog<T>(
  * clean report and then exited non-zero would otherwise be published as a pass.
  *
  * @param verb - The verb the child ran, whose document it must have published
- * @param stdout - Everything the child wrote (known not to be blank)
+ * @param published - Everything the child wrote to its report's pipe (known not to be blank)
  * @param code - The child's exit code
  * @param format - The format the child was asked for
  * @returns The forwardable document, or the `unparseable-output` / `exit-disagrees` death
  */
 export function readCompletedDocument(
   verb: SupervisedVerb,
-  stdout: string,
+  published: string,
   code: number,
   format: 'yaml' | 'json',
 ): { readonly document: ForwardedDocument } | { readonly death: AbnormalDeath } {
   let document: ForwardedDocument;
   try {
-    document = readForwardedDocument(verb, stdout, format);
+    document = readForwardedDocument(verb, published, format);
   } catch (error) {
     return { death: { kind: UNPARSEABLE_OUTPUT, code, detail: errorMessageOf(error) } };
   }
@@ -2052,5 +2083,5 @@ export const __internal = {
   guardSupervision,
   KILL_ATTEMPTS_BEFORE_REPORTING,
   KILL_POLLS_BEFORE_REPORTING_UNREAPED,
-  STDOUT_GRACE_AFTER_EXIT_MS,
+  OUTPUT_GRACE_AFTER_EXIT_MS,
 };

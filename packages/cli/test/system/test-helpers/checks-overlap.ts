@@ -23,7 +23,7 @@
  * signal equal.
  */
 
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -163,6 +163,8 @@ interface OverlapFixtureOptions {
   readonly files?: Readonly<Record<string, string>>;
   /** The committed config's checks: by default one that selects both markdown files. */
   readonly checks?: Parameters<typeof writeConfig>[1];
+  /** Further lines of the committed config's `resources:`, after its checks. */
+  readonly resources?: string;
   /** The seed run's preloads and environment: a check that never finishes needs its bound scaled. */
   readonly seed?: SeedRun;
 }
@@ -185,6 +187,7 @@ export async function createOverlapFixture(prefix: string, options: OverlapFixtu
   mkdirSyncReal(safePath.join(project, 'docs'), { recursive: true });
   writeFileTree(project, { 'docs/a.md': '# Alpha\n', 'docs/b.md': '# Bravo\n', ...options.files });
   writeConfig(project, options.checks ?? [[CHECK_NAME, MD_ROWS]]);
+  appendFileSync(safePath.join(project, 'vibe-agent-toolkit.config.yaml'), options.resources ?? '', 'utf-8');
   commitTestFixture(project);
   const fixture: OverlapFixture = {
     project,
@@ -236,7 +239,7 @@ export async function runBothModes(fixture: OverlapFixture, args: readonly strin
  * @param label - Names this run's own directory
  * @returns The run
  */
-async function runMode(fixture: OverlapFixture, mode: Mode, args: readonly string[], options: ArmOptions, label: string): Promise<ModeRun> {
+export async function runMode(fixture: OverlapFixture, mode: Mode, args: readonly string[], options: ArmOptions, label: string): Promise<ModeRun> {
   rmSync(fixture.cache, { recursive: true, force: true });
   if (options.store === 'warm') cpSync(fixture.seeded, fixture.cache, { recursive: true });
   options.prepare?.(fixture.cache);

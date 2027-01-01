@@ -536,7 +536,7 @@ describe('the child\'s death is its exit, not its close', () => {
 
       // Released at exit: every handler gone, with `close` never emitted.
       expect(listenerCounts()).toStrictEqual(baseline);
-      await vi.advanceTimersByTimeAsync(__internal.STDOUT_GRACE_AFTER_EXIT_MS);
+      await vi.advanceTimersByTimeAsync(__internal.OUTPUT_GRACE_AFTER_EXIT_MS);
       // Exit 3 with nothing on stdout: the silent completion, read as the death it is.
       await expect(run).resolves.toMatchObject({ outcome: 'abnormal', death: { kind: 'no-output', code: 3 } });
       expect(child.kill).not.toHaveBeenCalled();
@@ -581,7 +581,7 @@ describe('what a supervision counts and closes', () => {
     log.guard.release();
 
     expect(spawnsCounted() - before).toBe(1);
-    expect(spawnMock.mock.lastCall).toStrictEqual([process.execPath, ['vat-bin.js', '--x'], { stdio: ['pipe', 'pipe', 'inherit'] }]);
+    expect(spawnMock.mock.lastCall).toStrictEqual([process.execPath, ['vat-bin.js', '--x'], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] }]);
   });
 
   it.each([

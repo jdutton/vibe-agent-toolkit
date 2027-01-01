@@ -71,7 +71,7 @@ import { currentDirectory } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError, refusalCodeOf } from '../../utils/command-refusal.js';
 import { loadConfigCached } from '../../utils/config-loader.js';
-import { endWithRefusal, leaveFindingsToSupervisor, NOTHING_FINISHED } from '../../utils/document-writer.js';
+import { endWithRefusal, NOTHING_FINISHED, publishToSupervisor } from '../../utils/document-writer.js';
 import { formatDurationSecs } from '../../utils/duration.js';
 import { silencesOf } from '../../utils/few-files.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
@@ -111,6 +111,7 @@ import type { CheckData, CheckReport } from './check-schema.js';
 import {
   DEFAULT_BUDGET_SECONDS,
   interruptionMessage,
+  isStartedBySupervisor,
   parseBudgetSeconds,
   publishSupervisedEnding,
   requireSupervisableFlags,
@@ -1435,7 +1436,7 @@ function childArgs(root: string, request: ChildRequest, logPath: string): string
 
 /**
  * What a supervising parent asks its child to run. Every field is required: the
- * parent reads the child's stdout in `format`, so a format it did not send is a
+ * parent reads the child's report in `format`, so a format it did not send is a
  * format it would misread.
  */
 interface ChildRequest {
@@ -1610,7 +1611,7 @@ export async function runResourcesCheckPhase(options: {
   const decision = await options.decision;
   const ending = decision.mode === 'overlapped' ? await overlappedCheckRun(decision.run, run) : await superviseCheckRun(run);
   const report = 'forward' in ending ? ending.forward.report : ending.payload;
-  // The human half, on this process's stderr: the child's own stdout is the document it forwarded.
+  // The human half, on this process's stderr: the child left its findings to this one.
   reportFindings(report.findings, { verbose: options.verbose, write: createLogger().error });
   return { report };
 }
@@ -1708,6 +1709,8 @@ export async function checkCommand(
   const startTime = Date.now();
   // The two formats this verb offers (Commander refuses any other).
   const format = options.format === 'json' ? 'json' : 'yaml';
+  // Before anything below can refuse: a supervised child's refusal is its supervisor's to read too.
+  if (isStartedBySupervisor(options)) publishToSupervisor();
 
   try {
     if (pathArg !== undefined) assertDirectoryArgument(pathArg);
@@ -1725,8 +1728,6 @@ export async function checkCommand(
     const root = standaloneRoot(pathArg);
     if (child === undefined) {
       warnWhenNoOwnChecks(loadConfigCached(root, 'source')?.resources?.checks, logger);
-    } else {
-      leaveFindingsToSupervisor();
     }
     // The presence of `--supervised-by` says "you ARE the child". `--budget 0` says
     // the operator declined the bound; both run the work here, and the second

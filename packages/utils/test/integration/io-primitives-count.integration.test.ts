@@ -24,6 +24,7 @@ import * as netPrimitives from '../../src/io/net/primitives.js';
 import { CHILD_RUNNING, ioTimer, SQLITE_STATEMENT } from '../../src/io/place/io-timing.js';
 import * as placePrimitives from '../../src/io/place/primitives.js';
 import { withPlaceRoot } from '../../src/io/place/root-store.js';
+import { STANDARD_OUTPUT } from '../../src/io/process/output-descriptors.js';
 import * as processPrimitives from '../../src/io/process/primitives.js';
 import * as resolvePrimitives from '../../src/io/resolve/primitives.js';
 import * as sqlitePrimitives from '../../src/io/sqlite/primitives.js';
@@ -294,7 +295,7 @@ const DRIVERS: { readonly [A in Area]: { readonly [K in keyof Table[A]]: Table[A
       await new Promise((resolve) => processPrimitives.startWorker(entry, {}).on('exit', resolve));
     }),
     // No bytes: this process's own standard output is the runner's.
-    writeOutput: op(() => processPrimitives.writeOutput(new Uint8Array())),
+    writeOutput: op(() => processPrimitives.writeOutput(STANDARD_OUTPUT, new Uint8Array())),
     whenStandardInputEnds: op(() => {
       const heard = ['end', 'close', 'error'].map((event) => [event, process.stdin.listeners(event)] as const);
       processPrimitives.whenStandardInputEnds(() => undefined);

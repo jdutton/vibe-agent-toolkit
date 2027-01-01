@@ -38,7 +38,7 @@ const { createExemptDirectoryMatcher, isTestFile } = require('./exempt-path-matc
 /** The `console` methods that write stdout. */
 const STDOUT_CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'dir', 'table']);
 
-/** Helpers that write stdout, recognised by name wherever they are imported from. */
+/** Helpers that write stdout (`writeOutput` a supervisor's pipe too), recognised by name wherever they are imported from. */
 const STDOUT_HELPERS = new Set([
   'writeStdoutSync',
   'writeOutput',

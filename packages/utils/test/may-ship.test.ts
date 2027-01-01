@@ -281,6 +281,19 @@ describe('git that is asked', () => {
     expect(askedOf(names, 'document')).toMatchObject([{ why: 'ignored' }, { why: 'ignored' }, { why: 'no-answer' }, { why: 'ignored' }]);
   });
 
+  it('gives no answer about a link a document names, which is refused though git tracks what it leads to', () => {
+    const link = at('project/docs/to-hidden.md');
+    given({ links: { [link]: at('project/docs/a.md') }, poison: link });
+    expect(ask('project/docs/to-hidden.md', 'document')).toStrictEqual({ why: 'no-answer', namedBy: 'document', link, leadsTo: at('project/docs/a.md'), askGitIn: PROJECT });
+  });
+
+  it('is asked about the composed form of a name too, the one a pattern is written in', () => {
+    const [onDiskName, composed] = ['docs/cafe\u0301.md', 'docs/caf\u00E9.md'];
+    given({ others: [at(`project/${onDiskName}`)] }, { files: {}, ignored: [composed] });
+    expect(ask(`project/${onDiskName}`, 'document')).toMatchObject({ why: 'ignored' });
+    expect(held.asked).toStrictEqual([['index', onDiskName, composed]]);
+  });
+
   it('is asked without its index about a file where that still holds a folder of its name', () => {
     given({ others: [at('project/dist')], gone: [at('project/dist/old.js')] }, { files: { 'dist/old.js': 'file' }, ignored: ['dist'] });
     expect(ask('project/dist', 'document')).toMatchObject({ why: 'ignored' });

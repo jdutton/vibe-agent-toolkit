@@ -9,6 +9,8 @@
  * discriminates on `--supervised-by`, which only a supervised child carries. VAT's source gains no knob.
  */
 
+import { compareCodeUnits } from '@vibe-agent-toolkit/utils';
+import { expect } from 'vitest';
 import yaml from 'yaml';
 
 import { fs, getBinPath, safePath } from '../test-common.js';
@@ -47,6 +49,26 @@ export function writeConfig(dir: string, checks: readonly CheckSpec[], extra = '
   fs.writeFileSync(safePath.join(dir, 'vibe-agent-toolkit.config.yaml'), extra + body, 'utf-8');
 }
 
+/** The preload whose child writes every {@link STRAY_LINES} line to its stdout, beside its report. */
+export const STRAY_PRELOAD = 'child-only-stray-stdout.mjs';
+/** What it writes: each way a line reaches the child's stdout, before the report and after it. */
+const STRAY_LINES = ['first', 'last'].flatMap((when) => ['code', 'native', 'process'].map((writer) => `stray ${writer} ${when}`));
+
+/**
+ * Every stray line is on `stderr`, once, and none is on `stdout`.
+ *
+ * @param run - What the run wrote
+ * @returns `stderr` without them, for a comparison their place in it would spoil: two pipes carry
+ *   what the child says, so nothing orders a line of one against a line of the other
+ */
+export function expectStrayOnStderr(run: { readonly stdout: string; readonly stderr: string }): string {
+  const isStray = (line: string): boolean => line.startsWith('stray ');
+  const lines = run.stderr.split(/\r?\n/);
+  expect(lines.filter(isStray).toSorted(compareCodeUnits), run.stderr).toEqual(STRAY_LINES.toSorted(compareCodeUnits));
+  expect(run.stdout).not.toContain('stray ');
+  return lines.filter((line) => !isStray(line)).join('\n');
+}
+
 export interface PhaseEntry {
   name: string;
   status: string;
@@ -64,6 +86,7 @@ export interface Finding {
 
 export interface Run {
   status: number | null;
+  stdout: string;
   stderr: string;
   findings: Finding[];
   /** The whole published document. */
@@ -89,6 +112,7 @@ export function vat(cwd: string, args: readonly string[], extra: NodeJS.ProcessE
   const data = (doc['data'] ?? {}) as Record<string, unknown>;
   return {
     status: result.status,
+    stdout: result.stdout,
     stderr: result.stderr,
     findings: (doc['findings'] ?? []) as Finding[],
     document: doc,

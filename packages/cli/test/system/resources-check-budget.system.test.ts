@@ -48,7 +48,11 @@
  * what the mode does, so both are exercised here now.
  */
 
+import { spawnSync } from 'node:child_process';
+
 import { BUILTIN_CHECK_NAMES } from '@vibe-agent-toolkit/resources';
+import { REPORT_OUTPUT } from '@vibe-agent-toolkit/utils/process';
+import { NODE_EXECUTABLE } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import yaml from 'yaml';
 
@@ -410,12 +414,19 @@ describe('vat resources check --budget', () => {
     const logPath = safePath.join(projectDir, 'progress.jsonl');
 
     // As the supervisor this test stands in for writes it: naming this process, the child's parent.
-    // ⚠️ The child ends itself at end-of-file on stdin (its supervisor gone), and `executeCli`
-    // hands it THIS worker's stdin — which vitest holds open as a pipe. Run from a stdin at EOF,
-    // this case would end the child with exit 2 before its first line, and red loudly.
-    const { status, doc } = check(SUPERVISED_BY_FLAG, asOurChild(logPath));
+    // ⚠️ The child ends itself at end-of-file on stdin (its supervisor gone), so it is handed THIS
+    // worker's stdin — which vitest holds open as a pipe. Run from a stdin at EOF, this case would
+    // end the child with exit 2 before its first line, and red loudly.
+    const { status, output } = spawnSync(NODE_EXECUTABLE, [binPath, 'resources', 'check', SUPERVISED_BY_FLAG, asOurChild(logPath)], {
+      cwd: projectDir,
+      encoding: 'utf-8',
+      stdio: ['inherit', 'pipe', 'pipe', 'pipe'],
+    });
+    const doc = (yaml.parse(output[REPORT_OUTPUT] ?? '') ?? {}) as Record<string, unknown>;
 
     expect(status).toBe(1);
+    // Its document is its supervisor's alone.
+    expect(output[1]).toBe('');
     const lines = fs.readFileSync(logPath, 'utf-8')
       .split('\n')
       .filter((line) => line.trim() !== '')

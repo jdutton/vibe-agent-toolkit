@@ -202,6 +202,8 @@ const PROCESS_EXPORTS = [
   'AuthPreflightError',
   'CommandExecutionError',
   'REPEAT_SIGNAL_WINDOW_MS',
+  'REPORT_OUTPUT',
+  'STANDARD_OUTPUT',
   'TERMINATING_SIGNALS',
   'applyDeclaredEnv',
   'assembleClaudeArgs',

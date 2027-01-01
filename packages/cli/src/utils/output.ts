@@ -3,7 +3,7 @@
  * YAML output on stdout, logs on stderr
  */
 
-import { writeOutput } from '@vibe-agent-toolkit/utils/process';
+import { STANDARD_OUTPUT, writeOutput } from '@vibe-agent-toolkit/utils/process';
 import * as yaml from '@vibe-agent-toolkit/utils/yaml';
 
 /**
@@ -17,7 +17,7 @@ import * as yaml from '@vibe-agent-toolkit/utils/yaml';
  * (`vat command | jq .status`).
  */
 export function writeStdoutSync(content: string): void {
-  writeOutput(Buffer.from(content, 'utf8'));
+  writeOutput(STANDARD_OUTPUT, Buffer.from(content, 'utf8'));
 }
 
 /**

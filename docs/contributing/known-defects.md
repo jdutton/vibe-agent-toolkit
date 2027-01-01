@@ -1953,6 +1953,25 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** [`sql-gate.ts`](../../packages/projection-sqlite/src/sql-gate.ts) (`runGated`)
 - **Fix:** judge the columns of those statements too, or require a Node that returns such a text whole.
 
+### Text native code writes to stdout can stand before a document
+
+- **Severity:** Important · **Effort:** L (the way in is unknown) · **User-visible:** yes, as a document
+  that does not parse
+- **Mechanism:** V8 prints `Failing script:` and the script's text to stdout from native code
+  (`ReportBootstrappingException` in
+  [`isolate.cc`](https://github.com/nodejs/node/blob/v22.16.0/deps/v8/src/execution/isolate.cc)) when an
+  exception reaches it while a context is being set up. No JavaScript can intercept it. A supervised
+  child's report has a pipe of its own, so nothing there can spoil it. Every other document is on the
+  process's own stdout and is open to it: `vat validate`'s, `--budget 0`, a query with no budget, and
+  any verb that starts threads.
+- **Reproduce (seen once, not reproduced):** one CI run of a supervised `vat resources check`: the child
+  exited 1 after its last check had finished, and its stdout began `Failing sc`. Whether a report
+  followed was not recorded. A thread stopped while it starts is the likely way in, unproven: 6,000
+  tries did not show it.
+- **Where:** `publish` in [`document-writer.ts`](../../packages/cli/src/utils/document-writer.ts), for a
+  process with no supervisor.
+- **Likely fix:** find what stops a thread while it starts, and let it finish starting first.
+
 ## Maps
 
 ### A file whose path holds a line break reaches no map

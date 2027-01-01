@@ -7,7 +7,7 @@
 
 import { buildErrorReport, buildReport, ExitCode, exitCodeForReport, type ErrorReport, type Finding, type Report } from '@vibe-agent-toolkit/schema';
 import { recordSuppressedFault } from '@vibe-agent-toolkit/utils';
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'yaml';
 
 import { publishSupervisedEnding } from '../../src/commands/resources/check-supervisor.js';
@@ -35,6 +35,7 @@ import {
 } from '../../src/utils/document-writer.js';
 import { reportFindings } from '../../src/utils/issue-rendering.js';
 import type * as OutputModule from '../../src/utils/output.js';
+import { useProcessSpies, writtenTo } from '../helpers/process-spies.js';
 
 // `writeStdoutSync` writes fd 1 directly, past the stdout spy; route it through the spy.
 vi.mock('../../src/utils/output.js', async (importOriginal) => ({
@@ -54,28 +55,13 @@ const FINDING: Finding = {
   line: 1,
 };
 
-let stdout: MockInstance<typeof process.stdout.write>;
-let exit: MockInstance<typeof process.exit>;
-
-beforeEach(() => {
-  stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+const spies = useProcessSpies();
 
 /** Everything the stderr spy saw, as one string. Read before the spies restore. */
-function stderrText(): string {
-  return (process.stderr.write as unknown as MockInstance<typeof process.stderr.write>).mock.calls.map((call) => String(call[0])).join('');
-}
+const stderrText = (): string => writtenTo(spies.stderr);
 
 /** Everything the spy saw on stdout, as one string. Read before the spies restore. */
-function written(): string {
-  return stdout.mock.calls.map((call) => String(call[0])).join('');
-}
+const written = (): string => writtenTo(spies.stdout);
 
 function reportWith(examined: number, findings: readonly Finding[]): Report<typeof DATA> {
   return buildReport({ examined, findings, data: DATA, gate: { strict: false } });
@@ -87,10 +73,10 @@ describe('writeDocument', () => {
 
     writeDocument(VERB, report, 'yaml');
     const asYaml: unknown = yaml.parse(written());
-    stdout.mockClear();
+    spies.stdout.mockClear();
     writeDocument(VERB, report, 'json');
     const asJson: unknown = JSON.parse(written());
-    stdout.mockClear();
+    spies.stdout.mockClear();
     writeDocument(VERB, report, 'text');
     const asText = written();
 
@@ -121,7 +107,7 @@ describe('endWithReport', () => {
     const document = JSON.parse(written()) as Report<unknown>;
     expect(document.status).toBe('findings');
     expect(document.findings.map((finding) => finding.code)).toEqual(['RESOURCE_CHECK_BROKEN']);
-    expect(exit.mock.calls).toEqual([[ExitCode.FINDINGS]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.FINDINGS]]);
   });
 
   it('says the refusal it adds on stderr exactly once, through the shared finding line', () => {
@@ -154,7 +140,7 @@ describe('endWithReport', () => {
     endWithReport(VERB, reportWith(1, []), 'yaml');
 
     expect((yaml.parse(written()) as Report<unknown>).status).toBe('ok');
-    expect(exit.mock.calls).toEqual([[ExitCode.OK]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.OK]]);
   });
 });
 
@@ -167,7 +153,7 @@ describe('endWithRefusal', () => {
     expect(document.error).toEqual({ code: 'USAGE_INVALID', message: 'No OKF bundle named nope' });
     expect(document.examined).toBe(0);
     expect(document.data).toBeNull();
-    expect(exit.mock.calls).toEqual([[ExitCode.ERROR]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.ERROR]]);
   });
 
   it('endWithRefusal keeps the finished work it is handed — examined, findings and data survive into the document', () => {
@@ -181,7 +167,7 @@ describe('endWithRefusal', () => {
     expect(document.summary).toEqual({ errors: 0, warnings: 1, info: 0 });
     expect(document.gate).toEqual({ strict: true });
     expect(document.data).toEqual(DATA);
-    expect(exit.mock.calls).toEqual([[ExitCode.ERROR]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.ERROR]]);
   });
 
   it('says the finished work\'s findings on stderr once, through the shared reporter', () => {
@@ -226,7 +212,7 @@ describe('an error report says its message on stderr exactly once', () => {
     endWithReport(VERB, errorReport(), format);
 
     expect(occurrences(stderrText())).toBe(1);
-    expect(exit.mock.calls).toEqual([[ExitCode.ERROR]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.ERROR]]);
   });
 
   it('endWithRefusal says it once, not again in the writer', () => {
@@ -273,7 +259,7 @@ describe('endWithLeftoverRefusal', () => {
       [FINDING.code, 'error', FINDING.message],
       ['TREE_CLEANUP_INCOMPLETE', 'warning', LEFTOVER],
     ]);
-    expect(exit.mock.calls).toEqual([[ExitCode.ERROR]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.ERROR]]);
   });
 });
 
@@ -364,7 +350,7 @@ describe('a refusal in text mode', () => {
     const text = written();
     expect(text).toContain('error: No OKF bundle named nope [USAGE_INVALID]');
     expect(text).toContain('status: error — 0 errors, 0 warnings, 0 info (examined 0 ');
-    expect(exit.mock.calls).toEqual([[ExitCode.ERROR]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.ERROR]]);
   });
 });
 
@@ -373,7 +359,7 @@ describe('the other writer entry points', () => {
     writeExternalDocument('claude org info', { has_more: false, data: [] }, 'json', { kind: 'partial', failed: 1 });
 
     expect(JSON.parse(written())).toEqual({ has_more: false, data: [] });
-    expect(exit.mock.calls).toEqual([[ExitCode.ERROR]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.ERROR]]);
   });
 
   it('writeExternalDocument says each leftover its payload carries, once, and no other warning', () => {
@@ -399,8 +385,8 @@ describe('the other writer entry points', () => {
     const asJson = `${JSON.stringify(reportWith(1, [FINDING]), null, 2)}\n`;
     endWithForwardedDocument(readForwardedDocument(VERB, asJson, 'json'));
     expect(written()).toBe(asJson);
-    expect(exit.mock.calls).toEqual([[ExitCode.FINDINGS]]);
-    stdout.mockClear();
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.FINDINGS]]);
+    spies.stdout.mockClear();
 
     const asYaml = `---\n${yaml.stringify(reportWith(1, []))}`;
     expect(readForwardedDocument(VERB, asYaml, 'yaml').report.status).toBe('ok');
@@ -410,7 +396,7 @@ describe('the other writer entry points', () => {
     // 🚨 `vat resources query --budget 30 '<big>' | head -1`: the reader closes after one line and
     // the synchronous write throws EPIPE. The in-process run ends on its document's code and says
     // nothing; the forwarded run must too, not die as INTERNAL_ERROR with "EPIPE" on stderr.
-    stdout.mockImplementation(() => {
+    spies.stdout.mockImplementation(() => {
       throw Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' });
     });
     const asJson = `${JSON.stringify(reportWith(1, [FINDING]), null, 2)}\n`;
@@ -418,17 +404,17 @@ describe('the other writer entry points', () => {
 
     endWithForwardedDocument(readForwardedDocument(VERB, asJson, 'json'));
 
-    expect(exit.mock.calls).toEqual([[ExitCode.FINDINGS]]);
+    expect(spies.exit.mock.calls).toEqual([[ExitCode.FINDINGS]]);
     expect(stderrText()).not.toContain('EPIPE');
   });
 
   it('a forwarded write that fails any other way still throws', () => {
-    stdout.mockImplementation(() => {
+    spies.stdout.mockImplementation(() => {
       throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
     });
 
     expect(() => endWithForwardedDocument(readForwardedDocument(VERB, JSON.stringify(reportWith(1, [])), 'json'))).toThrow(/EIO/);
-    expect(exit).not.toHaveBeenCalled();
+    expect(spies.exit).not.toHaveBeenCalled();
   });
 
   it('readForwardedDocument refuses a truncated or foreign document', () => {
@@ -489,9 +475,9 @@ describe('publishSupervisedEnding — the one publication of a supervised verb',
       write: (line) => lines.push(line),
     });
 
-    expect(stdout.mock.calls.map((call) => String(call[0])).join('')).toBe(text);
+    expect(written()).toBe(text);
     expect(said().split('a.md is flagged')).toHaveLength(2);
-    expect(exit.mock.calls).toStrictEqual([[exitCodeForReport(SUPERVISED_REPORT)]]);
+    expect(spies.exit.mock.calls).toStrictEqual([[exitCodeForReport(SUPERVISED_REPORT)]]);
   });
 
   it('says nothing in a supervised child: its supervisor speaks for it', () => {
@@ -504,8 +490,8 @@ describe('publishSupervisedEnding — the one publication of a supervised verb',
     });
 
     expect(said()).not.toContain('a.md is flagged');
-    expect(yaml.parse(stdout.mock.calls.map((call) => String(call[0])).join(''))).toMatchObject({ status: SUPERVISED_REPORT.status });
-    expect(exit.mock.calls).toStrictEqual([[exitCodeForReport(SUPERVISED_REPORT)]]);
+    expect(yaml.parse(written())).toMatchObject({ status: SUPERVISED_REPORT.status });
+    expect(spies.exit.mock.calls).toStrictEqual([[exitCodeForReport(SUPERVISED_REPORT)]]);
   });
 
   it('builds a document it was handed, on the code that document derives', () => {
@@ -517,7 +503,7 @@ describe('publishSupervisedEnding — the one publication of a supervised verb',
       write: (line) => lines.push(line),
     });
 
-    expect(JSON.parse(stdout.mock.calls.map((call) => String(call[0])).join('')) as unknown).toMatchObject({ status: SUPERVISED_REPORT.status });
-    expect(exit.mock.calls).toStrictEqual([[exitCodeForReport(SUPERVISED_REPORT)]]);
+    expect(JSON.parse(written()) as unknown).toMatchObject({ status: SUPERVISED_REPORT.status });
+    expect(spies.exit.mock.calls).toStrictEqual([[exitCodeForReport(SUPERVISED_REPORT)]]);
   });
 });

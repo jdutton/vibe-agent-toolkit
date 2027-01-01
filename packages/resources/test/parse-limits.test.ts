@@ -22,6 +22,7 @@ import {
   isStackOverflow,
   memoryBoundedPool,
   outputBreach,
+  outputSize,
   parkedThreadRoom,
   ParseLimitError,
   ParseWorkerDiedError,
@@ -57,6 +58,15 @@ describe('the heap limit a caller may name', () => {
 describe('the default parse limits', () => {
   it('allow 30 s of wall clock: the slowest realistic shape (9.3 s) plus a cold parser load under load', () => {
     expect(resolveParseLimits(undefined).timeMs).toBe(30_000);
+  });
+
+  it('let a document\'s facts serialise to 4 MiB, and refuse one byte more', () => {
+    const limits = resolveParseLimits(undefined);
+    const rest = outputSize(withFrontmatter({ text: '' })).bytes;
+    const holding = (bytes: number): ParseResult => withFrontmatter({ text: 'x'.repeat(bytes - rest) });
+
+    expect(outputBreach(holding(4 * MIB), limits)).toBeUndefined();
+    expect(outputBreach(holding(4 * MIB + 1), limits)).toStrictEqual({ limit: 'outputBytes', found: 4 * MIB + 1 });
   });
 });
 

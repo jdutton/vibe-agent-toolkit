@@ -19,7 +19,7 @@ import { tempDirTracker } from '../../src/testing/temp-dir.js';
 const built = (name: string): string => pathToFileURL(safePath.resolve(import.meta.dirname, '../../dist', name)).href;
 
 const IMPORTS = `
-  import { startWorker, whenStandardInputEnds, writeOutput } from ${JSON.stringify(built('process.js'))};
+  import { REPORT_OUTPUT, STANDARD_OUTPUT, startWorker, whenStandardInputEnds, writeOutput } from ${JSON.stringify(built('process.js'))};
   import { changeDirectory } from ${JSON.stringify(built('io.js'))};
   import { readWorkCounters } from ${JSON.stringify(built('index.js'))};
   const moved = () => Object.fromEntries(Object.entries(readWorkCounters()).filter(([, n]) => n !== 0));`;
@@ -37,14 +37,18 @@ interface Started {
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  /** Its report's pipe. */
+  readonly report: Readable;
   /** Its exit code. */
   readonly ended: Promise<unknown>;
 }
 
 function run(script: string): Started {
-  const started = spawn(process.execPath, ['--input-type=module', '-e', `${IMPORTS}\n${script}`], { stdio: 'pipe', timeout: 20_000 });
+  const started = spawn(process.execPath, ['--input-type=module', '-e', `${IMPORTS}\n${script}`], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'], timeout: 20_000 });
   child = started;
-  return { stdin: started.stdin, stdout: started.stdout, stderr: started.stderr, ended: once(started, 'exit').then(([code]) => code as unknown) };
+  const [stdin, stdout, stderr] = started.stdio;
+  const report = started.stdio[3] as Readable;
+  return { stdin, stdout, stderr, report, ended: once(started, 'exit').then(([code]) => code as unknown) };
 }
 
 describe('whenStandardInputEnds', () => {
@@ -76,17 +80,21 @@ describe('whenStandardInputEnds', () => {
 });
 
 describe('writeOutput', () => {
-  it('hands a slow reader every byte before an exit, and counts one document', async () => {
-    const { stdout, stderr, ended } = run(String.raw`
+  it.each([
+    ['STANDARD_OUTPUT', 'stdout', 'report'],
+    ['REPORT_OUTPUT', 'report', 'stdout'],
+  ] as const)('hands a slow reader of %s every byte before an exit, and counts one document', async (name, written, other) => {
+    const { stderr, ended, ...outputs } = run(String.raw`
       process.stdout;
       process.stderr.write('writing\n');
-      writeOutput(Buffer.from('0123456789abcdef'.repeat(65536)));
+      writeOutput(${name}, Buffer.from('0123456789abcdef'.repeat(65536)));
       process.stderr.write(JSON.stringify(moved()));
       process.exit(0);`);
     // Nothing is read until the child has begun, so its first writes fill the pipe.
     const [first] = (await once(stderr, 'data')) as [Buffer];
-    const [output, rest, code] = await Promise.all([text(stdout), text(stderr), ended]);
+    const [output, nothing, rest, code] = await Promise.all([text(outputs[written]), text(outputs[other]), text(stderr), ended]);
     expect(output).toBe('0123456789abcdef'.repeat(65_536));
+    expect(nothing).toBe('');
     expect([`${String(first)}${rest}`, code]).toEqual(['writing\n{"io.process.outputs":1}', 0]);
   });
 });

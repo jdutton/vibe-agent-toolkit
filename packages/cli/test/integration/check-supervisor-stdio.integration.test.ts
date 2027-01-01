@@ -1,6 +1,6 @@
 /**
- * What `superviseRun` hands the spawned child as its stdio: today's array for `'inherit'`, and the
- * sink's write end for an overlapped run, closed in this process once the spawn returned.
+ * What `superviseRun` hands the spawned child as its stdio: a pipe for its report beside the three
+ * standard streams, its stderr inherited, or the sink's write end for an overlapped run, closed in this process once the spawn returned.
  * Integration tier: the sink is a real file with real descriptors.
  */
 import nodeFs, { fstatSync, mkdtempSync, rmSync } from 'node:fs';
@@ -31,7 +31,7 @@ describe('superviseRun stdio', () => {
   let descriptors: SinkDescriptors;
   /** `superviseRun`'s stderr for an overlapped run writing to `sink`. */
   const overlapped = (): Parameters<typeof superviseRun>[0]['stderr'] =>
-    ({ sink, graceFrom: Promise.resolve(), abandoned: NEVER_ABANDONED });
+    ({ sink, stray: () => undefined, graceFrom: Promise.resolve(), abandoned: NEVER_ABANDONED });
   beforeEach(() => {
     dir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-supervisor-stdio-'));
     const opened = vi.spyOn(nodeFs, 'openSync');
@@ -51,14 +51,14 @@ describe('superviseRun stdio', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("spawns today's stdio array for inherit", async () => {
+  it("gives the child a pipe for its report, and its stdout a pipe of its own, never this process's stdout or stderr", async () => {
     await superviseRun({ ...base, stderr: 'inherit' });
-    expect(spawnMock.mock.calls[0]?.[2]).toMatchObject({ stdio: ['pipe', 'pipe', 'inherit'] });
+    expect(spawnMock.mock.calls[0]?.[2]).toMatchObject({ stdio: ['pipe', 'pipe', 'inherit', 'pipe'] });
   });
 
   it("passes the sink's write end as stderr, closes it after the spawn, and leaves the read end open", async () => {
     await superviseRun({ ...base, stderr: overlapped() });
-    expect(spawnMock.mock.calls[0]?.[2]).toMatchObject({ stdio: ['pipe', 'pipe', descriptors.writeEnd] });
+    expect(spawnMock.mock.calls[0]?.[2]).toMatchObject({ stdio: ['pipe', 'pipe', descriptors.writeEnd, 'pipe'] });
     expect(() => fstatSync(descriptors.writeEnd)).toThrow(expect.objectContaining({ code: 'EBADF' }));
     expect(fstatSync(descriptors.readEnd).isFile(), 'the turn still reads it').toBe(true);
   });

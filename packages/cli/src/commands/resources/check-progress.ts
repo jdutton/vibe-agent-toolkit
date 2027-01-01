@@ -3,7 +3,7 @@
  * `vat resources query --budget`'s — and the reader that turns whatever survived
  * into a report.
  *
- * ## 🚨 Why progress goes to a FILE, and never to stdout or IPC
+ * ## 🚨 Why progress goes to a FILE, and never to a pipe or IPC
  *
  * The run this log exists for is one that gets `SIGKILL`ed. That is not a design
  * preference: a statement blocked inside synchronous `node:sqlite` never returns
@@ -13,14 +13,14 @@
  * the only lever, and `SIGKILL` cannot be handled, deferred or flushed.
  *
  * So the child's report of what it has finished has to be DURABLE at every
- * instant, not merely sent. stdout is buffered by the pipe and lost with the
+ * instant, not merely sent. A pipe's bytes are buffered and lost with the
  * process; an IPC message needs a live event loop to be delivered, which is the
  * exact resource the hung child does not have. A synchronous append per unit is
  * on disk before the next unit starts, which is the only property that matters.
  *
- * Keeping it off stdout has a second benefit worth stating: stdout stays the one
- * parseable document this verb has always published, so `vat resources check |
- * jq` is unaffected by a mechanism it should never have to know about.
+ * Keeping it in a file has a second benefit worth stating: the pipe a supervised
+ * child publishes on carries one document and nothing else, so its supervisor
+ * can forward it byte for byte.
  *
  * ## 🪤 The reader must expect DAMAGE, not merely tolerate it
  *
