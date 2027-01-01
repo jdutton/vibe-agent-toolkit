@@ -257,6 +257,16 @@ const STORED_COLUMN_TYPES: ReadonlyMap<string, ReturnType<typeof projectionColum
   .filter((spec) => spec.scope === BLOB_SCOPE)
   .map((spec) => [spec.key, projectionColumnTypes(spec)] as const));
 
+/** Each row-set table's columns and kinds, read off its schema once: as the real store, which reads them when it prepares a table. */
+const ROW_SET_COLUMN_TYPES = new WeakMap<object, ReturnType<typeof projectionColumnTypes>>();
+
+/** @returns The columns and kinds of `table` */
+function rowSetColumnTypes(table: Parameters<typeof projectionColumnTypes>[0]): ReturnType<typeof projectionColumnTypes> {
+  const known = ROW_SET_COLUMN_TYPES.get(table) ?? projectionColumnTypes(table);
+  ROW_SET_COLUMN_TYPES.set(table, known);
+  return known;
+}
+
 /**
  * The `storedRowBytes` of some rows of one table.
  *
@@ -571,7 +581,7 @@ export class FakeFactStore implements FactStore {
 
   /** The `storedRowBytes` of a row set's key row and rows. */
   #rowSetBytes({ id, rows }: WholeRowSet): number {
-    return this.#tablesOf(id.instance).reduce((total, table) => total + tableBytes(projectionColumnTypes(table), (rows as RowBundle)[table.key] ?? []), rowSetKeyRowBytes(id, new Date().toISOString()));
+    return this.#tablesOf(id.instance).reduce((total, table) => total + tableBytes(rowSetColumnTypes(table), (rows as RowBundle)[table.key] ?? []), rowSetKeyRowBytes(id, new Date().toISOString()));
   }
 
   /**

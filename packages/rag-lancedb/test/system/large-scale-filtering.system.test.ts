@@ -14,30 +14,18 @@
  * any scale, while nested struct access fails at scale.
  */
 
-import { atLeastTierTimeout } from '@vibe-agent-toolkit/utils/testing';
-import { afterEach, beforeEach, describe, expect, inject, it } from 'vitest';
+import { expect, it } from 'vitest';
 
-import { onnxModelUnreachable } from '../../../rag/test/onnx-model-gate.js';
 import { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
-import {
-  createTestMarkdownFile,
-  createTestResource,
-  setupLanceDBTestSuite,
-} from '../test-helpers.js';
+import { createTestMarkdownFile, createTestResource, describeWithModel } from '../test-helpers.js';
 
-// The suite embeds with the local ONNX model, fetched from huggingface.co on a cache miss.
-describe.skipIf(onnxModelUnreachable())('Metadata Filtering with Flattened Schema', () => {
-  const suite = setupLanceDBTestSuite();
-
-  beforeEach(suite.beforeEach);
-  afterEach(suite.afterEach);
-
+describeWithModel('Metadata Filtering with Flattened Schema', (suite) => {
   it('should filter metadata correctly using flattened columns', async () => {
     // Create provider
     suite.provider = await LanceDBRAGProvider.create({ dbPath: suite.dbPath });
 
     // Generate test resources with diverse metadata for filtering tests
-    // Note: Real embeddings are slow, so we use a moderate number of resources
+    // Note: Real embeddings are slow, so we use few resources: make it fewer before raising the tier's time limit
     // The flattened schema (top-level columns) works at any scale; this test validates
     // the correctness of filtering logic with the new schema structure.
     //
@@ -47,7 +35,7 @@ describe.skipIf(onnxModelUnreachable())('Metadata Filtering with Flattened Schem
     const types = ['tutorial', GUIDE, 'reference', 'concept'];
     const tags = [['api', 'rest'], ['security', 'auth'], ['database', 'query'], ['networking', 'http']];
     const DOCUMENT_LITERAL = 'document';
-    const NUM_RESOURCES = 30;
+    const NUM_RESOURCES = 12;
 
     for (let i = 0; i < NUM_RESOURCES; i++) {
       const type = types[i % types.length] ?? 'unknown';
@@ -108,7 +96,7 @@ ${paragraph.repeat(3)}
     // Verify indexing succeeded
     expect(indexResult.errors).toEqual([]);
     expect(indexResult.resourcesIndexed).toBe(NUM_RESOURCES);
-    expect(indexResult.chunksCreated).toBeGreaterThan(50); // At least 50 chunks to test filtering
+    expect(indexResult.chunksCreated).toBeGreaterThan(100); // enough chunks for a filter to choose among
 
     console.log(`Indexed ${indexResult.chunksCreated} chunks`);
 
@@ -177,18 +165,5 @@ ${paragraph.repeat(3)}
     console.log(`Found ${unfilteredResult.chunks.length} chunks with ${uniqueTypes.size} unique types`);
 
     console.log('All metadata filtering tests passed!');
-    // 300s, not the 120s this carried, and not because the test got slower.
-    // Indexing 30 resources through the REAL local embedding model takes ~97s of
-    // test time on an unloaded dev machine — measured twice, 96.7s and a timeout
-    // at 120s in the same hour, the only difference being what else the machine
-    // was doing. A budget with ~24% headroom over the observed cost is not a
-    // timeout, it is a second assertion about the host, and it fails on load
-    // rather than on the behaviour under test. Symptom when it bites: the run
-    // dies mid-index with LanceDB's `Table rag_chunks is closed`, which reads
-    // like a provider defect and is not one.
-    //
-    // ⚠️ This is a ceiling on a REAL HANG, so it is deliberately not unbounded.
-    // If the honest cost ever approaches this, make the corpus smaller or stub
-    // the embedder — do not raise the number again.
-  }, atLeastTierTimeout(inject('tierTestTimeout'), 300_000));
+  });
 });

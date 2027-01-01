@@ -6,25 +6,14 @@
  * compatibility with existing code that doesn't use custom metadata schemas.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 
-import { onnxModelUnreachable } from '../../../rag/test/onnx-model-gate.js';
 import { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
-import {
-  createTestMarkdownFile,
-  createTestResource,
-  setupLanceDBTestSuite,
-} from '../test-helpers.js';
+import { createTestMarkdownFile, createTestResource, describeWithModel } from '../test-helpers.js';
 
-// The suite embeds with the local ONNX model, fetched from huggingface.co on a cache miss.
-describe.skipIf(onnxModelUnreachable())('Backward compatibility', () => {
+describeWithModel('Backward compatibility', (suite) => {
   const TEST_SEARCH_TERM = 'documentation';
   const SECURITY_DOC_ID = 'security-doc';
-
-  const suite = setupLanceDBTestSuite();
-
-  beforeEach(suite.beforeEach);
-  afterEach(suite.afterEach);
 
   it('should work without metadataSchema parameter (defaults to DefaultRAGMetadata)', async () => {
     // Create suite.provider WITHOUT metadataSchema - should default to DefaultRAGMetadata

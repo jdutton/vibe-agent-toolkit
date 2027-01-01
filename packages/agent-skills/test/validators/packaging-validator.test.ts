@@ -29,7 +29,8 @@ const VALID_DESCRIPTION = 'A comprehensive test skill with a detailed descriptio
 
 // Constants to avoid duplication warnings
 const TEST_SKILL_NAME = 'test-skill';
-const LINE_CONTENT = 'Line content\n';
+// A line is a line to every limit here, and an empty one costs the parser nothing.
+const LINE_CONTENT = '\n';
 const REASON_REFACTOR_Q2 = 'Will be refactored in Q2';
 const SKILL_HEADER = '\n# Test Skill\n\n';
 const SKILL_HEADER_NO_TRAILING = '\n# Test Skill';
@@ -140,8 +141,8 @@ describe('validateSkillForPackaging - Size validation', () => {
 describe('validateSkillForPackaging - Total size validation', () => {
 	it('should pass for total lines under 2000', async () => {
 		const files = {
-			'reference.md': '# Reference\n\n' + 'Content\n'.repeat(900),
-			'guide.md': '# Guide\n\n' + 'Content\n'.repeat(900),
+			'reference.md': '# Reference\n\n' + LINE_CONTENT.repeat(900),
+			'guide.md': '# Guide\n\n' + LINE_CONTENT.repeat(900),
 		};
 		const skillBody = '\n# Test Skill\n\nSee [reference](./reference.md) and [guide](./guide.md).';
 
@@ -158,8 +159,8 @@ describe('validateSkillForPackaging - Total size validation', () => {
 
 	it('should warn for total lines over 2000', async () => {
 		const files = {
-			'reference.md': '# Reference\n\n' + 'Content\n'.repeat(1000),
-			'guide.md': '# Guide\n\n' + 'Content\n'.repeat(1100),
+			'reference.md': '# Reference\n\n' + LINE_CONTENT.repeat(1000),
+			'guide.md': '# Guide\n\n' + LINE_CONTENT.repeat(1100),
 		};
 		const skillBody = '\n# Test Skill\n\nSee [reference](./reference.md) and [guide](./guide.md).';
 
@@ -490,11 +491,9 @@ describe('detectNameMismatchIssue', () => {
 	});
 });
 
-async function findTimeSensitiveIssue(
-	getTempDirFn: () => string,
-	bodyText: string,
-): Promise<ValidationIssue | undefined> {
-	const tempDir = getTempDirFn();
+/** The first finding of one code on a skill whose SKILL.md holds this text. */
+async function issueOnSkillText(code: string, bodyText: string): Promise<ValidationIssue | undefined> {
+	const tempDir = getTempDir();
 	const skillContent = createSkillContent(
 		{ name: TEST_SKILL_NAME, description: VALID_DESCRIPTION },
 		bodyText,
@@ -502,13 +501,13 @@ async function findTimeSensitiveIssue(
 	const { skillPath } = createTransitiveSkillStructure(tempDir, {}, skillContent);
 	const result = await validateForPackagingInRun(skillPath, {});
 	const allIssues = [...activeErrorsOf(result), ...activeWarningsOf(result), ...result.allErrors];
-	return allIssues.find((e) => e.code === 'SKILL_TIME_SENSITIVE_CONTENT');
+	return allIssues.find((e) => e.code === code);
 }
 
 describe('validateSkillForPackaging - Time-sensitive content', () => {
 	it('should emit info issue for "as of <month> <year>" phrase', async () => {
-		const timeIssue = await findTimeSensitiveIssue(
-			getTempDir,
+		const timeIssue = await issueOnSkillText(
+			'SKILL_TIME_SENSITIVE_CONTENT',
 			'\n# Test Skill\n\nAs of November 2025, this tool supports XYZ.',
 		);
 		expect(timeIssue).toBeDefined();
@@ -516,33 +515,65 @@ describe('validateSkillForPackaging - Time-sensitive content', () => {
 	});
 
 	it('should NOT emit issue when body has no time-sensitive phrases', async () => {
-		const timeIssue = await findTimeSensitiveIssue(
-			getTempDir,
+		const timeIssue = await issueOnSkillText(
+			'SKILL_TIME_SENSITIVE_CONTENT',
 			'\n# Test Skill\n\nThis tool supports XYZ without timestamps.',
 		);
 		expect(timeIssue).toBeUndefined();
 	});
 });
 
-async function findNonPortableAssetIssue(
-	getTempDirFn: () => string,
-	bodyText: string,
-): Promise<ValidationIssue | undefined> {
-	const tempDir = getTempDirFn();
-	const skillContent = createSkillContent(
+const NON_PORTABLE_ASSET = 'NON_PORTABLE_ASSET_REFERENCE';
+const NON_PORTABLE_COMMAND = 'NON_PORTABLE_COMMAND';
+
+/** Each text the portability rules are shown, by the file of one skill that holds it. */
+const textFiles: Record<string, string> = {};
+
+/** Give a text a file of its own in that skill; the file's name. */
+function text(body: string): string {
+	const name = `text-${String(Object.keys(textFiles).length)}.md`;
+	textFiles[name] = `# Text\n\n${body}\n`;
+	return name;
+}
+
+/** Texts that are asked about alone, rather than in a table of cases. */
+const TEXT = {
+	skillRelative: text('Run: `node scripts/run.mjs go`'),
+	otherVariable: text('Set a cache dir: `export CACHE="${TMPDIR:-/tmp}/test-cache"`'),
+	insideAnotherExpansion: text('```bash\nDIR="${OTHER_DIR:-$CLAUDE_PROJECT_DIR}"\n```'),
+	defaultOperator: text('```bash\nDIR="${CLAUDE_PROJECT_DIR:-$PWD}/data"\n```'),
+	pluginRoot: text('Run: `node "${CLAUDE_PLUGIN_ROOT}/scripts/run.mjs" go`'),
+	projectDir: text('Run: `node "$CLAUDE_PROJECT_DIR/tool.mjs" go`'),
+	powershellPluginRoot: text('Run: `node "${env:CLAUDE_PLUGIN_ROOT}/scripts/run.mjs"`'),
+	skillDir: text('Run: `node "${CLAUDE_SKILL_DIR}/scripts/run.mjs" go`'),
+	mountPath: text('Open the guide at `/skills/test-skill/reference/guide.md` first.'),
+};
+
+let textIssues: Promise<readonly ValidationIssue[]> | undefined;
+
+/** Every finding on the skill that holds all the texts: the rules read each bundled file by itself. */
+async function validateTexts(): Promise<readonly ValidationIssue[]> {
+	const names = Object.keys(textFiles);
+	const links = names.map((name) => `- See [${name}](./${name}).`).join('\n');
+	const { skillPath } = createTransitiveSkillStructure(getTempDir(), textFiles, createSkillContent(
 		{ name: TEST_SKILL_NAME, description: VALID_DESCRIPTION },
-		bodyText,
-	);
-	const { skillPath } = createTransitiveSkillStructure(tempDir, {}, skillContent);
+		`\n# Test Skill\n\n${links}\n`,
+	));
 	const result = await validateForPackagingInRun(skillPath, {});
-	const allIssues = [...activeErrorsOf(result), ...activeWarningsOf(result), ...result.allErrors];
-	return allIssues.find((e) => e.code === 'NON_PORTABLE_ASSET_REFERENCE');
+	expect(result.metadata.fileCount, 'every text is in the skill').toBe(names.length + 1);
+	return result.allErrors;
+}
+
+/** The finding of one code on the file that holds a text. The skill is validated once, at the first question. */
+async function issueInText(code: string, file: string): Promise<ValidationIssue | undefined> {
+	textIssues ??= validateTexts();
+	return (await textIssues).find((issue) => issue.code === code && issue.location === file);
 }
 
 describe('validateSkillForPackaging - Non-portable asset references', () => {
 	it('should emit a warning for a ${CLAUDE_PLUGIN_ROOT}-anchored script path', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
+		const issue = await issueOnSkillText(
+			NON_PORTABLE_ASSET,
 			'\n# Test Skill\n\nRun: `node "${CLAUDE_PLUGIN_ROOT}/skills/test-skill/scripts/run.mjs" go`',
 		);
 		expect(issue).toBeDefined();
@@ -555,35 +586,29 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	it.each([
 		{
 			label: 'the bare $CLAUDE_PLUGIN_ROOT form (no braces)',
-			body: '\n# Test Skill\n\nRun: `node $CLAUDE_PLUGIN_ROOT/scripts/run.mjs go`',
+			body: text('Run: `node $CLAUDE_PLUGIN_ROOT/scripts/run.mjs go`'),
 		},
 		{
 			label: 'the CLAUDE_PROJECT_DIR anchor (another Claude-only variable)',
-			body: '\n# Test Skill\n\nRun: `node "${CLAUDE_PROJECT_DIR}/skills/x/scripts/run.mjs" go`',
+			body: text('Run: `node "${CLAUDE_PROJECT_DIR}/skills/x/scripts/run.mjs" go`'),
 		},
 		{
 			label: 'an absolute script path passed to a runtime',
-			body: '\n# Test Skill\n\nRun: `node /Users/me/skill/scripts/run.mjs go`',
+			body: text('Run: `node /Users/me/skill/scripts/run.mjs go`'),
 		},
 	])('should flag $label', async ({ body }) => {
-		const issue = await findNonPortableAssetIssue(getTempDir, body);
+		const issue = await issueInText(NON_PORTABLE_ASSET, body);
 		expect(issue).toBeDefined();
 		expect(issue?.severity).toBe('warning');
 	});
 
 	it('should NOT emit for a portable skill-relative script path', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nRun: `node scripts/run.mjs go`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.skillRelative);
 		expect(issue).toBeUndefined();
 	});
 
 	it('should NOT emit for a legitimate non-plugin env var (e.g. ${TMPDIR})', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nSet a cache dir: `export CACHE="${TMPDIR:-/tmp}/test-cache"`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.otherVariable);
 		expect(issue).toBeUndefined();
 	});
 
@@ -593,10 +618,7 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// that is in fact valid shell. Reported by an adopter; independently
 	// reproduced. See docs/contributing/plugin-distribution-findings.md.
 	it('does not capture the closing brace of an enclosing parameter expansion', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\n```bash\nDIR="${OTHER_DIR:-$CLAUDE_PROJECT_DIR}"\n```',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.insideAnotherExpansion);
 
 		expect(issue).toBeDefined();
 		expect(issue?.message).toContain('$CLAUDE_PROJECT_DIR');
@@ -609,20 +631,14 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// references to the very variable the rule targets. A lone `\$\{NAME\}`
 	// alternative matched neither.
 	it('flags a braced expansion that carries a default operator', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\n```bash\nDIR="${CLAUDE_PROJECT_DIR:-$PWD}/data"\n```',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.defaultOperator);
 
 		expect(issue).toBeDefined();
 		expect(issue?.message).toContain('CLAUDE_PROJECT_DIR');
 	});
 
 	it('still matches the fully-braced form exactly', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nRun: `node "${CLAUDE_PLUGIN_ROOT}/scripts/run.mjs" go`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.pluginRoot);
 
 		expect(issue?.message).toContain('${CLAUDE_PLUGIN_ROOT}');
 	});
@@ -631,10 +647,7 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// no skill-relative path that expresses it, so the old shared advice was
 	// impossible to follow. Guard that the two variants give different fixes.
 	it('does not advise a skill-relative path for CLAUDE_PROJECT_DIR', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nRun: `node "$CLAUDE_PROJECT_DIR/tool.mjs" go`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.projectDir);
 
 		expect(issue?.fix).not.toContain('relative to the skill directory');
 		expect(issue?.fix).toContain('targets');
@@ -644,19 +657,13 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// accidentally matching the tail — the message has to show the spelling the
 	// author actually wrote, or the finding sends them looking for `$CLAUDE_…`.
 	it('quotes the ${env:NAME} spelling it matched', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nRun: `node "${env:CLAUDE_PLUGIN_ROOT}/scripts/run.mjs"`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.powershellPluginRoot);
 		expect(issue).toBeDefined();
 		expect(issue?.message).toContain('${env:CLAUDE_PLUGIN_ROOT');
 	});
 
 	it('names the offending family variant in the message', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nRun: `node "${CLAUDE_PLUGIN_ROOT}/scripts/run.mjs" go`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.pluginRoot);
 		expect(issue?.message).toContain('claude-plugin-root');
 	});
 
@@ -668,20 +675,20 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// portable form is a bare relative path, which every host resolves because the
 	// MODEL resolves it against the skill directory.
 	it.each([
-		{ label: 'braced', body: 'Run: `node "${CLAUDE_SKILL_DIR}/scripts/run.mjs" go`' },
-		{ label: 'bare', body: 'Run: `node "$CLAUDE_SKILL_DIR/scripts/run.mjs" go`' },
-		{ label: 'powershell', body: 'Run: `node "$env:CLAUDE_SKILL_DIR/scripts/run.mjs" go`' },
+		{ label: 'braced', body: text('Run: `node "${CLAUDE_SKILL_DIR}/scripts/run.mjs" go`') },
+		{ label: 'bare', body: text('Run: `node "$CLAUDE_SKILL_DIR/scripts/run.mjs" go`') },
+		{ label: 'powershell', body: text('Run: `node "$env:CLAUDE_SKILL_DIR/scripts/run.mjs" go`') },
 		// 🚨 PowerShell variable and drive names are case-INSENSITIVE, and
 		// `${env:NAME}` is as idiomatic as `$env:NAME`. A case-sensitive
 		// `\$env:NAME` alternative matched exactly one of these four spellings
 		// and waved the other three through — reintroducing the very asymmetry
 		// (bash line flagged, PowerShell line beside it clean) that the
 		// PowerShell alternative was added to remove.
-		{ label: 'powershell $Env: (mixed case)', body: 'Run: `node "$Env:CLAUDE_SKILL_DIR\\scripts\\run.mjs"`' },
-		{ label: 'powershell $ENV: (upper case)', body: 'Run: `node "$ENV:CLAUDE_SKILL_DIR\\scripts\\run.mjs"`' },
-		{ label: 'powershell ${env:NAME}', body: 'Run: `node "${env:CLAUDE_SKILL_DIR}/scripts/run.mjs"`' },
+		{ label: 'powershell $Env: (mixed case)', body: text('Run: `node "$Env:CLAUDE_SKILL_DIR\\scripts\\run.mjs"`') },
+		{ label: 'powershell $ENV: (upper case)', body: text('Run: `node "$ENV:CLAUDE_SKILL_DIR\\scripts\\run.mjs"`') },
+		{ label: 'powershell ${env:NAME}', body: text('Run: `node "${env:CLAUDE_SKILL_DIR}/scripts/run.mjs"`') },
 	])('flags a $label CLAUDE_SKILL_DIR-anchored script path', async ({ body }) => {
-		const issue = await findNonPortableAssetIssue(getTempDir, `\n# Test Skill\n\n${body}`);
+		const issue = await issueInText(NON_PORTABLE_ASSET, body);
 		expect(issue).toBeDefined();
 		expect(issue?.severity).toBe('warning');
 		expect(issue?.message).toContain('claude-skill-dir');
@@ -692,10 +699,7 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// path (a script argument, a template path), the portable instruction is to cd
 	// into the skill directory first — not to pick a different variable.
 	it('advises both the relative path and the cd remedy for CLAUDE_SKILL_DIR', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nRun: `node "${CLAUDE_SKILL_DIR}/scripts/run.mjs" go`',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.skillDir);
 		expect(issue?.fix).toContain('relative to the skill directory');
 		expect(issue?.fix).toMatch(/\bcd\b/);
 	});
@@ -703,10 +707,7 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// The other direction of the same mistake: the API container's literal mount
 	// point hardcoded into a skill, which resolves nowhere in Claude Code.
 	it('flags a hardcoded /skills/<name>/ mount path', async () => {
-		const issue = await findNonPortableAssetIssue(
-			getTempDir,
-			'\n# Test Skill\n\nOpen the guide at `/skills/test-skill/reference/guide.md` first.',
-		);
+		const issue = await issueInText(NON_PORTABLE_ASSET, TEXT.mountPath);
 		expect(issue).toBeDefined();
 		expect(issue?.severity).toBe('warning');
 		expect(issue?.message).toContain('api-skill-mount');
@@ -719,11 +720,11 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	// advice produces: `cd /skills/my-skill && …` passed while
 	// `node /skills/my-skill/scripts/run.mjs` on the next line fired.
 	it.each([
-		['the bare mount point in a cd', 'Run: `cd /skills/test-skill && node scripts/run.mjs`'],
-		['the mount point at end of line', 'The skill is mounted at /skills/test-skill'],
-		['the mount point in parentheses', 'Its container path (/skills/test-skill) is fixed.'],
+		['the bare mount point in a cd', text('Run: `cd /skills/test-skill && node scripts/run.mjs`')],
+		['the mount point at end of line', text('The skill is mounted at /skills/test-skill')],
+		['the mount point in parentheses', text('Its container path (/skills/test-skill) is fixed.')],
 	])('flags %s', async (_label, body) => {
-		const issue = await findNonPortableAssetIssue(getTempDir, `\n# Test Skill\n\n${body}`);
+		const issue = await issueInText(NON_PORTABLE_ASSET, body);
 		expect(issue).toBeDefined();
 		expect(issue?.message).toContain('api-skill-mount');
 	});
@@ -735,10 +736,10 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	 * preceded by a word character, which is the whole mechanism.
 	 */
 	it.each([
-		['an installed-skill path in prose', 'Skills live under ~/.claude/skills/test-skill/ on disk.'],
-		['a project-relative directory', 'Put it in .claude/skills/test-skill/ and rebuild.'],
+		['an installed-skill path in prose', text('Skills live under ~/.claude/skills/test-skill/ on disk.')],
+		['a project-relative directory', text('Put it in .claude/skills/test-skill/ and rebuild.')],
 	])('does NOT flag %s', async (_label, body) => {
-		const issue = await findNonPortableAssetIssue(getTempDir, `\n# Test Skill\n\n${body}`);
+		const issue = await issueInText(NON_PORTABLE_ASSET, body);
 		expect(issue).toBeUndefined();
 	});
 
@@ -755,7 +756,7 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 		const { skillPath } = createTransitiveSkillStructure(tempDir, files, skillContent);
 		const result = await validateForPackagingInRun(skillPath, {});
 		const allIssues = [...activeErrorsOf(result), ...activeWarningsOf(result), ...result.allErrors];
-		const issue = allIssues.find((e) => e.code === 'NON_PORTABLE_ASSET_REFERENCE');
+		const issue = allIssues.find((e) => e.code === NON_PORTABLE_ASSET);
 		expect(issue).toBeDefined();
 		expect(issue?.severity).toBe('warning');
 		// Location points at the reference file, not SKILL.md.
@@ -763,25 +764,10 @@ describe('validateSkillForPackaging - Non-portable asset references', () => {
 	});
 });
 
-async function findNonPortableCommandIssue(
-	getTempDirFn: () => string,
-	bodyText: string,
-): Promise<ValidationIssue | undefined> {
-	const tempDir = getTempDirFn();
-	const skillContent = createSkillContent(
-		{ name: TEST_SKILL_NAME, description: VALID_DESCRIPTION },
-		bodyText,
-	);
-	const { skillPath } = createTransitiveSkillStructure(tempDir, {}, skillContent);
-	const result = await validateForPackagingInRun(skillPath, {});
-	const allIssues = [...activeErrorsOf(result), ...activeWarningsOf(result), ...result.allErrors];
-	return allIssues.find((e) => e.code === 'NON_PORTABLE_COMMAND');
-}
-
 describe('validateSkillForPackaging - Non-portable commands', () => {
 	it('should flag `timeout` invoked in command position', async () => {
-		const issue = await findNonPortableCommandIssue(
-			getTempDir,
+		const issue = await issueOnSkillText(
+			NON_PORTABLE_COMMAND,
 			'\n# Test Skill\n\nRun: `timeout 30 node scripts/run.mjs`',
 		);
 		expect(issue).toBeDefined();
@@ -794,26 +780,26 @@ describe('validateSkillForPackaging - Non-portable commands', () => {
 	it.each([
 		{
 			label: '`grep -P` (PCRE unsupported by BSD/macOS grep)',
-			body: '\n# Test Skill\n\nFilter: `grep -P "\\d+" file.txt`',
+			body: text('Filter: `grep -P "\\d+" file.txt`'),
 			rule: 'grep-pcre',
 		},
 		{
 			label: '`sed -i` with no backup suffix',
-			body: '\n# Test Skill\n\nEdit: `sed -i s/foo/bar/ file.txt`',
+			body: text('Edit: `sed -i s/foo/bar/ file.txt`'),
 			rule: 'sed-i-no-backup',
 		},
 		{
 			label: '`readlink -f`',
-			body: '\n# Test Skill\n\nResolve: `readlink -f ./path`',
+			body: text('Resolve: `readlink -f ./path`'),
 			rule: 'readlink-f',
 		},
 		{
 			label: 'GNU `date -d`',
-			body: '\n# Test Skill\n\nParse: `date -d "2026-01-01" +%s`',
+			body: text('Parse: `date -d "2026-01-01" +%s`'),
 			rule: 'date-d',
 		},
 	])('should flag $label', async ({ body, rule }) => {
-		const issue = await findNonPortableCommandIssue(getTempDir, body);
+		const issue = await issueInText(NON_PORTABLE_COMMAND, body);
 		expect(issue).toBeDefined();
 		expect(issue?.message).toContain(rule);
 	});
@@ -821,22 +807,22 @@ describe('validateSkillForPackaging - Non-portable commands', () => {
 	it.each([
 		{
 			label: 'a portable command (`grep -E`)',
-			body: '\n# Test Skill\n\nFilter: `grep -E "[0-9]+" file.txt`',
+			body: text('Filter: `grep -E "[0-9]+" file.txt`'),
 		},
 		{
 			label: '`sed -i.bak` (portable attached suffix)',
-			body: '\n# Test Skill\n\nEdit: `sed -i.bak s/foo/bar/ file.txt`',
+			body: text('Edit: `sed -i.bak s/foo/bar/ file.txt`'),
 		},
 		{
 			label: 'a prose mention of "timeout" (not in command position)',
-			body: '\n# Test Skill\n\nThe request will timeout if the server is slow.',
+			body: text('The request will timeout if the server is slow.'),
 		},
 		{
 			label: 'prose use of the word "grep" without the -P flag',
-			body: '\n# Test Skill\n\nYou can grep the logs to find the error.',
+			body: text('You can grep the logs to find the error.'),
 		},
 	])('should NOT flag $label', async ({ body }) => {
-		const issue = await findNonPortableCommandIssue(getTempDir, body);
+		const issue = await issueInText(NON_PORTABLE_COMMAND, body);
 		expect(issue).toBeUndefined();
 	});
 
@@ -852,7 +838,7 @@ describe('validateSkillForPackaging - Non-portable commands', () => {
 		const { skillPath } = createTransitiveSkillStructure(tempDir, files, skillContent);
 		const result = await validateForPackagingInRun(skillPath, {});
 		const allIssues = [...activeErrorsOf(result), ...activeWarningsOf(result), ...result.allErrors];
-		const issue = allIssues.find((e) => e.code === 'NON_PORTABLE_COMMAND');
+		const issue = allIssues.find((e) => e.code === NON_PORTABLE_COMMAND);
 		expect(issue).toBeDefined();
 		expect(issue?.severity).toBe('warning');
 		expect(issue?.location).toContain('toolbox.md');
@@ -1059,12 +1045,12 @@ describe('validateSkillForPackaging - Metadata reporting', () => {
 	it('should report accurate metadata', async () => {
 		const tempDir = getTempDir();
 		const files = {
-			'ref1.md': '# Ref 1\n\n' + 'Content\n'.repeat(100),
+			'ref1.md': '# Ref 1\n\n' + LINE_CONTENT.repeat(100),
 			'ref2.md': '# Ref 2\n\nSee [ref1](./ref1.md).',
 		};
 		const skillContent = createSkillContent(
 			{ name: TEST_SKILL_NAME, description: VALID_DESCRIPTION },
-			SKILL_HEADER + 'Content\n'.repeat(300) + '\nSee [ref2](./ref2.md).',
+			SKILL_HEADER + LINE_CONTENT.repeat(300) + '\nSee [ref2](./ref2.md).',
 		);
 		const { skillPath } = createTransitiveSkillStructure(tempDir, files, skillContent);
 

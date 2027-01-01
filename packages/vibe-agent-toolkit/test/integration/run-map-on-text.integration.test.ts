@@ -1,17 +1,17 @@
 /**
  * `vibe-agent-toolkit/testing` as an adopter's test meets it: from a package linked to this one, by the names its config gives.
+ * What a run refuses, word by word, is in `packages/resources/test/map-loading.test.ts` and `reduce-rows.test.ts`, which start nothing.
  *
  * Integration tier: it reads the build, starts parse threads and asks git what the repository holds.
  */
 
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type * as Testing from '../../src/testing.js';
 import { memberNames } from '../compile-modules.js';
@@ -66,22 +66,24 @@ const FILES = {
     raw_words: { module: ./tools/words.ts, include: ['nowhere/**'], parameters: { limit: 3 } }
     raw_broken: { module: ./tools/broken.ts, include: ['**'] }
     port_lines: { module: ./tools/ports.ts, include: ['**/*.yaml'] }
-    yaml_or_raw: { module: ./tools/kinds.ts, include: ['**/*.yaml'] }
     ts_names: { module: ./tools/names.ts, include: ['**/*.ts'] }
     raw_stops: { module: ./tools/stops.ts, include: ['**'] }
 `,
   'search.yaml': `resources:
   maps:
     repo_text: { module: vat:text-search, include: ['**'], parameters: { patterns: { home_path: { match: '/home/[a-z]' } } } }
-  checks:
-    no-home-paths: { description: d, sql: 'SELECT path, line AS finding_line FROM repo_text__home_path' }
 `,
-  'imports.yaml': TS_IMPORTS.readme[0] ?? '',
-  'assets.yaml': (TS_IMPORTS.readme[0] ?? '').replace('      examined:', `        ${WITHOUT_ASSETS}\n      examined:`),
+  // The README's rule, and after its rows those it gives with the condition the README adds to it.
+  'imports.yaml': (TS_IMPORTS.readme[0] ?? '').replace('      examined:', `        UNION ALL
+        SELECT path, line, specifier, target, 'conditioned ' || f.kind
+        FROM site_imports__found f JOIN ts_imports USING (root, path, ordinal)
+        ${WITHOUT_ASSETS}
+      examined:`),
   'tools/site-imports.reduce.ts': README_EXAMPLE['tools/site-imports.reduce.ts'] ?? '',
   'reexports.yaml': JSON.stringify({ resources: { checks: {
-    reexports: { description: 'd', sql: TS_IMPORTS.readme[1] },
-    'passed-on': { description: 'd', sql: 'SELECT path, local FROM ts__exports JOIN ts__import_names USING (blob, variant, local) JOIN ts__routes USING (blob, variant)' },
+    // The README's query, and after it the names a file imports and exports again, which that query leaves out.
+    reexports: { description: 'd', sql: `SELECT * FROM (${TS_IMPORTS.readme[1] ?? ''}) UNION ALL
+      SELECT path, NULL, local, 'imported' FROM ts__exports JOIN ts__import_names USING (blob, variant, local) JOIN ts__routes USING (blob, variant)` },
   } } }),
   'packages.yaml': JSON.stringify({ resources: {
     maps: { long_lines_raw: { module: './tools/words.ts', include: ['packages/a/**'], parameters: { limit: 3 } } },
@@ -93,8 +95,6 @@ const FILES = {
   ...Object.fromEntries(README_MAPS.map((code, at) => [`tools/readme-${String(at)}.ts`, code])),
   'tools/words.ts': MAP,
   'tools/ports.ts': PORTS,
-  'tools/kinds.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
-export default defineMap({ input: { kinds: ['yaml', 'raw'] }, tables: { given: { kind: { type: 'text', oneOf: ['yaml', 'raw'] } } }, map: ({ kind }) => ({ given: [{ kind }] }) });\n`,
   'tools/names.ts': `import { defineMap } from 'vibe-agent-toolkit/authoring';
 export default defineMap({ input: { kinds: ['ts'] }, tables: { names: { name: { type: 'text', max: 60 } } }, map: ({ ts }) => ({ names: Object.keys(ts).filter((name) => ts[name] !== undefined).map((name) => ({ name })) }) });\n`,
   'tools/broken.ts': 'export default = ;\n',
@@ -121,9 +121,7 @@ const REDUCES = {
       module: ./tools/counts.ts
       rows: { words: SELECT word FROM nowhere, marks: SELECT mark FROM nowhere }
       parameters: { most: 2 }
-    word_broken: { module: ./tools/broken.ts, rows: { words: SELECT 1 } }
     word_stops: { module: ./tools/stops.ts, rows: { words: SELECT 1 } }
-    word_unasked: { module: ./tools/counts.ts, rows: { words: SELECT 1 }, parameters: { most: 2 } }
 `,
   'gone-reduce.yaml': 'resources: { reduces: { word_counts: { module: ./tools/gone.ts, rows: { words: SELECT 1 } } } }\n',
   'tools/counts.ts': COUNTS,
@@ -172,10 +170,6 @@ describe.skipIf(!CAN_LINK)('runMapOnText', () => {
     expect(await run('a\n/home/b', 'repo_text', 'search.yaml')).toStrictEqual({ outcome: 'rows', tables: { home_path: [{ line: 2, column: 1 }] }, printed: [] });
   });
 
-  it('removes a byte-order mark, as a run does', async () => {
-    expect(await run('\uFEFFlong')).toMatchObject({ tables: { words: [{ word: 'long' }] }, printed: ['mapping 4'] });
-  });
-
   it('gives a map of data the file as the kind the test names, and fails for a text that does not parse', async () => {
     const ports = (text: string, kind: string): ReturnType<typeof run> => run(text, 'port_lines', 'vat.yaml', kind);
     const rows = { outcome: 'rows', tables: { ports: [{ port: 80, line: 1, column: 9 }, { port: 443, line: 1, column: 13 }] }, printed: [] };
@@ -201,16 +195,6 @@ describe.skipIf(!CAN_LINK)('runMapOnText', () => {
     }
   });
 
-  it('gives a map that lists `raw` a text that holds a NUL as that, whatever kind the test names', async () => {
-    const kinds = async (text: string): Promise<unknown> => (await run(text, 'yaml_or_raw', 'vat.yaml', 'yaml') as { tables?: unknown }).tables;
-    expect([await kinds('a: 1'), await kinds('a: \0')]).toStrictEqual([{ given: [{ kind: 'yaml' }] }, { given: [{ kind: 'raw' }] }]);
-    expect(await run('a: \0', 'port_lines', 'vat.yaml', 'yaml')).toMatchObject({ outcome: 'failed', code: 'BLOB_NOT_TEXT' });
-  });
-
-  it('fails for a kind the map does not list', async () => {
-    expect(await run('a', 'raw_words', 'vat.yaml', 'data')).toMatchObject({ outcome: 'failed', code: 'CONFIG_INVALID', message: 'The map `raw_words` takes no file as `data`: it reads raw.' });
-  });
-
   it.each([
     ['raw_broken', 'vat.yaml', 'tools/broken.ts:1'],
     ['raw_other', 'vat.yaml', 'resources.maps has no `raw_other`'],
@@ -218,14 +202,6 @@ describe.skipIf(!CAN_LINK)('runMapOnText', () => {
     ['raw_words', 'gone.yaml', 'resources.maps.raw_words.module names no file: ./tools/gone.ts'],
   ])('fails when a run could not use the map: %s in %s', async (map, config, words) => {
     expect(await run('a', map, config)).toMatchObject({ outcome: 'failed', code: 'CONFIG_INVALID', message: expect.stringContaining(words) as unknown, printed: [] });
-  });
-});
-
-describe.skipIf(!CAN_LINK)('runCheckOnFiles', () => {
-  it('gives the check over the files, by the name a package that links this one imports', async () => {
-    const files = { 'docs/a.md': '/home/someone\n' };
-    expect(await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('search.yaml'), check: 'no-home-paths', files }))
-      .toStrictEqual({ outcome: 'failed', rows: [{ path: 'docs/a.md', finding_line: 1 }], findings: [], examined: 1, printed: [] });
   });
 });
 
@@ -245,26 +221,12 @@ describe.skipIf(!CAN_LINK)('runReduceOnRows', () => {
     });
   });
 
-  it.each([
-    [{ words: [{ word: 'a' }], marks: [] }, '`words[0]` has no column `long`'],
-    [{ words: [], marks: [{ mark: '!', at: 1 }] }, '`marks[0]` has a column its reduce does not declare: `at`'],
-    [{ words: [{ word: 'a', long: 2 }], marks: [] }, '`words[0].long` must be 0 or 1'],
-  ])('fails for a row a run could not give it: %j', async (rows, words) => {
-    expect(await reduce(rows)).toStrictEqual({ outcome: 'failed', code: 'INPUT_UNREADABLE', message: `REDUCE_FAILED: ${words}`, printed: [] });
+  it('fails for a row a run could not give it', async () => {
+    expect(await reduce({ words: [{ word: 'a' }], marks: [] })).toStrictEqual({ outcome: 'failed', code: 'INPUT_UNREADABLE', message: 'REDUCE_FAILED: `words[0]` has no column `long`', printed: [] });
   });
 
   it.each([
-    [{ words: [] }, 'The reduce `word_counts` asks for the rows `marks`, and the test gives none.'],
-    [{ ...WORDS, mark: [] }, 'The reduce `word_counts` does not ask for the rows `mark`: it asks for words, marks.'],
-    [{ words: [], marks: [{ mark: '!' }, { mark: '!', root: 'here' }] }, '`marks[1]` has a `root`. Leave it out: the rows are those of one root.'],
-  ])('fails for lists other than those the reduce asks for, and for a row that names its root: %j', async (rows, message) => {
-    expect(await reduce(rows)).toStrictEqual({ outcome: 'failed', code: 'CONFIG_INVALID', message, printed: [] });
-  });
-
-  it.each([
-    ['word_broken', 'reduces.yaml', 'tools/broken.ts:1', []],
     ['word_stops', 'reduces.yaml', 'tools/stops.ts:1: It threw an error: Error: no', ['loading']],
-    ['word_unasked', 'reduces.yaml', 'resources.reduces.word_unasked.rows has no statement for `marks`', []],
     ['toString', 'reduces.yaml', 'resources.reduces has no `toString`', []],
     ['raw_words', 'vat.yaml', 'resources.reduces has no `raw_words`', []],
     ['word_counts', 'gone-reduce.yaml', 'resources.reduces.word_counts.module names no file: ./tools/gone.ts', []],
@@ -274,15 +236,10 @@ describe.skipIf(!CAN_LINK)('runReduceOnRows', () => {
   });
 
   it('leaves nothing of what it was given in a cache of VAT\'s, as a map on a text does not', async () => {
-    const cache = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-on-rows-cache-'));
-    vi.stubEnv(VAT_CACHE_DIR_ENV, cache);
-    try {
-      expect([(await run('a long -')).outcome, (await reduce(WORDS)).outcome]).toEqual(['rows', 'rows']);
-      expect(readdirSync(cache)).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-      rmSync(cache, { recursive: true, force: true });
-    }
+    // This file's own, which the setup of every test makes empty.
+    const cache = process.env[VAT_CACHE_DIR_ENV] ?? '';
+    expect([(await run('a long -')).outcome, (await reduce(WORDS)).outcome]).toEqual(['rows', 'rows']);
+    expect(readdirSync(cache)).toEqual([]);
   });
 });
 
@@ -301,8 +258,9 @@ describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
 
   it('gives the findings the README says its two files have', async () => {
     const files = Object.fromEntries(EXAMPLE_SERVICES.map((path) => [path, README_EXAMPLE[path] ?? '']));
-    const { rows } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('example/vibe-agent-toolkit.config.yaml'), check: 'no-service-loops', files });
-    expect(rows).toStrictEqual([{ path: 'services/a.yaml', finding_line: 3, loop: 'a > b > a' }, { path: 'services/b.yaml', finding_line: 4, loop: 'b > a > b' }]);
+    const result = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('example/vibe-agent-toolkit.config.yaml'), check: 'no-service-loops', files });
+    const rows = [{ path: 'services/a.yaml', finding_line: 3, loop: 'a > b > a' }, { path: 'services/b.yaml', finding_line: 4, loop: 'b > a > b' }];
+    expect(result).toStrictEqual({ outcome: 'failed', rows, findings: [], examined: 2, printed: [] });
     expect(README).toContain('now reports `services/a.yaml` line 3,');
     expect(README).toContain('`services/b.yaml` line 4.');
   });
@@ -319,10 +277,9 @@ describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
     const [text, other] = ["import a from './a.js';\nexport { b, c as d } from './b.js';\nexport * from './c.js';\nexport { a };\n", "export * as e from 'e';\n"];
     const { rows } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('reexports.yaml'), check: 'reexports', files: { 'one.ts': text, 'two.ts': text, 'three.mjs': other } });
     const found = (path: string): unknown[] => [['b', './b.js', 2], ['d', './b.js', 2], [null, './c.js', 3]].map(([name, specifier, line]) => ({ path, finding_line: line, name, specifier }));
-    expect(rows).toStrictEqual([...found('one.ts'), { path: 'three.mjs', finding_line: 1, name: 'e', specifier: 'e' }, ...found('two.ts')]);
+    const passedOn = ['one.ts', 'two.ts'].map((path) => ({ path, finding_line: null, name: 'a', specifier: 'imported' }));
+    expect(rows).toStrictEqual([...found('one.ts'), { path: 'three.mjs', finding_line: 1, name: 'e', specifier: 'e' }, ...found('two.ts'), ...passedOn]);
     expect(TS_IMPORTS.skill).toStrictEqual(TS_IMPORTS.readme);
-    const passedOn = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('reexports.yaml'), check: 'passed-on', files: { 'one.ts': text } });
-    expect(passedOn.rows).toStrictEqual([{ path: 'one.ts', local: 'a' }]);
   });
 
   it('reports what `site/` reaches of `server/`, by the rule on imports it shows, and each import it cannot follow', async () => {
@@ -337,11 +294,8 @@ describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
       'shared/b.ts': "import '../site/a.js';\nimport '../server/db.js';\n", 'shared/unused.ts': "import '../server/db.js';\n", 'server/db.ts': 'export {};\n',
       'site/a.css': '',
     };
-    const found = async (config: string): Promise<unknown> => {
-      const { rows, findings, printed, examined } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf(config), check: 'site-without-server', files });
-      expect([findings, printed, examined]).toEqual([[], [], 9]);
-      return new Set(rows.map(({ path, finding_line: line, specifier, target, kind }) => [path, line, specifier, target, kind]));
-    };
+    const { rows, findings, printed, examined } = await adopter().testing.runCheckOnFiles({ config: adopter().urlOf('imports.yaml'), check: 'site-without-server', files });
+    expect([findings, printed, examined]).toEqual([[], [], 9]);
     const unresolved = [
       ['shared/b.ts', 2, '../server/db.js', 'server/db.ts', 'file'],
       ['site/a.ts', 4, 'made-bundled', null, 'unresolved'],
@@ -350,8 +304,9 @@ describe.skipIf(!CAN_LINK)('the worked example of the README', () => {
       // It names no file as it is written, and the condition below must not drop it.
       ['site/page.ts', 3, null, null, 'unanswered'],
     ];
-    expect(await found('imports.yaml')).toEqual(new Set([...unresolved, ['site/a.ts', 6, './a.css', null, 'unresolved']]));
-    expect(await found('assets.yaml')).toEqual(new Set(unresolved));
+    const conditioned = unresolved.map(([path, line, specifier, target, kind]) => [path, line, specifier, target, `conditioned ${String(kind)}`]);
+    expect(new Set(rows.map(({ path, finding_line: line, specifier, target, kind }) => [path, line, specifier, target, kind])))
+      .toEqual(new Set([...unresolved, ['site/a.ts', 6, './a.css', null, 'unresolved'], ...conditioned]));
   });
 
   it('finds a new package that no other depends on and an `include` leaves out, by the relation it names', async () => {

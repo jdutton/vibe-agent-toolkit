@@ -7,7 +7,7 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import type * as UtilsCrawlModule from '@vibe-agent-toolkit/utils/crawl';
 import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import type * as UtilsGitModule from '@vibe-agent-toolkit/utils/git';
-import { mkdirSyncReal, findProjectRoot, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { mkdirSyncReal, findProjectRoot, normalizedTmpdir, PROJECTION_STORE_ENV } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -99,6 +99,12 @@ const { extractClaudePluginInventory, NO_GIT_TRACKER } = await import(
   '@vibe-agent-toolkit/claude-marketplace'
 );
 const { silentLogger } = await import('../test-helpers.js');
+
+const { PROJECTION_STORE_OFF } = await import('../../src/utils/projection-store.js');
+
+// No store: each of these runs is the first over its tree, so a store would only be keyed and written, by ten git commands a run.
+beforeAll(() => { vi.stubEnv(PROJECTION_STORE_ENV, PROJECTION_STORE_OFF); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 const SKILL_NAMES = ['alpha', 'beta', 'gamma'];
 

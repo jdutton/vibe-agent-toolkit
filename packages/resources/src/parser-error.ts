@@ -4,7 +4,7 @@
  * leads to and that may not ship, only where it does not parse is said.
  *
  * Every shipping `catch` of a parser hands the error here before any of it is shown
- * (`packages/dev-tools/test/parser-message-boundary.test.ts` says what that does not see).
+ * (`packages/dev-tools/test/integration/parser-message-boundary.integration.test.ts` says what that does not see).
  */
 
 import { fsFaultOf, isVatError, safePath, VatError } from '@vibe-agent-toolkit/utils';
@@ -58,7 +58,7 @@ export function quotableParserError(error: unknown, path: string): Error {
 
 /**
  * {@link quotableParserError}, of a frontmatter block's error kept as data (`frontmatterError`), which is the message alone.
- * Every message that says one takes it from here (`packages/dev-tools/test/parser-message-boundary.test.ts`). The parse has
+ * Every message that says one takes it from here (`packages/dev-tools/test/integration/parser-message-boundary.integration.test.ts`). The parse has
  * dealt with a file on the credentials list, and what is said of a linked file says no more of one.
  *
  * @param path - The file's own path, or `undefined` for a text that is no file, or a file no link can lead to

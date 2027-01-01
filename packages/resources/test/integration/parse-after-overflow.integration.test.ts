@@ -73,12 +73,16 @@ const refused = { state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message: 'Read
 const refusedFence = { state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message: expect.stringMatching(/^Reading a fence ran out of the map's 1 MiB of stack: its text is nested too deep/) as unknown };
 const STACK = { limit: 'stackMb' };
 
+/**
+ * The rows meet every state a parser is left in. What ends the thread is the overflow in a job's answer, whatever the state, so each other
+ * answer meets one: each case loads TypeScript on a new thread.
+ */
 describe.each<readonly [string, Read, refusal: unknown, readonly Pair[]]>([
   ['the `ts` rows', rows, STACK, PAIRS],
-  ['a map', (pool, script) => mapped(pool, script), [refused], PAIRS],
+  ['a map', (pool, script) => mapped(pool, script), [refused], [PAIRS[2]]],
   ['a map of a fence', inFence, [refusedFence], [PAIRS[1]]],
-  // It reads the second pair right either way.
-  ['the compiler of a module', compiled, { problem: 'It is nested too deep to compile' }, [PAIRS[0], PAIRS[2]]],
+  // It would read the second pair right either way.
+  ['the compiler of a module', compiled, { problem: 'It is nested too deep to compile' }, [PAIRS[0]]],
 ])('after a file that overflowed the stack, %s', (_who, read, refusal, pairs) => {
   const alone = new Map<Script, unknown>();
   beforeAll(async () => { for (const [, , next] of pairs) alone.set(next, await read(shared(), next)); });
@@ -90,29 +94,33 @@ describe.each<readonly [string, Read, refusal: unknown, readonly Pair[]]>([
 });
 
 describe('a thread whose job was stopped', () => {
-  it('is replaced once for a file, however many maps read it, and leaves the jobs behind it to the next', async () => {
-    const pool = pools();
+  /** The shared pool, its thread running: what starts after this is a thread in place of that one. */
+  const running = async (): Promise<ParsePool> => {
+    expect(await mapped(shared(), SMALL, [second])).toStrictEqual([factsOf('second')]);
     started = 0;
+    return shared();
+  };
+
+  it('is replaced once for a file, however many maps read it, and leaves the jobs behind it to the next', async () => {
+    const pool = await running();
     const [first, ...behind] = await Promise.all([mapped(pool, OVERFLOWING, [map, second]), ...Array.from({ length: 4 }, () => mapped(pool, SMALL, [second]))]);
     expect(first).toMatchObject([refused, refused]);
     expect(behind).toStrictEqual(Array.from({ length: 4 }, () => [factsOf('second')]));
-    expect(started).toBe(2);
+    expect(started).toBe(1);
   });
 
   it('is replaced when a map itself overflowed, and the map beside it keeps its rows', async () => {
-    const pool = pools();
-    started = 0;
+    const pool = await running();
     expect(await mapped(pool, SMALL, [overflows, second])).toMatchObject([overflowed, factsOf('second')]);
     expect(await mapped(pool, SMALL, [second])).toStrictEqual([factsOf('second')]);
-    expect(started).toBe(2);
+    expect(started).toBe(1);
   });
 
   it('is replaced when a name question about a fence overflowed, and the fault is not laid on the map', async () => {
-    const pool = pools();
-    started = 0;
+    const pool = await running();
     expect(await fenceMapped(pool, { kind: 'ts', text: `const a = 1; a${'.b()'.repeat(10_000)};` }, asksInFence)).toMatchObject([{ state: 'refused', code: 'PARSE_LIMIT_EXCEEDED', message: expect.stringMatching(/^TypeScript ran out of the map's 1 MiB of stack/) as unknown }]);
     expect(await mapped(pool, SMALL, [second])).toStrictEqual([factsOf('second')]);
-    expect(started).toBe(2);
+    expect(started).toBe(1);
   });
 
   it('is not replaced when the pool is shutting down', async () => {

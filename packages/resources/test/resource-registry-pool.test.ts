@@ -144,7 +144,7 @@ describe('registry admission under a parse pool', () => {
     const first = await plant('first.md', '---\nid: shared\n---\n\n# First\n');
     const second = await plant('second.md', '---\nid: shared\n---\n\n# Second\n');
 
-    const { pool, record } = fakePool(4, { reverseCompletion: true });
+    const { pool, record } = fakePool(4, { reverseCompletion: 3 });
     const registry = registryWith(pool, 'id');
     const results = await registry.addResources([lead, first, second]);
 
@@ -169,7 +169,7 @@ describe('registry admission under a parse pool', () => {
       ),
     );
 
-    const { pool, record } = fakePool(6, { reverseCompletion: true });
+    const { pool, record } = fakePool(6, { reverseCompletion: paths.length });
     const results = await registryWith(pool).addResources(paths);
 
     expect(record.calls).toBe(paths.length);
@@ -187,7 +187,7 @@ describe('registry admission under a parse pool', () => {
     const alpha = await plant('alpha.md', shared);
     const beta = await plant('beta.md', shared);
 
-    const { pool, record } = fakePool(4, { reverseCompletion: true });
+    const { pool, record } = fakePool(4, { reverseCompletion: 3 });
     const registry = registryWith(pool);
     const added = await registry.addResources([lead, alpha, beta]);
 
@@ -207,7 +207,7 @@ describe('registry admission under a parse pool', () => {
     const missing = safePath.join(suite.tempDir, 'c-absent.md');
     const after = await plant('d-after.md', '# After\n');
 
-    const { pool, record } = fakePool(4, { reverseCompletion: true });
+    const { pool, record } = fakePool(4, { reverseCompletion: 3 });
     const registry = registryWith(pool);
     const results = await registry.addResources([lead, before, missing, after]);
 
@@ -229,7 +229,7 @@ describe('registry admission under a parse pool', () => {
     // Both pooled documents fail. Under a rejected `Promise.all` the winner
     // would be whichever settled first, which the reversed ladder makes
     // `b-second.md`.
-    const { pool, record } = fakePool(4, { reverseCompletion: true, failWith: explodeOn });
+    const { pool, record } = fakePool(4, { reverseCompletion: 3, failWith: explodeOn });
     const registry = registryWith(pool);
 
     // `# A` — the first in the list. `# B` settles first and must NOT win.
@@ -268,7 +268,7 @@ describe('registry admission under a parse pool', () => {
     ]);
 
     const shipped = await registryWith().addResources(paths);
-    const { pool, record } = fakePool(4, { reverseCompletion: true });
+    const { pool, record } = fakePool(4, { reverseCompletion: 3 });
     const pooled = await registryWith(pool).addResources(paths);
 
     // Three of the four reach a parser, so three are dispatched. `build.ts`

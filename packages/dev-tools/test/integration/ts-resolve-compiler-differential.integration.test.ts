@@ -129,23 +129,51 @@ function withTargets(relation: RelationAnswer, rewrite: (row: RelationTarget) =>
  */
 const COLUMN_SUBSET: ReadonlySet<string> = new Set(['module', 'moduleResolution', 'baseUrl', 'paths', 'allowJs', 'resolveJsonModule']);
 
+/** The fixture corpus as the relation and the compiler answer it. */
+const fixture: { root: string; typescript?: typeof ts; relation?: RelationAnswer; oracle?: OracleAnswer } = { root: '' };
+const fixtureDirs = portTempDirs('vat-ts-oracle-', CORPUS, {});
+
+async function answerFixture(): Promise<void> {
+  writeInstallLinks(fixtureDirs.corpus, { ...TS_RESOLVE_LINKS, ...MEMBERSHIP_LINKS });
+  fixture.root = canonicalPath(fixtureDirs.corpus, fixtureDirs.corpus);
+  fixture.typescript = loadOracleTypeScript();
+  fixture.relation = await relationOf(fixtureDirs.corpus, fixtureDirs.cache);
+  fixture.oracle = oracleOf(fixture.typescript, { root: fixture.root, inMemoryBuild: true }, fixture.relation.configs);
+}
+
+/** The stored-reduce corpus before its edits and, served, after them. */
+const stored: { root: string; before?: RelationAnswer; warm?: RelationAnswer; oracle?: OracleAnswer } = { root: '' };
+const edits = resolveSideEdited();
+const storedDirs = portTempDirs('vat-ts-oracle-stored-', edits.before, {});
+
+async function answerStored(): Promise<void> {
+  writeInstallLinks(storedDirs.corpus, installLinksOf(edits.before));
+  stored.root = canonicalPath(storedDirs.corpus, storedDirs.corpus);
+  stored.before = await relationOf(storedDirs.corpus, storedDirs.cache);
+  for (const [relative, text] of Object.entries(edits.after)) {
+    const absolute = safePath.join(storedDirs.corpus, relative);
+    mkdirSyncReal(safePath.join(absolute, '..'), { recursive: true });
+    writeFileSync(absolute, text);
+  }
+  for (const args of [['add', '-A'], ['-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'edits']]) {
+    expect(spawnSync(gitExecutable(), ['-C', storedDirs.corpus, ...args], { encoding: 'utf-8' }).status, `git ${args.join(' ')}`).toBe(0);
+  }
+  stored.warm = await relationOf(storedDirs.corpus, storedDirs.cache);
+  stored.oracle = oracleOf(loadOracleTypeScript(), { root: stored.root, inMemoryBuild: true }, stored.warm.configs);
+}
+
+// Side by side: each has a tree and a store of its own, and waits for runs of `vat`.
+beforeAll(async () => {
+  await Promise.all([answerFixture(), answerStored()]);
+}, atLeastTierTimeout(inject('tierTestTimeout'), 120_000));
+
 describe('the resolved import graph agrees with the compiler: the fixture corpus', () => {
-  const dirs = portTempDirs('vat-ts-oracle-', CORPUS, {});
-  const subject: { root: string; typescript?: typeof ts; relation?: RelationAnswer; oracle?: OracleAnswer } = { root: '' };
-  const compare = (relation: RelationAnswer): Comparison => compareWithOracle(answer().oracle, relation, subject.root);
+  const compare = (relation: RelationAnswer): Comparison => compareWithOracle(answer().oracle, relation, fixture.root);
   const answer = (): { relation: RelationAnswer; oracle: OracleAnswer; typescript: typeof ts } => {
-    const { relation, oracle, typescript } = subject;
+    const { relation, oracle, typescript } = fixture;
     if (relation === undefined || oracle === undefined || typescript === undefined) throw new Error('the suite did not set up');
     return { relation, oracle, typescript };
   };
-
-  beforeAll(async () => {
-    writeInstallLinks(dirs.corpus, { ...TS_RESOLVE_LINKS, ...MEMBERSHIP_LINKS });
-    subject.root = canonicalPath(dirs.corpus, dirs.corpus);
-    subject.typescript = loadOracleTypeScript();
-    subject.relation = await relationOf(dirs.corpus, dirs.cache);
-    subject.oracle = oracleOf(subject.typescript, { root: subject.root, inMemoryBuild: true }, subject.relation.configs);
-  }, atLeastTierTimeout(inject('tierTestTimeout'), 120_000));
 
   it('agrees both ways: every oracle reference has an equal relation row, every relation row an oracle reference, and the program files are equal', () => {
     const comparison = compare(answer().relation);
@@ -240,9 +268,9 @@ describe('the resolved import graph agrees with the compiler: the fixture corpus
     it('the options as a column subset: the paths fixture loses pathsBasePath and goes unresolved', () => {
       const { relation, typescript } = answer();
       const subsetResolves = (row: RelationTarget): boolean => {
-        const config = typescript.getParsedCommandLineOfConfigFile(safePath.join(subject.root, row.config), undefined, { ...typescript.sys, onUnRecoverableConfigFileDiagnostic: () => undefined });
+        const config = typescript.getParsedCommandLineOfConfigFile(safePath.join(fixture.root, row.config), undefined, { ...typescript.sys, onUnRecoverableConfigFileDiagnostic: () => undefined });
         const options = Object.fromEntries(Object.entries(config?.options ?? {}).filter(([name]) => COLUMN_SUBSET.has(name))) as ts.CompilerOptions;
-        return typescript.resolveModuleName(row.specifier, safePath.join(subject.root, row.path), options, typescript.sys).resolvedModule !== undefined;
+        return typescript.resolveModuleName(row.specifier, safePath.join(fixture.root, row.path), options, typescript.sys).resolvedModule !== undefined;
       };
       const subset = withTargets(relation, (row) => (row.pathsMatched === 1 && !subsetResolves(row) ? { ...row, targetKind: 'unresolved', target: null, redirected: 0 } : row));
 
@@ -269,30 +297,11 @@ describe('the resolved import graph agrees with the compiler: the fixture corpus
  * the in-process files' alone: no compiler can judge them.
  */
 describe('the resolved import graph agrees with the compiler: the stored-reduce corpus, every file edit at once, served', () => {
-  const edits = resolveSideEdited();
-  const dirs = portTempDirs('vat-ts-oracle-stored-', edits.before, {});
-  const subject: { root: string; before?: RelationAnswer; warm?: RelationAnswer; oracle?: OracleAnswer } = { root: '' };
   const held = (): { before: RelationAnswer; warm: RelationAnswer; oracle: OracleAnswer } => {
-    const { before, warm, oracle } = subject;
+    const { before, warm, oracle } = stored;
     if (before === undefined || warm === undefined || oracle === undefined) throw new Error('the suite did not set up');
     return { before, warm, oracle };
   };
-
-  beforeAll(async () => {
-    writeInstallLinks(dirs.corpus, installLinksOf(edits.before));
-    subject.root = canonicalPath(dirs.corpus, dirs.corpus);
-    subject.before = await relationOf(dirs.corpus, dirs.cache);
-    for (const [relative, text] of Object.entries(edits.after)) {
-      const absolute = safePath.join(dirs.corpus, relative);
-      mkdirSyncReal(safePath.join(absolute, '..'), { recursive: true });
-      writeFileSync(absolute, text);
-    }
-    for (const args of [['add', '-A'], ['-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'edits']]) {
-      expect(spawnSync(gitExecutable(), ['-C', dirs.corpus, ...args], { encoding: 'utf-8' }).status, `git ${args.join(' ')}`).toBe(0);
-    }
-    subject.warm = await relationOf(dirs.corpus, dirs.cache);
-    subject.oracle = oracleOf(loadOracleTypeScript(), { root: subject.root, inMemoryBuild: true }, subject.warm.configs);
-  }, atLeastTierTimeout(inject('tierTestTimeout'), 120_000));
 
   it('applied the edits: the relation moved, so serving had something to get wrong', () => {
     expect(edits.applied.length).toBeGreaterThanOrEqual(10);
@@ -301,7 +310,7 @@ describe('the resolved import graph agrees with the compiler: the stored-reduce 
 
   it('agrees with the compiler both ways', () => {
     const { warm, oracle } = held();
-    const comparison = compareWithOracle(oracle, warm, subject.root);
+    const comparison = compareWithOracle(oracle, warm, stored.root);
 
     expect(differences(comparison)).toStrictEqual(AGREEING);
     expect(comparison.compared).toBeGreaterThan(0);

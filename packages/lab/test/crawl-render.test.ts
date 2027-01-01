@@ -27,8 +27,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ReportEnvelope } from '../src/envelope/envelope.js';
+import { compareCrawl } from '../src/facets/crawl/compare.js';
 import { type CrawlDump, mergeCrawlDumps } from '../src/facets/crawl/dump.js';
-import { renderCrawlReport } from '../src/facets/crawl/render.js';
+import { renderCrawlComparison, renderCrawlReport } from '../src/facets/crawl/render.js';
 import {
   CRAWL_FACET,
   type CrawlBody,
@@ -90,12 +91,13 @@ const NESTED_ROWS: CrawlDump['entries'] = [
 ];
 
 /**
- * Render a report of one command whose crawl produced the given rows.
+ * A report of one command whose crawl produced the given rows.
  *
  * @param entries - The seam's rows
- * @returns The rendered text
+ * @param changes - What a case says of the command besides
+ * @returns The report
  */
-function render(entries: CrawlDump['entries']): string {
+function reportOf(entries: CrawlDump['entries'], changes: Partial<CrawlCommandStats> = {}): ReportEnvelope<CrawlBody> {
   const merged = mergeCrawlDumps([dumpOf(entries)]);
   const command: CrawlCommandStats = {
     name: 'inventory',
@@ -113,14 +115,28 @@ function render(entries: CrawlDump['entries']): string {
     processes: merged.processes,
     failed: false,
     failure: null,
+    ...changes,
   };
   const body: CrawlBody = { commands: [command], load: CLEAN_LOAD };
-  return renderCrawlReport(
-    makeReport({
-      facet: CRAWL_FACET,
-      body,
-    }) as ReportEnvelope<CrawlBody>,
-  );
+  return makeReport({ facet: CRAWL_FACET, body }) as ReportEnvelope<CrawlBody>;
+}
+
+/**
+ * @param entries - The seam's rows
+ * @param changes - What a case says of the command besides
+ * @returns The rendered report of them
+ */
+const render = (entries: CrawlDump['entries'], changes: Partial<CrawlCommandStats> = {}): string => renderCrawlReport(reportOf(entries, changes));
+
+/**
+ * @param before - The first report
+ * @param after - The second
+ * @returns The lines of their comparison
+ */
+function compared(before: ReportEnvelope<CrawlBody>, after: ReportEnvelope<CrawlBody>): readonly string[] {
+  const comparison = compareCrawl(before, after, { minRelative: 0.1, minAbsoluteMs: 2 });
+  if (!comparison.ok) throw new Error(comparison.refusal);
+  return renderCrawlComparison(comparison).split('\n');
 }
 
 describe('renderCrawlReport — nesting', () => {
@@ -240,5 +256,59 @@ describe('renderCrawlReport — rows this build cannot place', () => {
 
     expect(text).toContain(CRAWL_ARM_LINE);
     expect(text).toContain('of which nested inside the rows above (NOT added): 14.0ms');
+  });
+});
+
+describe('renderCrawlReport - whether the numbers can be trusted', () => {
+  it.each([
+    [true, 'repeats crawled identical work'],
+    [false, '⚠ UNSTABLE'],
+    [null, '⚠ REPRODUCIBILITY UNTESTED'],
+  ])('says of repeats whose agreement is %s what that makes of the breakdown', (stable, said) => {
+    expect(render(NESTED_ROWS, { stable })).toContain(said);
+  });
+
+  it('says in words that nothing was crawled, never a table of zeroes', () => {
+    const text = render([], { attribution: 'nothing-crawled' });
+
+    expect(text).toContain('NOTHING WAS CRAWLED AT ALL');
+    expect(text).not.toContain('by stratum');
+  });
+
+  it('warns of a process that mostly waited, for the rows above carry the waiting', () => {
+    const lifetime = { pid: 42, wallMs: 1000, cpuUserMs: 500, cpuSystemMs: 100 };
+
+    expect(render(NESTED_ROWS, { processes: [lifetime] })).toContain('NOT RUNNING');
+    expect(render(NESTED_ROWS, { processes: [{ ...lifetime, cpuSystemMs: 200 }] })).not.toContain('NOT RUNNING');
+  });
+});
+
+describe('renderCrawlComparison', () => {
+  /** The same crawl, its walk 30 ms slower and called twice more. */
+  const SLOWER_WALK = NESTED_ROWS.map((row) => (row.elapsedMs === WALK_MS ? { ...row, calls: 5, elapsedMs: WALK_MS * 2 } : row));
+
+  it('names the total, then each stratum and row, a real move apart from one within noise', () => {
+    const lines = compared(reportOf(NESTED_ROWS), reportOf(SLOWER_WALK));
+
+    expect(lines).toContain('  inventory: CHANGED — total 130.0ms -> 160.0ms (+30.0ms), invocations 4 -> 6 (+2)');
+    expect(lines.filter((line) => line.includes('30.0ms -> 60.0ms')).map((line) => line.trimStart().slice(0, 2))).toEqual(['~ ', '~ ']);
+    const unmoved = lines.filter((line) => line.includes('100.0ms -> 100.0ms'));
+    expect(unmoved).toHaveLength(2);
+    for (const line of unmoved) expect(line).toMatch(/^ {5,}\S.*\(within noise\)$/);
+  });
+
+  it('lists no row of a command that did not move', () => {
+    const lines = compared(reportOf(NESTED_ROWS), reportOf(NESTED_ROWS));
+
+    expect(lines.filter((line) => line.includes('inventory: unchanged'))).toHaveLength(1);
+    expect(lines.join('\n')).not.toContain('walk-link-graph:walk');
+  });
+
+  it('warns when either side was captured on a contaminated machine', () => {
+    const contaminated = reportOf(NESTED_ROWS);
+    const loaded = { ...contaminated, body: { ...contaminated.body, load: { ...CLEAN_LOAD, contaminated: true } } };
+
+    expect(compared(reportOf(NESTED_ROWS), loaded).join('\n')).toContain('captured on a contaminated machine');
+    expect(compared(contaminated, contaminated).join('\n')).not.toContain('captured on a contaminated machine');
   });
 });

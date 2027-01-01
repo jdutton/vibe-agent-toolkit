@@ -11,8 +11,19 @@ import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 
 import { answering, ENTRY, LANGUAGE_HAS_USING, mapping, programOf, said } from './helpers/map-modules.js';
 
+/** Each program once opened, by its source: to compile and open one costs what hundreds of files mapped by it do, and each file has its modules run afresh. */
+const opened = new Map<string, OpenProgram>();
+function openOf(source: string, others: Record<string, string> = {}): OpenProgram {
+  const key = JSON.stringify([source, others]);
+  const program = opened.get(key) ?? new OpenProgram(programOf(source, others));
+  opened.set(key, program);
+  return program;
+}
+/** The body of one map that does what each case says for the text that is its place in `bodies`. */
+const byText = (bodies: readonly string[]): string => `switch (text) { ${bodies.map((body, at) => "case '" + String(at) + "': { " + body + ' }').join(' ')} }`;
+
 function mapped(source: string, { text = 'the text', others = {}, keepPrinted = false }: { text?: string; others?: Record<string, string>; keepPrinted?: boolean } = {}): MapAnswer {
-  return new OpenProgram(programOf(source, others)).map(mappedFile(text), DEFAULT_PARSE_LIMITS, keepPrinted);
+  return openOf(source, others).map(mappedFile(text), DEFAULT_PARSE_LIMITS, keepPrinted);
 }
 const answered = (body: string, text: string): string => mapping(answering(body))(text);
 
@@ -43,9 +54,10 @@ describe('what a map receives', () => {
     expect(said(mapped(source, { text: 'x\r\nx\r\u{1F600}x\nx' }))).toBe('1:1,2:1,3:3,4:1');
   });
 
-  it.each(['-1', '1.5', '9', "'1'"])('refuses the offset %s in a text of 8', (offset) => {
-    const source = answering('').replace('({ text }) =>', '({ text, positionAt }) =>').replace('answer(text)', `positionAt(${offset}).line`);
-    expect(said(mapped(source))).toContain('RangeError: positionAt takes an offset into the text');
+  const OFFSETS = ['-1', '1.5', '9', "'1'"];
+  it.each(OFFSETS)('refuses the offset %s in a text of 8', (offset) => {
+    const source = answering('').replace('({ text }) =>', '({ text, positionAt }) =>').replace('answer(text)', `positionAt([${OFFSETS.join()}][Number(text)]).line`);
+    expect(said(mapped(source, { text: String(OFFSETS.indexOf(offset)).padEnd(8) }))).toContain('RangeError: positionAt takes an offset into the text');
   });
 
   it('places the end of the text', () => {
@@ -53,9 +65,10 @@ describe('what a map receives', () => {
     expect(said(mapped(source))).toBe('9');
   });
 
-  it.each(["bounded(1, 1)", "bounded('a', -1)", "bounded('a', 1.5)", "bounded('a')"])('refuses %s', (call) => {
-    const source = answering('').replace('({ text }) =>', '({ bounded }) =>').replace('answer(text)', `${call}.text`);
-    expect(said(mapped(source))).toBe('threw TypeError: bounded takes a text and the most UTF-16 units it may have');
+  const CALLS = ['bounded(1, 1)', "bounded('a', -1)", "bounded('a', 1.5)", "bounded('a')"];
+  it.each(CALLS)('refuses %s', (call) => {
+    const source = answering('').replace('({ text }) =>', '({ text, bounded }) =>').replace('answer(text)', `[() => ${CALLS.join(', () => ')}][Number(text)]().text`);
+    expect(said(mapped(source, { text: String(CALLS.indexOf(call)) }))).toBe('threw TypeError: bounded takes a text and the most UTF-16 units it may have');
   });
 
   it('gives answers that are frozen too', () => {
@@ -96,14 +109,16 @@ describe('a map that throws', () => {
     expect(mapped(answering('\n\ntry { nosuch.x; } catch (error) { void error.stack; throw error; }'))).toMatchObject({ at: { path: ENTRY, line: 4 }, words: 'ReferenceError: nosuch is not defined' });
   });
 
-  it.each([
+  const THROWN = [
     ["throw 'plain';", 'plain', NO_ERROR], ['throw null;', 'null', NO_ERROR], ['throw { secret: text };', null, NO_ERROR],
     ["const e = new Error('x'); Object.defineProperty(e, 'message', { get() { throw 1; } }); throw e;", null, 'It threw an error'],
     ['throw new Proxy({}, { get() { throw 1; } });', null, NO_ERROR],
     ['throw new Proxy({}, { getPrototypeOf() { throw 1; } });', null, NO_ERROR],
     [`${REVOKED} throw proxy;`, null, NO_ERROR],
-  ])('says what it can of what %s throws', (body, words, problem) => {
-    expect(mapped(answering(body))).toMatchObject({ outcome: 'stopped', problem, words });
+  ] as const;
+  it.each(THROWN)('says what it can of what %s throws', (body, words, problem) => {
+    const bodies = THROWN.map(([each]) => each);
+    expect(mapped(answering(byText(bodies)), { text: String(bodies.indexOf(body)) })).toMatchObject({ outcome: 'stopped', problem, words });
   });
 
   it('is stopped by a revoked proxy as it loads, and late, but not by what a promise of another map throws', async () => {
@@ -145,7 +160,7 @@ describe('a map that runs out of stack', () => {
 
   const DEEP = 'function deep(n) { return deep(n + 1) + 1; }';
 
-  it.each([
+  const OVERFLOWS = [
     ['throws', 'return deep(0);'],
     ['catches it by name', 'try { return deep(0); } catch (error) { return error.name; }'],
     ['catches it with no name', "try { return deep(0); } catch { return 'hidden'; }"],
@@ -153,10 +168,12 @@ describe('a map that runs out of stack', () => {
     ['catches a value that overflows as its name is read', 'try { throw { get name() { return deep(0); } }; } catch { return 1; }'],
     ['prints a value that overflows as it is read', "console.log({ get a() { return deep(0); } }); return 'hidden';"],
     ['catches parts of it', 'try { return deep(0); } catch ({ message }) { return message; }'],
-  ])('is over the stack when it %s, and the next file is mapped', (_how, body) => {
-    const map = mapping(answering(`if (text !== 'deep') return text; ${body}`, DEEP));
-    expect(map('deep')).toBe('over-limit');
-    expect(map('next')).toBe('next');
+  ] as const;
+  it.each(OVERFLOWS)('is over the stack when it %s, and the next file is mapped', (_how, body) => {
+    const bodies = OVERFLOWS.map(([, each]) => each);
+    const source = answering(`${byText(bodies)} return text;`, DEEP);
+    expect(said(mapped(source, { text: String(bodies.indexOf(body)) }))).toBe('over-limit');
+    expect(said(mapped(source, { text: 'next' }))).toBe('next');
   });
 
   it.skipIf(!LANGUAGE_HAS_USING).each([['throw 1', 'return deep(0)'], ['deep(0)', 'throw 1']])('is over the stack when a resource fails as it is released: %s, then %s', (release, body) => {
@@ -173,10 +190,19 @@ describe('a map that runs out of stack', () => {
     ['throws', 'return deep(0);'],
     ['catches', "try { return deep(0); } catch { return 'hidden'; }"],
   ])('is over the stack when it %s what the engine says of a pattern it had no room to compile', (_how, body) => {
-    const map = mapping(answering(`if (text !== 'deep') return text; ${body}`, 'function deep(n) { void new RegExp(`(.*?)(?<![ ])[ ]*x${String(n)}`, "su").test("a"); return deep(n + 1) + 1; }'));
-    expect(map('deep')).toBe('over-limit');
-    expect(map('next')).toBe('next');
     expect(mapping(answering(body, `function deep() { throw new SyntaxError('${NO_ROOM}'); }`))('')).toBe('over-limit');
+  });
+
+  it('is over the stack when the engine has no room for a pattern, whatever this engine says of that', () => {
+    const map = mapping(answering("if (text !== 'deep') return text; try { return deep(0); } catch { return 'hidden'; }", 'function deep(n) { void new RegExp(`(.*?)(?<![ ])[ ]*x${String(n)}`, "su").test("a"); return deep(n + 1) + 1; }'));
+    expect(map('next')).toBe('next');
+    // Each call compiles a pattern of its own, so most of the stack is filled first by calls that compile none.
+    let depth = 0;
+    const below = (left: number): string => { depth += 1; return left === 0 ? map('deep') : String(below(left - 1)); };
+    expect(() => below(Infinity)).toThrow(RangeError);
+    const calls = Math.floor(depth * 0.8);
+    expect(below(calls)).toBe('over-limit');
+    expect(map('next')).toBe('next');
   });
 
   it('is over the stack when the engine has no room for a pattern as it compiles the module', () => {
@@ -208,8 +234,9 @@ describe('what a map returns', () => {
     expect(said(mapped(returning('[{ get value() { n += 1; return String(n); } }]', 'let n = 0;')))).toBe('1');
   });
 
-  it.each(['NaN', 'Infinity', 'undefined', '1n', 'Symbol()', '() => 1', 'new String("a")', '{}', '[]'])('may not hold %s for a text', (value) => {
-    expect(mapped(returning(`[{ value: ${value} }]`))).toMatchObject({ outcome: 'misfit', problem: 'The returned `answers[0].value` must be text' });
+  const NO_TEXTS = ['NaN', 'Infinity', 'undefined', '1n', 'Symbol()', '() => 1', 'new String("a")', '{}', '[]'];
+  it.each(NO_TEXTS)('may not hold %s for a text', (value) => {
+    expect(mapped(returning(`[{ value: [${NO_TEXTS.join()}][Number(text)] }]`), { text: String(NO_TEXTS.indexOf(value)) })).toMatchObject({ outcome: 'misfit', problem: 'The returned `answers[0].value` must be text' });
   });
 
   it.each([

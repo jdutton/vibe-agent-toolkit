@@ -15,9 +15,10 @@ import { computeContentKey, NO_GIT_MEMBERS, parseFileCached, parserKindForPath, 
 import { testDecision } from '@vibe-agent-toolkit/resources/testing';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createTempDirAsync } from '@vibe-agent-toolkit/utils/testing';
-import { expect } from 'vitest';
+import { afterEach, beforeEach, describe, expect } from 'vitest';
 import { z, type ZodObject, type ZodType } from 'zod';
 
+import { onnxModelUnreachable } from '../../rag/test/onnx-model-gate.js';
 import { LanceDBRAGProvider } from '../src/lancedb-rag-provider.js';
 
 /**
@@ -292,6 +293,22 @@ export function setupLanceDBTestSuite(autoCreateProvider = false): {
     },
   };
   return suite;
+}
+
+/**
+ * A `describe` whose tests embed with the local ONNX model, each over a database of its own. It is skipped where the model
+ * is in no cache and huggingface.co, which it is then fetched from, cannot be reached.
+ *
+ * @param name - The name of the group
+ * @param tests - Registers its tests, given the suite they share
+ */
+export function describeWithModel(name: string, tests: (suite: ReturnType<typeof setupLanceDBTestSuite>) => void): void {
+  describe.skipIf(onnxModelUnreachable())(name, () => {
+    const suite = setupLanceDBTestSuite();
+    beforeEach(suite.beforeEach);
+    afterEach(suite.afterEach);
+    tests(suite);
+  });
 }
 
 /**

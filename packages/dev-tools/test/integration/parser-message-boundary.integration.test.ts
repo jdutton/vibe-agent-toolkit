@@ -27,9 +27,9 @@ import { safePath } from '@vibe-agent-toolkit/utils';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { nodesOf } from '../src/typescript-ast.cjs';
-
-import { disagreements, type ReviewedSite, shippingFinds } from './reviewed-sites.js';
+import { nodesOf } from '../../src/typescript-ast.cjs';
+import { parentedNodesOf } from '../parented-nodes.js';
+import { disagreements, type ReviewedSite, shippingFinds } from '../reviewed-sites.js';
 
 const HELPER = 'quotableParserError';
 const FRONTMATTER_HELPER = 'quotableFrontmatterError';
@@ -50,10 +50,10 @@ const RELAYS: ReadonlySet<string> = new Set(['parseShippedJson', 'openFrontmatte
 const mayParse = (body: string): boolean => /JSON\s*\.\s*parse|['"`](?:@vibe-agent-toolkit\/utils\/)?yaml['"`]|\/library\.js['"`]/.test(body) || [...RELAYS].some((relay) => body.includes(relay));
 
 /** The names a file calls a `yaml` export by, and those it calls the package by. */
-function yamlNames(source: ts.SourceFile): { readonly exports: ReadonlyMap<string, string>; readonly packages: ReadonlySet<string> } {
+function yamlNames(nodes: readonly ts.Node[]): { readonly exports: ReadonlyMap<string, string>; readonly packages: ReadonlySet<string> } {
   const exports = new Map<string, string>();
   const packages = new Set<string>();
-  for (const node of source.statements) {
+  for (const node of nodes) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) || !isYaml(node.moduleSpecifier.text)) continue;
     const { name, namedBindings } = node.importClause ?? {};
     if (name !== undefined) packages.add(name.text);
@@ -120,12 +120,6 @@ function calledIn(node: ts.CallExpression | ts.NewExpression, yaml: ReturnType<t
   return fate === undefined ? [] : [`${parser} ${fate}`];
 }
 
-/** Every node beneath `node`, itself included. */
-function* within(node: ts.Node): Generator<ts.Node> {
-  yield node;
-  for (const child of node.getChildren()) yield* within(child);
-}
-
 /** What becomes of what a parser says of a text, or undefined when nothing of it is shown. */
 function fateOf(call: ts.CallExpression | ts.NewExpression, isYaml: boolean): string | undefined {
   let from: ts.Node = call;
@@ -135,7 +129,7 @@ function fateOf(call: ts.CallExpression | ts.NewExpression, isYaml: boolean): st
     if (caught === undefined) return undefined;
     if (!ts.isIdentifier(caught.name)) return 'said';
     const { text } = caught.name;
-    const uses = [...within(block)].filter((each): each is ts.Identifier => ts.isIdentifier(each) && each.text === text && !((ts.isPropertyAccessExpression(each.parent) || ts.isPropertyAssignment(each.parent)) && each.parent.name === each));
+    const uses = nodesOf(block).filter((each): each is ts.Identifier => ts.isIdentifier(each) && each.text === text && !((ts.isPropertyAccessExpression(each.parent) || ts.isPropertyAssignment(each.parent)) && each.parent.name === each));
     return uses.every((use) => isHeld(use, block, isYaml)) ? undefined : 'said';
   }
   return 'let through';
@@ -161,10 +155,9 @@ function importsYamlLate(node: ts.CallExpression): boolean {
 /** Every call of a parser in `body` whose message something may show. */
 function parserMessages(body: string): string[] {
   if (!mayParse(body)) return [];
-  // With parents: whose `catch` a call is under is asked from the call up.
-  const source = ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true);
-  const yaml = yamlNames(source);
-  return nodesOf(source).flatMap((node) => {
+  const nodes = parentedNodesOf(body);
+  const yaml = yamlNames(nodes);
+  return nodes.flatMap((node) => {
     if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return [];
     return [...(ts.isCallExpression(node) && importsYamlLate(node) ? ['yaml imported late'] : []), ...calledIn(node, yaml), ...handedOn(node, yaml)];
   });
@@ -235,7 +228,7 @@ function isMoved(read: ts.Expression): boolean {
 /** Every read of a `frontmatterError` in `body` that may show its words. */
 function frontmatterMessages(body: string): string[] {
   if (!body.includes('frontmatterError')) return [];
-  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+  return parentedNodesOf(body).flatMap((node) => {
     if (!ts.isIdentifier(node) || node.text !== 'frontmatterError') return [];
     const read = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
     const { parent } = read;
@@ -255,7 +248,7 @@ const PATH_AT: ReadonlyMap<string, number> = new Map([[FRONTMATTER_HELPER, 1], [
 /** Every call in `body` that says of a frontmatter block that it is of no file. */
 function pathlessMessages(body: string): string[] {
   if (![...PATH_AT.keys()].some((name) => body.includes(name))) return [];
-  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+  return parentedNodesOf(body).flatMap((node) => {
     if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return [];
     const path = node.arguments[PATH_AT.get(node.expression.text) ?? -1];
     return path !== undefined && ts.isIdentifier(path) && path.text === 'undefined' ? [`${node.expression.text} of no file`] : [];
@@ -315,7 +308,7 @@ function valuesExported(body: string): string[] {
 
 it('knows of every export of the module that prepares `yaml` whether it reads a text', () => {
   const known = new Set([...YAML_THROWS, ...YAML_KEEPS, ...YAML_READS_NOTHING]);
-  const exported = valuesExported(readFileSync(safePath.join(import.meta.dirname, '../../utils/src/yaml/library.ts'), 'utf8'));
+  const exported = valuesExported(readFileSync(safePath.join(import.meta.dirname, '../../../utils/src/yaml/library.ts'), 'utf8'));
   expect(exported).toEqual(expect.arrayContaining(['parse', 'Composer', 'Parser']));
   expect(exported.filter((name) => !known.has(name))).toEqual([]);
 });

@@ -117,14 +117,15 @@ describe('expandedSize', () => {
     expect(expandedSize(Buffer.from('hi'))).toStrictEqual({ rows: 4, bytes: 34, depth: 2 });
   });
 
-  it('refuses the 3.9 MB !!binary probe, which the store writes as 11.8 MB of JSON', () => {
-    // Round 3's probe: its base64 counted at its own length (3.9 MB) passed
-    // every output cap, and the store wrote three times that.
-    const base64 = Buffer.alloc(3 * 1024 * 1024 - 200_000, 255).toString('base64');
+  it('refuses a !!binary the store writes as more JSON than the cap, though its base64 is under it', () => {
+    // Counted at the length of its base64 (400 kB) it passed every output cap, and the store wrote three times that.
+    const base64 = Buffer.alloc(300_000, 255).toString('base64');
+    const outputBytes = 1_000_000;
+    expect(base64.length).toBeLessThan(outputBytes);
     const frontmatter = yaml.parse(`a: !!binary ${base64}`) as Record<string, unknown>;
 
-    expect(outputBreach(withFrontmatter(frontmatter), resolveParseLimits(undefined))).toStrictEqual({ limit: 'outputRows', found: 2_945_728 + 2 + 1 });
-    expect(outputBreach(withFrontmatter(frontmatter), resolveParseLimits({ outputRows: 10_000_000 }))).toStrictEqual({
+    expect(outputBreach(withFrontmatter(frontmatter), resolveParseLimits(undefined))).toStrictEqual({ limit: 'outputRows', found: 300_000 + 2 + 1 });
+    expect(outputBreach(withFrontmatter(frontmatter), resolveParseLimits({ outputRows: 10_000_000, outputBytes }))).toStrictEqual({
       limit: 'outputBytes',
       found: storedSize(frontmatter).bytes + Buffer.byteLength(JSON.stringify({ links: [], headings: [], estimatedTokenCount: 0 })),
     });
@@ -203,12 +204,12 @@ describe('expandedSize over a !!set and a !!omap', () => {
     expect(outputBreach(withFrontmatter({ m: map }), limits)).toStrictEqual({ limit: 'outputRows', found: 20_001 });
   });
 
-  it('refuses the round-3 probe shape, decoded by yaml: one member, one entry, each a list of 20,000 items', () => {
-    const items = Array.from({ length: 20_000 }, () => '0').join(',');
+  it('refuses a set and a map decoded by yaml, whose two lists are over outputRows only together', () => {
+    const items = Array.from({ length: 8_200 }, () => '0').join(',');
     const value = yaml.parse(`s: !!set\n  ? [${items}]\nm: !!omap\n  - k: [${items}]\n`) as Record<string, unknown>;
 
-    // Two entries, one member, one entry, and 20,000 elements under each.
-    expect(outputBreach(withFrontmatter(value), limits)).toStrictEqual({ limit: 'outputRows', found: 40_004 });
+    // Two entries, one member, one entry, and 8,200 elements under each.
+    expect(outputBreach(withFrontmatter(value), limits)).toStrictEqual({ limit: 'outputRows', found: 16_404 });
   });
 
   it('refuses 3,000 levels nested inside a !!set at outputDepth', () => {

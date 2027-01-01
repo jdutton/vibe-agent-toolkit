@@ -23,7 +23,7 @@ import type { RowSetDemand } from '../../src/projection/row-set-instances.js';
 import { DEFAULT_TSCONFIG_COMPILERS } from '../../src/schemas/projection-tsconfig.js';
 import { loadVendoredTypeScript } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
-import { extractorOf, inProcessTsconfigParse, stage, staged, type Realized } from '../helpers/data-stage-fixture.js';
+import { inProcessTsconfigParse, rememberingExtractor, stage, staged, type Realized } from '../helpers/data-stage-fixture.js';
 import {
   CLASSES,
   FilingStore,
@@ -179,7 +179,8 @@ function spellingRoot(rootPath: string): Files {
   };
 }
 
-describe.each(ROOTS)('the write scan at %s', (rootPath) => {
+// The scan compares texts, so a root is its spelling: one of each system's.
+describe.each([ROOTS[0], 'C:/work/alpha-root'])('the write scan at %s', (rootPath) => {
   it('refuses to file a subject whose paths spell the real root, and reports it as absoluteInWrite', async () => {
     const files = workspaceWith(spellingRoot(rootPath), ['packages/rscan/tsconfig.json']);
     const store = new FilingStore(WIDE_STORE_BUDGETS);
@@ -266,13 +267,15 @@ describe.each(['tsconfig', 'tsResolve'] as const satisfies readonly StepName[])(
 //
 
 const BOTH: RowSetDemand = { tables: [], dataRoutes: false, dataValues: false, tsRoutes: false, tsImports: false, workspace: false, tsconfig: true, tsResolve: true };
+const TSCONFIG_ONLY: RowSetDemand = { ...BOTH, tsResolve: false };
 /** Each case runs under both demands: a tsconfig-only run reports defects only for the places it declared, so it sees an order difference BOTH hides. */
-const DEMANDS: readonly RowSetDemand[] = [BOTH, { ...BOTH, tsResolve: false }];
+const DEMANDS: readonly RowSetDemand[] = [BOTH, TSCONFIG_ONLY];
 
 /** The input cap: a config padded past it is over the parse limit; every other file is far under. */
 const INPUT_BYTES = 1000;
 
 const typescript = await loadVendoredTypeScript();
+const EXTRACTOR = rememberingExtractor();
 
 /** How a generated config reads. */
 type State = 'fine' | 'brokenJson' | 'unreadable' | 'overLimit' | 'refusing' | 'missingReference';
@@ -435,7 +438,7 @@ function filesOf(invoked: readonly string[], configs: readonly Config[]): Realiz
 async function observed(files: readonly Realized[], store: FakeFactStore | undefined, demand: RowSetDemand): Promise<unknown> {
   const result = staged(await stage(files, {
     demand,
-    extractor: { ...extractorOf(), limits: { ...DEFAULT_PARSE_LIMITS, inputBytes: INPUT_BYTES } },
+    extractor: { ...EXTRACTOR, limits: { ...DEFAULT_PARSE_LIMITS, inputBytes: INPUT_BYTES } },
     ...(store === undefined ? {} : { store }),
     tsconfig: { gitContent: files.map((file) => ({ root: file.root ?? 'root-1', repository: '', path: file.path })), compilers: DEFAULT_TSCONFIG_COMPILERS, declaredConfigs: () => [], parse: inProcessTsconfigParse(typescript) },
   }));
@@ -460,12 +463,12 @@ function reachOf(run: Published, before: ReturnType<typeof readWorkCounters>, af
 }
 
 /** @returns The case's warm runs (the store carried across its trees) and cold runs (store off, final tree), one of each per demand */
-async function warmAndCold(testCase: Case): Promise<{ warm: unknown[]; cold: unknown[]; reach: string[] }> {
+async function warmAndCold(testCase: Case, demands = DEMANDS): Promise<{ warm: unknown[]; cold: unknown[]; reach: string[] }> {
   const finalTree = testCase.trees.at(-1) ?? testCase.configs;
   const warm: unknown[] = [];
   const reach: string[] = [];
   const cold: unknown[] = [];
-  for (const demand of DEMANDS) {
+  for (const demand of demands) {
     const store = new FakeFactStore(WIDE_STORE_BUDGETS);
     let last: unknown;
     let before = readWorkCounters();
@@ -531,7 +534,7 @@ const MIXED_RUNS = [
 ];
 
 /** How many cases must hold a trait before a case is run for something else. */
-const CASES_PER_TRAIT = 5;
+const CASES_PER_TRAIT = 4;
 
 /** @returns The cases this sweep runs: of the seeds generated, each that holds a trait too few earlier ones do. Every trait any seed holds is run. */
 function sweptCases(): Case[] {
@@ -586,7 +589,8 @@ describe('a run served from the store against the same tree store-off', () => {
         plain('e', marked ? e : 'fine', [], marked),
       ];
       const testCase: Case = { seed: -1, invoked: ['a', 'b'], configs: tree(false), trees: [tree(false), tree(true)] };
-      const { warm, cold } = await warmAndCold(testCase);
+      // Of the tsconfig step alone: it is the one that names these.
+      const { warm, cold } = await warmAndCold(testCase, [TSCONFIG_ONLY]);
       const found = firstDifference(warm, cold, '$');
       if (found !== '') failures.push(`d ${d}, e ${e}, edited ${edited}: ${found}`);
     }

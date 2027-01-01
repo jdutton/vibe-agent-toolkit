@@ -1,12 +1,12 @@
 /**
  * What the edit-arm and trace system files share: a twelve-file committed
- * subject, the built candidate as one build `b`, and one three-round
+ * subject, the built candidate as one build `b`, and one
  * `captureArms` invocation over a lab-shaped clone of it (`<arms root>/clone`
  * under a marked arms root: the only tree an edit arm may edit).
  */
 
 import { type ArmRepetition, type ArmsReport, captureArms, sequenceSteps } from '../../src/facets/perf/arms.js';
-import { exactExit, MEASURABLE_SEQUENCES } from '../../src/harness/commands.js';
+import { exactExit, MEASURABLE_COMMANDS, MEASURABLE_SEQUENCES } from '../../src/harness/commands.js';
 import type { SequenceStep } from '../../src/harness/sequence.js';
 import type { ArmState } from '../../src/harness/types.js';
 import { cloneAsPrepared } from '../arm-tree-fixtures.js';
@@ -17,11 +17,19 @@ import { CANDIDATE_SOURCE, CANDIDATE_VAT, candidateSubject } from './candidate-s
 /** The one build every arm here runs. */
 const BUILD = 'b';
 
-/** Rounds per invocation: few, so each file stays inside the system tier's budget. */
+/** Rounds per invocation, where the caller names none: few, so each file stays inside the system tier's budget. */
 const ROUNDS = 3;
 
 /** `ci-c`'s steps for {@link BUILD}, every step committed to exit 0. */
 export const CI_C_STEPS: readonly SequenceStep[] = sequenceSteps(MEASURABLE_SEQUENCES['ci-c'], BUILD, []);
+
+/**
+ * A test-only sequence of the cheapest command the lab reads a population from: one surface of `ci-c`'s three.
+ */
+export const CHECK_ONLY = {
+  arm: 'check-only',
+  steps: sequenceSteps({ name: 'check-only', steps: [MEASURABLE_COMMANDS['resources-check-ci']] }, BUILD, []),
+} as const satisfies { readonly arm: string; readonly steps: readonly SequenceStep[] };
 
 /**
  * A test-only sequence: `ci-c`, then a timed `git status` — exactly one more
@@ -61,19 +69,21 @@ export function twelveFileSubject(): string {
 export const UNLINKED_PAGES = ['docs/page-1.md', 'docs/page-2.md', 'docs/page-3.md'] as const;
 
 /**
- * One three-round invocation of the given arms of {@link BUILD}, in a
+ * One invocation of the given arms of {@link BUILD}, in a
  * `git clone --local` of the subject at the arms root's prepared-clone path,
  * under the arm's git as `prepareClone` makes it ({@link cloneAsPrepared}).
  *
  * @param subject - The subject
  * @param arms - Each arm's name, state and steps
  * @param editPaths - `--edit`, or `null` for each edit arm's default candidates
+ * @param rounds - How often every arm runs
  * @returns The report, and the clone the arms ran in
  */
 export async function captureBuildArms(
   subject: string,
   arms: readonly { readonly arm: string; readonly state: ArmState; readonly steps: readonly SequenceStep[] }[],
   editPaths: readonly string[] | null,
+  rounds = ROUNDS,
 ): Promise<{ readonly report: ArmsReport; readonly clone: string }> {
   const armsRoot = tempDir('lab-edit-arms-');
   const clone = cloneAsPrepared(subject, armsRoot, tempDir('lab-edit-arms-git-'));
@@ -82,7 +92,7 @@ export async function captureBuildArms(
     cwd: clone,
     builds: [{ alias: BUILD, source: CANDIDATE_SOURCE, instrument: CANDIDATE_VAT }],
     arms: arms.map((arm) => ({ build: BUILD, ...arm })),
-    rounds: ROUNDS,
+    rounds,
     env: { set: {}, unset: [] },
     editPaths,
   });

@@ -48,7 +48,7 @@ import { tsFacadeOver } from '../../src/ts-facade.js';
 import { loadVendoredTypeScript, vendoredTypeScriptVersion } from '../../src/vendored-typescript.js';
 import { FakeFactStore, WIDE_STORE_BUDGETS } from '../fake-fact-store.js';
 
-import { extractorOf, stageInput, staged } from './data-stage-fixture.js';
+import { rememberingExtractor, stageInput, staged } from './data-stage-fixture.js';
 import { rootAt } from './run-root.js';
 import { seamState, sequence } from './stored-reduce-seam.js';
 
@@ -684,6 +684,8 @@ export function installLinksOf(files: Files): Readonly<Record<string, string>> {
 /** TypeScript, loaded once for the file that imports this module. */
 const typescript = await loadVendoredTypeScript();
 const facade = tsFacadeOver(typescript);
+/** One for every run: each is over nearly the same files. */
+const EXTRACTOR = rememberingExtractor();
 
 /** The demand of each {@link CaseDemand}. */
 const DEMANDS: Readonly<Record<CaseDemand, RowSetDemand>> = {
@@ -810,7 +812,7 @@ export async function runStage(input: RunInput): Promise<RunResult> {
     const built = stageInput(realized, {
       demand: DEMANDS[input.demand],
       ...(input.store === undefined ? {} : { store: input.store }),
-      extractor: { ...extractorOf(), limits: resolveParseLimits({ inputBytes: limits.inputBytes }) },
+      extractor: { ...EXTRACTOR, limits: resolveParseLimits({ inputBytes: limits.inputBytes }) },
       routing: dataRoutingFor(config),
       tsRouting: tsRoutingFor(config),
       tsconfig: {

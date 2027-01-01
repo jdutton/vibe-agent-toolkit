@@ -7,8 +7,6 @@ export default defineConfig({
     ...createUnitTestConfig({
       coverageExclude: [
         '**/test-fixtures/**',
-        // It runs as text compiled into another context, which coverage does not see.
-        'src/modules/inside-context.ts',
       ],
     }),
   },

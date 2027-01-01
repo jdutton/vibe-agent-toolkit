@@ -11,7 +11,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import type * as ProjectionSqlite from '@vibe-agent-toolkit/projection-sqlite';
 import type * as Resources from '@vibe-agent-toolkit/resources';
-import { PROJECTION_STORE_ENV, TEST_STORE_FAULT_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, PROJECTION_STORE_ENV, TEST_STORE_FAULT_ENV, VAT_CACHE_DIR_ENV } from '@vibe-agent-toolkit/utils/io';
 import { createTempDir, removeTempDir } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -165,8 +166,12 @@ let goodInHand: Answer;
 /** What that run populated. */
 let populated: Parameters<typeof askOverProjection>[0]['projection'];
 let otherGood: Answer;
+/** What holds the two directories below. */
+let workspace: string;
 /** The temporary directory of one test: what a run leaves there is what it did not delete. */
 let temporary: string;
+/** The store directory of one test, made when it asks. Both are always at one path, for a parse thread is kept for the next run only where the environment is the same. */
+let ownCache: string;
 
 /** How many listeners this process has for what a private file's run guards against. */
 const guards = (): readonly number[] => ['SIGINT', 'SIGTERM', 'exit'].map((event) => process.listenerCount(event));
@@ -175,6 +180,9 @@ let unguarded: readonly number[];
 
 beforeAll(async () => {
   unguarded = guards();
+  workspace = createTempDir('vat-private-store-tmp-');
+  temporary = safePath.join(workspace, 'tmp');
+  ownCache = safePath.join(workspace, 'cache');
   tree = plantTree(treeNamed('first'));
   other = plantTree(treeNamed('second'));
   filledByOther = createTempDir('vat-private-store-other-');
@@ -192,7 +200,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  temporary = createTempDir('vat-private-store-tmp-');
+  mkdirSyncReal(temporary);
   vi.stubEnv(TEST_STORE_FAULT_ENV, '0');
   for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temporary);
   resetUnscopedNoticeLedger();
@@ -201,13 +209,21 @@ beforeEach(() => {
 afterEach(() => {
   Object.assign(hooks, { beforeRowSetsWritten: undefined, afterRowSetsWritten: undefined, rowSetBudget: undefined, computing: undefined, privateDirectories: [], privateFailure: undefined, heldBytes: undefined, runtimeDigests: 0, runtimeFailure: undefined, onRunDatabase: undefined });
   vi.unstubAllEnvs();
-  removeTempDir(temporary);
+  for (const made of [temporary, ownCache]) removeTempDir(made);
 });
 
 afterAll(() => {
   removeAll();
   removeTempDir(filledByOther);
+  removeTempDir(workspace);
 });
+
+/** Point the run at an empty store directory of this test's. */
+function emptyCache(): string {
+  mkdirSyncReal(ownCache);
+  vi.stubEnv(VAT_CACHE_DIR_ENV, ownCache);
+  return ownCache;
+}
 
 /** What a run answered, without where its population came from. */
 const answerOf = ({ rows, findings }: Answer): unknown => ({ rows, findings });
@@ -276,7 +292,7 @@ function supervised(fileMs: number): { readonly watched: NonNullable<Parameters<
 
 describe('a store too small for two trees', () => {
   it('two runs at once: each gives the answer it gives alone, the one that computes its rows again within its time budget', async () => {
-    freshCache();
+    emptyCache();
     hooks.rowSetBudget = 1;
     let otherAnswer: Answer | undefined;
     // The first attempt's six files fit the budget, and all twelve do not.
@@ -297,7 +313,7 @@ describe('a store too small for two trees', () => {
   });
 
   it('filled by the other tree before the run begins: the run reports from its first write on, and meets its time budget', async () => {
-    cpSync(filledByOther, freshCache(), { recursive: true });
+    cpSync(filledByOther, emptyCache(), { recursive: true });
     hooks.rowSetBudget = 1;
     // Three of the four files fit the budget.
     const { watched, seen } = supervised(BUDGET_MS * 0.3);
@@ -316,14 +332,14 @@ function loseFilledStore(): void {
 
 /** A copy of {@link filled}, which the run is pointed at. */
 function filledCopy(): string {
-  const own = freshCache();
+  const own = emptyCache();
   cpSync(filled, own, { recursive: true });
   return own;
 }
 
 /** Lose the store at a moment of the run, and hold the run to the good answer. */
 async function expectAnswerWithout(moment: 'beforeRowSetsWritten' | 'afterRowSetsWritten', lose: (file: string) => void): Promise<void> {
-  const cache = freshCache();
+  const cache = emptyCache();
   hooks[moment] = firstTime(() => { lose(storeFileIn(cache)); });
 
   expect(answerOf(await askQuietly({}, DATA_STATEMENTS))).toEqual(answerOf(goodData));
@@ -389,13 +405,6 @@ describe('the private file', () => {
     expect(off.findings, 'a store turned off keeps its cap').not.toEqual([]);
   });
 
-  it('is not made by a run that names no row set', async () => {
-    loseFilledStore();
-    await askQuietly({}, [PATHS]);
-
-    expect(hooks.privateDirectories).toEqual([]);
-  });
-
   // The first call the run makes of it, whose error the run's reader wraps, and the last.
   it.each(['readRowSets', 'attachedTo'] as const)('is done without when %s fails and the rows fit in hand', async (call) => {
     hooks.privateFailure = { call, error: FULL };
@@ -458,28 +467,34 @@ describe('a run that reaches a map', () => {
     }
   });
 
-  it('names the runtime in its rows, and a run that reaches none never asks what it is', async () => {
-    freshCache();
-    await askAll(root, [PATHS]);
+  it('is the one that asks what the runtime is: a run of the same tree that names no row set does not, nor makes a private file', async () => {
+    loseFilledStore();
+    const stderr = captureStderr();
+    try {
+      await askAll(root, [PATHS]);
+    } finally {
+      stderr.restore();
+    }
+
     expect(hooks.runtimeDigests).toBe(0);
-    await askAll(root, [LINES]);
-    expect(hooks.runtimeDigests).toBe(1);
+    expect(hooks.privateDirectories).toEqual([]);
   });
 
   it('ends with what no git answer explains, and does not call it a map\'s refusal', async () => {
-    freshCache();
+    emptyCache();
     hooks.runtimeFailure = new TypeError('a defect');
     await expect(askAll(root, [LINES])).rejects.toBe(hooks.runtimeFailure);
   });
 
-  it('closes its database when a map\'s tables cannot be filled', async () => {
-    freshCache();
+  it('names the runtime in its rows, and closes its database when a map\'s tables cannot be filled', async () => {
+    emptyCache();
     const close = vi.fn();
     hooks.onRunDatabase = (database) => {
       const closed = database.close.bind(database);
       Object.assign(database, { writeMaps: () => Promise.reject(FULL), close: () => { close(); return closed(); } });
     };
     await expect(askAll(root, [LINES])).rejects.toBe(FULL);
+    expect(hooks.runtimeDigests).toBe(1);
     expect(close).toHaveBeenCalledOnce();
   });
 });

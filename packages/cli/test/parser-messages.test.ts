@@ -3,7 +3,7 @@
  * credentials list. Each lane that says a file does not parse is run over one text twice: in an ordinary folder, where it
  * says what the parser said, and in a listed one, where it says only that the file does not parse.
  *
- * `packages/dev-tools/test/parser-message-boundary.test.ts` holds every other parser call to the same function.
+ * `packages/dev-tools/test/integration/parser-message-boundary.integration.test.ts` holds every other parser call to the same function.
  */
 
 import { writeFileSync } from 'node:fs';

@@ -18,7 +18,7 @@
  * lets it read one. A kind a contract fixes is {@link decideMarkdown}. The
  * extension tests still spelled outside this module are a counted, reviewed
  * list, recorded as a known defect ("parser-kind decisions outside the router")
- * and held by `packages/dev-tools/test/parser-kind-decisions.test.ts`.
+ * and held by `packages/dev-tools/test/integration/parser-kind-decisions.integration.test.ts`.
  */
 
 import { basename } from 'node:path';
