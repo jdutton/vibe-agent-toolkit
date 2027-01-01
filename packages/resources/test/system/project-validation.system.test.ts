@@ -59,8 +59,7 @@ describe('System Test: Project Link Validation (Dogfooding)', () => {
     console.log(`  - unknown: ${stats.linksByType['unknown'] ?? 0} (unrecognized link types)`);
 
     // Validate all resources (skip git-ignore checks — this test validates
-    // broken links, not gitignore behavior; skipping avoids 2×N spawnSync
-    // calls to `git check-ignore` which cause 60s+ timeouts at scale)
+    // broken links, not gitignore behavior)
     const validationResult = await registry.validate({ skipGitIgnoreCheck: true });
 
     // Log validation results

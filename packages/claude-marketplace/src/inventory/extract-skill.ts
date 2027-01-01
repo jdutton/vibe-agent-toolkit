@@ -53,23 +53,9 @@ export type SharedRegistrySource =
 /**
  * A way to obtain the {@link GitTracker} covering one link walk's `projectRoot`.
  *
- * Handed to {@link walkLinkGraph}, a tracker turns each link target's gitignore
- * question into an O(1) active-set lookup instead of a `git check-ignore`
- * subprocess per distinct target.
- *
- * Measured — **two different corpora, kept apart on purpose, because
- * quoting them side by side reads as one run:**
- *
- * - *A 1,484-document adopter monorepo.* `vat audit` spawned 786 `check-ignore`
- *   processes, every one of them from this lane. Over that same 785-path
- *   population the two oracles cost 9,242 ms and 148 ms respectively, and
- *   disagreed on nothing.
- * - *`vat audit --user`, real installed plugins.* 715 spawns → 0, with the
- *   2,788,833-byte report byte-identical apart from its `duration:` line.
- *
- * ⚠️ Neither bullet is a whole-command speed claim: the after-runs were taken on
- * a loaded machine and are not comparable to the before-runs. The defensible
- * numbers are the spawn counts and the isolated oracle timing.
+ * Handed to {@link walkLinkGraph}, a tracker answers by a set lookup for every link
+ * target its one listing holds, where the walk otherwise spawns a `git check-ignore`
+ * for each document that links.
  *
  * ## Why a function of the root, not a tracker
  *

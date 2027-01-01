@@ -417,13 +417,8 @@ describe('shared link registry — one corpus crawl per invocation', () => {
 });
 
 /**
- * `walkLinkGraph` asks "is this link target gitignored?" once per distinct target, and with
- * no {@link GitTracker} each question is a `git check-ignore` subprocess. Deep-frame stack
- * attribution of a `vat audit` run over a 1,484-document adopter monorepo put **786 of 786**
- * such spawns in this one lane — the inventory extractors were the only `walkLinkGraph` call
- * site passing no tracker — costing 9,242 ms of a 16,295 ms command. One
- * `GitTracker.initialize()` plus the same 785 active-set lookups cost 147 ms + 1 ms and
- * disagreed with the subprocess on nothing.
+ * `walkLinkGraph` asks whether a document's link targets may ship, once per document, and with
+ * no {@link GitTracker} each question is a `git check-ignore` subprocess.
  *
  * Both CLI lanes therefore hand the extractors `gitTrackerForProjectRoot`, and all three
  * call sites are pinned below. They need a REAL repository to be pinnable at all:
@@ -434,7 +429,7 @@ describe('shared link registry — one corpus crawl per invocation', () => {
  * everything ignored, and that would silently empty `files.linked`. So every case asserts the
  * links are still found.
  */
-describe('git tracker source — the link walk stops spawning `git check-ignore` per target', () => {
+describe('git tracker source — the link walk spawns no `git check-ignore`', () => {
   let gitRoot: string;
   let gitPluginDir: string;
 
@@ -463,7 +458,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
     // counter can never see.
     //
     // `NO_GIT_TRACKER`, not an omitted argument. This case used to omit the source
-    // entirely, and that made it two claims at once — "this lane spawns per target"
+    // entirely, and that made it two claims at once — "this lane spawns per document"
     // and "a caller can reach that lane by forgetting something". The second is no
     // longer true anywhere in the product, and pinning it here would have kept a
     // dead shape alive in the one test whose job is to be the honest control.
@@ -477,7 +472,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
   });
 
   it('asks git nothing about link targets in the audit lane', async () => {
-    // `pluginInventoryAt` — the call site that carried all 786 measured spawns.
+    // `pluginInventoryAt` — the audit's call site.
     const results = await auditPlugin(gitPluginDir);
     expect(results.length).toBeGreaterThanOrEqual(SKILL_NAMES.length + 1);
 
@@ -495,7 +490,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
     const skillMd = safePath.join(gitPluginDir, 'skills', 'alpha', 'SKILL.md');
     const inventory = (await routeInventory(skillMd, {})) as unknown as SkillInventoryShape;
 
-    // One skill still benefits: the saving is per LINK TARGET, not per skill.
+    // One skill still benefits: the saving is per DOCUMENT, not per skill.
     expect(inventory.files.linked).toHaveLength(1);
     expect(linkTargetQueries(gitRoot)).toEqual([]);
   });

@@ -201,8 +201,8 @@ function routeInventoryNow(
 		// the two rules drift.
 		//
 		// A git-tracker source IS worth handing over even for one skill: the saving is per
-		// LINK TARGET, not per skill. One `git ls-files` replaces one `git check-ignore`
-		// spawn for every distinct target this skill's link graph reaches. It is also not
+		// DOCUMENT, not per skill. One `git ls-files` replaces one `git check-ignore`
+		// spawn for every document of this skill's link graph that links. It is also not
 		// optional to hand over: the extractor requires a source, so a lane that wanted
 		// none would have to say `NO_GIT_TRACKER` out loud.
 		return withParseDispatcher(

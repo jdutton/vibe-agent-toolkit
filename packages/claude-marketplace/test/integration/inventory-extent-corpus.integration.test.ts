@@ -25,8 +25,8 @@
  * - **Tracker supplied.** The walker answers gitignore from the active set; the
  *   projection fills `resource_realizations.gitignored`, and the declaration's
  *   `flags` rule can refuse on it. Both arms can see the same fact.
- * - **No tracker.** The walker still answers — `readShipping` spawns
- *   `git check-ignore` per target — while the projection's `gitignored` column is
+ * - **No tracker.** The walker still answers — `askShipping` spawns
+ *   `git check-ignore` per document — while the projection's `gitignored` column is
  *   `false` on every row, because `FilesystemExtentContributor` fills it only from
  *   a tracker it was given. The closure therefore CANNOT refuse a gitignored
  *   target in this state, and no declaration can make it.
@@ -808,7 +808,7 @@ describe('inventory extent as a shadow of collectLinkedFiles', () => {
   it('FIXTURE: records what the NO-TRACKER state can and cannot do, as a measurement', async () => {
     // ⛔ The one place the two arms are NOT equivalent, pinned rather than left to
     // be discovered. `walkLinkGraph` answers gitignore with no tracker by spawning
-    // `git check-ignore` per target; `FilesystemExtentContributor` fills
+    // `git check-ignore` per document; `FilesystemExtentContributor` fills
     // `resource_realizations.gitignored` only from a tracker it was given, so with
     // none the column is false everywhere and NO declaration can refuse on it.
     //

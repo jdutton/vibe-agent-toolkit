@@ -275,3 +275,18 @@ describe('git spawns per phase, each named', () => {
     }
   });
 });
+
+describe('the index read for the links of a folder below the top of its repository', () => {
+  it('reads that folder alone, though the audit has a tracker of the whole repository', async () => {
+    const top = writeCommittedCorpus(context.createTempDir(), {
+      'above.md': '# Above\n',
+      'sub/vibe-agent-toolkit.config.yaml': 'skills:\n  include:\n    - "skills/**/SKILL.md"\n',
+      'sub/skills/one/SKILL.md': '---\nname: one\ndescription: Turns a list of numbers into a table when asked for one.\n---\n\n# One\n',
+    });
+    runGitOrThrow(['config', 'core.symlinks', 'false'], { cwd: top });
+    const { result, processes } = await runWithGitSpawns(context, safePath.join(top, 'sub'), ['audit', '.'], { cacheDir: context.createTempDir(), storeOff: false });
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const reads = processes.flatMap(({ spawns }) => spawns.spawns).filter(({ args }) => args[0] === 'ls-files' && args.includes('-s'));
+    expect(reads.map(({ cwd }) => toForwardSlash(safePath.relative(normalizePath(top, { within: top }), normalizePath(cwd, { within: top }))))).toEqual(['sub']);
+  });
+});

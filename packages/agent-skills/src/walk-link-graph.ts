@@ -195,7 +195,7 @@ export interface WalkLinkGraphOptions {
    */
   faultSide: () => FsSide;
   /**
-   * A listing already made of the repository, which spares a git command for each link target it holds. The walk
+   * A listing already made of the repository, which answers for each link target it holds with no git command. The walk
    * decides the same with it or without it: `whetherEachShips` is the one judge.
    */
   gitTracker?: GitTracker;

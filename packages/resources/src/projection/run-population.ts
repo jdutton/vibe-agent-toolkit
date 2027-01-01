@@ -48,7 +48,6 @@ import { countWork, deepFreeze, isPathAbsentError, isVatError, memoized, safePat
 import {
   GIT_NO_ANSWER_CODE,
   gitFindRoot,
-  gitLinksCheckedOutAsFiles,
   type GitMembers,
   type GitObjectReaders,
   GitTracker,
@@ -778,7 +777,7 @@ export class RunPopulation implements PopulationRun {
     const listing = await memoized(this.#listings, `${JSON.stringify(outputs)} ${listed}`, () =>
       RootListing.of(listed, outputs, {
         names: () => this.#gitListing(listed, home),
-        linksCheckedOutAsFiles: () => this.#linksAsFilesOf(listed, home),
+        linksCheckedOutAsFiles: () => this.#linksAsFilesOf(listed),
       }));
     const population = await buildResourceListing({
       root: home ? this.root : root,
@@ -809,13 +808,13 @@ export class RunPopulation implements PopulationRun {
   /**
    * The tracked links under a root its checkout wrote as plain files, read once per
    * root per run: one `git config` read, and the index under it only when
-   * `core.symlinks` is `false`: the home's by its tracker, which judges by the same
-   * reading. `null` when git did not answer.
+   * `core.symlinks` is `false`. The run's tracker shares its reading where the root is
+   * its own. `null` when git did not answer.
    */
-  #linksAsFilesOf(root: string, home: boolean): ReadonlySet<string> | null {
+  #linksAsFilesOf(root: string): ReadonlySet<string> | null {
     // Read under the root, never the whole repository: `ls-files -s` of a large
     // monorepo is twice its names and could pass the output cap for a small root.
-    if (!this.#linksAsFiles.has(root)) this.#linksAsFiles.set(root, home ? this.gitTracker.linksCheckedOutAsFiles() : gitLinksCheckedOutAsFiles(root));
+    if (!this.#linksAsFiles.has(root)) this.#linksAsFiles.set(root, this.gitTracker.linksCheckedOutAsFiles(root));
     return this.#linksAsFiles.get(root) ?? null;
   }
 

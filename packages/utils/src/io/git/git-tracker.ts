@@ -307,9 +307,9 @@ export class GitTracker {
     return this.stagedAsNoFile()?.has(realPath) === false;
   }
 
-  /** `gitLinksCheckedOutAsFiles` of the root, by the one reading of the index {@link lists} makes too. */
-  linksCheckedOutAsFiles(): ReadonlySet<string> | null {
-    return gitLinksCheckedOutAsFiles(this.projectRoot, () => this.stagedAsNoFile());
+  /** `gitLinksCheckedOutAsFiles` of `folder`: for this tracker's own root, by the one reading of the index {@link lists} makes too. */
+  linksCheckedOutAsFiles(folder: string): ReadonlySet<string> | null {
+    return gitLinksCheckedOutAsFiles(folder, folder === this.projectRoot ? () => this.stagedAsNoFile() : undefined);
   }
 
   private stagedAsNoFile(): ReadonlyMap<string, string> | null {
