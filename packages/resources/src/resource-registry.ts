@@ -46,6 +46,7 @@ import { ParseCache, type ParseCacheStats } from './parse-cache.js';
 import { ParseDispatcher, type ParsePoolPolicy, driveInOrder, tallyParsable } from './parse-dispatcher.js';
 import { isReadFailure, readFailureCode } from './parse-failure.js';
 import { isParserThrewError, isPerRunParseRefusal, ParseLimitError, reviveParserThrow } from './parse-limits.js';
+import { quotableFrontmatterError } from './parser-error.js';
 import type { NotAdmittedEntry } from './projection/blob-refusals.js';
 import { blobResourceFactsOf, optionalParseFacts } from './projection/blob-resource-facts.js';
 import { POPULATION_PARSE_LIMITS } from './projection/content-cache.js';
@@ -1823,7 +1824,7 @@ export class ResourceRegistry implements ResourceCollectionInterface {
         issues.push(
           createRegistryIssue(
             'FRONTMATTER_INVALID_YAML',
-            `Invalid YAML syntax in frontmatter: ${resource.frontmatterError}`,
+            `Invalid YAML syntax in frontmatter: ${quotableFrontmatterError(resource.frontmatterError, resource.filePath)}`,
             { location: issueLocation(resource.filePath, locationRoot(this.baseDir)), line: 1 },
           ),
         );

@@ -211,14 +211,15 @@ const result = VATAgentSkillFrontmatterSchema.safeParse(frontmatter);
 **Additional Requirements:**
 - `metadata.version` - Semantic version
 
-### parseFrontmatter(input, route): Promise&lt;FrontmatterResult&gt;
+### parseFrontmatter(input, route, path): Promise&lt;FrontmatterResult&gt;
 
 Parse YAML frontmatter from SKILL.md content, in the bounded parse worker. `route` is required:
 `{ dispatcher }` inside a run that holds one (`withParseDispatcher`), `{ dispatcher: undefined }` for a single read.
 `input` is the content with the size of the bytes it came from: a file read with
 `readContentForParse` (which refuses one past the route's parse input cap by its size before
 reading it), or `keyContent(text, decideMarkdown(path))` for text you hold, with the path it came from. Content past the cap is refused whole
-(`cause` is a `ParseLimitError`).
+(`cause` is a `ParseLimitError`). `path` is the absolute path of the file the text came from, or `undefined` for a text that is
+no file: an error quotes the text, and quotes none of a file that a symbolic link leads to and that may not ship.
 
 **Example:**
 ```typescript
@@ -226,8 +227,9 @@ import { parseFrontmatter } from '@vibe-agent-toolkit/agent-skills';
 import { decideMarkdown, readContentForParse } from '@vibe-agent-toolkit/resources';
 
 const route = { dispatcher: undefined };
-const read = await readContentForParse(decideMarkdown('/abs/path/to/SKILL.md'), route);
-const result = await parseFrontmatter(read, route);
+const path = '/abs/path/to/SKILL.md';
+const read = await readContentForParse(decideMarkdown(path), route);
+const result = await parseFrontmatter(read, route, path);
 
 if (result.success) {
   console.log('Frontmatter:', result.frontmatter);

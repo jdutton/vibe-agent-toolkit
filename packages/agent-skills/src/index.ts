@@ -112,6 +112,7 @@ export {
   // agreeing only by coincidence — which is the drift the constant's own doc
   // comment exists to prevent.
   NEVER_UPLOADED_DIR_NAMES,
+  NEVER_UPLOADED_NAMES,
   type SizedFile,
 } from './validators/packaged-size-limit.js';
 // The single construction site for a coded finding. Exported so a CLI lane that

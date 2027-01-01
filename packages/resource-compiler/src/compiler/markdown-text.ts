@@ -5,10 +5,10 @@
 
 import { quotableParserError } from '@vibe-agent-toolkit/resources';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { shippingRefusalText, type ShippingQuestion, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
-import { findProjectRoot, openForReadingSync } from '@vibe-agent-toolkit/utils/io';
+import { judgingProject, shippingRefusalText, type ShippingQuestion, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
+import { openForReadingSync } from '@vibe-agent-toolkit/utils/io';
 
-import { packageAround } from '../transformer/path-resolver.js';
+import { outermostPackageAround } from '../transformer/path-resolver.js';
 
 import { toMarkdownResource } from './markdown-parser.js';
 import type { MarkdownResource } from './types.js';
@@ -51,14 +51,14 @@ export interface NamedDocument {
 /**
  * Each document at `paths`, to be read as the file its links lead to, where that may ship.
  *
- * @param folder - The input folder, or the importing file's: its project is the nearest folder above with a VAT config,
- *   else its repository, else its package
+ * @param folder - The input folder, or the importing file's: the project that judges it is asked, and in no project the outermost package
+ *   it is in, so that a workspace's packages compile where its repository was left out
  * @param namedBy - A command's pattern, or an import, which names a file as a config does
  * @param subject - What a refusal says its words of
  */
 export function documentsThatShip(paths: readonly string[], folder: string, namedBy: ShippingQuestion['namedBy'], subject: string): NamedDocument[] {
   const at = safePath.resolve(folder);
-  const projectRoot = findProjectRoot(at) ?? packageAround(at) ?? at;
+  const projectRoot = judgingProject(at) ?? outermostPackageAround(at) ?? at;
   const answers = whetherEachShips(paths, { projectRoot, namedBy });
   return paths.map((path, nth) => ({
     path,

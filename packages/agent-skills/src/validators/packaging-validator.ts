@@ -635,13 +635,13 @@ export interface SkillValidationSharedContext {
  * `vat skills validate`, `vat validate` and `vat verify` were green on a
  * project that shipped no skill.
  */
-function missingFrontmatterIssue(frontmatterError: string | undefined, skillPath: string, location: string): ValidationIssue {
+function missingFrontmatterIssue(document: SkillDocument, skillPath: string, location: string): ValidationIssue {
   return {
     severity: 'error',
     code: 'SKILL_MISSING_FRONTMATTER',
-    message: frontmatterError === undefined
+    message: document.frontmatterError === undefined
       ? 'No YAML frontmatter found — a skill starts with a `---` block that names and describes it'
-      : `Frontmatter did not parse as YAML: ${quotableFrontmatterError(frontmatterError, skillPath)}`,
+      : `Frontmatter did not parse as YAML: ${quotableFrontmatterError(document.frontmatterError, skillPath)}`,
     location,
     line: 1,
     fix: 'Add YAML frontmatter with name and description fields, or narrow `skills.include` so it no longer matches this file',
@@ -717,7 +717,7 @@ export async function validateSkillForPackaging(
       ...validateFrontmatterRules(frontmatter, skillLocation),
     ]);
   } else {
-    rawIssues.push(missingFrontmatterIssue(document.frontmatterError, skillPath, skillLocation));
+    rawIssues.push(missingFrontmatterIssue(document, skillPath, skillLocation));
   }
 
   // Compat capability detection: collect observations from SKILL.md and

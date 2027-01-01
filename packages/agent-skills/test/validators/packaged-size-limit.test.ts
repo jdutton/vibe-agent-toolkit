@@ -235,6 +235,11 @@ describe('checkPackagedSizeLimit', () => {
     },
   );
 
+  it('does not count a `.git` file or a `.DS_Store`, wherever it is, which the uploader never sends', () => {
+    const dir = writeBundle({ 'SKILL.md': 500, '.git': 9_600, '.DS_Store': 9_600, 'deep/.DS_Store': 9_600 });
+    expect(checkPackagedSizeLimit(dir, LIMIT)).toEqual([]);
+  });
+
   it('still counts a FILE named evals, which the uploader does send', () => {
     // The uploader excludes these names by DIRECTORY (a real one, or a symbolic
     // link resolving to one). A regular file of that name goes over the wire, so

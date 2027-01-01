@@ -140,20 +140,26 @@ What this does not see: a hard link, a folder swapped between the question and t
 (`git init --separate-git-dir`), and an ignored file where no repository says so. `validate` and `audit` do not look inside a
 plugin's folder; its build does.
 
-**What else asks:**
+**What else asks.** Where a command is given a path and no project, `judgingProject`
+([`judging-project.ts`](../../packages/utils/src/io/git/judging-project.ts)) says which project is asked: the one that the
+outermost link of the path stands in, else the one the path is in. A link that stands in no project decides nothing, since the
+project was opened through it. So a file reached through a link that stands in no project is judged only by the project it is
+in, and a path that goes through a link of a home folder that is itself a repository is judged by that repository.
 
 - **The resource compiler:** `compile`, `generate-types` and the transformer, of each document. A refused one fails the
-  command or the import. A pattern's documents, or an import's, ship where no link leads to them, ignored or not. The
+  command or the import. In no project, the outermost folder above with a `package.json` is asked about: a workspace, where its
+  repository was left out. A pattern's documents, or an import's, ship where no link leads to them, ignored or not. The
   editor's plugin reads through links: it writes nothing.
 - **`vat skills package`,** of the `SKILL.md` and of each document it links to, before it says what it found in them.
 - **Every message that a file does not parse,** once the parse has failed (`quotableParserError` and `quotableFrontmatterError` in
   [`parser-error.ts`](../../packages/resources/src/parser-error.ts)). Of a file that a link leads to and that may not ship, it
-  says what is wrong, and where if the parser gives the place, and quotes nothing. `vat audit` and `vat inventory` ship nothing, so they read a skill no config
+  says only that it does not parse, and where if the parser gives the place. In no project nothing says that a file may not ship,
+  so the message is left as it is. `vat audit` and `vat inventory` ship nothing, so they read a skill no config
   declares, and a plugin's own files, through links and refuse none; what parsed, such as a name, is reported as it is.
 - **`vat claude org skills`,** of each file of the folder it uploads, as if a document named it: an ignored file is refused,
   though a config's `files:` names it, since an upload reads no config. A folder ignored as a whole, such as `dist/skills/<name>`,
-  is sent as it is. `SKILL.md` is judged as the builds judge it.
-- **`vat claude plugin build`,** of the `package.json` it takes a version from.
+  is sent as it is. `SKILL.md` is judged as the builds judge it. A `.git` and a `.DS_Store`, file or folder, are never sent.
+- **`vat claude plugin build` and `vat ard emit`,** of the `package.json` it takes a version from.
 
 `copyResources` does not ask: it follows no link out of its source folder, which is most often a build's own ignored output.
 Its `exclude` leaves out a link that leads to an excluded file.

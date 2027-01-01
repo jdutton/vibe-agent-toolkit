@@ -9,7 +9,7 @@ import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
 import ts from 'typescript';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { generateTypes } from '../../src/cli/generate-types-command.js';
 import { compileMarkdownResources } from '../../src/compiler/markdown-compiler.js';
@@ -51,14 +51,15 @@ const textUnder = (folder: string): string => (existsSync(folder) ? readdirSync(
   .filter((entry) => entry.isFile()).map(({ parentPath, name }) => readFileSync(safePath.join(parentPath, name), 'utf8')).join('\n');
 
 interface Taken { readonly sourcePath: string; readonly success: boolean; readonly error?: string }
-/** Each command, and the text it wrote. */
-const COMMANDS: Readonly<Record<string, (input: string, pattern: string) => Promise<{ results: readonly Taken[]; wrote: string }>>> = {
+interface Ran { readonly results: readonly Taken[]; readonly wrote: string }
+/** Each command, given an absolute input folder, and the text it wrote. */
+const COMMANDS: Readonly<Record<string, (input: string, pattern: string) => Promise<Ran>>> = {
   compile: async (input, pattern) => {
-    const results = await compileMarkdownResources({ inputDir: at(input), outputDir: at('out'), pattern });
+    const results = await compileMarkdownResources({ inputDir: input, outputDir: at('out'), pattern });
     return { results, wrote: textUnder(at('out')) };
   },
   'generate-types': async (input, pattern) => {
-    const results = await generateTypes(at(input), pattern, false);
+    const results = await generateTypes(input, pattern, false);
     const declarations = results.map(({ declarationPath }) => declarationPath).filter((path) => existsSync(path));
     const wrote = declarations.map((path) => readFileSync(path, 'utf8')).join('\n');
     for (const path of declarations) rmSync(path);
@@ -66,13 +67,22 @@ const COMMANDS: Readonly<Record<string, (input: string, pattern: string) => Prom
   },
 };
 
+/** An import of `specifier` in a module of `folder`, compiled. */
+function transformed(folder: string, specifier: string): string {
+  const source = ts.createSourceFile(safePath.join(folder, 'index.ts'), `import * as Text from '${specifier}';`, ts.ScriptTarget.ES2024, true);
+  const [result] = ts.transform(source, [createTransformer()]).transformed;
+  return result === undefined ? '' : ts.createPrinter().printFile(result);
+}
+
+const ranBy = async (command: string, input: string, pattern: string): Promise<Ran> => {
+  rmSync(at('out'), { recursive: true, force: true });
+  const ran = await COMMANDS[command]?.(input, pattern);
+  if (ran === undefined) throw new Error(`No command ${command}`);
+  return ran;
+};
+
 describe.skipIf(capability === null).each(Object.keys(COMMANDS))('%s', (command) => {
-  beforeEach(() => { rmSync(at('out'), { recursive: true, force: true }); });
-  const run = async (input: string, pattern: string): Promise<{ results: readonly Taken[]; wrote: string }> => {
-    const ran = await COMMANDS[command]?.(input, pattern);
-    if (ran === undefined) throw new Error(`No command ${command}`);
-    return ran;
-  };
+  const run = (input: string, pattern: string): Promise<Ran> => ranBy(command, at(input), pattern);
 
   it('fails each document whose link leads to a private file, saying what to do, and takes the others', async () => {
     const { results, wrote } = await run('in', '{*.md,folder/*.md}');
@@ -100,25 +110,77 @@ describe.skipIf(capability === null).each(Object.keys(COMMANDS))('%s', (command)
 });
 
 describe.skipIf(capability === null)('the transformer', () => {
-  const transformed = (specifier: string): string => {
-    const source = ts.createSourceFile(at('in', 'index.ts'), `import * as Text from '${specifier}';`, ts.ScriptTarget.ES2024, true);
-    const [result] = ts.transform(source, [createTransformer()]).transformed;
-    return result === undefined ? '' : ts.createPrinter().printFile(result);
-  };
-
   it.each([
     ['a link to an ignored file', './ignored.md', 'hidden/h.md, a file git ignores'],
     ['a link out of the project', './outside.md', 'outside the project'],
     ['a package that is a link into an ignored folder', 'stored/core.md', 'node_modules/.store/stored/core.md, a file git ignores'],
   ])('ends the build on an import through %s, naming it', (_what, specifier, why) => {
     let said = '';
-    try { said = transformed(specifier); } catch (error) { said = (error as Error).message; }
+    try { said = transformed(at('in'), specifier); } catch (error) { said = (error as Error).message; }
     expect(said).not.toContain(SECRET);
     expect(said).toContain(`Cannot compile the import of '${specifier}' in ${at('in', 'index.ts')}: it is reached by a symbolic link that leads`);
     expect(said).toContain(why);
   });
 
   it.each([['./open.md', 'open-text'], ['prompts/core.md', 'installed-text']])('takes %s: a link to a tracked file, and an installed package that is no link', (specifier, text) => {
-    expect(transformed(specifier)).toContain(text);
+    expect(transformed(at('in'), specifier)).toContain(text);
+  });
+});
+
+// The link leads to a folder that is, or looks like, a project of its own.
+describe.skipIf(capability === null).each([['without', ''], ['with', 'vibe-agent-toolkit.config.yaml']])('in a repository %s a VAT config', (_which, config) => {
+  let project = '';
+  beforeAll(() => {
+    const home = safePath.join(root, `repository${config}`);
+    project = safePath.join(home, 'project');
+    const folder = { 'o.md': PRIVATE, 'deep/o.md': PRIVATE };
+    plantFiles(project, { '.gitignore': 'hidden/\n', 'own.md': '# open-text', ...(config !== '' && { [config]: '' }) });
+    plantFiles(safePath.join(home, 'other'), folder);
+    plantFiles(safePath.join(home, 'configured'), { ...folder, 'vibe-agent-toolkit.config.yaml': '' });
+    plantFiles(safePath.join(project, 'hidden/repo'), folder);
+    for (const cwd of [project, safePath.join(home, 'other'), safePath.join(project, 'hidden/repo')]) runGitOrThrow(['init', '--quiet'], { cwd });
+    if (capability === null) return;
+    for (const [link, target] of [['other', '../other'], ['configured', '../configured'], ['nested', 'hidden/repo']] as const) createSymlink(capability, target, safePath.join(project, link), 'dir');
+    createSymlink(capability, project, safePath.join(home, 'opened'), 'dir');
+  });
+
+  const PRIVATE_INPUTS = ['other', 'other/deep', 'configured', 'nested'];
+  it.each(Object.keys(COMMANDS).flatMap((command) => PRIVATE_INPUTS.map((input) => [command, input] as const)))('%s takes nothing from %s, which a link leads to', async (command, input) => {
+    const { results, wrote } = await ranBy(command, safePath.join(project, input), '*.md');
+    expect(results).toMatchObject([{ success: false, error: expect.stringContaining('it is reached by a symbolic link') as unknown }]);
+    expect(wrote).not.toContain(SECRET);
+  });
+
+  it.each(PRIVATE_INPUTS)('the transformer takes nothing by an import in %s', (input) => {
+    expect(() => transformed(safePath.join(project, input), './o.md')).toThrow('it is reached by a symbolic link');
+  });
+
+  it('what is in the project compiles, whatever link it was opened through', async () => {
+    const opened = safePath.join(project, '../opened');
+    expect((await ranBy('compile', opened, '*.md')).results).toMatchObject([{ success: true }]);
+    expect(transformed(opened, './own.md')).toContain('open-text');
+  });
+});
+
+describe.skipIf(capability === null)('in a workspace of packages that is in no repository', () => {
+  let app = '';
+  beforeAll(() => {
+    const workspace = safePath.join(root, 'workspace');
+    app = safePath.join(workspace, 'packages/app');
+    plantFiles(workspace, { 'package.json': '{}', 'packages/app/package.json': '{}', 'packages/app/docs/own.md': '# open-text', 'packages/app/node_modules/@w/.keep': '', 'packages/prompts/package.json': '{"name":"@w/prompts"}', 'packages/prompts/core.md': '# open-text' });
+    if (capability === null) return;
+    createSymlink(capability, '../../../prompts', safePath.join(app, 'node_modules/@w/prompts'), 'dir');
+    createSymlink(capability, '../../prompts/core.md', safePath.join(app, 'docs/shared.md'), 'file');
+    createSymlink(capability, '../../../../elsewhere/o.md', safePath.join(app, 'docs/outside.md'), 'file');
+  });
+
+  it('an import from a package beside it compiles', () => {
+    expect(transformed(safePath.join(app, 'src'), '@w/prompts/core.md')).toContain('open-text');
+  });
+
+  it('a link to another of its packages compiles, and one out of it does not', async () => {
+    const { results, wrote } = await ranBy('compile', safePath.join(app, 'docs'), '*.md');
+    expect(Object.fromEntries(results.map(({ sourcePath, success }) => [safePath.relative(app, sourcePath), success]))).toEqual({ 'docs/own.md': true, 'docs/shared.md': true, 'docs/outside.md': false });
+    expect(wrote).not.toContain(SECRET);
   });
 });

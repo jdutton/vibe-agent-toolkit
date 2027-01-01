@@ -98,13 +98,23 @@ function presentIn(directory: string, inPackage: string | null): string | null {
   return inPackage !== null && entryPresentIn(directory, inPackage, 'packageResolution') ? safePath.joinUnderRoot(directory, inPackage) : null;
 }
 
-/** The directory of the package `directory` is in, as Node finds it: the nearest with a `package.json`, not past a `node_modules`. */
-export function packageAround(directory: string): string | undefined {
+/** The folders with a `package.json` that `directory` is in, the nearest first, not past a `node_modules`. */
+function* packagesAround(directory: string): Generator<string> {
   for (let at = directory; basename(at) !== 'node_modules'; at = dirname(at)) {
-    if (entryPresentIn(at, PACKAGE_JSON, 'packageResolution')) return at;
-    if (dirname(at) === at) return undefined;
+    if (entryPresentIn(at, PACKAGE_JSON, 'packageResolution')) yield at;
+    if (dirname(at) === at) return;
   }
-  return undefined;
+}
+
+/** The directory of the package `directory` is in, as Node finds it. */
+function packageAround(directory: string): string | undefined {
+  const [nearest] = packagesAround(directory);
+  return nearest;
+}
+
+/** The outermost package `directory` is in: a workspace's root, where it is in one. */
+export function outermostPackageAround(directory: string): string | undefined {
+  return [...packagesAround(directory)].at(-1);
 }
 
 /** The text of a `package.json`: a named pipe is refused, not waited on, and a byte-order mark is no part of it. */

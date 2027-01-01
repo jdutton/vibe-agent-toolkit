@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 
 import { exitCodeForReport, type ExitDeterminingDocument } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { normalizedTmpdir, mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, normalizedTmpdir, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { CANNOT_DENY_READS } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
@@ -47,6 +47,7 @@ import {
 /** The author-supplied media type the marketplace cases hand in. */
 const VENDOR_CATALOG_TYPE = 'application/x-vendor-catalog+json';
 
+const LINKS = symlinkCapability();
 const workDir = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-ard-cli-'));
 
 afterAll(() => {
@@ -317,6 +318,14 @@ describe('runArdEmit — a manifest never advertises a skill that is not there',
     writeFileSync(safePath.join(root, 'package.json'), '{"name":"x",', 'utf-8');
 
     await expect(emitAndRead(root)).rejects.toThrow(/package\.json is not valid JSON/);
+  });
+
+  it.skipIf(LINKS === null)('refuses a package.json that is a link out of the project: its version would be published', async () => {
+    const root = projectWithSkill(workDir, 'linked-manifest', CONFIG_YAML_WITH_ARD);
+    writeFileSync(safePath.join(workDir, 'outside.json'), '{"name":"x","version":"9.9.9"}\n', 'utf-8');
+    if (LINKS !== null) createSymlink(LINKS, '../outside.json', safePath.join(root, 'package.json'), 'file');
+
+    await expect(emitAndRead(root)).rejects.toThrow(/package\.json is reached by a symbolic link/);
   });
 });
 

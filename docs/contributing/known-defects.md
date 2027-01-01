@@ -806,6 +806,15 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 
 ## Audit and validators
 
+### A build prints the first heading of a private `SKILL.md` whose frontmatter does not parse
+
+- **Severity:** Minor · **Effort:** S · **User-visible:** yes
+- **Mechanism:** a skill whose frontmatter gives no name is called by its first heading. `vat build`, `vat verify`,
+  `vat skills validate` and `vat skill review` print that name, also where `SKILL.md` is a link to a file git ignores. The rest
+  of the file is not printed, and nothing of it ships. Reproduced.
+- **Where:** `skillNameOf` in [`skill-text-lane.ts`](../../packages/agent-skills/src/skill-text-lane.ts) and its callers
+- **Fix:** call such a skill by its folder's name where its `SKILL.md` may not ship.
+
 ### `vat audit` counts no unreadable path when the refusal rides on a host result
 
 - **Severity:** Minor · **Effort:** S · **User-visible:** yes

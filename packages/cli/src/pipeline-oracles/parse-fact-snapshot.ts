@@ -28,6 +28,7 @@ import {
   relativize,
   type ResourceLink,
   withParseDispatcher,
+  quotableFrontmatterError,
 } from '@vibe-agent-toolkit/resources';
 import { forEachInOrder, isPathAbsentError, safePath } from '@vibe-agent-toolkit/utils';
 
@@ -522,7 +523,8 @@ function collectConditions(parsed: ParseResult): ConditionFact[] {
   const conditions: ConditionFact[] = [];
 
   if (parsed.frontmatterError !== undefined) {
-    conditions.push({ code: 'FRONTMATTER_INVALID_YAML', message: parsed.frontmatterError, line: 1 });
+    // A row is keyed by its content, whatever file had it: there is no path to ask about, and this repository's tests alone take one.
+    conditions.push({ code: 'FRONTMATTER_INVALID_YAML', message: quotableFrontmatterError(parsed.frontmatterError, undefined), line: 1 });
   }
   // Valid YAML that decodes to no mapping: only the worker's decode can say so,
   // so a cache that dropped the flag would turn a sequence into "no block".

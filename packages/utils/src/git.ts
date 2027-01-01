@@ -46,6 +46,7 @@ export { batchCheckOf, frameBatchRecord, parseBatchHeader, type BatchFrame, type
 export { gitFindRoot } from './io/git/git-root.js';
 export { gitLsFiles, gitLsOthers, isGitIgnored } from './io/git/git-utils.js';
 export { type ShippingAnswer, shippingFindings, type ShippingQuestion, type ShippingRefusal, shippingRefusalText, shippingRefusalWords, whetherEachShips, whetherShips } from './io/git/may-ship.js';
+export { judgingProject } from './io/git/judging-project.js';
 export { gitLinksCheckedOutAsFiles } from './io/git/git-index-links.js';
 export {
   GIT_FAILED_CODE,

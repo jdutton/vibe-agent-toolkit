@@ -161,6 +161,12 @@ export const API_SKILL_MAX_UPLOAD_BYTES = 31_457_280;
  */
 export const NEVER_UPLOADED_DIR_NAMES: ReadonlySet<string> = new Set(['evals', 'node_modules', '.git']);
 
+/**
+ * Never uploaded whatever they are, and weighed in neither lane: a submodule's or a worktree's `.git` is a file, and macOS
+ * leaves a `.DS_Store` in any folder.
+ */
+export const NEVER_UPLOADED_NAMES: ReadonlySet<string> = new Set(['.git', '.DS_Store']);
+
 /** Naive English pluralisation; every noun this file counts is regular. */
 function plural(noun: string, count: number): string {
   return count === 1 ? noun : `${noun}s`;
@@ -327,24 +333,28 @@ function walkBundle(root: string): BundleWalk {
     if (dir === undefined) break;
     for (const dirent of readDirOrRecord(dir, root, acc)) {
       const full = safePath.join(dir, dirent.name);
-      if (dirent.isDirectory()) {
-        if (!NEVER_UPLOADED_DIR_NAMES.has(dirent.name)) stack.push(full);
-        continue;
-      }
+      if (NEVER_UPLOADED_NAMES.has(dirent.name)) continue;
       if (dirent.isSymbolicLink()) {
-        acc.unweighed.push({
-          path: bundleRelative(root, full),
-          reason:
-            'it is a symbolic link, which the uploader refuses rather than following — '
-            + 'no byte of its target can be sent, so none is weighed here',
-          fix: SYMLINK_SKIPPED_FIX,
-        });
-        continue;
+        acc.unweighed.push(unweighedLink(bundleRelative(root, full)));
+      } else if (!dirent.isDirectory()) {
+        weighEntry(full, bundleRelative(root, full), acc);
+      } else if (!NEVER_UPLOADED_DIR_NAMES.has(dirent.name)) {
+        stack.push(full);
       }
-      weighEntry(full, bundleRelative(root, full), acc);
     }
   }
   return acc;
+}
+
+/** What is said of a link, whatever it leads to. */
+function unweighedLink(path: string): WalkAccumulator['unweighed'][number] {
+  return {
+    path,
+    reason:
+      'it is a symbolic link, which the uploader refuses rather than following — '
+      + 'no byte of its target can be sent, so none is weighed here',
+    fix: SYMLINK_SKIPPED_FIX,
+  };
 }
 
 /** Directory entries, recording a receipt when the directory cannot be read. */
@@ -432,7 +442,7 @@ export interface OversizeMeasure {
  * uploader knows something the walker cannot — which files it EXCLUDED (the
  * declared eval suite) — and must describe the bundle it is actually sending.
  * The exclusions it can state up front are shared as
- * {@link NEVER_UPLOADED_DIR_NAMES}, so both sides weigh the same file set.
+ * {@link NEVER_UPLOADED_DIR_NAMES} and {@link NEVER_UPLOADED_NAMES}, so both sides weigh the same file set.
  *
  * The two lanes differ in exactly one place, {@link OversizeMeasure}: the request
  * variant reports the body it weighed AND the file bytes inside it, so the

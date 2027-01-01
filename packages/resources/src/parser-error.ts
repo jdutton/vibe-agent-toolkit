@@ -1,72 +1,44 @@
 /**
  * What may be said of a file that does not parse. A JSON or YAML parser's message quotes the text it stopped at, so of a
  * file on the credentials list nothing of the error is passed on: not its message, its cause or its fields. Of a file that a link
- * leads to and that may not ship, what is wrong and where is said, and none of its text.
+ * leads to and that may not ship, only where it does not parse is said.
  *
  * Every shipping `catch` of a parser hands the error here before any of it is shown
  * (`packages/dev-tools/test/parser-message-boundary.test.ts` says what that does not see).
  */
 
-import { dirname } from 'node:path';
-
 import { fsFaultOf, isVatError, safePath, VatError } from '@vibe-agent-toolkit/utils';
-import { whetherShips } from '@vibe-agent-toolkit/utils/git';
-import { findProjectRoot, isLinkAt } from '@vibe-agent-toolkit/utils/io';
+import { judgingProject, whetherShips } from '@vibe-agent-toolkit/utils/git';
 
 import { decidePath, isWithheld } from './projection/router.js';
 
 /** All that is said of a listed file that does not parse. */
 export const LISTED_DOES_NOT_PARSE = 'it does not parse, and it is on the list of files that hold credentials, so nothing of it is quoted';
 
-/** Said after what is wrong with a file whose text is not quoted. */
-const LINKED_IS_NOT_QUOTED = 'a link leads to this file, which may not ship, so none of its text is quoted';
+const LINKED_IS_NOT_QUOTED = 'a link leads to this file, which may not ship, so nothing of it is quoted';
 
-/**
- * Whether a link leads to the file and it may not ship: each link on the way is judged in the project it stands in. In no
- * project, only the file itself and its folder are, so that a link above, such as `/tmp`, hides nothing.
- */
+/** Whether a link leads to the file and it may not ship. In no project nothing says that it may not. */
 function isPrivateThroughLink(path: string): boolean {
-  const file = safePath.resolve(path);
-  for (let at = file, above = dirname(at); at !== above; at = above, above = dirname(at)) {
-    if (!isLinkAt(at)) continue;
-    const projectRoot = findProjectRoot(above) ?? (at === file || at === safePath.resolve(dirname(file)) ? above : undefined);
-    if (projectRoot !== undefined && 'why' in whetherShips(file, { projectRoot, namedBy: 'fixed' })) return true;
-  }
-  return false;
+  const projectRoot = judgingProject(path);
+  return projectRoot !== null && 'why' in whetherShips(safePath.resolve(path), { projectRoot, namedBy: 'fixed' });
 }
 
-/** Words and marks of a parser's own. A message with any other character in it, or that is one of the two others, may hold the file's text. */
-const OWN_WORDS = /^[A-Z][\w ,:'()[\]{}|>@`?-]*$/;
-const HOLDS_TEXT = /^(?:Unsupported YAML version|Key) /;
-const UNCLOSED_QUOTE = 'Missing closing "quote';
-
-/** One of `parseShippedJson`'s own messages: it says how the file is written. */
-const ENCODING = /^it is written as UTF-[^"]*$/;
-
-/** What is wrong and where, or only where, when the parser's words may hold the file's text. */
-function unquoted(kind: string, line?: string, column?: string): string {
-  const own = kind === UNCLOSED_QUOTE || (OWN_WORDS.test(kind) && !HOLDS_TEXT.test(kind));
+/** All that is said of such a file: two numbers of the parser's, and none of its words, which can be the file's. */
+function unquoted(line: number | string | undefined, column: number | string | undefined): string {
   const where = line === undefined || column === undefined ? '' : ` at line ${line}, column ${column}`;
-  return `${own ? kind : 'it does not parse'}${where}; ${LINKED_IS_NOT_QUOTED}`;
+  return `it does not parse${where}; ${LINKED_IS_NOT_QUOTED}`;
 }
 
-/** A `yaml` message without the file's text: its first line, up to what it quotes after a colon, and the place. */
-function withoutYamlText(message: string): string {
-  const [first = ''] = message.split('\n', 1);
-  const [words = '', line, column] = first.split(/ at line (\d+), column (\d+):?$/);
-  const [kind = ''] = words.split(/(?<=\S): /, 1);
-  return unquoted(kind, line, column);
+/** What a `yaml` error has of its place. */
+interface PlacedError extends Error {
+  readonly linePos?: readonly { readonly line: number; readonly col: number }[];
 }
 
-/** A parser's message without the file's text. */
-function withoutText(error: Error): string {
-  const { message, name } = error;
-  if (name === 'YAMLParseError') return withoutYamlText(message);
-  if (ENCODING.test(message)) return message;
-  const [words = '', line, column] = message.split(/ in JSON at position \d+ \(line (\d+) column (\d+)\)$/);
-  if (line !== undefined) return unquoted(words, line, column);
-  // V8 quotes the token and the text about it after the first of these, and gives no place. Any other message may quote anything.
-  return unquoted(/^Unexpected (?:token(?= )|end of JSON input$)/.exec(message)?.[0] ?? '');
+/** {@link unquoted}, with the place a `yaml` error holds, or the one V8 ends a message with. */
+function withoutText({ linePos, message }: PlacedError): string {
+  const [, line, column] = /\(line (\d+) column (\d+)\)$/.exec(message) ?? [];
+  const [at] = linePos ?? [];
+  return at === undefined ? unquoted(line, column) : unquoted(at.line, at.col);
 }
 
 /**
@@ -85,11 +57,14 @@ export function quotableParserError(error: unknown, path: string): Error {
 }
 
 /**
- * {@link quotableParserError}, of a frontmatter block's error kept as data (`frontmatterError`). The parse has dealt with a
- * file on the credentials list.
+ * {@link quotableParserError}, of a frontmatter block's error kept as data (`frontmatterError`), which is the message alone.
+ * Every message that says one takes it from here (`packages/dev-tools/test/parser-message-boundary.test.ts`). The parse has
+ * dealt with a file on the credentials list.
  *
- * @param path - The file's own path, or `undefined` for a text that is no file
+ * @param path - The file's own path, or `undefined` for a text that is no file, or a file no link can lead to
  */
 export function quotableFrontmatterError(message: string, path: string | undefined): string {
-  return message !== LISTED_DOES_NOT_PARSE && path !== undefined && isPrivateThroughLink(path) ? withoutYamlText(message) : message;
+  if (message === LISTED_DOES_NOT_PARSE || path === undefined || !isPrivateThroughLink(path)) return message;
+  const [, line, column] = / at line (\d+), column (\d+):?(?:\n|$)/.exec(message) ?? [];
+  return unquoted(line, column);
 }

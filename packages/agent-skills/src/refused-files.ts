@@ -4,8 +4,7 @@ import { dirname } from 'node:path';
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { shippingFindings, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
-import { findProjectRoot, isLinkAt } from '@vibe-agent-toolkit/utils/io';
+import { judgingProject, shippingFindings, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 
 import type { NamedFile } from './bundle-copy.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
@@ -43,13 +42,9 @@ export function refusedFilesToIssues(refused: readonly RefusedFile[], locationRo
   });
 }
 
-/**
- * The project a skill is judged in: the one its folder is in, never one found through a link that the folder is. The folder
- * itself where there is none.
- */
+/** The project a skill is judged in, or its folder where there is none. */
 export function skillProjectOf(skillPath: string): string {
-  const skillDir = dirname(skillPath);
-  return findProjectRoot(isLinkAt(skillDir) ? dirname(skillDir) : skillDir) ?? skillDir;
+  return judgingProject(skillPath) ?? dirname(skillPath);
 }
 
 /** The findings for documents a skill links to that are links to files that may not ship. */

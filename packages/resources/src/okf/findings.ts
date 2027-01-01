@@ -10,6 +10,7 @@
 
 import { appendAll } from '@vibe-agent-toolkit/utils';
 
+import { quotableFrontmatterError } from '../parser-error.js';
 import { OkfConceptFrontmatterSchema } from '../schemas/okf-concept.js';
 
 import type { OkfFinding } from './types.js';
@@ -45,6 +46,12 @@ interface ParsedFrontmatter {
   frontmatterError?: string;
   frontmatterNotAMapping?: true;
   frontmatterSource?: string;
+}
+
+/** The document judged: its bundle-relative path, for the finding, and its absolute one, which says what of it may be quoted. */
+export interface JudgedDocument {
+  readonly document: string;
+  readonly path: string;
 }
 
 /**
@@ -112,18 +119,18 @@ export interface IndexInspection {
  * means the shipped JSON Schema and this gate cannot drift into disagreeing
  * about which documents are conformant.
  *
- * @param document - Bundle-relative path, for the finding
+ * @param judged - The document
  * @param parsed - What the markdown parser made of the file
  */
 export function conceptFindings(
-  document: string,
+  { document, path }: JudgedDocument,
   parsed: ParsedFrontmatter,
 ): OkfFindingDraft[] {
   if (parsed.frontmatterError !== undefined) {
     return [{
       code: 'OKF_FRONTMATTER_UNPARSEABLE',
       document,
-      message: `Frontmatter YAML does not parse (${parsed.frontmatterError}). OKF §11.1 requires a parseable YAML frontmatter block on every non-reserved .md file.`,
+      message: `Frontmatter YAML does not parse (${quotableFrontmatterError(parsed.frontmatterError, path)}). OKF §11.1 requires a parseable YAML frontmatter block on every non-reserved .md file.`,
     }];
   }
 
@@ -213,7 +220,7 @@ function versionDrafts(
  * files; §9 states no such rule for logs, and extending it there would report a
  * bundle the specification permits.
  *
- * @param document - Bundle-relative path
+ * @param judged - The document
  * @param parsed - What the markdown parser made of the file
  * @param isBundleRoot - Whether this is the root index.md, the one place §12
  *   permits frontmatter
@@ -221,14 +228,14 @@ function versionDrafts(
  *   Absent means "report the declaration, assert nothing".
  */
 export function indexFindings(
-  document: string,
+  { document, path }: JudgedDocument,
   parsed: ParsedFrontmatter,
   isBundleRoot: boolean,
   specVersion?: string,
 ): IndexInspection {
   if (parsed.frontmatterError !== undefined) {
     return {
-      drafts: [indexKeyDraft(document, ['<unparseable>'], `a bundle-root index.md MAY carry okf_version (§12). This block does not parse: ${parsed.frontmatterError}`)],
+      drafts: [indexKeyDraft(document, ['<unparseable>'], `a bundle-root index.md MAY carry okf_version (§12). This block does not parse: ${quotableFrontmatterError(parsed.frontmatterError, path)}`)],
     };
   }
 

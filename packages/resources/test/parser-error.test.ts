@@ -76,7 +76,7 @@ describe.skipIf(LINKS === null)('of a file a link leads to that is outside the p
   const scratch = tempDirTracker('parser-error-');
   const json = (text: string) => (): unknown => parseShippedJson(text, 'claude-refuses-a-mark');
   const yaml = (text: string) => (): unknown => parse(text);
-  const why = '; a link leads to this file, which may not ship, so none of its text is quoted';
+  const why = '; a link leads to this file, which may not ship, so nothing of it is quoted';
   let project = '';
 
   beforeAll(() => {
@@ -91,16 +91,13 @@ describe.skipIf(LINKS === null)('of a file a link leads to that is outside the p
   afterAll(() => { scratch.cleanupAll(); });
 
   it.each([
-    ['Unexpected token', json(`{\n"a": ${TOLD}}`)],
-    ["Expected ',' or '}' after property value at line 1, column 9", json(`{"a": 1 "${TOLD}"}`)],
-    ['Unterminated string at line 1, column 20', json(`{"a": "${TOLD}`.slice(0, 19))],
-    ['Unexpected end of JSON input', json('{"a":')],
-    ['Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1', yaml(`a: [${TOLD}\nb: 1`)],
-    ['Block scalar header includes extra characters at line 1, column 5', yaml(`a: |${TOLD}`)],
-    ['Missing closing "quote at line 1, column 18', yaml(`a: "${TOLD}`)],
-    ['Map keys must be unique at line 2, column 1', yaml(`${TOLD}: 1\n${TOLD}: 2`)],
+    ['it does not parse', json(`{\n"a": ${TOLD}}`)],
+    ['it does not parse at line 1, column 9', json(`{"a": 1 "${TOLD}"}`)],
+    ['it does not parse', json('{"a":')],
+    ['it does not parse at line 2, column 1', yaml(`a: [${TOLD}\nb: 1`)],
     ['it does not parse at line 1, column 5', yaml(`a: "\\${TOLD}"`)],
     ['it does not parse', yaml(`a: *${TOLD}`)],
+    ['it does not parse', () => { throw new Error(`${TOLD} (line 7 column 7), ${TOLD}`); }],
   ])('says: %s', (said, run) => {
     for (const path of ['plugin.json', 'folder/plugin.json']) {
       const quotable = quotableParserError(thrownBy(run), safePath.join(project, path));
@@ -118,7 +115,8 @@ describe.skipIf(LINKS === null)('of a file a link leads to that is outside the p
   it('is not quoted in an error kept as data', () => {
     const { message } = thrownBy(yaml(`a: |${TOLD}`)) as Error;
 
-    expect(quotableFrontmatterError(message, safePath.join(project, 'plugin.json'))).toBe(`Block scalar header includes extra characters at line 1, column 5${why}`);
+    expect(quotableFrontmatterError(message, safePath.join(project, 'plugin.json'))).toBe(`it does not parse at line 1, column 5${why}`);
+    expect(quotableFrontmatterError(`${TOLD} at line 7, column 7 ${TOLD}`, safePath.join(project, 'plugin.json'))).toBe(`it does not parse${why}`);
     expect(quotableFrontmatterError(message, safePath.join(project, 'own.json'))).toBe(message);
     expect(quotableFrontmatterError(message, undefined)).toBe(message);
   });
