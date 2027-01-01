@@ -14,23 +14,12 @@
  * any scale, while nested struct access fails at scale.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 
-import { onnxModelUnreachable } from '../../../rag/test/onnx-model-gate.js';
 import { LanceDBRAGProvider } from '../../src/lancedb-rag-provider.js';
-import {
-  createTestMarkdownFile,
-  createTestResource,
-  setupLanceDBTestSuite,
-} from '../test-helpers.js';
+import { createTestMarkdownFile, createTestResource, describeWithModel } from '../test-helpers.js';
 
-// The suite embeds with the local ONNX model, fetched from huggingface.co on a cache miss.
-describe.skipIf(onnxModelUnreachable())('Metadata Filtering with Flattened Schema', () => {
-  const suite = setupLanceDBTestSuite();
-
-  beforeEach(suite.beforeEach);
-  afterEach(suite.afterEach);
-
+describeWithModel('Metadata Filtering with Flattened Schema', (suite) => {
   it('should filter metadata correctly using flattened columns', async () => {
     // Create provider
     suite.provider = await LanceDBRAGProvider.create({ dbPath: suite.dbPath });
