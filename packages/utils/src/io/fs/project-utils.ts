@@ -43,11 +43,16 @@ export function findConfigFile(startDir: string): string | null {
 }
 
 /**
- * A `packages` key that lists something, at the top level of a `pnpm-workspace.yaml`. pnpm keeps settings in that file too,
- * and with those alone it declares no workspace. Read as text, since this entry loads no YAML parser; a file written as one
- * flow mapping is not seen, and is then no workspace.
+ * Whether a `pnpm-workspace.yaml` lists a package. pnpm keeps settings in that file too, and with those alone it declares no
+ * workspace. Read as text, since this entry loads no YAML parser: only an entry seen to follow a `packages` at the start of a
+ * line counts, so a file written another way (one flow mapping, or indented as a whole) is no workspace.
  */
-const LISTS_PACKAGES = /^(["']?)packages\1[ \t]*:(?![ \t]*\[[ \t]*\])/m;
+function listsPackages(text: string): boolean {
+  const key = /^(["']?)packages\1[ \t]*:/m.exec(text);
+  if (key === null) return false;
+  const value = text.slice(key.index + key[0].length).replaceAll(/(?:^|\s)#.*/gm, '').trimStart();
+  return /^(?:-[ \t]+[^\s]|\[\s*[^\s\]])/.test(value);
+}
 
 /** Whether a folder declares a workspace: see {@link findNodeWorkspaceRoot}. */
 function declaresWorkspace(folder: string): boolean {
@@ -55,7 +60,7 @@ function declaresWorkspace(folder: string): boolean {
     ? readTextContentSyncOutside('projectRootSearch', safePath.join(folder, name)).text
     : null);
   try {
-    if (LISTS_PACKAGES.test(textOf(PNPM_WORKSPACE_FILENAME) ?? '')) return true;
+    if (listsPackages(textOf(PNPM_WORKSPACE_FILENAME) ?? '')) return true;
     // Through the decoding seam: this is the ADOPTER's manifest, not ours,
     // and a UTF-8 BOM in front of `{` makes `JSON.parse` throw — which the
     // `catch` below would silently report as "not the workspace root".

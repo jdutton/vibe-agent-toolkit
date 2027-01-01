@@ -164,7 +164,7 @@ describe.skipIf(capability === null).each([['without', ''], ['with', 'vibe-agent
 
 const CONFIG = 'vibe-agent-toolkit.config.yaml';
 /** pnpm keeps settings in this file too: with no `packages` it declares no workspace. */
-const PNPM_SETTINGS = 'onlyBuiltDependencies: [esbuild]\n';
+const PNPM_SETTINGS = 'onlyBuiltDependencies: [esbuild]\npackages:\n  # - none\n';
 describe.skipIf(capability === null).each([
   ['nowhere', ''], ['at its root', CONFIG], ['in the importing package', `packages/app/${CONFIG}`],
 ])('in a workspace of packages that is in no repository, with a VAT config %s', (where, config) => {
