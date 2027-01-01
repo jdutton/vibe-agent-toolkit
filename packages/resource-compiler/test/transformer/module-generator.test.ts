@@ -12,6 +12,7 @@ import { generateModuleReplacement } from '../../src/transformer/module-generato
 import { astToCode, createTestImportInfo } from './test-helpers.js';
 
 const FIXTURES_DIR = safePath.join(import.meta.dirname, '../transformer-fixtures');
+const TEST_TS_PATH = safePath.join(FIXTURES_DIR, 'test.ts');
 const SAMPLE_MD_PATH = './sample.md';
 const SAMPLE_MD_FILE = 'sample.md';
 const IMPORT_AS_SAMPLE = `import * as Sample from '${SAMPLE_MD_PATH}';`;
@@ -23,7 +24,7 @@ const CONST_SAMPLE = 'const Sample';
 function generateSampleCode(): string {
   const importInfo = createTestImportInfo(IMPORT_AS_SAMPLE, 'Sample', SAMPLE_MD_PATH, 'namespace');
   const resolvedPath = safePath.join(FIXTURES_DIR, SAMPLE_MD_FILE);
-  const replacement = generateModuleReplacement(importInfo, resolvedPath);
+  const replacement = generateModuleReplacement(importInfo, resolvedPath, TEST_TS_PATH);
   return astToCode(replacement);
 }
 
@@ -31,7 +32,7 @@ describe('generateModuleReplacement', () => {
   it('should generate replacement for namespace import', () => {
     const importInfo = createTestImportInfo(IMPORT_AS_SAMPLE, 'Sample', SAMPLE_MD_PATH, 'namespace');
     const resolvedPath = safePath.join(FIXTURES_DIR, SAMPLE_MD_FILE);
-    const replacement = generateModuleReplacement(importInfo, resolvedPath);
+    const replacement = generateModuleReplacement(importInfo, resolvedPath, TEST_TS_PATH);
 
     expect(ts.isVariableStatement(replacement)).toBe(true);
 
@@ -53,7 +54,7 @@ describe('generateModuleReplacement', () => {
       'default',
     );
     const resolvedPath = safePath.join(FIXTURES_DIR, SAMPLE_MD_FILE);
-    const replacement = generateModuleReplacement(importInfo, resolvedPath);
+    const replacement = generateModuleReplacement(importInfo, resolvedPath, TEST_TS_PATH);
 
     const code = astToCode(replacement);
 
@@ -84,7 +85,7 @@ describe('generateModuleReplacement', () => {
     );
 
     const resolvedPath = safePath.join(FIXTURES_DIR, 'empty.md');
-    const replacement = generateModuleReplacement(importInfo, resolvedPath);
+    const replacement = generateModuleReplacement(importInfo, resolvedPath, TEST_TS_PATH);
     const code = astToCode(replacement);
 
     expect(code).toContain('const Empty');
@@ -101,7 +102,7 @@ describe('generateModuleReplacement', () => {
       'namespace',
     );
     const resolvedPath = safePath.join(FIXTURES_DIR, SAMPLE_MD_FILE);
-    const replacement = generateModuleReplacement(importInfo, resolvedPath);
+    const replacement = generateModuleReplacement(importInfo, resolvedPath, TEST_TS_PATH);
     const code = astToCode(replacement);
 
     expect(code).toContain('const CustomName');

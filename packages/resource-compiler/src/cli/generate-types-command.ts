@@ -9,7 +9,7 @@ import { writeFileSync } from '@vibe-agent-toolkit/utils/io';
 import type { Command } from 'commander';
 
 import { inputFile } from '../compiler/markdown-compiler.js';
-import { readMarkdownResource } from '../compiler/markdown-text.js';
+import { documentsThatShip, type NamedDocument } from '../compiler/markdown-text.js';
 import { generateMarkdownDeclarationFile, getDeclarationPath } from '../transformer/declaration-generator.js';
 
 import { exitWithResults, printOperationSummary } from './compile-utils.js';
@@ -29,10 +29,11 @@ interface GenerateTypeResult {
 }
 
 function processMarkdownFile(
-  filePath: string,
+  document: NamedDocument,
   inputDir: string,
   verbose: boolean,
 ): GenerateTypeResult {
+  const filePath = document.path;
   try {
     if (verbose) {
       const relativePath = safePath.relative(inputDir, filePath);
@@ -40,7 +41,7 @@ function processMarkdownFile(
     }
 
     // Read and parse markdown
-    const { resource } = readMarkdownResource(filePath);
+    const resource = document.read();
 
     // Generate declaration
     const declaration = generateMarkdownDeclarationFile(filePath, resource);
@@ -95,7 +96,8 @@ export async function generateTypes(
 
   // Process each file
   const directory = safePath.resolve(inputDir);
-  return files.map((file) => processMarkdownFile(inputFile(directory, file), inputDir, verbose));
+  const documents = documentsThatShip(files.map((file) => inputFile(directory, file)), directory, 'pattern', 'it');
+  return documents.map((document) => processMarkdownFile(document, inputDir, verbose));
 }
 
 export function registerGenerateTypesCommand(program: Command): void {

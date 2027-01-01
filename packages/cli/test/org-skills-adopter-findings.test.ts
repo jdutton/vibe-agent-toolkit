@@ -305,13 +305,13 @@ describe('inspectZipArchive', () => {
       [BUNDLE_SKILL_MD, skillMdBytes('my-skill')],
       ['my-skill/evals/evals.json', Buffer.from('{"evals":[]}', 'utf8')],
       ['my-skill/node_modules/dep/index.js', Buffer.from('module.exports = {};', 'utf8')],
+      // A folder of that name is an eval suite; a file is what its author made of it, and the directory lane sends it.
+      ['my-skill/references/evals', Buffer.from('notes', 'utf8')],
     ]);
 
     const inspected = await inspectReadableZip(zipPath);
 
-    expect(inspected?.neverUploaded).toContain('my-skill/evals/evals.json');
-    expect(inspected?.neverUploaded).toContain('my-skill/node_modules/dep/index.js');
-    expect(inspected?.neverUploaded).not.toContain(BUNDLE_SKILL_MD);
+    expect(inspected?.neverUploaded).toEqual(['my-skill/evals/evals.json', 'my-skill/node_modules/dep/index.js']);
   });
 
   it('reports no never-uploaded entries for a clean built bundle', async () => {

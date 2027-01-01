@@ -12,7 +12,7 @@ import { createFrontmatter, createSkillContent, setupParseRoute } from './test-h
 const ROUTE = setupParseRoute();
 
 /** The frontmatter of a SKILL.md with this text. */
-const parseText = (text: string): ReturnType<typeof parseFrontmatter> => parseFrontmatter(testKeyed(text, 'markdown'), ROUTE);
+const parseText = (text: string): ReturnType<typeof parseFrontmatter> => parseFrontmatter(testKeyed(text, 'markdown'), ROUTE, undefined);
 
 describe('parseFrontmatter', () => {
   it('should extract frontmatter from SKILL.md', async () => {
@@ -199,7 +199,7 @@ describe('content past the parse input cap', () => {
 
   it.each([
     ['parseFrontmatter', async (): Promise<unknown> => {
-      const result = await parseFrontmatter(testKeyed(OVERSIZE, 'markdown'), { dispatcher: undefined });
+      const result = await parseFrontmatter(testKeyed(OVERSIZE, 'markdown'), { dispatcher: undefined }, undefined);
       if (result.success) return 'parsed';
       throw result.cause;
     }],

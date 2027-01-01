@@ -4,8 +4,7 @@ import { dirname } from 'node:path';
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation, relativeEscapesRoot, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { shippingFindings, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
-import { findProjectRoot } from '@vibe-agent-toolkit/utils/io';
+import { judgingProject, shippingFindings, type ShippingQuestion, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 
 import type { NamedFile } from './bundle-copy.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
@@ -43,14 +42,23 @@ export function refusedFilesToIssues(refused: readonly RefusedFile[], locationRo
   });
 }
 
+/** The project a skill is judged in, or its folder where there is none. */
+export function skillProjectOf(skillPath: string): string {
+  return judgingProject(skillPath) ?? dirname(skillPath);
+}
+
 /**
- * A skill's `SKILL.md`, as the file it is judged by: in the run's project where it lies in that, never in one found
- * through the link that is judged.
+ * The findings for documents a skill links to that are links to files that may not ship. Asked as a plugin's own files are,
+ * which says nothing of a document no link leads to: the packager, which asks as a document does, says what becomes of that.
  */
+export function linkedDocumentIssues(skillPath: string, absFiles: readonly string[], locationRoot: string): ValidationIssue[] {
+  return refusedFilesToIssues(filesRefused(undefined, absFiles, { projectRoot: skillProjectOf(skillPath), namedBy: 'plugin' }), locationRoot);
+}
+
+/** A skill's `SKILL.md`, as the file it is judged by: in the run's project where it lies in that, else in {@link skillProjectOf}. */
 export function skillFileOf(skillPath: string, registries: RunSkillRegistries): NamedFile {
-  const skillDir = dirname(skillPath);
   const runRoot = registries.registry.baseDir;
-  const projectRoot = runRoot !== undefined && !relativeEscapesRoot(safePath.relative(runRoot, skillPath)) ? runRoot : findProjectRoot(skillDir) ?? skillDir;
+  const projectRoot = runRoot !== undefined && !relativeEscapesRoot(safePath.relative(runRoot, skillPath)) ? runRoot : skillProjectOf(skillPath);
   return { path: skillPath, projectRoot, namedBy: 'fixed' };
 }
 

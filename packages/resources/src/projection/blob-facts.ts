@@ -13,6 +13,7 @@ import type { ContentKey } from '../content-key.js';
 import { encodeFrontmatterValue } from '../frontmatter-codec.js';
 import type { ParseResult } from '../link-parser.js';
 import { skillTextHeld } from '../parse-limits.js';
+import { quotableFrontmatterError } from '../parser-error.js';
 import type { OffsetRange } from '../reference-lexer.js';
 import type { ContentMeasures } from '../schemas/parse-facts.js';
 import type { BlobConditionRow, BlobRow } from '../schemas/projection-blobs.js';
@@ -192,7 +193,8 @@ export function blobRowFor(
  * declares a mapping (or has no block, or declares nothing at all) — *why the
  * frontmatter did not parse to an object*, which is two questions and not one.
  *
- * The YAML parser's own failure is the first and is passed through verbatim.
+ * The YAML parser's own failure is the first and is passed through verbatim: no file that a link leads to is realized,
+ * so it is never a private file's.
  * The second is the silent one: a block that is valid YAML and decodes to a
  * **sequence, a scalar or a typed value** such as `!!set` (`---\n- a\n- b\n---`).
  * `parseFrontmatterSource` reports no `frontmatter` and no `frontmatterError` for
@@ -215,7 +217,7 @@ export function blobRowFor(
  * @returns The reason, or null
  */
 export function frontmatterInvalidReason(blob: Pick<BlobRow, 'frontmatterError' | 'frontmatterNotAMapping'>): string | null {
-  if (blob.frontmatterError !== null) return blob.frontmatterError;
+  if (blob.frontmatterError !== null) return quotableFrontmatterError(blob.frontmatterError, undefined);
   return blob.frontmatterNotAMapping ? FRONTMATTER_NOT_A_MAPPING_REASON : null;
 }
 

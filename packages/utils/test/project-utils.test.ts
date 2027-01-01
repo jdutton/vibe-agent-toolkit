@@ -4,6 +4,7 @@ import { basename, parse } from 'node:path';
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal } from '@vibe-agent-toolkit/utils/io';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 
 import {
   findConfigFile,
@@ -154,6 +155,35 @@ describe('findNodeWorkspaceRoot', () => {
     );
 
     expect(findNodeWorkspaceRoot(pkgDir)).toBe(root);
+  });
+
+  it('returns the directory containing pnpm-workspace.yaml, which declares a pnpm workspace', () => {
+    const root = safePath.join(tempDir, 'pnpm');
+    const pkgDir = safePath.join(root, 'packages', 'my-pkg');
+    mkdirSyncReal(pkgDir, { recursive: true });
+    fs.writeFileSync(safePath.join(root, 'pnpm-workspace.yaml'), 'packages: [packages/*]');
+    fs.writeFileSync(safePath.join(root, PACKAGE_JSON), JSON.stringify({ name: 'monorepo' }));
+    fs.writeFileSync(safePath.join(pkgDir, PACKAGE_JSON), JSON.stringify({ name: 'my-pkg' }));
+
+    expect(findNodeWorkspaceRoot(pkgDir)).toBe(root);
+  });
+
+  // What the parser reads is the answer, but for the last two: a workspace, and not taken for one.
+  it.each([
+    'onlyBuiltDependencies:\n  - esbuild\n', 'catalogs:\n  packages:\n    - a\n', 'note: |\n  packages:\n    - a\n',
+    'packages:\n', 'packages: null\n', 'packages: ~\n', 'packages: []\n', 'packages:\n  []\n', 'packages: [ # a\n]\n',
+    'packages:\n  # - a\n', 'packages:\n  # - a\nother:\n  - a\n', 'packages:\nother: [a]\n', 'packages: # - a\n',
+    'packages:\n  - a\n', 'packages:\n- a\n', "packages: # of ours\n\n  # first\n  - 'a/*'\n", 'packages: [a]\n', 'packages:\n  [\n    # one\n    a ]\n',
+    'linker: hoisted\r\n"packages":\r\n  - a\r\n', "\uFEFF'packages' :\n  - '!a'\n", '{packages: [a]}\n', '  packages:\n    - a\n',
+  ].map((text, nth, { length }) => ({ text, isSeen: nth < length - 2 })))('takes a pnpm-workspace.yaml for a workspace where it lists packages: %j', ({ text, isSeen }) => {
+    const pkgDir = safePath.join(tempDir, 'pkg');
+    mkdirSyncReal(pkgDir, { recursive: true });
+    fs.writeFileSync(safePath.join(tempDir, 'pnpm-workspace.yaml'), text);
+    const { packages } = parseYaml(text.replace('\uFEFF', '')) as { packages?: unknown };
+    const isListed = Array.isArray(packages) && packages.length > 0;
+
+    expect(findNodeWorkspaceRoot(pkgDir) === safePath.resolve(tempDir)).toBe(isListed && isSeen);
+    expect(isSeen || isListed).toBe(true);
   });
 
   it('skips invalid JSON package.json and keeps walking', () => {

@@ -111,7 +111,7 @@ export {
   // file set. It lived here and as a matching literal in the CLI's uploader,
   // agreeing only by coincidence — which is the drift the constant's own doc
   // comment exists to prevent.
-  NEVER_UPLOADED_DIR_NAMES,
+  isNeverUploaded,
   type SizedFile,
 } from './validators/packaged-size-limit.js';
 // The single construction site for a coded finding. Exported so a CLI lane that
@@ -130,7 +130,7 @@ export {
 export { describeIssues } from './validators/describe-issues.js';
 export { manifestReadFailure, type MissingManifestFinding, validateMarketplace } from './validators/marketplace-validator.js';
 export { validateSkill } from './validators/skill-validator.js';
-export { skillFileIssues } from './refused-files.js';
+export { linkedDocumentIssues, skillFileIssues, skillProjectOf } from './refused-files.js';
 export { validateInstalledPluginsRegistry, validateKnownMarketplacesRegistry } from './validators/registry-validator.js';
 export {
   projectConfigOrNone,

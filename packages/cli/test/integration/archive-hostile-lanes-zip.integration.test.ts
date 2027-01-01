@@ -83,15 +83,16 @@ const LAYOUTS: ReadonlyArray<readonly [what: string, entries: readonly ArchiveFi
   ['no SKILL.md at all', [{ name: 'readme.txt', data: 'hi' }], false],
 ];
 
-/** What macOS adds to a ZIP it makes: resource forks under `__MACOSX/`, and a `.DS_Store`. */
+/** What macOS adds to a ZIP it makes: resource forks under `__MACOSX/`, and a `.DS_Store` in any folder. */
+const DEEP_STORE: ArchiveFixtureEntry = { name: 'deep/.DS_Store', data: 'store' };
 const HOST_ADDED: readonly ArchiveFixtureEntry[] = [{ name: '__MACOSX/._SKILL.md', data: 'fork' }, { name: '.DS_Store', data: 'store' }];
 
 // The layout rule does not count them as entries of the skill — so they are not installed with it, and
 // not sent with it: one predicate (`hostAddedToSkillZip`) decides both.
-describe.each(LANES)('what macOS adds beside a skill is left out — $name', (lane) => {
+describe.each(LANES)('what macOS adds to a skill is left out — $name', (lane) => {
   it.each([
-    ['SKILL.md at the top level', [SKILL, ...HOST_ADDED]],
-    ['the skill in its one top-level folder', [under(LANE_SKILL), ...HOST_ADDED]],
+    ['SKILL.md at the top level', [SKILL, DEEP_STORE, ...HOST_ADDED]],
+    ['the skill in its one top-level folder', [under(LANE_SKILL), { ...DEEP_STORE, name: `${LANE_SKILL}/${DEEP_STORE.name}` }, ...HOST_ADDED]],
   ] as const)('%s', async (_what, entries) => {
     const { outcome, homeChanges } = await runOnArchive(scratch.create(), lane, { fileName: `${LANE_SKILL}.zip`, bytes: zipFixture(entries) });
 

@@ -307,6 +307,9 @@ after either of the last two look (`skills list`, `skills versions list <id>`) b
 again: a second `install` can publish a duplicate. Under `--from-npm` such a skill has
 `unconfirmed: true` in `errors`. Repeating a delete is safe.
 
+**An ignored file refuses the upload.** A skill folder that holds a file git ignores, such as a `.env`, is
+refused and nothing is sent, unless the whole folder is ignored, as a build's output is. Upload the built skill.
+
 **Publishing a change to a skill you already shipped:** `install` always CREATES; use
 `vat claude org skills versions add <skill-id> <built-skill-dir>` to add a version to an existing
 skill. Find the id with `vat claude org skills list` — the API assigns the version identifier and

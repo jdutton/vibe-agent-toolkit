@@ -47,7 +47,7 @@
   `frontmatterNotAMapping: true` instead, and a `ParseResult` assembled without the flag is read as
   a block that declares nothing.
 - **`@vibe-agent-toolkit/agent-skills` frontmatter readers are asynchronous and take a route,
-  required.** `parseFrontmatter(input, route)` and `readDeclaredSkillName(path, route)` return
+  required.** `parseFrontmatter(input, route, path)` and `readDeclaredSkillName(path, route)` return
   promises; pass `{ dispatcher }` inside a run, `{ dispatcher: undefined }` for one read.
   `parseFrontmatter` takes the content with the size of the bytes it came from: pass
   `readContentForParse`'s result for a file, `keyContent(text, decideMarkdown(path))` for text you hold.

@@ -19,6 +19,7 @@ import { readTextContentSyncOutside } from './text-file.js';
 
 const CONFIG_FILENAME = 'vibe-agent-toolkit.config.yaml';
 const PACKAGE_JSON_FILENAME = 'package.json';
+const PNPM_WORKSPACE_FILENAME = 'pnpm-workspace.yaml';
 
 /**
  * Find the nearest vibe-agent-toolkit.config.yaml by walking up from startDir.
@@ -42,11 +43,47 @@ export function findConfigFile(startDir: string): string | null {
 }
 
 /**
- * Find the nearest package.json with a "workspaces" key by walking up.
+ * Whether a `pnpm-workspace.yaml` lists a package. pnpm keeps settings in that file too, and with those alone it declares no
+ * workspace. Read as text, since this entry loads no YAML parser: only an entry seen to follow a `packages` at the start of a
+ * line counts, so a file written another way (one flow mapping, or indented as a whole) is no workspace.
+ */
+function listsPackages(text: string): boolean {
+  const key = /^(["']?)packages\1[ \t]*:/m.exec(text);
+  if (key === null) return false;
+  const value = text.slice(key.index + key[0].length).replaceAll(/(?:^|\s)#.*/gm, '').trimStart();
+  return /^(?:-[ \t]+[^\s]|\[\s*[^\s\]])/.test(value);
+}
+
+/** Whether a folder declares a workspace: see {@link findNodeWorkspaceRoot}. */
+function declaresWorkspace(folder: string): boolean {
+  const textOf = (name: string): string | null => (entryPresentIn(folder, name, 'projectRootSearch')
+    ? readTextContentSyncOutside('projectRootSearch', safePath.join(folder, name)).text
+    : null);
+  try {
+    if (listsPackages(textOf(PNPM_WORKSPACE_FILENAME) ?? '')) return true;
+    // Through the decoding seam: this is the ADOPTER's manifest, not ours,
+    // and a UTF-8 BOM in front of `{` makes `JSON.parse` throw — which the
+    // `catch` below would silently report as "not the workspace root".
+    const parsed: unknown = JSON.parse(textOf(PACKAGE_JSON_FILENAME) ?? 'null');
+    return typeof parsed === 'object' && parsed !== null && 'workspaces' in parsed;
+  } catch (error) {
+    // Not JSON: not a manifest this walk can read, so skip it and keep
+    // walking up. Gone between the probe and the read counts the same. A
+    // manifest the OS refused (`EACCES`), or a directory named
+    // `package.json` (`EISDIR`), is neither — reading past it would make
+    // the walk settle on the WRONG root, silently.
+    if (!(error instanceof SyntaxError) && !isPathAbsentError(error)) throw error;
+    return false;
+  }
+}
+
+/**
+ * Find the nearest folder that declares a workspace, by walking up: its package.json has a "workspaces" key, or it holds
+ * a `pnpm-workspace.yaml` that lists `packages`, which pnpm reads in place of that key.
  *
  * Used for Node-monorepo binary discovery and Node-specific tooling only.
  * NOT a substitute for findProjectRoot — VAT projects are not required to be
- * npm workspaces. Returns null when no workspaces-bearing package.json is found.
+ * workspaces. Returns null when no folder declares one.
  *
  * @param startDir - Directory to start the walk from
  * @returns Path to the workspace root directory, or null if not found
@@ -54,25 +91,7 @@ export function findConfigFile(startDir: string): string | null {
 export function findNodeWorkspaceRoot(startDir: string): string | null {
   let current = safePath.resolve(startDir);
   while (current !== dirname(current)) {
-    const pkgPath = safePath.join(current, PACKAGE_JSON_FILENAME);
-    if (entryPresentIn(current, PACKAGE_JSON_FILENAME, 'projectRootSearch')) {
-      try {
-        // Through the decoding seam: this is the ADOPTER's manifest, not ours,
-        // and a UTF-8 BOM in front of `{` makes `JSON.parse` throw — which the
-        // `catch` below would silently report as "not the workspace root".
-        const parsed: unknown = JSON.parse(readTextContentSyncOutside('projectRootSearch', pkgPath).text);
-        if (typeof parsed === 'object' && parsed !== null && 'workspaces' in parsed) {
-          return current;
-        }
-      } catch (error) {
-        // Not JSON: not a manifest this walk can read, so skip it and keep
-        // walking up. Gone between the probe and the read counts the same. A
-        // manifest the OS refused (`EACCES`), or a directory named
-        // `package.json` (`EISDIR`), is neither — reading past it would make
-        // the walk settle on the WRONG root, silently.
-        if (!(error instanceof SyntaxError) && !isPathAbsentError(error)) throw error;
-      }
-    }
+    if (declaresWorkspace(current)) return current;
     current = dirname(current);
   }
   return null;

@@ -41,9 +41,9 @@ vi.mock('@vibe-agent-toolkit/resources', async (importOriginal) => {
 
 vi.mock('@vibe-agent-toolkit/agent-skills', async (importOriginal) => {
   const actual = await importOriginal<typeof AgentSkillsModule>();
-  const parseFrontmatter: typeof actual.parseFrontmatter = async (content, route) => {
+  const parseFrontmatter: typeof actual.parseFrontmatter = async (content, route, path) => {
     if (armed.frontmatter !== undefined) throw armed.frontmatter;
-    return actual.parseFrontmatter(content, route);
+    return actual.parseFrontmatter(content, route, path);
   };
   return { ...actual, parseFrontmatter };
 });

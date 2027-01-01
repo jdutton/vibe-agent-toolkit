@@ -608,7 +608,7 @@ export {
   type ParserKind,
 } from './content-key.js';
 export type { DocumentParserKind } from './mime-type.js';
-export { quotableParserError } from './parser-error.js';
+export { quotableFrontmatterError, quotableParserError } from './parser-error.js';
 // The run's one parse routing (projection/router.ts): `parserKindForPath` by the built-in table
 // alone, `parserKindForResolvedPath` through the run's collection MIME resolver, so a declared
 // `mimeType` overrides the extension table. Every read, key and parse takes a

@@ -99,7 +99,7 @@ function presentIn(directory: string, inPackage: string | null): string | null {
 }
 
 /** The directory of the package `directory` is in, as Node finds it: the nearest with a `package.json`, not past a `node_modules`. */
-function packageAround(directory: string): string | undefined {
+export function packageAround(directory: string): string | undefined {
   for (let at = directory; basename(at) !== 'node_modules'; at = dirname(at)) {
     if (entryPresentIn(at, PACKAGE_JSON, 'packageResolution')) return at;
     if (dirname(at) === at) return undefined;

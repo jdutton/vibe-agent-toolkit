@@ -313,6 +313,7 @@ const GIT_EXPORTS = [
   'gitTreeSnapshot',
   'isGitIgnored',
   'isGitUrl',
+  'judgingProject',
   'loadGitignoreRules',
   'nonInteractiveGitOverrides',
   'openGitObjectReaders',

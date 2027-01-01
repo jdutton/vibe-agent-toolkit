@@ -168,6 +168,10 @@ describe('resolveLocalHref decodes per path segment', () => {
     expect(resolvedPathOf('./a%2Fb/c.md')).toBe(safePath.resolve(SOURCE_DIR, 'a%2Fb/c.md'));
   });
 
+  it('keeps an encoded null byte in its segment: no file name holds one, and Node refuses a path that does', () => {
+    expect(resolvedPathOf('./sub/x%00.md')).toBe(safePath.resolve(SOURCE_DIR, 'sub/x%00.md'));
+  });
+
   it('still decodes an unreserved octet inside a segment', () => {
     expect(resolvedPathOf('./sub/tar%20get.md')).toBe(safePath.resolve(SOURCE_DIR, 'sub/tar get.md'));
   });

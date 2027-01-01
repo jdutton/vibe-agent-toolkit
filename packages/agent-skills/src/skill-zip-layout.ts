@@ -28,20 +28,21 @@ export type SkillZipLayout = { readonly root: string } | { readonly refused: str
 
 const SKILL_MD = 'SKILL.md';
 
-/** What macOS adds beside a folder it compresses: never an entry of the skill, never counted as one. */
-const HOST_ADDED_AT_TOP_LEVEL: ReadonlySet<string> = new Set(['__MACOSX', '.DS_Store']);
+/** What macOS adds beside a folder it compresses, and what it leaves in any folder: never an entry of the skill, never counted as one. */
+const HOST_ADDED_AT_TOP_LEVEL = '__MACOSX';
+const HOST_ADDED_ANYWHERE = '.DS_Store';
 
 /**
- * Whether an entry of a skill ZIP is something the host that made the archive added beside the
- * skill — the top-level `__MACOSX/` folder (and everything in it) or a top-level `.DS_Store`.
+ * Whether an entry of a skill ZIP is something the host that made the archive added to the
+ * skill — the top-level `__MACOSX/` folder (and everything in it) or a `.DS_Store` in any folder.
  * THE one answer: the layout rule does not count such an entry, an install does not extract it,
  * and an upload does not send it.
  *
  * @param entryName - The entry's name, as the archive spells it
  */
 export function hostAddedToSkillZip(entryName: string): boolean {
-  const [top] = archiveEntryPlace(entryName);
-  return top !== undefined && HOST_ADDED_AT_TOP_LEVEL.has(top);
+  const place = archiveEntryPlace(entryName);
+  return place[0] === HOST_ADDED_AT_TOP_LEVEL || place.includes(HOST_ADDED_ANYWHERE);
 }
 
 const THE_RULE = `A skill ZIP holds ${SKILL_MD} at its top level, or exactly one top-level folder with ${SKILL_MD} directly inside it`;

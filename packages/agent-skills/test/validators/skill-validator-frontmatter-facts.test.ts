@@ -85,7 +85,7 @@ const reads = (): number => readWorkCounters()['content.read'];
 describe('validateSkill: the frontmatter verdict from a SKILL.md\'s document facts', () => {
   it.each(REFUSED)('refuses %s in the frontmatter parser\'s words, served from the store with no read', async (_label, text) => {
     const skillPath = skillWith(text);
-    const parsed = await parseFrontmatter(testKeyed(text, 'markdown'), route);
+    const parsed = await parseFrontmatter(testKeyed(text, 'markdown'), route, undefined);
     if (parsed.success) throw new Error('the fixture must be refused');
     const source = await storeServing(skillPath, text);
 
@@ -99,7 +99,7 @@ describe('validateSkill: the frontmatter verdict from a SKILL.md\'s document fac
 
   it.each(LONE_CR)('decodes %s alike served and read, as the frontmatter parser does', async (_label, text) => {
     const skillPath = skillWith(text);
-    const parsed = await parseFrontmatter(testKeyed(text, 'markdown'), route);
+    const parsed = await parseFrontmatter(testKeyed(text, 'markdown'), route, undefined);
     if (!parsed.success) throw new Error(`the frontmatter parser refused the fixture: ${parsed.error}`);
 
     const warm = await validate(skillPath, await storeServing(skillPath, text));

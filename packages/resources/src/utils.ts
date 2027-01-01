@@ -118,6 +118,8 @@ export type ResolveLocalHrefResult =
  * `./sub%2Ftarget.md` validated green against `sub/target.md` (a 404 everywhere
  * else) — the one direction a link check must never err in.
  *
+ * `%00` is kept as written for the same reason: no file's name holds a null byte.
+ *
  * `%2e%2e` still decodes to `..`: `.` is unreserved (§2.3), so the two spellings
  * ARE equivalent and the escape gates downstream see the same resolved path.
  *
@@ -137,7 +139,8 @@ function decodeHrefSegment(segment: string): string {
   // decoded backslash is also the one byte that would put `..` back into the
   // resolved path — `safePath.resolve` forward-slashes its RESULT, after
   // `path.resolve` has already taken the byte as part of a filename.
-  return decoded.includes('/') || decoded.includes('\\') ? segment : decoded;
+  // And a null byte: no name holds one either, and Node throws for a path that does.
+  return decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0') ? segment : decoded;
 }
 
 /**

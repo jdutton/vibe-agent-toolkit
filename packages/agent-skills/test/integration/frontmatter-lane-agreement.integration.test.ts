@@ -72,7 +72,7 @@ async function crawlVerdict(file: string): Promise<Verdict> {
 
 /** The skill lane's verdict on the same bytes. */
 async function skillVerdict(content: string): Promise<Verdict> {
-  const skill = await parseFrontmatter(testKeyed(content, 'markdown'), ROUTE);
+  const skill = await parseFrontmatter(testKeyed(content, 'markdown'), ROUTE, undefined);
   if (skill.success) return { notAMapping: false, keys: Object.keys(skill.frontmatter) };
   if (skill.cause !== undefined) return { refused: refusalCode(skill.cause) };
   return { notAMapping: skill.error.includes('not a YAML mapping'), keys: null };

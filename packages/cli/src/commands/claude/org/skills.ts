@@ -14,7 +14,8 @@ import {
   evalSuiteUnitPath,
   formatBytes,
   hostAddedToSkillZip,
-  NEVER_UPLOADED_DIR_NAMES,
+  isNeverUploaded,
+  skillProjectOf,
 } from '@vibe-agent-toolkit/agent-skills';
 import {
   ApiRequestError,
@@ -35,6 +36,7 @@ import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextCon
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
+import { shippingRefusalWords, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 import { currentDirectory, withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent, readdirSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
@@ -44,6 +46,7 @@ import { leftoverIssueOf } from '../../../utils/document-writer.js';
 import { requireSkillZipLayout } from '../../../utils/install-plan.js';
 import { formatIssueLines } from '../../../utils/issue-rendering.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 import { declaredNameOrRefuse } from '../../skills/skill-discovery.js';
 import { downloadNpmPackage } from '../plugin/helpers.js';
 
@@ -548,8 +551,8 @@ export interface ZipInspection {
 	/** The `name` declared by the SKILL.md nearest the archive root, if any. */
 	readonly declaredName: string | undefined;
 	/**
-	 * Entry names carrying a {@link NEVER_UPLOADED_DIR_NAMES} path segment —
-	 * `evals/` above all. The directory lane REFUSES these; this is what lets the
+	 * Files under a name that is never uploaded ({@link isNeverUploaded}) —
+	 * `evals/` above all. The directory lane withholds these; this is what lets the
 	 * ZIP lane reach the same verdict about the same content.
 	 */
 	readonly neverUploaded: readonly string[];
@@ -571,8 +574,8 @@ export interface ZipInspection {
 	 */
 	readonly bundleRoot: string | undefined;
 	/**
-	 * Entries the host that made the archive added beside the skill (`hostAddedToSkillZip`: a
-	 * top-level `__MACOSX/`, a `.DS_Store`). Not part of the skill, so not sent ({@link upload}).
+	 * Entries the host that made the archive added to the skill (`hostAddedToSkillZip`: a
+	 * top-level `__MACOSX/`, any `.DS_Store`). Not part of the skill, so not sent ({@link upload}).
 	 */
 	readonly hostAdded: readonly string[];
 	/** The size of the operator's file, in bytes: what the log reports, never what is sent. */
@@ -700,7 +703,7 @@ export async function inspectZipArchive(zipPath: string): Promise<ZipInspection 
 	const uncompressedBytes = files.reduce((sum, entry) => sum + entry.size, 0);
 	const neverUploaded = files
 		.map(entry => toForwardSlashAnyPlatform(entry.name))
-		.filter(name => name.split('/').some(segment => NEVER_UPLOADED_DIR_NAMES.has(segment)));
+		.filter(name => name.split('/').some((segment, nth, all) => isNeverUploaded(segment, nth < all.length - 1)));
 
 	// PASS 2 — the entries worth inflating, and only once the total says this
 	// archive is not already refused. An over-ceiling archive is about to be
@@ -874,7 +877,7 @@ async function requireDeclaredName(skillMdPath: string, content: Buffer): Promis
 }
 
 /*
- * ── Why NEVER_UPLOADED_DIR_NAMES is imported and not declared here ─────
+ * ── Why isNeverUploaded is imported and not declared here ─────
  *
  * (A plain block comment, not a doc comment: it belongs to the imported
  * symbol, and a `/**` here would attach itself to the next declaration.)
@@ -904,9 +907,8 @@ async function requireDeclaredName(skillMdPath: string, content: Buffer): Promis
  * `node_modules`/`.git` are development detritus that has no meaning inside a
  * published skill and would silently bloat the multipart payload.
  *
- * The set itself belongs to the build-time size check, which must weigh exactly
- * the file set this sends — it was a matching literal in both places, agreeing
- * only by coincidence, and either could have been edited alone.
+ * The list itself belongs to the build-time size check, which must weigh exactly
+ * the file set this sends.
  */
 
 interface CollectedUploadFiles {
@@ -1010,7 +1012,7 @@ function collectFiles(
 
 		if (
 			testInput.has(safePath.resolve(fullPath))
-			|| (directoryLike && NEVER_UPLOADED_DIR_NAMES.has(entry.name))
+			|| isNeverUploaded(entry.name, directoryLike)
 		) {
 			collected.excluded.push(relativePath);
 			continue;
@@ -1037,13 +1039,43 @@ function collectFiles(
 /**
  * Collect the upload payload for a skill directory. Exported for testing.
  *
- * Resolves the declared test-input paths itself rather than accepting them, so
- * no caller can obtain an upload set with the exclusion skipped.
+ * Resolves the declared test-input paths itself rather than accepting them, and
+ * judges `SKILL.md` and every file it returns, so no caller can obtain an upload
+ * set with either skipped.
+ *
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE` for a folder that holds, or is a link to, a file that may not ship
  */
 export async function collectSkillUploadFiles(skillDir: string): Promise<CollectedUploadFiles> {
+	// A folder that is a link is judged as the builds judge it: by what its SKILL.md leads to.
+	const skillMdPath = safePath.join(skillDir, 'SKILL.md');
+	shippedFile({ path: skillMdPath, projectRoot: skillProjectOf(skillMdPath), namedBy: 'fixed' });
 	const collected: CollectedUploadFiles = { files: [], excluded: [] };
 	collectFiles(skillDir, skillDir, await declaredTestInputPaths(skillDir), collected);
+	refusePrivateFiles(skillDir, collected.files);
 	return collected;
+}
+
+const TAKE_IT_OUT = 'Run `vat skills build` and upload the built skill from `dist/skills`, or take it out of the folder.';
+
+/**
+ * Refuse files of a skill folder that git ignores: the folder holds them, and nobody named them. In a folder that is
+ * ignored as a whole, as a build's output is, git says nothing of one file, and the folder is what was named. `SKILL.md`
+ * is what makes the folder a skill, so it is named with it.
+ *
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE`, naming every such file
+ */
+function refusePrivateFiles(skillDir: string, files: CollectedUploadFiles['files']): void {
+	const asked = files.filter(({ relativePath }) => relativePath.toLowerCase() !== 'skill.md');
+	const [folder, ...answers] = whetherEachShips([skillDir, ...asked.map(({ absolutePath }) => absolutePath)], { projectRoot: skillDir, namedBy: 'document' });
+	if (folder !== undefined && 'why' in folder && folder.why === 'ignored') return;
+	const refused = answers.flatMap((answer, at) => {
+		if ('from' in answer) return [];
+		const { is, remedy } = shippingRefusalWords(answer, skillDir);
+		return [{ name: asked[at]?.relativePath ?? '', why: `${is}. ${answer.why === 'ignored' ? TAKE_IT_OUT : remedy}` }];
+	});
+	if (refused.length === 0) return;
+	const lines = [...Map.groupBy(refused, ({ why }) => why)].map(([why, alike]) => `Cannot upload ${alike.map(({ name }) => name).join(', ')}: ${why}`);
+	throw new CommandRefusalError('INPUT_UNREADABLE', lines.join('\n'));
 }
 
 /** A skill directory packaged for upload, before any decision about where to send it. */
@@ -1806,7 +1838,7 @@ Description:
   header is not its own, or one holding an entry VAT cannot inflate. What is
   sent is VAT's own ZIP of the entries it read and checked (its names, order,
   timestamps, compression and 0644/0755 modes) — never your file's bytes — so a
-  top-level __MACOSX/ folder or .DS_Store (what macOS adds) is left out.
+  top-level __MACOSX/ folder and any .DS_Store (what macOS adds) are left out.
   Only bytes that are no ZIP at all (no local-file-header or end-record
   signature anywhere in them) are sent as they are, with a warning that the
   checks below were skipped.
@@ -1814,22 +1846,27 @@ Description:
   A skill's eval suite is its answer key and is never uploaded: whatever the
   governing vibe-agent-toolkit.config.yaml declares as this skill's test input
   (skills.config.<name>.test.evals) is withheld, and so is ANY directory named
-  evals/ — unconditionally, whether or not a config was found. node_modules/ and
-  .git/ are never uploaded either. Each exclusion is reported in the output.
+  evals/ — unconditionally, whether or not a config was found. node_modules/,
+  .git (a folder, or the file a submodule or a worktree has) and .DS_Store are
+  never uploaded either. Each exclusion is reported in the output.
 
-  A ZIP is REFUSED outright when it contains any of those three directory names,
-  rather than having them withheld: the archive is posted as one part, so there
-  is nothing to strip out of it. Rebuild it from the built skill directory, or
+  A ZIP is REFUSED outright when it contains any of those names but .DS_Store,
+  rather than having them withheld. Rebuild it from the built skill directory, or
   upload that directory. (A config-declared suite in some other location is
   invisible to this lane — there is no directory to resolve a config from.)
 
-  Those same three directory names are also left out of the bytes weighed against
+  All of those names are also left out of the bytes weighed against
   the ceiling below, and out of the build-time PACKAGED_SIZE_EXCEEDS_API_LIMIT
   total, so \`du -sb\` on the directory will report more than VAT does.
 
   A symbolic link is refused rather than followed, whatever it points at: a
   multipart body cannot express one, and reading through it would publish the
-  target's bytes under an in-bundle name.
+  target's bytes under an in-bundle name. A DIRECTORY that is itself a link is
+  refused when it leads to a file git ignores or out of the project.
+
+  A file git ignores is refused (INPUT_UNREADABLE) in a DIRECTORY git does not
+  ignore as a whole, such as a .env beside SKILL.md: nothing but the directory
+  names it. Upload the built skill, which holds only what the build let in.
 
   Before anything is sent, every markdown document in the bundle is run through
   the non-portable reference, non-portable command, and unqualified MCP tool-name
@@ -2086,8 +2123,9 @@ Description:
   Takes a built skill DIRECTORY. A ZIP is accepted by \`install\`, not here.
 
   The same exclusions and the same ${formatBytes(API_SKILL_MAX_UPLOAD_BYTES)} request
-  ceiling as \`install\` apply: the eval suite, node_modules/ and .git/ are never
-  uploaded, and a symbolic link is refused rather than followed.
+  ceiling as \`install\` apply: the eval suite, node_modules/, .git and .DS_Store are
+  never uploaded, a symbolic link is refused rather than followed, and so is a file
+  git ignores, unless the whole DIRECTORY is ignored, as a build's output is.
 
   The uploaded files are keyed under the top-level directory named by this
   tree's SKILL.md \`name\`, and that root is printed as the upload runs. The API

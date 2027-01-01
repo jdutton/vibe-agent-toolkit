@@ -10,7 +10,7 @@ import { mkdirSyncReal, writeFileSync } from '@vibe-agent-toolkit/utils/io';
 
 import { generateTypeScriptDeclarations } from './dts-generator.js';
 import { generateJavaScript } from './javascript-generator.js';
-import { readMarkdownResource } from './markdown-text.js';
+import { documentsThatShip, type NamedDocument } from './markdown-text.js';
 import type { CompileOptions, CompileResult } from './types.js';
 
 const DEFAULT_PATTERN = '**/*.md';
@@ -56,7 +56,8 @@ export async function compileMarkdownResources(
     console.log(`Found ${files.length} markdown files`);
   }
 
-  return files.map((file) => compileSingleFile(file, inputDir, outputDir, verbose));
+  const documents = documentsThatShip(files.map((file) => inputFile(inputDir, file)), inputDir, 'pattern', 'it');
+  return documents.map((document, at) => compileSingleFile(document, files[at] ?? document.path, { inputDir, outputDir, verbose }));
 }
 
 /** The path of a file a pattern found, as the input directory was typed: an absolute pattern may find an absolute one. */
@@ -67,19 +68,17 @@ export function inputFile(inputDir: string, file: string): string {
 /**
  * Compile a single markdown file
  *
+ * @param document - The file, read only where it may ship
  * @param relativeFilePath - Path relative to inputDir, or absolute
- * @param inputDir - Input directory
- * @param outputDir - Output directory
- * @param verbose - Enable verbose logging
+ * @param options - The directories, and whether to log each step
  * @returns Compilation result
  */
 function compileSingleFile(
+  document: NamedDocument,
   relativeFilePath: string,
-  inputDir: string,
-  outputDir: string,
-  verbose: boolean,
+  { inputDir, outputDir, verbose }: Required<Omit<CompileOptions, 'pattern'>>,
 ): CompileResult {
-  const sourcePath = inputFile(inputDir, relativeFilePath);
+  const sourcePath = document.path;
 
   try {
     // Such a file has no place in the output: joined, it would land beside it, over whatever is there.
@@ -91,7 +90,7 @@ function compileSingleFile(
       console.log(`  Processing ${relativeFilePath}...`);
     }
 
-    const { resource } = readMarkdownResource(sourcePath);
+    const resource = document.read();
 
     // Generate JavaScript code
     const jsCode = generateJavaScript(resource);

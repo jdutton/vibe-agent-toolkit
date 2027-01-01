@@ -200,13 +200,13 @@ function getDevModeBinary(projectRoot: string, debug: boolean): string | null {
  * directory, so that package is resolved first (it is a direct dependency, hence
  * visible) and used as the base for the second hop.
  *
- * @param projectRoot - Directory to resolve from; ancestors are searched too.
+ * @param directory - Directory to resolve from; ancestors are searched too.
  * @returns Path to the local `dist/bin.js` if one is installed and built, else null.
  */
-function findLocalInstall(projectRoot: string): string | null {
+function findLocalInstall(directory: string): string | null {
   // The base need not exist: Node's resolver treats it purely as the directory
   // to resolve relative to.
-  const fromProject = safePath.join(projectRoot, 'noop.js');
+  const fromProject = safePath.join(directory, 'noop.js');
   const umbrellaManifest = tryResolve(fromProject, 'vibe-agent-toolkit/package.json');
   const bases = umbrellaManifest === null ? [fromProject] : [fromProject, umbrellaManifest];
 
@@ -313,7 +313,8 @@ function main(): void {
   }
   // Priority 4: Check for local install (node_modules)
   else {
-    const localBin = findLocalInstall(projectRoot);
+    // From the working directory up: a package of a workspace can pin one that its root has not.
+    const localBin = findLocalInstall(cwd);
     if (localBin) {
       binPath = localBin;
       context = 'local';

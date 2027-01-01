@@ -116,8 +116,8 @@ export function requireSkillZipLayout(zipPath: string, entries: readonly SkillZi
  * Extract a skill ZIP into `into`, a fresh staging directory, and answer where the skill is in it.
  * The ONE extraction of a skill ZIP, for every verb that takes one: held to the archive policy and
  * limits, to the one layout rule ({@link requireSkillZipLayout}), and written WITHOUT what the
- * host that made the archive added beside the skill (`hostAddedToSkillZip`: a top-level
- * `__MACOSX/`, a `.DS_Store`) — the layout rule does not count those, so nothing installs or
+ * host that made the archive added to the skill (`hostAddedToSkillZip`: a top-level
+ * `__MACOSX/`, any `.DS_Store`) — the layout rule does not count those, so nothing installs or
  * sends them.
  *
  * @param zipPath - The archive the operator named

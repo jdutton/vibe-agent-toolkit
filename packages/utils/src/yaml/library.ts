@@ -4,6 +4,9 @@
  * An expression is compiled at its first use and again at its second, apart for text of one byte a character and
  * wider text. On Node 22 a compile where the stack is almost full ends the process, naming no file, and `yaml` tests
  * a scalar where its own calls are deepest. So each expression it reads by is in use before a file is read.
+ *
+ * A warning of the library's goes to stderr, with the line of the file it is about. So nothing here warns: what is wrong is in the
+ * error, and a caller that wants a document's warnings has them (`document.warnings`).
  */
 
 import { Composer as LibraryComposer, parse as libraryParse, parseDocument as libraryParseDocument } from 'yaml';
@@ -33,6 +36,9 @@ for (const word of WORDS) {
   for (const text of textsOf(word)) libraryParseDocument(text);
 }
 
+/** An error is thrown, and a warning is not printed. */
+const SAYS_NOTHING = { logLevel: 'error' } as const;
+
 /** `yaml` makes two of its expressions anew for each scalar, and the engine drops those once two collections find them unused. */
 function renewExpressions(): void {
   for (const word of WORDS) libraryParseDocument(`${word}\n${word}`);
@@ -40,17 +46,17 @@ function renewExpressions(): void {
 
 export function parse(text: string): unknown {
   renewExpressions();
-  return libraryParse(text);
+  return libraryParse(text, SAYS_NOTHING);
 }
 
-export function parseDocument(...given: Parameters<typeof libraryParseDocument>): ReturnType<typeof libraryParseDocument> {
+export function parseDocument(text: string, options?: Parameters<typeof libraryParseDocument>[1]): ReturnType<typeof libraryParseDocument> {
   renewExpressions();
-  return libraryParseDocument(...given);
+  return libraryParseDocument(text, { ...options, ...SAYS_NOTHING });
 }
 
 export class Composer extends LibraryComposer {
-  constructor(...given: ConstructorParameters<typeof LibraryComposer>) {
+  constructor(options?: ConstructorParameters<typeof LibraryComposer>[0]) {
     renewExpressions();
-    super(...given);
+    super({ ...options, ...SAYS_NOTHING });
   }
 }

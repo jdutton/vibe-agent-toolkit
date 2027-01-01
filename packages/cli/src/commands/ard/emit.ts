@@ -32,6 +32,7 @@ import { loadConfig } from '../../utils/config-loader.js';
 import { endWithRefusal, findingsGoToStderr, NOTHING_FINISHED, writeDocument } from '../../utils/document-writer.js';
 import { reportFindings } from '../../utils/issue-rendering.js';
 import { readPackageJsonOrAbsent } from '../../utils/package-json.js';
+import { shippedFile } from '../../utils/shipped-input.js';
 import { discoverSkillsFromConfig, namedSkillsOrRefuse } from '../skills/skill-discovery.js';
 
 import type { ArdEmitData } from './emit-schema.js';
@@ -122,10 +123,11 @@ export interface ArdEmitResult {
  * field is simply omitted. A `package.json` that is there and is not JSON is
  * refused by name instead: it used to be read as "no version" too, and a
  * manifest emitted with no `version` from a tree npm itself cannot read is a
- * manifest that hid the one fact worth reporting.
+ * manifest that hid the one fact worth reporting. So is one that is a link to a
+ * file that may not ship: the version is published.
  */
 function readProjectVersion(projectRoot: string): string | undefined {
-  const parsed = readPackageJsonOrAbsent(safePath.join(projectRoot, 'package.json'));
+  const parsed = readPackageJsonOrAbsent(shippedFile({ path: safePath.join(projectRoot, 'package.json'), projectRoot, namedBy: 'fixed' }));
   const version = parsed?.['version'];
   // `""` is ABSENT, not a version. A `package.json` carrying it emitted
   // `"version": ""` on every entry at exit 0 — a field asserting a version

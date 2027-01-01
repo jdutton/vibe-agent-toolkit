@@ -79,7 +79,7 @@ function writeJson(filePath: string, value: object): void {
  * Note what is ABSENT: `adopter/node_modules/@vibe-agent-toolkit/`. That absence
  * is the bug's precondition, and it is asserted below rather than left implied.
  */
-function buildPnpmLayout(root: string, cap: SymlinkCapability): void {
+function buildPnpmLayout(root: string, cap: SymlinkCapability, prints = PINNED_MARKER): void {
   const pnpmDir = safePath.join(root, NODE_MODULES, '.pnpm');
   const umbrellaModules = safePath.join(pnpmDir, `${UMBRELLA_PKG}@${UMBRELLA_VERSION}`, NODE_MODULES);
   const cliModules = safePath.join(pnpmDir, `@vibe-agent-toolkit+cli@${CLI_VERSION}`, NODE_MODULES);
@@ -105,7 +105,7 @@ function buildPnpmLayout(root: string, cap: SymlinkCapability): void {
   fs.mkdirSync(safePath.join(cliHome, 'dist'), { recursive: true });
   fs.writeFileSync(
     safePath.join(cliHome, 'dist', 'bin.js'),
-    `console.log(${JSON.stringify(PINNED_MARKER)});\n`,
+    `console.log(${JSON.stringify(prints)});\n`,
   );
 
   // Only the umbrella is linked at top level — the CLI deliberately is not.
@@ -168,5 +168,18 @@ describe.skipIf(!symlinkCap)('vat wrapper local-install resolution under pnpm', 
 
     expect(result.stderr).toContain('Context: local');
     expect(result.stderr).toContain(`Local version: ${CLI_VERSION}`);
+  });
+
+  it.each(['none', 'another'])('runs the CLI that a package of a workspace pinned, where the workspace root has %s', (atRoot) => {
+    fs.writeFileSync(safePath.join(tempDir, 'pnpm-workspace.yaml'), 'packages: [adopter]\n');
+    if (atRoot === 'another' && symlinkCap) buildPnpmLayout(tempDir, symlinkCap, 'the one at the root');
+
+    const result = spawnSync(NODE_EXECUTABLE, [wrapperPath, '--version'], {
+      encoding: 'utf-8',
+      cwd: adopterDir,
+      env: { ...process.env, VAT_ROOT_DIR: undefined },
+    });
+
+    expect(result.stdout).toContain(PINNED_MARKER);
   });
 });

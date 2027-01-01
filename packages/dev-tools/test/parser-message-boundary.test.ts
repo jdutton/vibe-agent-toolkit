@@ -9,11 +9,15 @@
  * it can not resolve is a `ReferenceError` that names it, so no class tells its words from a defect. Any other call is a find: one whose `catch` does more, one with no `catch`, whose error a caller may print, a parser given to another function, and
  * `parseDocument`, `Parser` or `Composer`, which throw nothing and keep their errors, or `yaml` imported as the code runs. Each find is a reviewed site, at its exact count.
  *
+ * A frontmatter block's message is kept as data, in `frontmatterError`. Every read of one is looked at too: it asks whether there is
+ * one, moves it to a field of the same name, or hands it to `quotableFrontmatterError` with the file's path. Any other is a find.
+ * So is `undefined` given for the path, there or to `parseFrontmatter`: nothing is then held back of a file a link leads to.
+ *
  * What it does not see:
  * - a parser under another name (`const { parse } = JSON`), and one this repository wraps, unless {@link RELAYS} names it;
  * - a message that is no parser's: a schema's (zod, Ajv), which names a key, or `jsonc-parser`'s, which is a code;
- * - what a caller does with an error a reviewed site lets through, or with a message kept as data (`frontmatterError`, which
- *   the parse dispatcher rewrites for a listed file);
+ * - what a caller does with an error a reviewed site lets through;
+ * - `frontmatterError` read by another name (`row[column]`), or by SQL;
  * - whether the path handed over is the file's own.
  */
 
@@ -28,6 +32,7 @@ import { nodesOf } from '../src/typescript-ast.cjs';
 import { disagreements, type ReviewedSite, shippingFinds } from './reviewed-sites.js';
 
 const HELPER = 'quotableParserError';
+const FRONTMATTER_HELPER = 'quotableFrontmatterError';
 
 /** The parsers of the `yaml` package, by the name it exports. */
 const YAML_THROWS: ReadonlySet<string> = new Set(['parse']);
@@ -185,7 +190,7 @@ const SITES: ReadonlyMap<string, ReviewedSite> = new Map([
   ['packages/resource-compiler/src/compiler/markdown-parser.ts', { count: 1, reason: 'parses a text: `readMarkdownResource` has the path and the helper' }],
   ['packages/resources/src/external-link-cache.ts', { count: 1, reason: "VAT's own cache file; a syntax error is an answer, not a message" }],
   ['packages/resources/src/frontmatter-editor.ts', { count: 1, reason: '`openFrontmatter`, whose callers this test looks at' }],
-  ['packages/resources/src/frontmatter-source.ts', { count: 1, reason: 'kept as `frontmatterError`, which the parse dispatcher rewrites for a listed file' }],
+  ['packages/resources/src/frontmatter-source.ts', { count: 1, reason: 'kept as `frontmatterError`, which the parse dispatcher rewrites for a listed file, and `quotableFrontmatterError` for a linked one' }],
   ['packages/resources/src/link-auth/expand-macro.ts', { count: 1, reason: 'an asset this package ships' }],
   ['packages/resources/src/modules/compile.ts', { count: 1, reason: 'the source map TypeScript has just made' }],
   ['packages/resources/src/modules/inside-context.ts', { count: 3, reason: 'texts VAT wrote for the context of a map' }],
@@ -209,6 +214,93 @@ const SITES: ReadonlyMap<string, ReviewedSite> = new Map([
 describe('what a parser says of a file', () => {
   it('reaches no output but through the one function that knows the credentials list, or at a reviewed site', () => {
     expect(disagreements(shippingFinds(parserMessages, []), SITES)).toEqual([]);
+  });
+});
+
+/** Whether a read of `frontmatterError` only asks whether there is one: a comparison with nothing, or the whole of a condition. */
+function asksIfAny(read: ts.Expression): boolean {
+  const { parent } = read;
+  if (ts.isBinaryExpression(parent)) return parent.left === read && (parent.right.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(parent.right) && parent.right.text === 'undefined')) && parent.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken;
+  return ts.isIfStatement(parent) || (ts.isConditionalExpression(parent) && parent.condition === read);
+}
+
+/** Whether it is moved to a field of its own name, as it is or as null where there is none. */
+function isMoved(read: ts.Expression): boolean {
+  const { parent } = read;
+  const orNull = ts.isBinaryExpression(parent) && parent.left === read && parent.right.kind === ts.SyntaxKind.NullKeyword && parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+  const value = orNull ? parent : read;
+  return ts.isPropertyAssignment(value.parent) && value.parent.initializer === value && ts.isIdentifier(value.parent.name) && value.parent.name.text === 'frontmatterError';
+}
+
+/** Every read of a `frontmatterError` in `body` that may show its words. */
+function frontmatterMessages(body: string): string[] {
+  if (!body.includes('frontmatterError')) return [];
+  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+    if (!ts.isIdentifier(node) || node.text !== 'frontmatterError') return [];
+    const read = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node ? node.parent : node;
+    const { parent } = read;
+    const isNameOnly = read === node && (ts.isShorthandPropertyAssignment(parent) || ((ts.isTypeElement(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent) || ts.isBindingElement(parent) || ts.isParameter(parent)) && parent.name === node));
+    const isHandedOver = ts.isCallExpression(parent) && parent.arguments[0] === read && ts.isIdentifier(parent.expression) && parent.expression.text === FRONTMATTER_HELPER;
+    return isNameOnly || isHandedOver || asksIfAny(read) || isMoved(read) ? [] : ['frontmatterError said'];
+  });
+}
+
+it('the message of a frontmatter block that does not parse is said only through the function that knows its file', () => {
+  expect(disagreements(shippingFinds(frontmatterMessages, []), new Map())).toEqual([]);
+});
+
+/** Where each function that decides what of a frontmatter message may be said takes the file's path. */
+const PATH_AT: ReadonlyMap<string, number> = new Map([[FRONTMATTER_HELPER, 1], ['parseFrontmatter', 2]]);
+
+/** Every call in `body` that says of a frontmatter block that it is of no file. */
+function pathlessMessages(body: string): string[] {
+  if (![...PATH_AT.keys()].some((name) => body.includes(name))) return [];
+  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return [];
+    const path = node.arguments[PATH_AT.get(node.expression.text) ?? -1];
+    return path !== undefined && ts.isIdentifier(path) && path.text === 'undefined' ? [`${node.expression.text} of no file`] : [];
+  });
+}
+
+/** Reviewed files, at their exact count. */
+const PATHLESS: ReadonlyMap<string, ReviewedSite> = new Map([
+  ['packages/agent-skills/src/skill-identity.ts', { count: 1, reason: 'the message is dropped: the answer is that the file declares no name' }],
+  ['packages/agent-skills/src/validators/compat-detectors.ts', { count: 1, reason: 'the message is dropped: the answer is that there is no frontmatter' }],
+  ['packages/cli/src/pipeline-oracles/parse-fact-snapshot.ts', { count: 1, reason: "a row is keyed by its content, whatever file had it, and only this repository's tests take one" }],
+  ['packages/resources/src/projection/blob-facts.ts', { count: 1, reason: 'a row is of content, and none is made of a file that a link leads to' }],
+]);
+
+it('a frontmatter message is said to be of no file only at a reviewed site', () => {
+  expect(disagreements(shippingFinds(pathlessMessages, []), PATHLESS)).toEqual([]);
+});
+
+it('the detector of a message of no file sees `undefined` for the path, and passes a path', () => {
+  expect(pathlessMessages(`${FRONTMATTER_HELPER}(said, undefined); parseFrontmatter(read, route, undefined); ${FRONTMATTER_HELPER}(undefined, path); parseFrontmatter(read, undefined, path); other(a, undefined);`))
+    .toEqual([`${FRONTMATTER_HELPER} of no file`, 'parseFrontmatter of no file']);
+});
+
+describe('the detector of a frontmatter message', () => {
+  it.each([
+    ['in a text', 'const m = `bad: ${parsed.frontmatterError}`;'],
+    ['as an argument', 'issue(parsed.frontmatterError, path);'],
+    ['returned', 'const f = (blob) => { return blob.frontmatterError; };'],
+    ['under another field', 'const c = { message: parsed.frontmatterError };'],
+    ['or something else', "const m = parsed.frontmatterError ?? 'none';"],
+    ['chosen by a condition', 'const m = ok ? parsed.frontmatterError : undefined;'],
+    ['taken out first', 'const { frontmatterError } = parsed; say(frontmatterError);'],
+    ['as the path of the helper', `${FRONTMATTER_HELPER}(message, parsed.frontmatterError);`],
+    ['compared with a text', "const is = parsed.frontmatterError === 'x';"],
+  ])('sees one %s', (_case, body) => {
+    expect(frontmatterMessages(body)).toEqual(['frontmatterError said']);
+  });
+
+  it.each([
+    ['is handed over', `const m = \`bad: \${${FRONTMATTER_HELPER}(parsed.frontmatterError, path)}\`;`],
+    ['is asked for', 'if (parsed.frontmatterError !== undefined) stop(); if (parsed.frontmatterError) stop(); const n = a.frontmatterError === null ? 1 : 2;'],
+    ['is moved', 'const row = { frontmatterError: parsed.frontmatterError ?? null, ...(f.frontmatterError !== undefined && { frontmatterError: f.frontmatterError }) };'],
+    ['is declared', 'interface A { readonly frontmatterError?: string } const s = { frontmatterError: z.string() }; const { frontmatterError } = a; const b = { frontmatterError };'],
+  ])('passes one that %s', (_case, body) => {
+    expect(frontmatterMessages(body)).toEqual([]);
   });
 });
 

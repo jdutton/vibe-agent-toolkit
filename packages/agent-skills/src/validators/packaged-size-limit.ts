@@ -127,15 +127,22 @@ import { lstatSync, readdirSync } from '@vibe-agent-toolkit/utils/io';
 export const API_SKILL_MAX_UPLOAD_BYTES = 31_457_280;
 
 /**
- * Directory names that never reach the Skills API, so their bytes never count
- * toward its ceiling.
+ * The names that never reach the Skills API, so their bytes never count toward its ceiling: each as any entry, or as a
+ * folder only. A submodule's or a worktree's `.git` is a file, and macOS leaves a `.DS_Store` in any folder.
+ */
+const NEVER_UPLOADED: ReadonlyMap<string, 'any entry' | 'folder'> = new Map([
+  ['evals', 'folder'],
+  ['node_modules', 'folder'],
+  ['.git', 'any entry'],
+  ['.DS_Store', 'any entry'],
+]);
+
+/**
+ * Whether an entry of a skill is never uploaded: the one answer for the build-time size check and for
+ * `vat claude org skills install`, of a folder and of a ZIP.
  *
- * 🔑 **This must stay identical to the uploader's exclusion set**, because the
- * two halves apply the SAME constant and the SAME sentence and must therefore
- * apply them to the same file set. They did not: the walk summed everything
- * under the output directory while `vat claude org skills install` dropped these
- * three directories from the multipart body, so a bundle of 31.0 MB of shipped
- * content plus a 1.0 MB `evals/` fired at build and uploaded fine — a false
+ * The size check has to weigh the file set that is sent. Were it to weigh all of it, a bundle of 31.0 MB of shipped
+ * content plus a 1.0 MB `evals/` would fire at build and upload fine: a false
  * positive on the only lane that shows the finding to the AUTHOR, which is the
  * lane whose credibility the check depends on.
  *
@@ -143,10 +150,8 @@ export const API_SKILL_MAX_UPLOAD_BYTES = 31_457_280;
  * no `evals.json` is ordinary content, so `vat build` packages it and the
  * uploader drops it unconditionally.
  *
- * The exclusion is by DIRECTORY, so a regular FILE named `evals` is weighed here
- * because it is sent there. The uploader spells its own test
- * `directoryLike && NEVER_UPLOADED_DIR_NAMES.has(entry.name)`, where
- * `directoryLike` is a real directory OR a symbolic link resolving to one — this
+ * A regular FILE named `evals` is weighed because it is sent. To the uploader a
+ * symbolic link that resolves to a directory is a folder too. The size
  * walk cannot descend a linked directory at all (`Dirent.isDirectory()` is
  * lstat-based), so it weighs one as zero and files a `SCAN_PATH_UNREADABLE`
  * receipt for it. Both lanes therefore leave a linked `evals` out of the total;
@@ -159,7 +164,10 @@ export const API_SKILL_MAX_UPLOAD_BYTES = 31_457_280;
  * the packager drops declared test input on the way in and reports what it
  * dropped — so the residue is a bundle weighed slightly heavy, never light.
  */
-export const NEVER_UPLOADED_DIR_NAMES: ReadonlySet<string> = new Set(['evals', 'node_modules', '.git']);
+export function isNeverUploaded(name: string, isFolder: boolean): boolean {
+  const as = NEVER_UPLOADED.get(name);
+  return as === 'any entry' || (as === 'folder' && isFolder);
+}
 
 /** Naive English pluralisation; every noun this file counts is regular. */
 function plural(noun: string, count: number): string {
@@ -327,24 +335,28 @@ function walkBundle(root: string): BundleWalk {
     if (dir === undefined) break;
     for (const dirent of readDirOrRecord(dir, root, acc)) {
       const full = safePath.join(dir, dirent.name);
-      if (dirent.isDirectory()) {
-        if (!NEVER_UPLOADED_DIR_NAMES.has(dirent.name)) stack.push(full);
-        continue;
-      }
+      if (isNeverUploaded(dirent.name, !dirent.isSymbolicLink() && dirent.isDirectory())) continue;
       if (dirent.isSymbolicLink()) {
-        acc.unweighed.push({
-          path: bundleRelative(root, full),
-          reason:
-            'it is a symbolic link, which the uploader refuses rather than following — '
-            + 'no byte of its target can be sent, so none is weighed here',
-          fix: SYMLINK_SKIPPED_FIX,
-        });
-        continue;
+        acc.unweighed.push(unweighedLink(bundleRelative(root, full)));
+      } else if (dirent.isDirectory()) {
+        stack.push(full);
+      } else {
+        weighEntry(full, bundleRelative(root, full), acc);
       }
-      weighEntry(full, bundleRelative(root, full), acc);
     }
   }
   return acc;
+}
+
+/** What is said of a link, whatever it leads to. */
+function unweighedLink(path: string): WalkAccumulator['unweighed'][number] {
+  return {
+    path,
+    reason:
+      'it is a symbolic link, which the uploader refuses rather than following — '
+      + 'no byte of its target can be sent, so none is weighed here',
+    fix: SYMLINK_SKIPPED_FIX,
+  };
 }
 
 /** Directory entries, recording a receipt when the directory cannot be read. */
@@ -432,7 +444,7 @@ export interface OversizeMeasure {
  * uploader knows something the walker cannot — which files it EXCLUDED (the
  * declared eval suite) — and must describe the bundle it is actually sending.
  * The exclusions it can state up front are shared as
- * {@link NEVER_UPLOADED_DIR_NAMES}, so both sides weigh the same file set.
+ * {@link isNeverUploaded}, so both sides weigh the same file set.
  *
  * The two lanes differ in exactly one place, {@link OversizeMeasure}: the request
  * variant reports the body it weighed AND the file bytes inside it, so the

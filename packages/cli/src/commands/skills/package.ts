@@ -9,6 +9,7 @@ import { basename, dirname } from 'node:path';
 import {
   describeIssues,
   isSkillPackagingInputError,
+  linkedDocumentIssues,
   packageSkill,
   SKILL_PACKAGE_CHECKS_FAILED_CODE,
   skillFileIssues,
@@ -199,6 +200,11 @@ Examples:
 /** `vat skills package` has no `--strict`: warnings never fail it. */
 const PACKAGE_GATE: Gate = { strict: false };
 
+/** The result for a skill that is refused before anything found in it is said. */
+function refusedResult(skillPath: string, issues: ValidationIssue[]): ValidationResult {
+  return { path: skillPath, type: 'agent-skill', issues, ...describeIssues(issues, 'agent-skill') };
+}
+
 /**
  * Validate the skill and render every finding to stderr.
  *
@@ -219,7 +225,7 @@ async function validateForPackage(
   // `{}`: this verb reads no project config (nor does `packageSkill` below). The gate
   // reads only the skill: a read the OS refuses is the input's, of its content. Through the
   // package's run, so the packager below is served the reads this gate made.
-  const validationResult: ValidationResult = issues.length > 0 ? { path: skillPath, type: 'agent-skill', issues, ...describeIssues(issues, 'agent-skill') } : await withFsFault(
+  const validationResult: ValidationResult = issues.length > 0 ? refusedResult(skillPath, issues) : await withFsFault(
     { side: 'source', origin: 'content', action: `validate the skill at ${skillPath}` },
     () => validateSkill({
       skillPath,
@@ -233,10 +239,14 @@ async function validateForPackage(
     }),
   );
 
-  for (const line of formatSkillValidationLines(validationResult)) {
+  // What was found in a document quotes it, so where one may not ship, only that is said.
+  const refused = linkedDocumentIssues(skillPath, (validationResult.linkedFiles ?? []).map(({ path }) => path), locationRoot);
+  const shown: ValidationResult = refused.length > 0 ? refusedResult(skillPath, refused) : validationResult;
+
+  for (const line of formatSkillValidationLines(shown)) {
     logger.info(line);
   }
-  return validationResult;
+  return shown;
 }
 
 /**

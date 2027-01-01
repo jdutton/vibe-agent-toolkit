@@ -124,7 +124,7 @@ async function validateSkillOn(options: ValidateOptions, run: SkillTextRun): Pro
   const { skillText } = document;
   const lineCount = skillText.lineCount;
   // Worded from the document's facts, never a second read of the file.
-  const parseResult = frontmatterVerdictOf(skillText.frontmatterFence, document);
+  const parseResult = frontmatterVerdictOf(skillText.frontmatterFence, document, skillPath);
 
   if (!parseResult.success) {
     issues.push({

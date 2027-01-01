@@ -26,7 +26,7 @@ import { normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
 import { describe, expect, it } from 'vitest';
 
 import { MIN_HEAP_MB, resolveParseLimits } from '../../src/parse-limits.js';
-import { deeplyNestedList, deeplyNestedQuote, manyLinks, TIGHT_LIMITS } from '../parse-limit-fixtures.js';
+import { deeplyNestedList, deeplyNestedQuote, manyLinks, SHORT_CLOCK } from '../parse-limit-fixtures.js';
 import { countFilesUnder } from '../test-helpers.js';
 
 import { heapBreachUnder, MANY_LINKS_EXPRESSION, NO_FLAGS, poolInChild, tight } from './parse-pool-child.js';
@@ -50,7 +50,7 @@ describe('a parse job stopped at its limit', () => {
   it('kills a job that runs past its wall-clock limit, and replaces the worker', () => {
     // A heap roomy enough that the clock, not the heap, is what the nesting meets first.
     const outcome = poolInChild(NO_FLAGS, [
-      `const pool = openPool(${tight({ heapMb: 1024 })});`,
+      `const pool = openPool(${tight({ ...SHORT_CLOCK, heapMb: 1024 })});`,
       'const { limit, parseMs } = await breach(pool, docs.nested);',
       'return { limit, parseMs, killed: await allExited(), links: await stillParses(pool) };',
     ], { nested: deeplyNestedList() }) as { limit: string; parseMs: number | null; killed: boolean; links: number };
@@ -60,7 +60,7 @@ describe('a parse job stopped at its limit', () => {
     // thread's `parserLoaded`, where `timeMs` starts: the load before it runs on `loadMs`, and a
     // starved host's slow load is not the parse running long.
     expect(outcome.parseMs, 'no parser loaded for the job').not.toBeNull();
-    expect(outcome.parseMs).toBeLessThan(TIGHT_LIMITS.timeMs + 5000);
+    expect(outcome.parseMs).toBeLessThan(SHORT_CLOCK.timeMs + 5000);
     expect(outcome.killed, 'the breached thread never exited').toBe(true);
     expect(outcome.links).toBe(1);
   });
@@ -173,7 +173,7 @@ describe('a parse job stopped at its limit', () => {
   it('never runs wider than its size while every worker breaches at once and is replaced', () => {
     const size = 3;
     const outcome = poolInChild(NO_FLAGS, [
-      `const pool = openPool(${tight({ heapMb: 1024 })}, { size: ${String(size)} });`,
+      `const pool = openPool(${tight({ ...SHORT_CLOCK, heapMb: 1024 })}, { size: ${String(size)} });`,
       // `size` jobs that each run past the clock, then ordinary ones queued behind them: each kill
       // frees a job for the queue, and its replacement must wait for the killed thread to exit.
       `const stopped = Array.from({ length: ${String(size)} }, () => breach(pool, docs.nested));`,

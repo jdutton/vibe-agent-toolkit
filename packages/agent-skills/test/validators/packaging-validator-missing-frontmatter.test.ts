@@ -24,6 +24,9 @@
  */
 
 import type { ValidationIssue } from '@vibe-agent-toolkit/schema';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { plantFiles } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { PackagingValidationResult } from '../../src/validators/packaging-validator.js';
@@ -124,4 +127,22 @@ describe('validateSkillForPackaging refuses a file with no frontmatter', () => {
 
     expectGreenWithoutFrontmatterCodes(result);
   });
+});
+
+const LINKS = symlinkCapability();
+
+it.skipIf(LINKS === null)('quotes nothing of a `SKILL.md` that is a link out of the project', async () => {
+  const temp = getTempDir();
+  const text = '---\nname: [made-up-secret\ndescription: x\n---\n';
+  plantFiles(temp, { 'outside.md': text, 'project/vibe-agent-toolkit.config.yaml': '{}', 'project/own/SKILL.md': text, 'project/linked/a.md': '' });
+  if (LINKS !== null) createSymlink(LINKS, '../../outside.md', safePath.join(temp, 'project/linked/SKILL.md'), 'file');
+  const said = async (skill: string): Promise<string> => {
+    const { allErrors } = await validateForPackagingInRun(safePath.join(temp, 'project', skill, 'SKILL.md'), {}, undefined, 'source', { skillFile: 'not-judged' });
+    return allErrors.map(({ message }) => message).join('\n');
+  };
+
+  expect(await said('own')).toContain('made-up-secret');
+  const linked = await said('linked');
+  expect(linked).toContain('Frontmatter did not parse as YAML: it does not parse at line 2, column 1;');
+  expect(linked).not.toContain('made-up');
 });

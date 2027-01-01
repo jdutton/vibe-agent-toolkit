@@ -263,6 +263,11 @@ npx vat-compile-resources compile src docs --pattern "guides/**/*.md"
 
 A directory the pattern needs that cannot be read fails the command.
 
+A document that is a symbolic link, or under one, to a file git ignores or a file outside the project fails the command, and
+its text is in no output. Name the file itself, or have your build copy it into the input directory. The same goes for
+`generate-types` and for an import the transformer compiles. What an earlier run wrote stays: delete the output directory
+and compile again. [What a bundle may hold](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/architecture/skill-packaging.md#what-a-bundle-may-hold) has the whole rule.
+
 To compile again whenever a file changes, run `compile` from a file watcher.
 
 #### `generate-types` - Generate .md.d.ts Declaration Files
@@ -446,6 +451,7 @@ interface CopyResourcesOptions {
   sourceDir: string;   // Source directory with generated files
   targetDir: string;   // Target directory in dist (copied into; nothing there is removed)
   verbose?: boolean;   // Enable logging (default: false)
+  exclude?: string[];  // Paths in sourceDir to leave out, with all under them and every link that leads to them; letter case as written
 }
 ```
 

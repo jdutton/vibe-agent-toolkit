@@ -25,6 +25,7 @@ import { API_SKILL_MAX_UPLOAD_BYTES } from '@vibe-agent-toolkit/agent-skills';
 import { ApiRequestError, ApiTransportError, buildMultipartFormData } from '@vibe-agent-toolkit/claude-marketplace';
 import type { ApiOutcome, MultipartFile, OrgApiClient } from '@vibe-agent-toolkit/claude-marketplace';
 import { classifyFsFault, safePath } from '@vibe-agent-toolkit/utils';
+import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { type SymlinkCapability, mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -122,7 +123,7 @@ function createSourceTree(name: string): string {
   writeAt(root, 'evals/evals.json', ANSWER_KEY);
   writeAt(root, 'evals/fixtures/input.txt', 'fixture');
   writeAt(root, 'node_modules/dep/index.js', 'module.exports = {};');
-  writeAt(root, '.git/config', '[core]\n');
+  runGitOrThrow(['init', '--quiet'], { cwd: root });
   return root;
 }
 

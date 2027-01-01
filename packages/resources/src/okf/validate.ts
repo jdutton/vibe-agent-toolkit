@@ -225,15 +225,16 @@ async function judgeDocument(file: ReturnType<typeof decideMarkdown>, root: stri
   // enumerate the directory's contents.
   const drafts = await linkFindings(document, absolutePath, parsed.links, root, index);
 
+  const judged = { document, path: absolutePath };
   if (!reserved) {
-    appendAll(drafts, conceptFindings(document, parsed));
+    appendAll(drafts, conceptFindings(judged, parsed));
     return { drafts, hardFindings: [] };
   }
 
   // Bundle-relative and forward-slashed, so the root index.md — and only it —
   // is the bare string. Any other index.md carries at least one separator.
   if (document === 'index.md') {
-    const inspection = indexFindings(document, parsed, true, specVersion);
+    const inspection = indexFindings(judged, parsed, true, specVersion);
     appendAll(drafts, inspection.drafts);
     return inspection.declaredOkfVersion === undefined
       ? { drafts, hardFindings: [] }
@@ -241,7 +242,7 @@ async function judgeDocument(file: ReturnType<typeof decideMarkdown>, root: stri
   }
 
   if (document.endsWith('/index.md')) {
-    appendAll(drafts, indexFindings(document, parsed, false, specVersion).drafts);
+    appendAll(drafts, indexFindings(judged, parsed, false, specVersion).drafts);
   }
 
   return { drafts, hardFindings: [] };

@@ -179,7 +179,7 @@ async function parseFrontmatterFields(
 	try {
 		const route = { dispatcher };
 		const read = await readContentForParse(decideMarkdown(absolute), route);
-		const parsed = await parseFrontmatter(read, route);
+		const parsed = await parseFrontmatter(read, route, absolute);
 		if (parsed.success) {
 			const fm = parsed.frontmatter;
 			if (typeof fm['name'] === 'string') name = fm['name'];
