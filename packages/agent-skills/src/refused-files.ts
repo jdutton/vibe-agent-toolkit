@@ -55,6 +55,7 @@ export function skillFileOf(skillPath: string, registries: RunSkillRegistries): 
 }
 
 /** The finding for a `SKILL.md` that may not ship; none for one that may. */
-export function skillFileIssues({ path, ...question }: NamedFile, locationRoot: string): ValidationIssue[] {
+export function skillFileIssues(skillPath: string, registries: RunSkillRegistries, locationRoot: string): ValidationIssue[] {
+  const { path, ...question } = skillFileOf(skillPath, registries);
   return refusedFilesToIssues(filesRefused(undefined, [path], question), locationRoot);
 }

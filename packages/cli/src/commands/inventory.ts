@@ -176,7 +176,7 @@ function routeInventoryNow(
 		// The tracker source is REQUIRED here now, and this is the lane it matters
 		// most on: `--user` walks every cached plugin under ~/.claude/plugins/cache,
 		// and without it every one of those skills answers its gitignore
-		// questions with a `git check-ignore` spawn per link target (which is
+		// questions with a `git check-ignore` spawn per document (which is
 		// what happened while the obligation stopped at `extract-plugin.ts`).
 		return extractClaudeInstallInventory({
 			pathsOrRoot: getClaudeUserPaths(),

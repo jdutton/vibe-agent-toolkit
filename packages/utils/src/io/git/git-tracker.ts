@@ -18,7 +18,7 @@ import { safePath, toForwardSlash } from '../../path-core.js';
 import { followedKindSync } from '../fs/link-following.js';
 import { isWithinUnder } from '../fs/tree-change/link-chain.js';
 
-import { gitStagedAsNoFile } from './git-index-links.js';
+import { gitLinksCheckedOutAsFiles, gitStagedAsNoFile } from './git-index-links.js';
 import { gitFolderOf, gitPathIn } from './git-root.js';
 import { peekGitTreeSnapshot } from './git-snapshot.js';
 import { gitLsFiles, isGitIgnored } from './git-utils.js';
@@ -104,8 +104,8 @@ export class GitTracker {
    * listing could not see into.
    */
   private readonly unlistableDirectories: string[] = [];
-  /** What {@link lists} read of the index: no paths where git gave no answer. */
-  private stagedAsNoFile: { readonly paths: ReadonlySet<string> | null } | undefined;
+  /** The index's links and submodules, read once: no paths where git gave no answer. */
+  private index: { readonly paths: ReadonlyMap<string, string> | null } | undefined;
   private initialized = false;
   private activeSetPopulated = false;
   /** Whether `git ls-files` actually answered during {@link initialize}. */
@@ -298,14 +298,23 @@ export class GitTracker {
    * Whether the listing holds this file, and not for a link or a submodule that was at its path when it was staged: such
    * a file can be ignored. `false` says nothing of a path: it can be ignored, in another repository, or made since.
    *
-   * The index is read once, when this is first asked.
+   * The index is read once, when this or {@link linksCheckedOutAsFiles} first needs it.
    *
    * @param realPath - Absolute, by the spelling git lists it under
    */
   lists(realPath: string): boolean {
     if (!this.activeSetPopulated || !this.activeSet.has(realPath)) return false;
-    this.stagedAsNoFile ??= { paths: gitStagedAsNoFile(this.projectRoot) };
-    return this.stagedAsNoFile.paths?.has(realPath) === false;
+    return this.stagedAsNoFile()?.has(realPath) === false;
+  }
+
+  /** `gitLinksCheckedOutAsFiles` of the root, by the one reading of the index {@link lists} makes too. */
+  linksCheckedOutAsFiles(): ReadonlySet<string> | null {
+    return gitLinksCheckedOutAsFiles(this.projectRoot, () => this.stagedAsNoFile());
+  }
+
+  private stagedAsNoFile(): ReadonlyMap<string, string> | null {
+    this.index ??= { paths: gitStagedAsNoFile(this.projectRoot) };
+    return this.index.paths;
   }
 
   /**

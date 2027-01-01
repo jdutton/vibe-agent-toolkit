@@ -559,7 +559,8 @@ export async function buildSharedValidationContext(
     const [sharedGitRoot] = [...gitRoots];
     if (sharedGitRoot !== undefined) {
       logger.debug(`Building shared GitTracker rooted at: ${sharedGitRoot}`);
-      const tracker = new GitTracker(sharedGitRoot);
+      // The run's own where it is of this root, so that a run lists and reads the index once.
+      const tracker = sharedGitRoot === run.population.root ? run.population.gitTracker : new GitTracker(sharedGitRoot);
       await tracker.initialize();
       context.gitTracker = tracker;
     }

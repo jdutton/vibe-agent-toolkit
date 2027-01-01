@@ -175,7 +175,7 @@ describe('extractClaudeSkillInventory git-tracker source', () => {
 			expect(linked).toEqual(baseline);
 			expect(parseErrors).toEqual([]);
 			// Degraded, not silent: the source failing is a missing optimization, and
-			// a run paying one `git check-ignore` per link target is told why.
+			// a run paying one `git check-ignore` per document is told why.
 			expect(warn.mock.calls.map(call => String(call[0]))).toEqual([
 				expect.stringMatching(/^\[vat\] Warning: .*git tracker.*git ls-files unavailable/s),
 			]);

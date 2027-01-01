@@ -380,6 +380,24 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
 - **Where:** [`build.ts`](../../packages/cli/src/commands/claude/plugin/build.ts)
 - **Fix:** read it as [the other inputs are](../architecture/skill-packaging.md#what-a-bundle-may-hold), with `namedBy: 'fixed'`.
 
+### `vat audit` and `vat inventory` print the parse error of a private file that a plugin's `SKILL.md` links to
+
+- **Severity:** Major (shows private text, ships nothing) · **Effort:** S · **User-visible:** yes, in the output
+- **Mechanism:** a plugin's own `SKILL.md` that the config does not declare is parsed without asking where it leads. Where it
+  is a link to an ignored file that does not parse, the parse error quotes that file.
+- **Reproduce:** make a plugin's `skills/s/SKILL.md` a link to an ignored file with broken frontmatter, then `vat audit .`.
+- **Where:** [`extract-skill.ts`](../../packages/claude-marketplace/src/inventory/extract-skill.ts)
+- **Fix:** ask `whetherShips` before the parse, as `parseSkillThatShips` does for a skill the config declares.
+
+### A link with `%00` in it ends the run with `INTERNAL_ERROR`
+
+- **Severity:** Minor (loud: the run stops) · **Effort:** S · **User-visible:** yes
+- **Mechanism:** `resolveLocalHref` decodes `%00` to a null byte, and Node refuses a path that holds one.
+- **Reproduce:** `[x](x%00.md)` in a document, then `vat resources validate`, `vat skills validate` or `vat audit`.
+- **Where:** `decodeHrefSegment` in [`utils.ts`](../../packages/resources/src/utils.ts)
+- **Fix:** keep such a segment as written, as one that holds an encoded separator is kept: no file has that name, so the link
+  is reported as one whose target is not found.
+
 ### `copyResources` copies an excluded file that a symbolic link leads to
 
 - **Severity:** Major (exposes data the caller excluded) · **Effort:** S · **User-visible:** yes

@@ -54,7 +54,7 @@ import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssue
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { isHtml, type PackagedOutput } from '../post-build-checks.js';
-import { skillFileIssues, skillFileOf } from '../refused-files.js';
+import { skillFileIssues } from '../refused-files.js';
 import { isLeftUnread, leftUnreadIssues, readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
@@ -1048,7 +1048,7 @@ async function parseSkillMarkdown(
 
 /** The parsed SKILL.md, or why it is not parsed. Whether it may ship is asked first: a parse error quotes the text. */
 async function parseSkillThatShips(skillPath: string, side: FsSide, locationRoot: string, { skillFile, registries }: SkillValidationSharedContext): Promise<{ document: SkillDocument } | { unparsed: ValidationIssue[] }> {
-  const refused = skillFile === 'ships' ? skillFileIssues(skillFileOf(skillPath, registries), locationRoot) : [];
+  const refused = skillFile === 'ships' ? skillFileIssues(skillPath, registries, locationRoot) : [];
   if (refused.length > 0) return { unparsed: refused };
   const parsed = await parseSkillMarkdown(skillPath, side, locationRoot, registries);
   return 'limit' in parsed ? { unparsed: [parsed.limit] } : parsed;

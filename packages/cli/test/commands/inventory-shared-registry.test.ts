@@ -457,7 +457,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
     gitIgnoreQueries.length = 0;
   });
 
-  it('spawns check-ignore per link target when the tracker-less walk is CHOSEN — the control', async () => {
+  it('asks git about each link target when the tracker-less walk is CHOSEN — the control', async () => {
     // The extractor doing what the CLI's call did BEFORE this wiring. Without this
     // case the zeros below are unfalsifiable: they would also hold for a fixture the
     // counter can never see.

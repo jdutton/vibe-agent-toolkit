@@ -743,7 +743,7 @@ async function preparePackage(
   // With no file to leave out, there is no bundle to make, whatever severity the config gives the finding. Asked before the
   // file is parsed: a parse error quotes the text, and this one's is not to be shown.
   const skillFile = skillFileOf(skillPath, options.registries);
-  const skillFileRefused = skillFileIssues(skillFile, projectRoot);
+  const skillFileRefused = skillFileIssues(skillPath, options.registries, projectRoot);
   if (skillFileRefused.length > 0) {
     const name = basename(dirname(skillPath));
     throw new SkillPackageChecksFailedError({ outputPath: options.outputPath ?? getDefaultSkillOutputPath(skillPath, name), skill: { name }, files: { root: 'SKILL.md', dependencies: [] }, residue: [], postBuildIssues: skillFileRefused, hasErrors: true });

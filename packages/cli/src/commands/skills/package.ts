@@ -12,7 +12,6 @@ import {
   packageSkill,
   SKILL_PACKAGE_CHECKS_FAILED_CODE,
   skillFileIssues,
-  skillFileOf,
   validateSkill,
   ZipSizeLimitError,
   type PackageSkillOptions,
@@ -216,7 +215,7 @@ async function validateForPackage(
 ): Promise<ValidationResult> {
   logger.info(`\n🔍 Validating skill...`);
   // Before the skill is parsed: a parse error quotes the text, and that of a file that may not ship is not to be shown.
-  const issues = skillFileIssues(skillFileOf(skillPath, runSkillRegistries(run)), locationRoot);
+  const issues = skillFileIssues(skillPath, runSkillRegistries(run), locationRoot);
   // `{}`: this verb reads no project config (nor does `packageSkill` below). The gate
   // reads only the skill: a read the OS refuses is the input's, of its content. Through the
   // package's run, so the packager below is served the reads this gate made.

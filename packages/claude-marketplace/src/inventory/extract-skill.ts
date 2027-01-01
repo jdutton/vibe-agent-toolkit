@@ -132,7 +132,7 @@ export interface ClaudeSkillInventoryOptions {
 	 * is that the state is now CHOSEN rather than defaulted into — and, in
 	 * particular, that a test cannot land in it by omission: a projection's
 	 * `gitignored` column is filled only from a tracker that was handed in, while
-	 * the walk asks git per link target without one.
+	 * the walk asks git once per document without one.
 	 */
 	gitTrackerSource: GitTrackerSource;
 	/** Optional pre-crawled registry (or a way to get one) — see {@link SharedRegistrySource}. */
@@ -451,7 +451,7 @@ async function registryFor(
  * required option — but there are still two ways to end up without a tracker:
  * the source returns `undefined` for this root, or it throws. A source that
  * fails is a MISSING OPTIMIZATION, not a bad skill: the walk still produces its
- * answer, one `git check-ignore` per link target instead of an active-set
+ * answer, one `git check-ignore` per document instead of an active-set
  * lookup. So the throw is absorbed here — said on stderr, never silently —
  * rather than allowed to reach `walkLinkedFiles`'s catch, which would file it
  * as a `link walk failed` parseError against the skill's own path — a
@@ -472,12 +472,12 @@ async function gitTrackerFor(
 		// answers `undefined` for "not a repository" and "tracker could not be
 		// built", so what arrives here is a source that BROKE its contract — a bug
 		// in the caller's source, or a caller that never wrapped it — and a run
-		// paying one `git check-ignore` per link target is told why. Same posture
+		// paying one `git check-ignore` per document is told why. Same posture
 		// as the population lane in `extract-plugin.ts`: stderr, not `parseErrors`,
 		// because `audit.ts` renders every parse error as a defect in the skill.
 		console.warn(
 			`[vat] Warning: the git tracker source failed for ${projectRoot}, so this skill's`
-			+ ` link walk asks git per link target instead of an active-set lookup: ${String(error)}`,
+			+ ` link walk asks git once per document instead of an active-set lookup: ${String(error)}`,
 		);
 		return undefined;
 	}

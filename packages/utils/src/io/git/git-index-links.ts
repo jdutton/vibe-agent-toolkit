@@ -50,25 +50,25 @@ function symlinksOff(cwd: string): boolean | null {
  *
  * @param cwd - The listed root: the index is read under it alone, so a small
  *   root in a large repository reads only its own entries
+ * @param staged - {@link gitStagedAsNoFile} of `cwd`, or a reading of it already made
  * @returns The links' absolute, forward-slashed paths, or `null` for every way
  *   asking git can fail, as `gitLsFiles` and `gitLsOthers` return it: the
  *   caller refuses with `GIT_NO_ANSWER`
  */
-export function gitLinksCheckedOutAsFiles(cwd: string): ReadonlySet<string> | null {
+export function gitLinksCheckedOutAsFiles(cwd: string, staged: (cwd: string) => ReadonlyMap<string, string> | null = gitStagedAsNoFile): ReadonlySet<string> | null {
   const off = symlinksOff(cwd);
   if (off === null) return null;
   if (!off) return new Set();
 
-  return pathsStagedAs(cwd, (mode) => mode === GIT_MODE_SYMLINK);
+  const held = staged(cwd);
+  return held === null ? null : new Set([...held].flatMap(([path, mode]) => (mode === GIT_MODE_SYMLINK ? [path] : [])));
 }
 
-/** Every path under `cwd` the index holds as something other than a file: a link or a submodule. `null` for no answer. */
-export function gitStagedAsNoFile(cwd: string): ReadonlySet<string> | null {
-  return pathsStagedAs(cwd, (mode) => mode === GIT_MODE_SYMLINK || mode === GIT_MODE_GITLINK);
-}
-
-/** The absolute paths under `cwd` whose mode, at the stage git reads ({@link STAGE_PREFERENCE}), is one `isWanted` takes. */
-function pathsStagedAs(cwd: string, isWanted: (mode: string) => boolean): ReadonlySet<string> | null {
+/**
+ * Every path under `cwd` the index holds as something other than a file, with its mode at the stage git reads
+ * ({@link STAGE_PREFERENCE}): a link's or a submodule's. `null` for no answer.
+ */
+export function gitStagedAsNoFile(cwd: string): ReadonlyMap<string, string> | null {
   const index = runGit(['ls-files', '-s', '-z'], { cwd, trim: false, env: { LC_ALL: 'C' } });
   if (!index.ok) return null;
   // `<mode> <oid> <stage>\t<path>`, NUL-separated, the path relative to `cwd`.
@@ -83,10 +83,10 @@ function pathsStagedAs(cwd: string, isWanted: (mode: string) => boolean): Readon
     stages.set(stage, mode);
     modes.set(path, stages);
   }
-  const wanted = new Set<string>();
+  const staged = new Map<string, string>();
   for (const [path, stages] of modes) {
-    const stage = STAGE_PREFERENCE.find((candidate) => stages.has(candidate));
-    if (stage !== undefined && isWanted(stages.get(stage) ?? '')) wanted.add(safePath.resolve(cwd, path));
+    const mode = stages.get(STAGE_PREFERENCE.find((candidate) => stages.has(candidate)) ?? '');
+    if (mode === GIT_MODE_SYMLINK || mode === GIT_MODE_GITLINK) staged.set(safePath.resolve(cwd, path), mode);
   }
-  return wanted;
+  return staged;
 }
