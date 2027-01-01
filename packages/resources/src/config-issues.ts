@@ -13,8 +13,7 @@
  *
  * - `cli/utils/config-loader.ts` interpolated `error.message`, which is
  *   a **JSON dump of the issue array**. Measured on a real adopter carrying
- *   `resources.metadata` — a key VAT removed and had been silently discarding
- *   for releases — all five verbs (`resources scan/validate/query/check`,
+ *   `resources.metadata` — a key VAT does not have — all five verbs (`resources scan/validate/query/check`,
  *   `audit`) exited 2 in under a second with a raw JSON blob that never named
  *   the config path, never said the key had been removed, and offered no remedy.
  * - `resources/config-parser.ts` joined `path: message` pairs with commas, which
@@ -138,19 +137,17 @@ function dottedPath(path: readonly PropertyKey[]): string {
 /**
  * The remedy sentence for a key the schema does not have.
  *
- * States both causes because an adopter cannot tell them apart from the outside,
- * and the second one — a key VAT used to accept, took no notice of, and has now
- * started refusing — is the one that reads as VAT breaking for no reason unless
- * it is said out loud.
+ * States both causes because an adopter cannot tell them apart from the outside:
+ * a misspelling, and a key another version of VAT reads (`version`, until 0.1.42).
+ * It is printed for a key that refuses the config too, so it never says what the
+ * key did to the run: only the warning in {@link parseConfigAllowingUnknownKeys} does.
  *
  * @param accepted - The keys the schema does accept here, or undefined when the
  *   schema walk could not resolve the path
  * @returns The sentences that follow the key list
  */
 function unrecognizedKeyRemedy(accepted: readonly string[] | undefined): string {
-  const cause = 'It is either misspelled, or it was removed from VAT\'s schema in an'
-    + ' earlier release — in which case VAT accepted it and silently discarded it,'
-    + ' and now says so rather than letting you believe it took effect.'
+  const cause = 'It is either misspelled, or a key this version of VAT does not have.'
     + ' Delete it, or correct the spelling.';
   if (accepted === undefined || accepted.length === 0) return cause;
   return `${cause} Accepted here: ${[...accepted].sort((a, b) => a.localeCompare(b)).join(', ')}.`;
@@ -200,8 +197,8 @@ export function formatConfigValidationError(
 }
 
 /**
- * Whether an issue is a key VAT ignores with a warning. A map's or a reduce's own keys are not: one was never silently
- * dropped before, and one misread would answer a check from the wrong rows.
+ * Whether an issue is a key VAT ignores with a warning. A map's or a reduce's own keys are not: one misread would answer
+ * a check from the wrong rows.
  */
 function isIgnoredKey(issue: z.core.$ZodIssue): issue is z.core.$ZodIssueUnrecognizedKeys {
   return issue.code === 'unrecognized_keys' && !(issue.path[0] === 'resources' && (issue.path[1] === 'maps' || issue.path[1] === 'reduces'));
@@ -306,17 +303,13 @@ export const CONFIG_LOAD_CODE = 'CONFIG_LOAD';
  * Parse a config, treating an UNKNOWN KEY as a warning and anything else as a
  * refusal.
  *
- * ## Why unknown keys stopped being fatal
+ * ## Why an unknown key is not fatal
  *
- * A key VAT does not have is a key VAT was **already ignoring**. Before the
- * schema went strict it was silently stripped; going strict turned years of
- * silent acceptance into a hard exit for a field that never did anything. That
- * lands on commands which do not even read the section involved — a real
+ * The run is the same with the key and without it, so refusing protects nothing,
+ * and it stops commands that never read the section the key is in: a real
  * adopter's `resources.metadata` blocked `vat claude org skills install`, which
- * loads config only to decide which eval suites to withhold, and blocked it in
- * every worktree at once. The refusal was legible (see
- * {@link formatConfigValidationError}) and still wrong: legibility is not the
- * same as proportionality.
+ * loads config only to decide which eval suites to withhold. This says nothing
+ * about other versions, which may have read the key (`version`) or refused it.
  *
  * ⚠️ **Only unrecognized keys are downgraded, and not a map's or a reduce's ({@link isIgnoredKey}).** A missing required field, a
  * wrong type, a bad enum — anything that means VAT would act on a config it
@@ -386,8 +379,8 @@ export function parseConfigAllowingUnknownKeys<S extends z.ZodType>(
 
   const where = configPath === undefined ? '' : ` (${configPath})`;
   onUnknownKeys(
-    `${formatted}\n  Ignoring the unknown key(s) and continuing: VAT was already`
-    + ' discarding them, so this is a warning rather than a refusal. Delete them to'
+    `${formatted}\n  Ignoring the unknown key(s) and continuing: they change nothing in`
+    + ' this run, so this is a warning rather than a refusal. Delete them to'
     + ` silence this${where}.`,
   );
   return relaxed.data;

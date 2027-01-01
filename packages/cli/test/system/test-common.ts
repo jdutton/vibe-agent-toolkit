@@ -343,6 +343,17 @@ function endStartedCommand(child: ChildProcess): void {
   killProcessTree(child, { groupLeader: true, throughChild: false });
 }
 
+/**
+ * Whether Node has told this process that a command exited, which comes after the system stops
+ * knowing its pid: what the teardown says of a command follows this, not the pid.
+ *
+ * @param pid - The pid of a command {@link spawnAndCollect} started whose test has not ended
+ * @returns `true` once its exit has arrived
+ */
+export function startedCommandExited(pid: number): boolean {
+  return [...startedCommands].some((child) => child.pid === pid && (child.exitCode !== null || child.signalCode !== null));
+}
+
 /** What ends the commands this file started outside a test. */
 const endsWithFile: Array<() => void> = [];
 

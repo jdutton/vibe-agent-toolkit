@@ -86,16 +86,9 @@ describe('loadConfig', () => {
   });
 
   it('WARNS about a key VAT removed, in words the adopter can act on, and loads anyway', () => {
-    // The BLOCKER the crucible found: `resources.metadata` was accepted and
-    // silently stripped for releases, then became a hard config-load failure
-    // that took out all five verbs on a real adopter tree — reported as a raw
-    // JSON dump naming neither the file nor a remedy.
-    //
-    // ⚠️ This test used to assert the REFUSAL, and so defended it. The diagnosis
-    // was always right and the exit code never was: a key VAT has no field for
-    // is a key VAT was already discarding, and it blocked commands that never
-    // read the section it sat in. Every assertion about the MESSAGE is kept —
-    // that half was the point — and only the outcome changed.
+    // A refusal here took out five verbs on a real adopter tree, reported as a
+    // raw JSON dump naming neither the file nor a remedy. Why it is a warning:
+    // see `parseConfigAllowingUnknownKeys`.
     const configPath = safePath.join(tempDir, CONFIG_FILENAME);
     fs.writeFileSync(configPath, 'resources:\n  metadata:\n    frontmatter: true\n');
 
@@ -108,9 +101,9 @@ describe('loadConfig', () => {
     const message = warnings.join('');
     expect(message).toContain(configPath);
     expect(message).toContain('resources: unrecognized key "metadata"');
-    expect(message).toContain('removed from VAT\'s schema');
+    expect(message).toContain('a key this version of VAT does not have');
     expect(message).toContain('Accepted here:');
-    expect(message).toContain('warning rather than a refusal');
+    expect(message).toContain('they change nothing in this run, so this is a warning rather than a refusal');
     // The regression guard: `ZodError.message` is the issue array, serialized.
     expect(message).not.toContain('"code":');
   });

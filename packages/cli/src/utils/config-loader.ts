@@ -103,7 +103,7 @@ export function loadConfig(projectRoot: string, projectSide: FsSide): ProjectCon
     // adopter has to be able to act on from the terminal alone.
     // An UNKNOWN key warns and is dropped; every other validation failure still
     // throws. See `parseConfigAllowingUnknownKeys` for the reasoning — briefly:
-    // a key VAT has no field for is a key VAT was already discarding, and
+    // a key VAT has no field for changes nothing in the run, and
     // turning that into an exit 2 broke commands that never read the section it
     // was in. Warned once per config path, because `loadConfigCached` will
     // otherwise re-warn for every skill under one project.

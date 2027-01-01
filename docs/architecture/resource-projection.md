@@ -859,8 +859,8 @@ and the config of both are in
     then a first population reports file by file once it passes its first 16 row sets. Blobs pushed out of the blob tier are not
     counted: that tier is written once, when every document is parsed.
   - A report that fails is dropped, and the next file reports again: no file is refused for it.
-  - A run with the store turned off, or over a tree git cannot key (outside a repository, or with a file
-    on disk that its index marks assume-unchanged or skip-worktree), has no private file: it holds its
+  - A run with the store turned off, or over a tree git cannot key (outside a repository, or with a
+    sparse index that hides a file on disk: `git-tree-key.ts` has the cases), has no private file: it holds its
     rows in hand, up to the cap.
 - **Positions.** Every instance's `line` and `column` come from one line index
   (`projection/line-index.ts`, `lineStarts` and `positionOf`): 1-based lines over the decoded text

@@ -107,27 +107,9 @@ accumulates until a stable bump stamps it.
 
 ## Size is a release-path constraint, not a style note
 
-A stable release sends the release's whole changelog section through two steps of
-`.github/workflows/publish.yml`, both of which run *after* npm has published:
-
-- **`vat claude marketplace publish`** embeds the section in a commit message. It passes the
-  message on stdin (`git commit -F -`, `packages/cli/src/commands/claude/marketplace/git-publish.ts`),
-  so the Linux per-argument cap (`MAX_ARG_STRLEN`, 131,072 bytes) that once failed this step no
-  longer applies; `marketplace-publish-large-message.integration.test.ts` pins that.
-- **`gh release create --notes-file`** receives the section `extract-changelog` wrote, as the
-  GitHub release body. That is the limit that remains. GitHub's REST reference for "Create a
-  release" states no maximum for `body` (read 2026-10-03), so there is no vendor-documented
-  number to check against, and nothing in `pre-publish --release-readiness` measures the
-  section. A release whose notes GitHub refuses fails with npm and both marketplaces already
-  published.
-
-Measure before releasing, counting the fragments the stable bump will fold in:
-
-```bash
-awk '/^## \[Unreleased\]/{f=1} f&&/^## \[0\./&&!/Unreleased/{exit} f' CHANGELOG.md | wc -c
-cat .changes/*.md | wc -c
-```
-
-Compare the sum with the largest section a past release published successfully, and treat
-anything well beyond it as unproven rather than safe. A section that large has stopped being a
-changelog either way: apply the triage above rather than truncating — the size is the symptom.
+`publish.yml` creates the GitHub release after npm has published, and GitHub refuses a body over
+`GITHUB_RELEASE_BODY_MAX_CHARS` (`packages/dev-tools/src/release-notes.ts`, which has the source).
+`bun run pre-release` refuses a stable version whose notes are over it, counting the fragments the
+bump has not folded yet; on an RC, which creates no GitHub release, it prints a warning. Over the
+limit, apply the triage above rather than truncating: the size is the symptom.
+(enforced by: `pre-publish --release-readiness`)

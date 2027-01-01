@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { z } from 'zod';
 
-import { formatConfigValidationError } from '../src/config-issues.js';
+import { formatConfigValidationError, parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
 import { ProjectConfigSchema } from '../src/schemas/project-config.js';
 
 /**
@@ -33,16 +33,15 @@ describe('formatConfigValidationError', () => {
     expect(message).toContain('resources: unrecognized key "metadata"');
   });
 
-  it('says the key may have been REMOVED, not only misspelled', () => {
-    // The whole reason a strict-schema tightening reads as VAT breaking for no
-    // reason: the adopter's config worked yesterday. Saying "removed, and we
-    // were discarding it" is the half that makes the refusal make sense.
+  it('says the key may be one this version does not have, not only misspelled', () => {
+    // An adopter whose config worked yesterday looks for a typo and finds none.
     const message = formatConfigValidationError(
       refusalOf({ resources: { metadata: true } }),
       { schema: ProjectConfigSchema },
     );
-    expect(message).toContain('removed from VAT\'s schema');
-    expect(message).toContain('silently discarded');
+    expect(message).toContain('a key this version of VAT does not have');
+    // Shared with refusals, where the key is a reason the config did not load.
+    expect(message).not.toContain('no effect');
   });
 
   it('lists the keys that ARE accepted at that path, derived from the schema', () => {
@@ -116,5 +115,27 @@ describe('formatConfigValidationError', () => {
       { schema: ProjectConfigSchema },
     );
     expect(message).toContain('(top level): unrecognized key "nonsense"');
+  });
+});
+
+describe('parseConfigAllowingUnknownKeys', () => {
+  it('ignores a key an earlier version read, claiming only that it changes nothing in this run', () => {
+    const warnings: string[] = [];
+    const config = parseConfigAllowingUnknownKeys(ProjectConfigSchema, { version: 1 }, (message) => warnings.push(message));
+
+    expect(config).toEqual({});
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('they change nothing in this run');
+    expect(warnings[0]).not.toContain('already');
+  });
+
+  it('refuses an unknown key of a map, and does not say the key had no effect', () => {
+    const document = {
+      resources: { maps: { text_hits: { module: 'vat:text-search', include: ['**/*.md'], parameters: { patterns: { todo: 'TODO' } }, foo: 1 } } },
+    };
+    const parse = (): unknown => parseConfigAllowingUnknownKeys(ProjectConfigSchema, document, () => undefined);
+
+    expect(parse).toThrow('resources.maps.text_hits: unrecognized key "foo"');
+    expect(parse).not.toThrow(/no effect|change nothing/);
   });
 });

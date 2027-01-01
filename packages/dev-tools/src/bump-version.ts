@@ -53,33 +53,11 @@ import { direntKindFollowingSync } from '@vibe-agent-toolkit/utils/io';
 import { safeExecSync } from '@vibe-agent-toolkit/utils/process';
 import semver from 'semver';
 
-import { deleteFragments, mergeFragmentsIntoBody, readFragments } from './changelog-fragments.js';
+import { deleteFragments, foldUnreleased, readFragments, unreleasedBody } from './changelog-fragments.js';
 import { PROJECT_ROOT, log, processWorkspacePackages, type PackageProcessResult } from './common.js';
 
 const PACKAGE_JSON = 'package.json';
 const CHANGELOG_PATH = safePath.join(PROJECT_ROOT, 'CHANGELOG.md');
-const UNRELEASED_HEADING = '## [Unreleased]';
-
-interface ChangelogUnreleasedSection {
-  content: string;
-  body: string;
-  unreleasedIndex: number;
-  afterHeading: number;
-  nextSectionOffset: number;
-}
-
-function parseChangelogUnreleased(): ChangelogUnreleasedSection {
-  const content = readFileSync(CHANGELOG_PATH, 'utf8');
-  const unreleasedIndex = content.indexOf(UNRELEASED_HEADING);
-  if (unreleasedIndex === -1) {
-    throw new Error('CHANGELOG.md is missing the [Unreleased] section');
-  }
-  const afterHeading = unreleasedIndex + UNRELEASED_HEADING.length;
-  const nextSectionMatch = /\n## \[/.exec(content.slice(afterHeading));
-  const nextSectionOffset = nextSectionMatch?.index ?? content.slice(afterHeading).length;
-  const body = content.slice(afterHeading, afterHeading + nextSectionOffset);
-  return { content, body, unreleasedIndex, afterHeading, nextSectionOffset };
-}
 
 // Parse command-line arguments
 const args = process.argv.slice(2);
@@ -191,7 +169,8 @@ if (['patch', 'minor', 'major'].includes(versionArg)) {
 const isPrerelease = semver.prerelease(newVersion) !== null;
 if (!isPrerelease) {
   try {
-    const { content, body } = parseChangelogUnreleased();
+    const content = readFileSync(CHANGELOG_PATH, 'utf8');
+    const body = unreleasedBody(content);
 
     // Safety: refuse to stamp if this version already exists in CHANGELOG
     const escapedVersion = newVersion.replaceAll('.', String.raw`\.`);
@@ -345,19 +324,12 @@ if (isPrerelease) {
   log('⊘ CHANGELOG stamp skipped (prerelease version)', 'yellow');
 } else {
   try {
-    const { content, body, afterHeading, nextSectionOffset } = parseChangelogUnreleased();
+    const content = readFileSync(CHANGELOG_PATH, 'utf8');
     const today = new Date().toISOString().split('T')[0] ?? '';
-    const versionHeading = `## [${newVersion}] - ${today}`;
 
     // Pre-flight already refused malformed fragments, so only fragments are left.
     const { fragments } = readFragments(PROJECT_ROOT);
-    const merged = mergeFragmentsIntoBody(body.replace(/^\n/, ''), fragments);
-
-    const before = content.slice(0, afterHeading);
-    const after = content.slice(afterHeading + nextSectionOffset);
-    const updatedChangelog = `${before}\n\n${versionHeading}\n${merged}${after}`;
-
-    writeFileSync(CHANGELOG_PATH, updatedChangelog, 'utf8');
+    writeFileSync(CHANGELOG_PATH, foldUnreleased(content, fragments, newVersion, today), 'utf8');
     deleteFragments(PROJECT_ROOT, fragments);
     const folded = fragments.length > 0 ? ` (${fragments.length} fragment(s) folded in and deleted)` : '';
     log(`✓ CHANGELOG.md stamped for v${newVersion}${folded}`, 'green');

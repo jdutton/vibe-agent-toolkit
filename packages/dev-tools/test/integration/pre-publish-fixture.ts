@@ -20,6 +20,8 @@ import { cleanupTestTempDir, createTestTempDir } from '../test-helpers.js';
 
 const PACKAGE_DIR = safePath.resolve(import.meta.dirname, '..', '..');
 const SCRIPT = safePath.join(PACKAGE_DIR, 'src', 'pre-publish-check.ts');
+/** Resolved here, because `--import tsx` is looked up from the child's own working directory. */
+const TSX_LOADER = import.meta.resolve('tsx');
 
 function write(root: string, relative: string, content: string): void {
   const absolute = safePath.join(root, relative);
@@ -121,13 +123,13 @@ export function prePublish(root: string, registry: string): Promise<ScriptRun> {
 }
 
 /**
- * Run `src/<tool>.ts` with `args`. Asynchronous on purpose: a blocking spawn
- * would starve the loopback registry served from this same process.
+ * Run `src/<tool>.ts` with `args`, from `cwd`. Asynchronous on purpose: a blocking
+ * spawn would starve the loopback registry served from this same process.
  */
-export function runDevTool(tool: string, args: readonly string[]): Promise<ScriptRun> {
+export function runDevTool(tool: string, args: readonly string[], cwd: string = PACKAGE_DIR): Promise<ScriptRun> {
   return new Promise((resolve, reject) => {
     const script = safePath.join(PACKAGE_DIR, 'src', `${tool}.ts`);
-    const child = spawn(NODE_EXECUTABLE, ['--import', 'tsx', script, ...args], { cwd: PACKAGE_DIR });
+    const child = spawn(NODE_EXECUTABLE, ['--import', TSX_LOADER, script, ...args], { cwd });
     let output = '';
     child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
     child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));

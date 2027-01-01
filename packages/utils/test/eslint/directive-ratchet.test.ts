@@ -81,7 +81,7 @@ const CEILINGS: Readonly<Record<string, number>> = {
   // `generate-tsconfig-refs.ts`: assembled from a module constant, never input.
   // +1: projection-sqlite `scalar-functions.ts`, whose `regexp()` compiles the pattern a SQL
   // statement asks; the pattern IS the input, and the backtracking risk is documented there.
-  'security/detect-non-literal-regexp': 16,
+  'security/detect-non-literal-regexp': 15,
   'security/detect-possible-timing-attacks': 1,
   'security/detect-unsafe-regex': 8,
   // Four copies of what VAT itself built, judged as it was built: the package's tree (`skill-packager.ts`), a pool skill
