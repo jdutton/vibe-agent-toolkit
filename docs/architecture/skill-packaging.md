@@ -78,19 +78,69 @@ What a directory is, `vat audit` decides by which manifests are in it, and by no
 `vat claude plugin build` (`packages/cli/src/commands/claude/plugin/build.ts`) assembles a Claude-plugin's non-skill content and its skills through two different mechanisms — but only ONE of them ever produces a skill:
 
 - **Packaging** (`packagePluginLocalSkills` in `build.ts`) runs every plugin-local skill (a skill under the plugin's own `skills/` source tree) through `packageSkillInto` — the identical packager pool skills (`vat skills build`) use, writing in place into the marketplace's staged tree. Each skill gets its own effective packaging config (`skills.config.<name>` merged over `skills.defaults`, keyed by the skill's declared name, then its directory path, then that path's last segment — `pluginLocalSkillConfigEntry`, the same lookup `vat verify` checks the plugin-tree copy with), so link-following, reference-rewriting, `files:` injection, and declared-test-input exclusion all apply exactly as they do for a pool skill. A skill whose packaged output fails post-build validation now **fails the plugin build**, holding plugin-local skills to the same bar `vat skills build` already holds pool skills to.
-- **Tree-copy** (`packages/cli/src/commands/claude/plugin/tree-copy.ts`, `treeCopyPlugin`) copies everything else under the plugin's source directory verbatim, except `.claude-plugin/` (owned by the `plugin.json` merge-write) and every directory the packager just produced (`excludeSkillDirs`). What's left — `commands/`, `hooks/`, `agents/`, `.mcp.json`, root files, and any **non-skill** directory under `skills/` — has no packaging semantics of its own, so a byte-for-byte copy is correct for it.
+- **Tree-copy** (`packages/cli/src/commands/claude/plugin/tree-copy.ts`: `planPluginCopy` decides, `copyPlannedPlugin` copies) copies everything else under the plugin's source directory verbatim, except `.claude-plugin/` (owned by the `plugin.json` merge-write) and the directory of every skill the plugin holds, which the packager or the pool produces (`excludeSkillDirs`). What's left — `commands/`, `hooks/`, `agents/`, `.mcp.json`, root files, and any **non-skill** directory under `skills/` — has no packaging semantics of its own, so a byte-for-byte copy is correct for it.
 
 A skill is therefore never tree-copied — `applyTreeCopiedSkillFiles` (the old function that re-applied `files:` semantics on top of a verbatim copy) no longer exists. Before this, a plugin-local skill's whole source directory shipped byte-for-byte: eval suites (answer keys included), scratch files, and un-rewritten links all shipped, `files:` had to be re-implemented on the tree-copy side to compensate, and no post-build validation ever ran against the result. "What ships in a skill" now has exactly one answer, regardless of whether the skill came from the shared pool or a plugin's own `skills/` tree.
 
 ### One listing, one answer
 
-The packager runs **first**, and the tree-copy's exclusion list is derived from what it produced — never from a second listing of `skills/`. Two independent filters over the same directory would let a directory be excluded by one and skipped by the other, and it would then ship NOWHERE with no diagnostic. Both halves of the exclusion list (packaged skills, plus pool-sourced collisions) come from a single Phase 1.4 discovery, partitioned.
+The plugin's skills are listed **once**, before anything is written (`planPlugins`), and both the packager and the tree-copy's exclusion list take that listing, never a second one of `skills/`. Two independent filters over the same directory would let a directory be excluded by one and skipped by the other, and it would then ship NOWHERE with no diagnostic.
 
 That discovery — `listPluginSourceSkillDirs` in `packages/agent-skills/src/plugin-distribution-layout.ts` — defines what a plugin-local skill *is*, for the build, for `vat verify`, for the consistency check, and for skill-reference resolution alike. Every lane that asks whether a *discovered* skill is plugin-local asks `indexPluginLocalSkills` over it, matching the directory holding the skill's `SKILL.md` — never its name, never a path prefix. A plugin listed in several marketplaces yields one location per listing, and the first in config order is the skill's location. Why a skill under a plugin's `skills/` is *not* plugin-local — untracked, or nested inside another skill's directory — is answered by the same index (`exclusionOf`), which is what `PUBLISHED_SKILL_NOT_IN_PLUGIN`'s fix text reports:
 
 - **A skill is a directory holding a `SKILL.md`.** A `shared/` helper dir, a `_templates/` dir, or the bare parent segment of a nested skill is not a skill; it has no packager, so the tree-copy is its only route into the bundle and it must not appear in the exclusion list.
 - **Discovery is recursive, and yields PATHS.** Claude Code loads `skills/<group>/<skill>/SKILL.md`, so VAT packages it, at the same depth it was authored. A skill nested inside another skill yields only the outermost — the inner directory is part of the outer skill's own tree.
 - **Discovery honors the same git visibility as the tree-copy** (tracked files only, inside a git repo). Both producers of a plugin's `skills/` tree must agree on which files exist at all; otherwise a gitignored or untracked skill directory — content the author kept out of the repo, and which `vat skills build` never discovers — gets published by one producer while the other would never have shipped it. A skill directory that exists on disk but is neither tracked nor gitignored is almost always one the author has not `git add`ed yet, so the build **warns** for it rather than dropping it silently; a deliberately gitignored one is silent, because ignoring it is the instruction.
+
+### What a bundle may hold
+
+`whetherEachShips` (`@vibe-agent-toolkit/utils/git`) decides whether a file may go into something VAT builds, and what to do
+where it may not. The two functions that copy such a file, `copyIntoBundle` and `copyFileIntoMarketplace`, ask it and copy
+the file it answers with, and so does what reads a text to ship it rewritten. The caller must say which project it is and who
+named the file. (enforced by: `ship/judged-copies-only`, which in the folders that build, package or publish refuses every
+use, by name, of a function that writes, copies, renames, links or archives, outside the functions it lists; its header says
+what it does not see, and a new such folder has to be added to it. That each listed copy asks: one test of each)
+
+It is asked about files. The first that applies decides:
+
+| Case | Answer |
+|---|---|
+| The path, or where a link on it leads, is in git's own folder | refused |
+| No link on the way, and the config or the plugin's folder names it | ships, ignored or not |
+| Git or the system gives no answer | refused |
+| The links and the file are not all in one repository | refused |
+| No repository: every link and the file are in the project's folder | ships, else refused |
+| The file is ignored | refused |
+| It is in a submodule whose own repository is not there | refused |
+| It is untracked, and outside the config's folder or in another repository | refused |
+| A document names it through a link that is itself ignored | refused: nobody else has that link |
+| Otherwise | ships |
+
+So an ignored file ships only where the config or a plugin's own folder holds it by a path with no link on it. What made the
+link does not matter: a package manager's, a workspace's and a build's own link are judged as any other. Links above the
+project's folder are not judged, however a path or a link's text goes through them: the user opened the project that way. A Windows junction is a link. Letter case, the
+Unicode form and Windows short names give the answer of the name on disk.
+
+**Which repository says so.** The project's own is asked first, then each one nested in it on the way to the file, outermost
+first, and none above the project's: a project is often itself a worktree in an ignored folder. Each is asked about the file
+itself. The first that tracks or ignores it decides; after the innermost, the file is untracked. So what the project ignores
+is refused though a clone or a worktree there tracks it, and what the project tracks ships though its folder has a `.git` of its
+own. Where the project holds a submodule, the submodule is asked. A document's link is asked about in the same way.
+
+- **A plugin's `source:` that is a link** must lead to a folder of the same repository that git tracks a file in. Each file in
+  it is then judged by itself. A link that leaves the plugin's folder is refused whatever it leads to.
+- **A finding for each file,** with two exceptions: a `.git` folder that a pattern or a plugin's folder takes in is one, and
+  so are more than five files of a pattern or a plugin's folder through one link.
+- **All at once:** a marketplace's named files and its plugins' folders are judged before either is written, and the files a
+  publish adds before it copies the build.
+- **A refused build leaves the output of the one before it.**
+- `validation.severity` and `validation.allow` silence the finding. The file still does not ship.
+
+What this does not see: a hard link, a folder swapped between the question and the copy, a git folder kept under another name
+(`git init --separate-git-dir`), and an ignored file where no repository says so. `validate` and `audit` do not look inside a
+plugin's folder; its build does. The resource compiler does not ask yet: [known defects](../contributing/known-defects.md).
+
+Skill sources from npm, a URL or a workspace refuse every link, and a published tree keeps links as links.
 
 ### The collision referee
 

@@ -300,9 +300,9 @@ skills:
           LINK_DROPPED_BY_DEPTH: error           # upgrade: block on depth-dropped links
           LINK_TO_NAVIGATION_FILE: ignore        # silence: this skill intentionally links to READMEs
         allow:
-          LINK_TO_GITIGNORED_FILE:
-            - paths: ["references/generated-index.md"]
-              reason: "build artifact, reviewed"
+          LINK_DROPPED_BY_DEPTH:
+            - paths: ["references/history.md"]
+              reason: "deep background, left out on purpose"
               expires: "2026-09-30"
           SKILL_LENGTH_EXCEEDS_RECOMMENDED:
             - reason: "whole-skill concern; paths defaults to ['**/*']"
@@ -312,6 +312,8 @@ Two sub-keys, each covering a different override granularity:
 
 - **`severity`** — class-level. Raise any code to `error` (blocks build), lower to `warning` (emits, non-blocking), or `ignore` (fully suppressed). Applies to every instance of that code.
 - **`allow`** — per-instance. Suppress specific `(code, path)` matches with a required `reason` and optional `expires` date. `paths` is optional (defaults to `["**/*"]` — the whole skill). Use for legitimate exceptions that don't warrant code-wide silencing.
+
+Neither makes a refused file ship: a file git ignores that a document links to stays out of the bundle until it is named under `files:`.
 
 Common adjustments:
 

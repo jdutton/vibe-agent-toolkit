@@ -25,8 +25,9 @@ import { realpathNativeSync, mkdirSyncReal, createSymlink, symlinkCapability } f
 import { CANNOT_DENY_READS, createTempDir, gitExecutable, installFaultFs, removeTempDir, type FaultFsSession, type InjectedErrno } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { PluginSymlinkRefusedError, treeCopyPlugin } from '../../src/commands/claude/plugin/tree-copy.js';
+import { PluginSymlinkRefusedError } from '../../src/commands/claude/plugin/tree-copy.js';
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
+import { treeCopyPlugin } from '../helpers/tree-copy.js';
 
 const CAPABILITY = symlinkCapability();
 

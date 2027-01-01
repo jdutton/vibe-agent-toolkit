@@ -41,7 +41,7 @@ const REFERENCE_BODY = '# reference\n';
 const FIXTURE_DIR = safePath.resolve(__dirname, '../fixtures/inventory-skill');
 const SKILL_MD = safePath.resolve(FIXTURE_DIR, SKILL_FILENAME);
 
-/** The SKILL.md of the divergence fixture: one tracked link, one late link, one ignored link. */
+/** The SKILL.md of the stale-listing fixture: one tracked link, one late link, one ignored link. */
 const DIVERGENT_SKILL_MD = [
 	'---',
 	'name: divergent-skill',
@@ -132,9 +132,7 @@ describe('extractClaudeSkillInventory', () => {
  * `NO_GIT_TRACKER` — so on this fixture they assert only that the tracker
  * changes NOTHING. That is a real property (a tracker must not alter the
  * answer, only the cost) but it is blind by construction to a lane that lost
- * its tracker. The divergence suite at the bottom of this file is what makes
- * the two states distinguishable at all; do not add a case here and believe it
- * covers that.
+ * its tracker: the suite with an older listing below counts the lookups.
  *
  * The registry is crawled once and shared by every case below — not an
  * optimization detail but the only way these stay unit-speed, since each
@@ -152,26 +150,17 @@ describe('extractClaudeSkillInventory git-tracker source', () => {
 		baseline = (await extractWith(SKILL_MD, registry, NO_GIT_TRACKER)).linked;
 	});
 
-	it('asks about the walk project root and routes gitignore questions through the tracker', async () => {
+	it('asks about the walk project root', async () => {
 		const rootsAsked: string[] = [];
-		let activeSetLookups = 0;
 
 		const { linked, parseErrors } = await extractWith(SKILL_MD, registry, async root => {
 			rootsAsked.push(root);
 			const tracker = new GitTracker(root);
 			await tracker.initialize();
-			const answer = tracker.isIgnoredByActiveSet.bind(tracker);
-			tracker.isIgnoredByActiveSet = (p: string): boolean => {
-				activeSetLookups += 1;
-				return answer(p);
-			};
 			return tracker;
 		});
 
 		expect(rootsAsked).toEqual([projectRoot]);
-		// The tracker is not merely accepted — the walk actually consults it, which
-		// is the whole point: each of these replaces a `git check-ignore` spawn.
-		expect(activeSetLookups).toBeGreaterThan(0);
 		expect(linked).toEqual(baseline);
 		expect(parseErrors).toEqual([]);
 	});
@@ -186,7 +175,7 @@ describe('extractClaudeSkillInventory git-tracker source', () => {
 			expect(linked).toEqual(baseline);
 			expect(parseErrors).toEqual([]);
 			// Degraded, not silent: the source failing is a missing optimization, and
-			// a run paying one `git check-ignore` per link target is told why.
+			// a run paying one `git check-ignore` per document is told why.
 			expect(warn.mock.calls.map(call => String(call[0]))).toEqual([
 				expect.stringMatching(/^\[vat\] Warning: .*git tracker.*git ls-files unavailable/s),
 			]);
@@ -211,27 +200,11 @@ describe('extractClaudeSkillInventory git-tracker source', () => {
 });
 
 /**
- * A fixture that can tell the two tracker states APART.
- *
- * Every case above compares against a `baseline` taken with no tracker, so all of
- * them would still pass on a corpus where the tracker changes nothing — and the
- * committed `inventory-skill/` fixture is exactly such a corpus (measured: both
- * arms return the same single `reference.md`). A suite made only of those cases
- * cannot notice that a lane lost its tracker, which is how the library-surface
- * hole this fixture exists for stayed invisible.
- *
- * The divergence is the staleness bound documented on `GitTrackerSource`: a
- * tracker snapshots `git ls-files` at `initialize()`, so a file that appears on
- * disk AFTER that snapshot is absent from the active set and
- * `isIgnoredByActiveSet` calls it **ignored**. The no-tracker oracle asks
- * `git check-ignore`, which answers from the ignore PATTERNS and calls the same
- * file not ignored. Same link, same walk, two different `files.linked`.
- *
- * `ignored-note.md` is the negative control: a target both oracles agree is
- * ignored. Without it, "the tracker arm dropped a file" would be equally
- * explained by a tracker that drops everything.
+ * A file made after the tracker listed the repository: absent from the listing, and not ignored. A walk that took
+ * "not listed" for "ignored" would drop it with a tracker and keep it without one. `ignored-note.md` is ignored
+ * either way.
  */
-describe('extractClaudeSkillInventory tracker-state divergence', () => {
+describe('extractClaudeSkillInventory with a listing older than a file', () => {
 	const suite = setupAsyncTempDirSuite('extract-skill-tracker');
 	let repoRoot = '';
 	let repoSkillMd = '';
@@ -273,35 +246,18 @@ describe('extractClaudeSkillInventory tracker-state divergence', () => {
 		expect(findProjectRoot(dirname(repoSkillMd))).toBe(repoRoot);
 	});
 
-	it('keeps the post-snapshot link target when no tracker answers', async () => {
-		const { linked } = await extractWith(repoSkillMd, repoRegistry, NO_GIT_TRACKER);
+	it.each<[string, () => GitTrackerSource]>([
+		['the stale tracker', () => async () => staleTracker],
+		['no tracker', () => NO_GIT_TRACKER],
+	])('links the later file, and not the ignored one, with %s', async (_, source) => {
+		const lookups = vi.spyOn(staleTracker, 'lists');
+		const { linked } = await extractWith(repoSkillMd, repoRegistry, source());
+		// The walk consults the tracker it is given: each lookup can spare a listing.
+		expect(lookups.mock.calls.length > 0).toBe(source() !== NO_GIT_TRACKER);
+		lookups.mockRestore();
 
-		// Still exact and ordered, and for this assertion's original reason: a set
-		// comparison would let a later change reorder the walk without anyone noticing
-		// which file it DROPPED. Only the contract being pinned has changed — this used
-		// to be link order in SKILL.md, and is now `compareCodeUnits` order, the same
-		// comparator the projection lane sorts with. That is deliberate: both lanes
-		// emitting one order is what lets the crawler flip be verified as a
-		// byte-for-byte no-op instead of an unordered set comparison.
-		// `late-note.md` therefore precedes `reference.md` ('l' < 'r'), which is the
-		// REVERSE of the walk order this line used to assert.
 		expect(linked).toEqual([lateNoteMd, referenceMd]);
-	});
-
-	it('drops the post-snapshot link target when a tracker answers', async () => {
-		const { linked } = await extractWith(repoSkillMd, repoRegistry, async () => staleTracker);
-
-		expect(linked).toEqual([referenceMd]);
-	});
-
-	it('excludes the genuinely gitignored target in both states', async () => {
-		const withTracker = await extractWith(repoSkillMd, repoRegistry, async () => staleTracker);
-		const withoutTracker = await extractWith(repoSkillMd, repoRegistry, NO_GIT_TRACKER);
-
-		expect(withTracker.linked).not.toContain(ignoredNoteMd);
-		expect(withoutTracker.linked).not.toContain(ignoredNoteMd);
-		// The disagreement is confined to the one post-snapshot file, not general noise.
-		expect(withoutTracker.linked).not.toEqual(withTracker.linked);
+		expect(linked).not.toContain(ignoredNoteMd);
 	});
 });
 

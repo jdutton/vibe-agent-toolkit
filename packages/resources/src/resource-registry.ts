@@ -1959,20 +1959,17 @@ export class ResourceRegistry implements ResourceCollectionInterface {
   /**
    * Validate all links in all resources, in two passes.
    *
-   * Pass 1 resolves every link once, then materialises both judge columns over
+   * Pass 1 resolves every link once, then materialises the judge's columns over
    * the corpus at once (`fillLinkFacts`): one listing per distinct target
-   * directory, and one canonical path per distinct target plus the project
-   * root. Pass 2 judges every link synchronously against those tables. The
+   * directory, one canonical path per distinct target plus the project
+   * root, and one question to git about every target together. Pass 2 judges every link synchronously against those tables. The
    * alternative — awaiting each link in turn — serialised every cold `readdir`
    * and every `realpath` behind the previous link's `await`.
    *
    * ⚠️ **The judge loop is fully synchronous: it contains no `await`, so it
    * never yields to the event loop.** On a large corpus it is one
-   * un-interruptible block, and it is not free — whenever `this.gitTracker` is
-   * undefined and `skipGitIgnoreCheck` is false, every *existing* local target
-   * still reaches `gitIgnoreSafetyIssue` → `isGitIgnored`, a `spawnSync` of
-   * `git check-ignore`. That is the one column pass 1 does not materialise
-   * (ledger entry D9); the listing and realpath columns both are.
+   * un-interruptible block, and it is not free: `gitIgnoreSafetyIssue` can run
+   * git for a link to a folder.
    *
    * Both passes walk `entries` in the same order the single-pass version
    * produced issues in (resources in insertion order, links in document order);
@@ -1995,13 +1992,14 @@ export class ResourceRegistry implements ResourceCollectionInterface {
       }
     }
 
-    // Pass 1′: resolve each link exactly once, then fill both judge columns
+    // Pass 1′: resolve each link exactly once, then fill the judge's columns
     // together over exactly those resolutions. The judge reads these very
     // resolution objects — it never re-resolves.
     const resolved = resolveLinkEntries(entries, this.baseDir);
     const tables = await fillLinkFacts(resolved, this.fsCache, {
       ...(this.baseDir !== undefined && { projectRoot: this.baseDir }),
       skipGitIgnoreCheck,
+      gitTracker: this.gitTracker,
     });
 
     // The files this run enumerated and did NOT admit — unreadable, or their

@@ -59,3 +59,13 @@ function withoutHfsIgnored(segment: string): string {
 export function foldedSegment(segment: string): string {
   return win32Name(withoutHfsIgnored(segment)).normalize('NFKD').toUpperCase().toLowerCase();
 }
+
+const GIT_FOLDER_FOLDS: ReadonlySet<string> = new Set(['.git', 'git~1'].map((name) => foldedSegment(name)));
+
+/**
+ * Whether a segment is a name some filesystem resolves to `.git`: `.git` itself and its 8.3 short name `GIT~1`, through
+ * the one fold, so in any case and Unicode spelling, with ignored code points or trailing dots and spaces.
+ */
+export function namesGitFolder(segment: string): boolean {
+  return GIT_FOLDER_FOLDS.has(foldedSegment(segment));
+}

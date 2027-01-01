@@ -458,6 +458,7 @@ async function commitAndDeliver(tmpRepo: string, cwd: string, remote: PublishRem
   // Copy publish tree content into temp repo. Both trees are VAT's own staging: a fault
   // reading or writing either is the environment's. Links are copied as links.
   await withFsFault({ side: 'environment', action: 'copy the publish tree into the staging repo', path: tmpRepo }, () =>
+    // eslint-disable-next-line ship/judged-copies-only -- the publish tree this run composed
     copyTree(publishDir, tmpRepo, '', { links: 'preserve', side: 'environment', onto: 'fresh' }));
 
   git(['add', '-A'], { cwd: tmpRepo });

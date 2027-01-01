@@ -322,6 +322,11 @@ const GIT_EXPORTS = [
   'runGit',
   'runGitBytes',
   'runGitOrThrow',
+  'shippingFindings',
+  'shippingRefusalText',
+  'shippingRefusalWords',
+  'whetherEachShips',
+  'whetherShips',
   'withGitSnapshotCache',
 ];
 
@@ -606,6 +611,9 @@ const TYPE_PINNED: Readonly<Record<string, readonly string[]>> = {
     'LfsReading',
     'NonInteractiveGitOverrides',
     'ParsedGitUrl',
+    'ShippingAnswer',
+    'ShippingQuestion',
+    'ShippingRefusal',
   ],
   './glob': [],
   './io': [

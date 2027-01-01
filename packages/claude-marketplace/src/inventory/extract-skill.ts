@@ -53,23 +53,9 @@ export type SharedRegistrySource =
 /**
  * A way to obtain the {@link GitTracker} covering one link walk's `projectRoot`.
  *
- * Handed to {@link walkLinkGraph}, a tracker turns each link target's gitignore
- * question into an O(1) active-set lookup instead of a `git check-ignore`
- * subprocess per distinct target.
- *
- * Measured — **two different corpora, kept apart on purpose, because
- * quoting them side by side reads as one run:**
- *
- * - *A 1,484-document adopter monorepo.* `vat audit` spawned 786 `check-ignore`
- *   processes, every one of them from this lane. Over that same 785-path
- *   population the two oracles cost 9,242 ms and 148 ms respectively, and
- *   disagreed on nothing.
- * - *`vat audit --user`, real installed plugins.* 715 spawns → 0, with the
- *   2,788,833-byte report byte-identical apart from its `duration:` line.
- *
- * ⚠️ Neither bullet is a whole-command speed claim: the after-runs were taken on
- * a loaded machine and are not comparable to the before-runs. The defensible
- * numbers are the spawn counts and the isolated oracle timing.
+ * Handed to {@link walkLinkGraph}, a tracker answers by a set lookup for every link
+ * target its one listing holds, where the walk otherwise spawns a `git check-ignore`
+ * for each document that links.
  *
  * ## Why a function of the root, not a tracker
  *
@@ -91,25 +77,13 @@ export type SharedRegistrySource =
  *
  * That is also why the source is REQUIRED rather than defaulted: the obligation
  * belongs to the caller that owns the cache, and having the extractor build its
- * own tracker would both reverse this decision and walk straight into the
- * staleness hazard below. See {@link NO_GIT_TRACKER} for choosing the
- * tracker-less walk on purpose.
+ * own tracker would reverse this decision. See {@link NO_GIT_TRACKER} for
+ * choosing the tracker-less walk on purpose.
  *
- * ## Staleness bound — safe for read-only lanes only
+ * ## A file made after the tracker listed the repository
  *
- * A tracker snapshots `git ls-files` at `initialize()`. A file created AFTER
- * that snapshot exists on disk but is absent from the active set, so
- * `isIgnoredByActiveSet` reports it **ignored**. That is safe for inventory and
- * audit, which only read; it is NOT safe for a lane that writes between walks
- * (`packageSkill` writes `dist/` per skill), which must build a fresh tracker or
- * pass {@link NO_GIT_TRACKER}.
- *
- * ⚠️ "Safe" here means the read-only lane cannot corrupt anything — NOT that the
- * two oracles agree. They demonstrably do not: a post-snapshot file is `ignored`
- * to the active set and not ignored to `git check-ignore`, so the same skill's
- * `files.linked` differs by that file depending on which oracle answered. The
- * divergence suite in `test/inventory/extract-skill.test.ts` pins exactly that
- * pair of answers, and is the only thing in this package's tests that can.
+ * The walk asks git about any path the listing does not hold, so a tracker changes what a walk costs and never
+ * which files it links.
  */
 export type GitTrackerSource = (projectRoot: string) => Promise<GitTracker | undefined>;
 
@@ -142,11 +116,9 @@ export interface ClaudeSkillInventoryOptions {
 	 * `gitTrackerFor` deliberately swallows a source that throws (a failing
 	 * source is a missing optimization, not a defect in the skill). What it buys
 	 * is that the state is now CHOSEN rather than defaulted into — and, in
-	 * particular, that a test cannot land in it by omission. That omission is how
-	 * the divergence this parameter governs stayed hidden: a projection's
+	 * particular, that a test cannot land in it by omission: a projection's
 	 * `gitignored` column is filled only from a tracker that was handed in, while
-	 * the incumbent walker falls back to `git check-ignore` per link target, so a
-	 * no-tracker fixture produced walker=3 against closure=5 linked files.
+	 * the walk asks git once per document without one.
 	 */
 	gitTrackerSource: GitTrackerSource;
 	/** Optional pre-crawled registry (or a way to get one) — see {@link SharedRegistrySource}. */
@@ -465,7 +437,7 @@ async function registryFor(
  * required option — but there are still two ways to end up without a tracker:
  * the source returns `undefined` for this root, or it throws. A source that
  * fails is a MISSING OPTIMIZATION, not a bad skill: the walk still produces its
- * answer, one `git check-ignore` per link target instead of an active-set
+ * answer, one `git check-ignore` per document instead of an active-set
  * lookup. So the throw is absorbed here — said on stderr, never silently —
  * rather than allowed to reach `walkLinkedFiles`'s catch, which would file it
  * as a `link walk failed` parseError against the skill's own path — a
@@ -486,12 +458,12 @@ async function gitTrackerFor(
 		// answers `undefined` for "not a repository" and "tracker could not be
 		// built", so what arrives here is a source that BROKE its contract — a bug
 		// in the caller's source, or a caller that never wrapped it — and a run
-		// paying one `git check-ignore` per link target is told why. Same posture
+		// paying one `git check-ignore` per document is told why. Same posture
 		// as the population lane in `extract-plugin.ts`: stderr, not `parseErrors`,
 		// because `audit.ts` renders every parse error as a defect in the skill.
 		console.warn(
 			`[vat] Warning: the git tracker source failed for ${projectRoot}, so this skill's`
-			+ ` link walk asks git per link target instead of an active-set lookup: ${String(error)}`,
+			+ ` link walk asks git once per document instead of an active-set lookup: ${String(error)}`,
 		);
 		return undefined;
 	}

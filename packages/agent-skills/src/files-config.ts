@@ -12,11 +12,13 @@ import type { SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { projectLocationOf, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { classifyFsFault, type FsFaultError, isFsFaultError, isUnresolvableLinkError, globMagicRemainder, hasParentTraversalSegment, isGlob, forEachInOrder, issueLocation, mapWithConcurrency, relativeEscapesRoot, safePath, staticGlobBase, toForwardSlash, toForwardSlashAnyPlatform, withFsFault, withFsFaultSync, appendAll } from '@vibe-agent-toolkit/utils';
 import { expandFilePattern } from '@vibe-agent-toolkit/utils/expand';
+import type { ShippingQuestion } from '@vibe-agent-toolkit/utils/git';
 import { followedStatSync, followedKind, fileContentHash, lstat } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { copyIntoBundle } from './bundle-copy.js';
 import { isMachineFault, packagingInputError } from './packaging-errors.js';
+import { filesRefused, type RefusedFile, refusedFilesToIssues } from './refused-files.js';
 import { materializeIssue } from './validators/rule-engine/index.js';
 import { isNeverPackagedBasename } from './validators/validation-rules.js';
 
@@ -164,9 +166,14 @@ function entrySubject(entry: SkillFileEntry, absPath: string, projectRoot: strin
   return `files: source '${entry.source}' resolved to ${anchoredPath(absPath, projectRoot)}`;
 }
 
+/** How a file the entry names is judged. */
+function namedIn(entry: SkillFileEntry, projectRoot: string): ShippingQuestion {
+  return { projectRoot, namedBy: isGlob(entry.source) ? 'pattern' : 'config' };
+}
+
 /** Copy one file a `files:` entry names into the bundle, each side's refusal coded as that side's. */
 function copyEntryFile(entry: SkillFileEntry, absSource: string, bundle: { root: string; dest: string }, projectRoot: string): Promise<void> {
-  return copyIntoBundle(entrySubject(entry, absSource, projectRoot), absSource, bundle.root, bundle.dest);
+  return copyIntoBundle(entrySubject(entry, absSource, projectRoot), { path: absSource, ...namedIn(entry, projectRoot) }, bundle.root, bundle.dest);
 }
 
 /** One file a GLOB `files:` entry matched and the never-package list refused. */
@@ -229,6 +236,8 @@ export interface AppliedFilesConfig {
   skipped: DroppedGlobMatch[];
   /** Each file copied, with the one it is a copy of: what says whether a packaged file is one VAT withholds. */
   copies: { absSource: string; absDest: string }[];
+  /** Files that may not ship, and were not copied. */
+  refused: RefusedFile[];
 }
 
 /**
@@ -603,7 +612,7 @@ async function copyNonGlobEntry(
   absoluteSource: string,
   projectRoot: string,
   skillOutputDir: string,
-): Promise<{ relDest: string; absSource: string; absDest: string }> {
+): Promise<{ relDest: string; absSource: string; absDest: string } | RefusedFile> {
   // A followed `stat` in a guard, not `existsSync`: `existsSync` swallows EACCES and
   // answers FALSE, so a source the process merely cannot REACH — one under a
   // directory it lacks permission to traverse — was reported as "does not exist".
@@ -634,6 +643,8 @@ async function copyNonGlobEntry(
       );
     }
   });
+  const [refused] = filesRefused(entry.source, [absoluteSource], namedIn(entry, projectRoot));
+  if (refused !== undefined) return refused;
   // joinUnderRoot rejects a dest that escapes the skill output dir (absolute /
   // drive-letter / '..'), defense-in-depth beyond the schema refine.
   const absoluteDest = safePath.joinUnderRoot(skillOutputDir, entry.dest);
@@ -676,6 +687,8 @@ interface GlobExpansion {
    * wrong instruction half the time.
    */
   nonRegular: DroppedGlobMatch[];
+  /** Matches that are links to a file that may not ship; in no other list. */
+  refused: RefusedFile[];
 }
 
 /**
@@ -732,7 +745,11 @@ async function expandGlobEntry(
   // only one of them can be answered about a non-file: `partitionNeverPackaged`
   // decides what POLICY refuses to ship, this decides what the OS can copy at all.
   const { regular, nonRegular } = await partitionRegularFiles(allMatches, absoluteBase, unreadable);
-  const { kept, dropped } = partitionNeverPackaged(regular);
+  const { kept: packageable, dropped } = partitionNeverPackaged(regular);
+  const absFileOf = (rel: string): string => toForwardSlash(safePath.joinUnderRoot(absoluteBase, rel));
+  const refused = filesRefused(entry.source, packageable.map(absFileOf), namedIn(entry, projectRoot));
+  const refusedFiles = new Set(refused.map(({ absFile }) => absFile));
+  const kept = packageable.filter((rel) => !refusedFiles.has(absFileOf(rel)));
 
   const asMatchRecord = (rel: string): DroppedGlobMatch => ({
     source: entry.source,
@@ -740,7 +757,7 @@ async function expandGlobEntry(
     // relative to is known for certain, rather than re-derived by each
     // consumer from `dest` — a dest cannot be inverted back to a source once
     // the entry has rebased it.
-    absFile: toForwardSlash(safePath.joinUnderRoot(absoluteBase, rel)),
+    absFile: absFileOf(rel),
     dest: normalizeRelPath(safePath.join(entry.dest, rel)),
   });
 
@@ -752,6 +769,7 @@ async function expandGlobEntry(
     dropped: dropped.map(asMatchRecord),
     nonRegularRel: nonRegular,
     nonRegular: nonRegular.map(asMatchRecord),
+    refused,
   };
 }
 
@@ -783,9 +801,10 @@ async function copyGlobEntry(
   rels: string[];
   dropped: DroppedGlobMatch[];
   skipped: DroppedGlobMatch[];
+  refused: RefusedFile[];
 }> {
   const {
-    absoluteBase, allMatches, kept: matches, droppedRel, dropped, nonRegularRel, nonRegular,
+    absoluteBase, allMatches, kept: matches, droppedRel, dropped, nonRegularRel, nonRegular, refused,
   } = await expandGlobEntry(entry, projectRoot, (fault) => {
     throw fault;
   });
@@ -799,6 +818,9 @@ async function copyGlobEntry(
       `files: source '${entry.source}' (glob) matched no files under ${reportedBase} — has your build run?`,
     );
   }
+
+  // Its finding says what is wrong with the entry, so neither throw below does.
+  if (matches.length === 0 && refused.length > 0) return { copied: [], pairs: [], rels: [], dropped, skipped: nonRegular, refused };
 
   // Ordered BEFORE the never-package throw because it is the more specific
   // diagnosis: if the entry nets nothing shippable and nothing it netted was even
@@ -872,7 +894,7 @@ async function copyGlobEntry(
     rels.push(toForwardSlash(rel));
   });
 
-  return { copied, pairs, rels, dropped, skipped: nonRegular };
+  return { copied, pairs, rels, dropped, skipped: nonRegular, refused };
 }
 
 /** One GLOB `files:` entry that currently expands to nothing at all. */
@@ -956,6 +978,8 @@ export interface PreBuildGlobFindings {
    * files that can be read is in `dropped` and `skipped`.
    */
   unreadable: UnreadableGlobPath[];
+  /** Files that may not ship, an entry that names one file included. */
+  refused: RefusedFile[];
 }
 
 /**
@@ -1012,9 +1036,15 @@ export async function collectPreBuildGlobFindings(
   const unmatched: UnmatchedGlobEntry[] = [];
   const skipped: DroppedGlobMatch[] = [];
   const unreadable: UnreadableGlobPath[] = [];
+  const refused: RefusedFile[] = [];
   // In order: `expandGlobEntry`'s throws must fire in `copyGlobEntry`'s order.
   await forEachInOrder(filesConfig, async (entry) => {
-    if (!isGlob(entry.source)) return;
+    if (!isGlob(entry.source)) {
+      // A source that cannot be resolved is `validateFilesConfig`'s to report.
+      const judged = filesRefused(entry.source, [safePath.resolve(safePath.join(projectRoot, entry.source))], namedIn(entry, projectRoot));
+      appendAll(refused, judged.filter(({ refusal }) => refusal.why !== 'unreadable'));
+      return;
+    }
     // A '..' segment in the magic remainder is a malformed pattern that
     // `expandGlobEntry` refuses to expand. It is the BUILD's error to raise (and
     // `copyGlobEntry` does); a pre-build gate asking "what would this do?" must not
@@ -1054,6 +1084,8 @@ export async function collectPreBuildGlobFindings(
     // is not a second granularity of the same defect; suppressing it here would
     // put the author back where the raw errno left them.
     appendAll(skipped, expansion.nonRegular);
+    appendAll(refused, expansion.refused);
+    if (expansion.kept.length === 0 && expansion.refused.length > 0) return;
     if (expansion.kept.length === 0 && expansion.dropped.length === 0) {
       // Matched only non-files. `allRefused` would name the never-package list as
       // the cause, which is not what happened, and its remediation would not work.
@@ -1074,7 +1106,7 @@ export async function collectPreBuildGlobFindings(
     }
     appendAll(dropped, expansion.dropped.filter((d) => !shippedDests.has(normalizeRelPath(d.dest))));
   });
-  return { dropped, allRefused, unmatched, skipped, unreadable };
+  return { dropped, allRefused, unmatched, skipped, unreadable, refused };
 }
 
 /**
@@ -1117,6 +1149,7 @@ export function preBuildGlobFindingsToIssues(
       });
     }),
     ...findings.unreadable.map((path) => unreadableSourceIssue(path, locationRoot)),
+    ...refusedFilesToIssues(findings.refused, locationRoot),
   ];
 }
 
@@ -1213,6 +1246,7 @@ interface EntryOutcome {
   /** Matches that are not copyable files. Always empty for a non-glob entry. */
   skipped: DroppedGlobMatch[];
   copies: { absSource: string; absDest: string }[];
+  refused: RefusedFile[];
   /** Deferred integrity work, or `undefined` when the entry did not opt in. */
   pending: PendingIntegrity | undefined;
 }
@@ -1222,7 +1256,7 @@ async function applyGlobFileEntry(
   fileEntry: SkillFileEntry,
   opts: ApplyFilesConfigOptions,
 ): Promise<EntryOutcome> {
-  const { copied, pairs, rels, dropped, skipped } = await copyGlobEntry(
+  const { copied, pairs, rels, dropped, skipped, refused } = await copyGlobEntry(
     fileEntry,
     opts.projectRoot,
     opts.skillOutputDir,
@@ -1232,6 +1266,7 @@ async function applyGlobFileEntry(
     dropped,
     skipped,
     copies: pairs,
+    refused,
     pending: fileEntry.integrity === true ? { entry: fileEntry, pairs, rels } : undefined,
   };
 }
@@ -1298,18 +1333,22 @@ async function applyNonGlobFileEntry(
       dropped: [],
       skipped: [],
       copies: [{ absSource: absoluteSource, absDest }],
+      refused: [],
       pending: optedIn
         ? { entry: fileEntry, pairs: [{ absSource: absoluteSource, absDest }], rels: undefined }
         : undefined,
     };
   }
 
-  const { relDest, absSource, absDest } = await copyNonGlobEntry(fileEntry, absoluteSource, opts.projectRoot, opts.skillOutputDir);
+  const copied = await copyNonGlobEntry(fileEntry, absoluteSource, opts.projectRoot, opts.skillOutputDir);
+  if ('refusal' in copied) return { dests: [], dropped: [], skipped: [], copies: [], refused: [copied], pending: undefined };
+  const { relDest, absSource, absDest } = copied;
   return {
     dests: [relDest],
     dropped: [],
     skipped: [],
     copies: [{ absSource, absDest }],
+    refused: [],
     pending: optedIn ? { entry: fileEntry, pairs: [{ absSource, absDest }], rels: undefined } : undefined,
   };
 }
@@ -1372,6 +1411,7 @@ export async function applyFilesConfig(opts: ApplyFilesConfigOptions): Promise<A
   const dropped: DroppedGlobMatch[] = [];
   const skipped: DroppedGlobMatch[] = [];
   const copies: AppliedFilesConfig['copies'] = [];
+  const refused: RefusedFile[] = [];
   const pending: PendingIntegrity[] = [];
 
   // In order: ordered writes — a later entry may overwrite an earlier dest, and the last one wins.
@@ -1383,6 +1423,7 @@ export async function applyFilesConfig(opts: ApplyFilesConfigOptions): Promise<A
     appendAll(dropped, outcome.dropped);
     appendAll(skipped, outcome.skipped);
     appendAll(copies, outcome.copies);
+    appendAll(refused, outcome.refused);
     if (outcome.pending) pending.push(outcome.pending);
   });
 
@@ -1402,5 +1443,5 @@ export async function applyFilesConfig(opts: ApplyFilesConfigOptions): Promise<A
   // would tell the author their remediation failed when it worked.
   const reportableSkipped = skipped.filter((s) => !shippedDests.has(normalizeRelPath(s.dest)));
 
-  return { dests, dropped: reportableDropped, skipped: reportableSkipped, copies };
+  return { dests, dropped: reportableDropped, skipped: reportableSkipped, copies, refused };
 }

@@ -10,12 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   PluginSymlinkRefusedError,
-  treeCopyPlugin,
-  type TreeCopyOptions,
   type TreeCopyResult,
 } from '../../../../src/commands/claude/plugin/tree-copy.js';
 import { refusalCodeOf } from '../../../../src/utils/command-refusal.js';
 import { errno, realBehind, refusingOnly } from '../../../helpers/refusal-doubles.js';
+import { treeCopyPlugin, type TreeCopyOptions } from '../../../helpers/tree-copy.js';
 import { createTempDirTracker } from '../../../system/test-common.js';
 
 // The copy resolves every link through `realpathNative` (the native realpath with its one

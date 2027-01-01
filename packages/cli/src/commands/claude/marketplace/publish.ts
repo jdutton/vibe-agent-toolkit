@@ -106,7 +106,9 @@ Exit Codes:
       --marketplace), CONFIG_INVALID (no config, a license value VAT cannot
       render, a configured changelog/readme/license file that does not exist,
       an unknown git remote), INPUT_UNREADABLE (no build output, or build
-      output with no readable marketplace.json — run vat build; a changelog
+      output with no readable marketplace.json — run vat build; a
+      configured changelog, readme or license that is a link to a file which
+      may not ship -- ignored, outside the project, in .git; a changelog
       with no release notes for this version; a remote ref git push would
       take for the branch, when pushing; with a GitHub token, a
       GIT_CONFIG_COUNT that is not plain decimal),

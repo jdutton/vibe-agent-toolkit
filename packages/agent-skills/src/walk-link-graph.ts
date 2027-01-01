@@ -35,7 +35,7 @@ import {
 } from '@vibe-agent-toolkit/resources';
 import type { DeferredArtifacts, ResourceLink, ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, classifyFsFault, crawlTimingStart, type FsSide, recordCrawlPass, relativeEscapesRoot, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { type GitTracker, isGitIgnored } from '@vibe-agent-toolkit/utils/git';
+import { type GitTracker, type ShippingRefusal, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 import { withWalkPlaceKindSnapshot, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
@@ -73,6 +73,8 @@ export interface LinkResolution {
   excludeReason?: 'depth-exceeded' | 'pattern-matched' | 'directory-target' | 'outside-project' | 'navigation-file' | 'agent-instruction-file' | 'skill-definition' | 'gitignored' | 'missing-target' | 'unreadable-target' | 'non-routable-source' | undefined;
   /** The rule that matched (only set for pattern-matched exclusions) */
   matchedRule?: ExcludeRule | undefined;
+  /** Why a target that is there may not ship (only set where that is what excluded it) */
+  refusal?: ShippingRefusal | undefined;
   /** Link text from the source markdown */
   linkText?: string | undefined;
   /** Original href from the markdown */
@@ -167,7 +169,7 @@ export interface WalkLinkGraphOptions {
    * - The target does not yet exist on disk ({@link checkDeferred}, the FIRST
    *   discriminator in {@link classifyExclusion}) — covered via dest OR source.
    * - The target exists, is gitignored, AND is covered as a DEST (the
-   *   gitignore branch, {@link classifyGitignored}) — the expected state of a
+   *   gitignore branch, {@link classifyShipping}) — the expected state of a
    *   build artifact once a build has run, not a leak. Source-only coverage
    *   does NOT exempt an existing, gitignored target: a `files:` source is a
    *   real file the author pointed at, and the leak signal is wanted.
@@ -193,16 +195,8 @@ export interface WalkLinkGraphOptions {
    */
   faultSide: () => FsSide;
   /**
-   * Optional pre-populated {@link GitTracker} for O(1) gitignore checks.
-   *
-   * When provided, link-target gitignore checks use the tracker's active set,
-   * which avoids spawning `git check-ignore` per file. Supply the same
-   * tracker you already built for the containing scan (e.g. from audit's
-   * ScanContext) so the first call warms the cache and every subsequent
-   * walker call answers in O(1).
-   *
-   * When omitted, the walker falls back to the legacy per-path
-   * `isGitIgnored()` spawn so one-off callers continue to work unchanged.
+   * A listing already made of the repository, which answers for each link target it holds with no git command. The walk
+   * decides the same with it or without it: `whetherEachShips` is the one judge.
    */
   gitTracker?: GitTracker;
 }
@@ -311,15 +305,14 @@ interface WalkState {
    */
   pathProbe: FsLookupCache;
   /**
-   * Pass 1′ — memoized gitignore answers, one per distinct link target asked
-   * about.
+   * Pass 1′ — whether each distinct link target asked about may ship, once each.
    *
    * Separate from {@link WalkState.pathProbe} because the oracle is not a
    * filesystem lookup and utils must not learn about git; separate from the
    * {@link PathFacts} row because that row is rebuilt per ask (see its docs).
    * Sparse by design: only targets that reach the cascade's last branch appear.
    */
-  gitignoreFacts: Map<string, boolean>;
+  shippingFacts: Map<string, ShippingRefusal | undefined>;
 }
 
 /** Compiled exclude matcher (pattern + original rule) */
@@ -343,24 +336,18 @@ interface ExcludeMatcher {
  * anyway (one walk of its chain, its components kept by the run's place-kind
  * snapshot); the third is pure path math.
  *
- * `gitignored` is neither, so it is read through {@link readGitignored} at the
- * point the cascade reaches it. The oracle behind it is a `git check-ignore`
- * **subprocess** whenever no {@link GitTracker} was plumbed through (which is
- * the case for `extract-skill`'s lane), and the cascade reaches it only for
- * targets that survive all seven earlier discriminators. Filling it for every
- * row would spawn a process per directory target, per README, per
- * pattern-excluded path — paths asked about today only because they were never
- * asked about at all. Demand-reading keeps the *set of paths asked* identical
- * to the shipped behaviour, which is what lets this refactor claim
- * byte-identical output.
+ * `gitignored` is neither, so {@link askShipping} fills it for one document's
+ * targets together, and only for those that survive all seven earlier
+ * discriminators. The oracle behind it can run git (`whetherEachShips`): a
+ * directory, a README or a pattern-excluded path is never asked about.
  *
  * ## Built per ask, not memoized — on purpose
  *
  * Storing the row would be a second memo of what stands at a path, beside the
  * run's place-kind snapshot that already keeps it (its observable is the
- * `fs.lstat` work counter). One link's row is built once and read by both of
- * that link's sites ({@link checkExclusions} returns it to {@link processLink});
- * {@link WalkState.gitignoreFacts} collapses oracle calls, which no snapshot keeps.
+ * `fs.lstat` work counter). One link's row is built once ({@link linkTargetOf}) and
+ * read by all of that link's sites;
+ * {@link WalkState.shippingFacts} collapses oracle calls, which no snapshot keeps.
  *
  * Rebuilding the row costs one `safePath.relative` per ask — pure string math
  * on two absolute paths, no syscall. **That is a small net ADDITION, not
@@ -409,7 +396,7 @@ type ExclusionVerdict =
   /** A `files:`-covered build artifact — recorded in the deferred set, not as an exclusion. */
   | { readonly kind: 'deferred' }
   /** An exclusion to record against the link. */
-  | { readonly kind: 'excluded'; readonly reason: NonNullable<LinkResolution['excludeReason']>; readonly matchedRule?: ExcludeRule }
+  | { readonly kind: 'excluded'; readonly reason: NonNullable<LinkResolution['excludeReason']>; readonly matchedRule?: ExcludeRule; readonly refusal?: ShippingRefusal }
   /** Stop classifying and record nothing at all. */
   | { readonly kind: 'skipped' };
 
@@ -421,7 +408,7 @@ type ExclusionVerdict =
  * "hasn't been built yet" half of the deferred-artifact lifecycle. An
  * existing real file at a covered files: dest (or source) is NOT deferred by
  * THIS check — it falls through to the directory-target check and beyond.
- * The gitignore branch further down ({@link classifyGitignored}) carries its
+ * The gitignore branch further down ({@link classifyShipping}) carries its
  * OWN, unconditional `deferredArtifacts` exemption (existing or not) for the
  * "already built, and gitignored as expected" half — see the comment there.
  * So an existing-but-gitignored covered path still ends up classified as
@@ -484,9 +471,9 @@ function refusesAgentInstructionFile(targetPath: string, options: WalkLinkGraphO
 }
 
 /**
- * Classify a target already known to be gitignored as either a leak or an
- * exempted `files:` build artifact — the walk excludes it either way; only
- * the record differs.
+ * Whether a target already known to be gitignored is an exempted `files:` build
+ * artifact rather than a leak — the walk excludes it either way; only the
+ * record differs.
  *
  * A files:-declared DEST is exempt from the leak rule EVEN WHEN it already
  * exists on disk and is gitignored — that is the expected post-build state
@@ -504,59 +491,63 @@ function refusesAgentInstructionFile(targetPath: string, options: WalkLinkGraphO
  * coverage must NOT exempt it. An uncovered path, or a path covered only via
  * `sourcePaths`, still reports the leak normally.
  */
-function classifyGitignoredTarget(
-  targetPath: string,
-  deferredArtifacts: DeferredArtifacts | undefined,
-): ExclusionVerdict {
-  return deferredArtifacts?.coversDest(targetPath)
-    ? { kind: 'deferred' }
-    : { kind: 'excluded', reason: 'gitignored' };
+function isBuiltFilesDest(targetPath: string, deferredArtifacts: DeferredArtifacts | undefined): boolean {
+  return deferredArtifacts?.coversDest(targetPath) === true;
+}
+
+const OUTSIDE = 'outside-project';
+const UNREADABLE = 'unreadable-target';
+
+/** What a target that may not ship is excluded as, and so the code its finding has: the same for a file the config names. */
+export const REFUSED_AS: Readonly<Record<ShippingRefusal['why'], NonNullable<LinkResolution['excludeReason']>>> = {
+  ignored: 'gitignored',
+  'ignored-link': 'gitignored',
+  outside: OUTSIDE,
+  git: OUTSIDE,
+  repository: OUTSIDE,
+  untracked: OUTSIDE,
+  submodule: UNREADABLE,
+  'no-answer': UNREADABLE,
+  unreadable: UNREADABLE,
+};
+
+/** One link of a document: its target, that target's row, and what the pure cascade says of it. */
+interface LinkTarget {
+  readonly link: ResourceLink;
+  readonly targetPath: string;
+  readonly facts: PathFacts;
+  readonly verdict: ExclusionVerdict | undefined;
+}
+
+/** The target of a link, or undefined for a bare `#anchor`, which names no file. */
+function linkTargetOf(link: ResourceLink, sourcePath: string, options: WalkLinkGraphOptions, excludeMatchers: ExcludeMatcher[], state: WalkState): LinkTarget | undefined {
+  const hrefWithoutAnchor = link.href.split('#')[0] ?? link.href;
+  if (hrefWithoutAnchor === '') return undefined;
+  const targetPath = resolveHrefToPath(hrefWithoutAnchor, sourcePath, options.projectRoot);
+  const facts = fillPathFacts(targetPath, options, state);
+  return { link, targetPath, facts, verdict: classifyExclusion(targetPath, options, excludeMatchers, facts) };
 }
 
 /**
- * The `files:`-dest exemption for a target already known to be gitignored.
+ * Ask why each target of one document may not ship, all together: the path as written, and the file its links lead to.
  *
- * GATED ON EXISTENCE, and the gate is the point. A path that is not there
- * cannot leak anything, and neither ignore oracle can be trusted to say so:
- * {@link GitTracker}'s active set contains only paths that DO exist, so every
- * typo'd link was trivially "absent" and therefore "ignored", and every broken
- * link in a real git repo was reported as `LINK_TO_GITIGNORED_FILE` instead of
- * `LINK_MISSING_TARGET`. `git check-ignore` answers from the ignore PATTERNS
- * and so mislabels a different set — a never-built `dist/out.js` under an
- * ignored `dist/`. Non-existence is classified further down, by
- * {@link processLink}, as `missing-target`.
+ * Asked only of what exists and nothing else excludes. Git answers from its patterns, so a never-built `dist/out.js` under
+ * an ignored `dist/` would read as a leak; {@link processLink} calls it missing.
  *
- * Prefer the pre-populated GitTracker when the caller plumbed one through: it
- * answers in O(1) against the active set, no `git check-ignore` spawn.
- *
- * **Memoized per walk**, so a target named by many documents costs one answer
- * rather than one per reference. The memo cannot change the answer: both
- * oracles are pure functions of the tree, and the memo's lifetime is one walk.
- *
- * ⛔ **Shape, not speed — do not sell this as a performance win.** This branch is
- * LAST in the cascade, so it is rarely reached; the memo is what lets the oracle
- * read sit outside {@link classifyExclusion} so that function can be a pure
- * predicate over the row. Its per-walk lifetime keeps it safe against
- * `packageSkill` writing `dist/` between skills.
- *
- * @returns whether the target is gitignored
+ * Kept per walk: a target many documents name costs one answer, and no answer outlives a build step.
  */
-function readGitignored(targetPath: string, options: WalkLinkGraphOptions, state: WalkState): boolean {
-  const cached = state.gitignoreFacts.get(targetPath);
-  if (cached !== undefined) return cached;
+function askShipping(targets: readonly LinkTarget[], options: WalkLinkGraphOptions, state: WalkState): void {
+  const isOwnOutput = (path: string): boolean => options.ownOutputDir !== undefined && !relativeEscapesRoot(safePath.relative(options.ownOutputDir, path));
+  const asked = [...new Set(targets
+    .filter(({ targetPath, facts, verdict }) => verdict === undefined && facts.exists && !state.shippingFacts.has(targetPath) && !isOwnOutput(targetPath))
+    .map(({ targetPath }) => targetPath))];
+  if (asked.length === 0) return;
 
-  // Charged on the MISS path only, so `calls` counts oracle READS rather than
-  // asks — a memo hit costs nothing worth a bracket, and counting it would make
-  // the row's ms/call meaningless. This is the branch that can spawn
-  // `git check-ignore`, which is why it is separated from the walk's own row at
-  // all: the walk's cost and the oracle's cost move for different reasons.
+  // One bracket for each question that can cost a git command.
   const startedAt = crawlTimingStart();
-  const isIgnored = options.gitTracker === undefined
-    ? isGitIgnored(targetPath, options.projectRoot)
-    : options.gitTracker.isIgnoredByActiveSet(targetPath);
+  const answers = whetherEachShips(asked, { projectRoot: options.projectRoot, namedBy: 'document', gitTracker: options.gitTracker });
   recordCrawlPass(CRAWL_WALKER_GITIGNORE_ID, 'crawl', CRAWL_PASS_INSIDE, startedAt);
-  state.gitignoreFacts.set(targetPath, isIgnored);
-  return isIgnored;
+  for (const [at, answer] of answers.entries()) state.shippingFacts.set(asked[at] ?? '', 'why' in answer ? answer : undefined);
 }
 
 /**
@@ -592,8 +583,7 @@ function classifyPathKind(facts: PathFacts): ExclusionVerdict | undefined {
  * I/O inline; only the source of the facts changed.
  *
  * The one branch that is not a column is the last one — see
- * {@link readGitignored} for why the gitignore oracle is demand-read at the
- * point the cascade reaches it rather than filled for every row.
+ * {@link askShipping} for which targets the gitignore oracle is asked about.
  *
  * @returns the verdict, or `undefined` when nothing excludes the target
  */
@@ -649,40 +639,25 @@ function classifyExclusion(
   }
 
   // Falls through to the cascade's final branch, which is the one that needs an
-  // oracle rather than a column — see {@link classifyGitignored}.
+  // oracle rather than a column — see {@link classifyShipping}.
   return undefined;
 }
 
 /**
  * The cascade's LAST branch, kept out of {@link classifyExclusion} so that
- * function can stay a pure function of the row.
- *
- * Its position at the end is not an implementation detail — it is why the
- * demand-read is safe. Every earlier discriminator has already declined, so the
- * set of paths this asks the oracle about is exactly the set the shipped
- * classifier asked about, link for link.
- *
- * Existence-gated, and the gate is the point: a path that is not there cannot
- * leak anything, and neither oracle can be trusted to say so — see
- * {@link readGitignored}.
+ * function can stay a pure function of the row: it reads what {@link askShipping}
+ * was told of the targets every earlier discriminator declined.
  */
-function classifyGitignored(
-  targetPath: string,
-  options: WalkLinkGraphOptions,
-  facts: PathFacts,
-  state: WalkState,
-): ExclusionVerdict | undefined {
-  if (!facts.exists) return undefined;
-  const ownOutput = options.ownOutputDir !== undefined && !relativeEscapesRoot(safePath.relative(options.ownOutputDir, targetPath));
-  if (ownOutput || !readGitignored(targetPath, options, state)) return undefined;
-  return classifyGitignoredTarget(targetPath, options.deferredArtifacts);
+function classifyShipping(targetPath: string, options: WalkLinkGraphOptions, state: WalkState): ExclusionVerdict | undefined {
+  const refusal = state.shippingFacts.get(targetPath);
+  if (refusal === undefined) return undefined;
+  if (refusal.why === 'ignored' && isBuiltFilesDest(targetPath, options.deferredArtifacts)) return { kind: 'deferred' };
+  return { kind: 'excluded', reason: REFUSED_AS[refusal.why], refusal };
 }
 
 /**
  * Apply a verdict to the walk state — the only place the classifier's decision
  * becomes a mutation.
- *
- * @returns true if the caller should stop processing this link
  */
 function applyExclusionVerdict(
   verdict: ExclusionVerdict,
@@ -691,48 +666,22 @@ function applyExclusionVerdict(
   link: ResourceLink,
   facts: PathFacts,
   state: WalkState,
-): boolean {
+): void {
   switch (verdict.kind) {
     case 'deferred': {
       state.deferredAssetSet.add(toForwardSlash(targetPath));
-      return true;
+      return;
     }
     case 'excluded': {
       state.excludedReferences.push(
-        makeExclusion(targetPath, sourcePath, facts.exists, verdict.reason, link, verdict.matchedRule),
+        { ...makeExclusion(targetPath, sourcePath, facts.exists, verdict.reason, link, verdict.matchedRule), ...(verdict.refusal && { refusal: verdict.refusal }) },
       );
-      return true;
+      return;
     }
     case 'skipped': {
-      return true;
+      return;
     }
   }
-}
-
-/**
- * Check if a target path should be excluded for structural reasons
- * (deferred build artifact, directory, outside project, navigation file, or
- * pattern match).
- *
- * Pass 1′ fills the row, pass 4 judges it, and the recording is a third step.
- *
- * @returns `undefined` if the link was excluded or deferred (caller should skip
- *   to next link); otherwise the row, for the caller's existence check to read
- *   rather than probe the same target again
- */
-function checkExclusions(
-  targetPath: string,
-  sourcePath: string,
-  link: ResourceLink,
-  options: WalkLinkGraphOptions,
-  excludeMatchers: ExcludeMatcher[],
-  state: WalkState,
-): PathFacts | undefined {
-  const facts = fillPathFacts(targetPath, options, state);
-  const verdict = classifyExclusion(targetPath, options, excludeMatchers, facts)
-    ?? classifyGitignored(targetPath, options, facts, state);
-  if (verdict === undefined) return facts;
-  return applyExclusionVerdict(verdict, targetPath, sourcePath, link, facts, state) ? undefined : facts;
 }
 
 /**
@@ -742,28 +691,17 @@ function checkExclusions(
  * bundles it (if markdown), records it as an asset, or excludes it.
  */
 function processLink(
-  link: ResourceLink,
+  { link, targetPath, facts, verdict }: LinkTarget,
   currentResource: ResourceMetadata,
   currentDepth: number,
   registry: WalkableRegistry,
   options: WalkLinkGraphOptions,
-  excludeMatchers: ExcludeMatcher[],
   state: WalkState,
 ): void {
-  const hrefWithoutAnchor = link.href.split('#')[0] ?? link.href;
-
-  // Skip empty hrefs (pure anchor links that slipped through type classification)
-  // BEFORE resolving: a bare `#anchor` names no file, so there is nothing to resolve.
-  if (hrefWithoutAnchor === '') {
-    return;
-  }
-
-  // Resolve the target path from the link href
-  const targetPath = resolveHrefToPath(hrefWithoutAnchor, currentResource.filePath, options.projectRoot);
-
-  // Check structural exclusions (deferred, directory, boundary, navigation, pattern, gitignore)
-  const facts = checkExclusions(targetPath, currentResource.filePath, link, options, excludeMatchers, state);
-  if (facts === undefined) {
+  // Structural exclusions (deferred, directory, boundary, navigation, pattern), then why it may not ship
+  const excluded = verdict ?? classifyShipping(targetPath, options, state);
+  if (excluded !== undefined) {
+    applyExclusionVerdict(excluded, targetPath, currentResource.filePath, link, facts, state);
     return;
   }
 
@@ -989,7 +927,7 @@ function walkLinkGraphBody(
     // The tree every link target is crawled in is the project the operator named: each target's
     // link chain beneath it is read by its text before the kernel follows it.
     pathProbe: new FsLookupCache(options.projectRoot),
-    gitignoreFacts: new Map<string, boolean>(),
+    shippingFacts: new Map(),
   };
 
   while (state.queue.length > 0) {
@@ -999,11 +937,11 @@ function walkLinkGraphBody(
     }
     const [currentResource, currentDepth] = entry;
 
-    for (const link of currentResource.links) {
-      if (isLocalFileLink(link.type)) {
-        processLink(link, currentResource, currentDepth, registry, options, excludeMatchers, state);
-      }
-    }
+    const targets = currentResource.links
+      .filter((link) => isLocalFileLink(link.type))
+      .flatMap((link) => linkTargetOf(link, currentResource.filePath, options, excludeMatchers, state) ?? []);
+    askShipping(targets, options, state);
+    for (const target of targets) processLink(target, currentResource, currentDepth, registry, options, state);
   }
 
   // What actually SHIPPED, resolved once the walk is over. Deferred artifacts

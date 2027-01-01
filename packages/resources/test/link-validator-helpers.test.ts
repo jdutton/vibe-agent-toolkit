@@ -7,8 +7,9 @@
  */
 
 import { issueLocation } from '@vibe-agent-toolkit/utils';
+import type { ShippingRefusal } from '@vibe-agent-toolkit/utils/git';
 import { type RealpathTable } from '@vibe-agent-toolkit/utils/io';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { DeferredArtifacts } from '../src/deferred-artifacts.js';
 import {
@@ -55,17 +56,16 @@ const REALPATHS: RealpathTable = new Map(
 );
 
 function makeOptions(overrides: Partial<GitIgnoreCheckOptions> = {}): GitIgnoreCheckOptions {
-  return { projectRoot: PROJECT_ROOT, realpaths: REALPATHS, ...overrides };
+  return { projectRoot: PROJECT_ROOT, realpaths: REALPATHS, shipping: new Map([...SHIPPING, ...refusedRows]), ...overrides };
 }
 
-function makeGitTrackerOptions(
-  tracker: { isIgnoredByActiveSet: (p: string) => boolean },
-  overrides: Omit<Partial<GitIgnoreCheckOptions>, 'gitTracker'> = {},
-): GitIgnoreCheckOptions {
-  return makeOptions({
-    gitTracker: tracker as unknown as NonNullable<GitIgnoreCheckOptions['gitTracker']>,
-    ...overrides,
-  });
+/** The filled shipping column: every file these tests judge may ship, but for what {@link refuseOnly} says. */
+const SHIPPING: GitIgnoreCheckOptions['shipping'] = new Map([SOURCE, TARGET_FOO, TARGET_SECRET].map((path) => [path, 'ships']));
+const refusedRows = new Map<string, ShippingRefusal>();
+
+/** One file may not ship. */
+function refuseOnly(refused: string, why: ShippingRefusal['why'], byLink = false, askGitIn?: string): void {
+  refusedRows.set(refused, { why, namedBy: 'document', ...(byLink && { link: refused }), ...(askGitIn !== undefined && { askGitIn }) });
 }
 
 /** A DeferredArtifacts model whose only entry's `dest` is `relPath` (project-root-relative). */
@@ -428,6 +428,31 @@ describe('checkAnchor', () => {
 });
 
 describe('gitIgnoreSafetyIssue', () => {
+  afterEach(() => { refusedRows.clear(); });
+
+  it.each([
+    ['no-answer', true, 'LINK_TARGET_UNREADABLE', 'git gave no answer about'],
+    // Nothing is shipped here, and with no link to follow there is nothing git was needed for.
+    ['no-answer', false, undefined, ''],
+    ['submodule', true, 'LINK_TARGET_UNREADABLE', 'a submodule whose own repository is not there'],
+    ['submodule', false, undefined, ''],
+    ['unreadable', false, 'LINK_TARGET_UNREADABLE', 'the system would not show'],
+    ['repository', true, undefined, ''],
+    ['git', true, undefined, ''],
+    ['outside', true, undefined, ''],
+  ] as const)('says why a target may not ship: %s, by a link: %s', (why, byLink, code, said) => {
+    refuseOnly(TARGET_FOO, why, byLink, PROJECT_ROOT);
+    const issue = gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions());
+    expect(issue?.code).toBe(code);
+    expect(issue?.message ?? '').toContain(said);
+    expect(issue?.message ?? '').not.toContain('ship');
+  });
+
+  it('leaves a file outside the project that git gave no answer about to the check of what is outside it', () => {
+    refuseOnly(TARGET_FOO, 'no-answer', true);
+    expect(gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions())).toBeNull();
+  });
+
   it('returns null when skipGitIgnoreCheck is true', () => {
     expect(
       gitIgnoreSafetyIssue(
@@ -440,7 +465,7 @@ describe('gitIgnoreSafetyIssue', () => {
   });
 
   it('returns null when projectRoot is undefined', () => {
-    // An EMPTY realpath table on purpose: with no project root the check must
+    // EMPTY tables on purpose: with no project root the check must
     // return before it reads the column, which is exactly what lets the fill
     // leave it empty in this configuration. A throw here would mean the gate and
     // the fill had drifted apart.
@@ -448,6 +473,7 @@ describe('gitIgnoreSafetyIssue', () => {
       gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, {
         skipGitIgnoreCheck: false,
         realpaths: new Map(),
+        shipping: new Map(),
       }),
     ).toBeNull();
   });
@@ -461,26 +487,25 @@ describe('gitIgnoreSafetyIssue', () => {
   });
 
   it('returns null when source is itself gitignored (ignored→anything is fine)', () => {
-    const tracker = { isIgnoredByActiveSet: (p: string): boolean => p === SOURCE };
+    refuseOnly(SOURCE, 'ignored');
     expect(
-      gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeGitTrackerOptions(tracker)),
+      gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions()),
     ).toBeNull();
   });
 
   it('returns null when target is not gitignored', () => {
-    const tracker = { isIgnoredByActiveSet: (): boolean => false };
     expect(
-      gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeGitTrackerOptions(tracker)),
+      gitIgnoreSafetyIssue(makeLink(LINK_FOO), SOURCE, TARGET_FOO, makeOptions()),
     ).toBeNull();
   });
 
   it('returns link_to_gitignored when non-ignored source links to gitignored target', () => {
-    const tracker = { isIgnoredByActiveSet: (p: string): boolean => p === TARGET_SECRET };
+    refuseOnly(TARGET_SECRET, 'ignored');
     const issue = gitIgnoreSafetyIssue(
       makeLink('secret.md'),
       SOURCE,
       TARGET_SECRET,
-      makeGitTrackerOptions(tracker),
+      makeOptions(),
     );
     expect(issue?.code).toBe('LINK_TO_GITIGNORED');
     expect(issue?.message).toContain('Non-ignored file links to gitignored file');
@@ -491,12 +516,12 @@ describe('gitIgnoreSafetyIssue', () => {
   // the expected post-build state of a materialized build artifact, not a
   // leak — same exemption as the agent-skills walker's gitignore branch.
   it('returns LINK_DEFERRED_ARTIFACT instead of LINK_TO_GITIGNORED when target is covered by deferredArtifacts', () => {
-    const tracker = { isIgnoredByActiveSet: (p: string): boolean => p === TARGET_SECRET };
+    refuseOnly(TARGET_SECRET, 'ignored');
     const issue = gitIgnoreSafetyIssue(
       makeLink('secret.md'),
       SOURCE,
       TARGET_SECRET,
-      makeGitTrackerOptions(tracker, { deferredArtifacts: makeDeferredArtifactsCovering('secret.md') }),
+      makeOptions({ deferredArtifacts: makeDeferredArtifactsCovering('secret.md') }),
     );
     expect(issue?.code).toBe('LINK_DEFERRED_ARTIFACT');
     expect(issue?.message).toContain(TARGET_SECRET);
@@ -507,12 +532,12 @@ describe('gitIgnoreSafetyIssue', () => {
   // post-build state" downgrade. A source is a real file the author pointed
   // at; the leak signal must survive.
   it('still returns LINK_TO_GITIGNORED when the target is covered only as a files: source, not a dest', () => {
-    const tracker = { isIgnoredByActiveSet: (p: string): boolean => p === TARGET_SECRET };
+    refuseOnly(TARGET_SECRET, 'ignored');
     const issue = gitIgnoreSafetyIssue(
       makeLink('secret.md'),
       SOURCE,
       TARGET_SECRET,
-      makeGitTrackerOptions(tracker, { deferredArtifacts: makeDeferredArtifactsCoveringAsSource('secret.md') }),
+      makeOptions({ deferredArtifacts: makeDeferredArtifactsCoveringAsSource('secret.md') }),
     );
     expect(issue?.code).toBe('LINK_TO_GITIGNORED');
   });
@@ -521,12 +546,12 @@ describe('gitIgnoreSafetyIssue', () => {
   // deferredArtifacts model that covers a DIFFERENT path must not suppress the
   // leak signal for this target.
   it('still returns LINK_TO_GITIGNORED when deferredArtifacts is present but does not cover the target', () => {
-    const tracker = { isIgnoredByActiveSet: (p: string): boolean => p === TARGET_SECRET };
+    refuseOnly(TARGET_SECRET, 'ignored');
     const issue = gitIgnoreSafetyIssue(
       makeLink('secret.md'),
       SOURCE,
       TARGET_SECRET,
-      makeGitTrackerOptions(tracker, { deferredArtifacts: makeDeferredArtifactsCovering('other-file.md') }),
+      makeOptions({ deferredArtifacts: makeDeferredArtifactsCovering('other-file.md') }),
     );
     expect(issue?.code).toBe('LINK_TO_GITIGNORED');
   });

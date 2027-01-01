@@ -68,8 +68,8 @@ export type ChainRefusal =
 
 /** Where a chain leads, as far as text can tell. */
 export type LinkChain =
-  /** A local path, every link on the way read: the kernel may now be asked about it. */
-  | { readonly kind: 'resolved'; readonly path: string; readonly final: 'directory' | 'file' }
+  /** A local path, every link on the way read (`links`: where each stands, in order): the kernel may now be asked about it. */
+  | { readonly kind: 'resolved'; readonly path: string; readonly final: 'directory' | 'file'; readonly links: readonly string[] }
   /**
    * It leads to nothing: a component is absent or a file stands where a directory must
    * (`absent`), or the chain comes back to a link it already read with the same text left
@@ -403,7 +403,7 @@ export function walkLinkChain(start: string, rule: ChainRule, probe: ChainProbe)
   const walk = begun;
   let final: 'directory' | 'file' = 'directory';
   // Each link met, with the text still to read after it: meeting one again is a cycle, exactly.
-  const followed: Followed = { met: new Set<string>(), hops: 0 };
+  const followed: Followed = { met: new Set<string>(), links: [] };
   for (let part = walk.pending.shift(); part !== undefined; part = walk.pending.shift()) {
     const step = stepTo(walk, part, rule, root, probe);
     if (step.kind !== 'step') return step;
@@ -414,7 +414,7 @@ export function walkLinkChain(start: string, rule: ChainRule, probe: ChainProbe)
       final = step.stands;
     }
   }
-  return { kind: 'resolved', path: joined(walk.prefix, walk.done), final };
+  return { kind: 'resolved', path: joined(walk.prefix, walk.done), final, links: followed.links };
 }
 
 /** What stands at the walk's place after one component, when the walk goes on. */
@@ -435,10 +435,10 @@ function stepTo(walk: Walk, part: string, rule: ChainRule, root: string, probe: 
   return { kind: 'step', stands: kind };
 }
 
-/** The links a walk has followed: each with the text left after it, and how many hops in all. */
+/** The links a walk has followed: each with the text left after it, and where each stands. */
 interface Followed {
   readonly met: Set<string>;
-  hops: number;
+  readonly links: string[];
 }
 
 /**
@@ -449,10 +449,10 @@ interface Followed {
 function followLink(walk: Walk, rule: ChainRule, probe: ChainProbe, followed: Followed): LinkChain | undefined {
   const here = joined(walk.prefix, walk.done);
   const state = `${here}\0${walk.pending.join('/')}`;
-  followed.hops += 1;
+  followed.links.push(here);
   if (followed.met.has(state)) return { kind: 'nothing', at: here, cause: 'cycle' };
   followed.met.add(state);
-  if (followed.hops > MAX_LINK_HOPS) return { kind: 'refused', refusal: { why: 'hop-limit', link: here } };
+  if (followed.links.length > MAX_LINK_HOPS) return { kind: 'refused', refusal: { why: 'hop-limit', link: here } };
   walk.done.pop();
   const refusal = splice(walk, here, probe.textAt(here), rule);
   return refusal === undefined ? undefined : { kind: 'refused', refusal };

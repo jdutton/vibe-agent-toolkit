@@ -16,11 +16,11 @@
  * one-shot `validateLink`, that the split moved no output.
  *
  * ⚠️ **The judge is STILL not free of I/O, and the tests here say so in
- * numbers.** Two columns are filled now, so `readdir`, `nodeFs.realpath` and
+ * numbers.** The columns are filled now, so `readdir`, `nodeFs.realpath` and
  * `nodeFs.realpathSync` are all pinned at zero at judgement time. What is *not*
- * filled — and not pinned here — is `git check-ignore`: `gitIgnoreSafetyIssue`
- * still spawns it per existing target when no `GitTracker` is supplied (ledger
- * entry D9).
+ * filled — and not pinned here — is whether git ignores a FOLDER:
+ * `gitIgnoreSafetyIssue` still spawns `git check-ignore` for one when no
+ * `GitTracker` is supplied.
  *
  * ⚠️ **Both realpath routes are spied, always, and BOTH live on `node:fs`.** The
  * fill canonicalizes through the *async callback* form, `nodeFs.realpath`, which
@@ -63,6 +63,7 @@ import {
   type LinkEntry,
   type LinkFactTables,
   type ResolvedLinkEntry,
+  type Shipping,
   type ValidateLinkOptions,
 } from '../src/link-validator.js';
 import { ResourceRegistry } from '../src/resource-registry.js';
@@ -562,6 +563,7 @@ describe('link validation fill/judge split', () => {
       judgeLink(unresolved, fragments, {
         spellings: new Map<string, PathSpelling>(),
         realpaths: new Map<string, RealpathRow>(),
+        shipping: new Map<string, Shipping>(),
         skipGitIgnoreCheck: true,
       }),
     ).toThrow(/resolveLinkEntries/);
@@ -585,6 +587,7 @@ describe('link validation fill/judge split', () => {
     const carried = judgeOptionsFrom(everyField, {
       spellings: new Map<string, PathSpelling>(),
       realpaths: new Map<string, RealpathRow>(),
+      shipping: new Map<string, Shipping>(),
     });
 
     expect(Object.keys(carried).sort((a, b) => a.localeCompare(b))).toEqual([
@@ -593,6 +596,7 @@ describe('link validation fill/judge split', () => {
       'gitTracker',
       'projectRoot',
       'realpaths',
+      'shipping',
       'skipGitIgnoreCheck',
       'spellings',
       'unreadableTargets',

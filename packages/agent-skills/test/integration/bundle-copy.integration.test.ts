@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 
 import { FS_FAULT_CODE, safePath } from '@vibe-agent-toolkit/utils';
+import { runGitOrThrow } from '@vibe-agent-toolkit/utils/git';
 import { symlinkCapability, createSymlink } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, setupAsyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -26,7 +27,7 @@ describe('copyIntoBundle', () => {
   });
 
   const copied = (subject: string, source: string, target: string): Promise<unknown> =>
-    copyIntoBundle(subject, source, tempDir, target).then(() => undefined, (error: unknown) => error);
+    copyIntoBundle(subject, { path: source, projectRoot: tempDir, namedBy: 'config' }, tempDir, target).then(() => undefined, (error: unknown) => error);
 
   /** Refuse the open-for-write of exactly `target` with `errno`; the returned restore lifts it. */
   const refuseWrite = (target: string, errno: 'ENOENT' | 'ENOSPC'): (() => void) => {
@@ -83,13 +84,27 @@ describe('copyIntoBundle', () => {
     expect(await fs.readdir(safePath.join(tempDir, 'outside'))).toEqual(['victim.md']);
   });
 
+  it('judges the file it is given: a link to an ignored one is refused, and nothing is written', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    runGitOrThrow(['init', '--quiet'], { cwd: tempDir });
+    await fs.writeFile(safePath.join(tempDir, '.gitignore'), 'hidden.txt\n');
+    await fs.writeFile(safePath.join(tempDir, 'hidden.txt'), 'made-up-secret');
+    createSymlink(cap, 'hidden.txt', safePath.join(tempDir, 'i.txt'), 'file');
+
+    const thrown = await copied("files: entry 'i.txt'", safePath.join(tempDir, 'i.txt'), safePath.join(tempDir, 'outi', 'i.txt'));
+
+    expect(String(thrown)).toContain("files: entry 'i.txt' is reached by a symbolic link that leads to hidden.txt, a file git ignores");
+    expect(isSkillPackagingInputError(thrown), String(thrown)).toBe(true);
+    await expect(fs.stat(safePath.join(tempDir, 'outi'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('a later copy replaces an earlier one at the same dest', async () => {
     const source = safePath.join(tempDir, 'r.md');
     await fs.writeFile(source, 'later');
     await fs.mkdir(safePath.join(tempDir, 'outr'));
     await fs.writeFile(safePath.join(tempDir, 'outr', 'r.md'), 'earlier');
 
-    await copyIntoBundle("files: entry 'r.md'", source, tempDir, safePath.join(tempDir, 'outr', 'r.md'));
+    await copyIntoBundle("files: entry 'r.md'", { path: source, projectRoot: tempDir, namedBy: 'config' }, tempDir, safePath.join(tempDir, 'outr', 'r.md'));
 
     expect(await fs.readFile(safePath.join(tempDir, 'outr', 'r.md'), 'utf-8')).toBe('later');
   });
@@ -136,7 +151,7 @@ describe('copyIntoBundle', () => {
     const source = safePath.join(tempDir, 'c.md');
     await fs.writeFile(source, '# c');
 
-    await copyIntoBundle("files: entry 'c.md'", source, tempDir, safePath.join(tempDir, 'out4', 'deep', 'c.md'));
+    await copyIntoBundle("files: entry 'c.md'", { path: source, projectRoot: tempDir, namedBy: 'config' }, tempDir, safePath.join(tempDir, 'out4', 'deep', 'c.md'));
 
     expect(await fs.readFile(safePath.join(tempDir, 'out4', 'deep', 'c.md'), 'utf-8')).toBe('# c');
   });

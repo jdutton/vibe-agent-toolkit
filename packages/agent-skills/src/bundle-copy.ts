@@ -14,8 +14,29 @@
  * the OS named.
  */
 
+import { dirname } from 'node:path';
+
 import { safePath, withFsFault } from '@vibe-agent-toolkit/utils';
-import { openForReading, copyRegularFile } from '@vibe-agent-toolkit/utils/io';
+import { shippingRefusalText, type ShippingQuestion, whetherShips } from '@vibe-agent-toolkit/utils/git';
+import { copyRegularFile, mkdir, openForReading, writeFile } from '@vibe-agent-toolkit/utils/io';
+
+import { packagingInputError } from './packaging-errors.js';
+
+/** One of the author's files, as named: `path` is absolute. */
+export interface NamedFile extends ShippingQuestion {
+  readonly path: string;
+}
+
+/**
+ * The file to read for one the author named, with every link on the way followed.
+ *
+ * @throws a packaging input error, saying what to do, for a file that may not ship
+ */
+export function fileThatShips(subject: string, { path, ...question }: NamedFile): string {
+  const answer = whetherShips(path, question);
+  if ('from' in answer) return answer.from;
+  throw packagingInputError(`${subject} ${shippingRefusalText(answer, question.projectRoot)}`);
+}
 
 /**
  * Prove `path` readable by opening it for reading and closing it.
@@ -42,12 +63,28 @@ async function proveReadable(path: string): Promise<void> {
  * skill's own layout — a `source` fault naming it — like every other shape the config decides.
  *
  * @param subject What the author can locate: `files: entry 'x'`, `linked file docs/a.md`
- * @param sourcePath The author's file
+ * @param named The author's file, judged here
  * @param bundleRoot The bundle's root directory, which the packager made
  * @param targetPath Where it lands, under `bundleRoot`
  */
-export async function copyIntoBundle(subject: string, sourcePath: string, bundleRoot: string, targetPath: string): Promise<void> {
+export async function copyIntoBundle(subject: string, named: NamedFile, bundleRoot: string, targetPath: string): Promise<void> {
+  const sourcePath = fileThatShips(subject, named);
   await withFsFault({ side: 'source', origin: 'content', action: `read ${subject}` }, () => proveReadable(sourcePath));
   await withFsFault({ side: 'destination', shapeFromSource: true, action: `copy ${subject} into the bundle` }, () =>
     copyRegularFile(sourcePath, bundleRoot, safePath.relative(bundleRoot, targetPath), { side: 'source', reading: subject, existing: 'replace', writing: `${subject} into the bundle` }));
+}
+
+/**
+ * Write text this run composed: a document with its links rewritten, or a manifest.
+ *
+ * @param action What a refusal says was being done
+ * @param targetPath Where it lands, in the package
+ * @param text What {@link fileThatShips} let the run read, rewritten, or text no file was read for
+ */
+export function writeComposed(action: string, targetPath: string, text: string): Promise<void> {
+  // The package's layout is the skill's own, so a file where a directory goes is the skill's; a full disk is not.
+  return withFsFault({ side: 'destination', shapeFromSource: true, action }, async () => {
+    await mkdir(dirname(targetPath), { recursive: true });
+    await writeFile(targetPath, text);
+  });
 }

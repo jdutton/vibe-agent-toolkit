@@ -202,6 +202,7 @@ const BARREL_EXPORTS = [
   'serializedInventory',
   'skillExtentContributorId',
   'skillExtentDeclaration',
+  'skillFileIssues',
   'skillNameOf',
   'skillNameToFsPath',
   'skillTestFailureReason',

@@ -14,43 +14,32 @@
  * - Ignored files CAN link to non-ignored files (no error)
  * - External resources (outside project) skip git-ignore checks
  *
- * **Two passes, not one — and the fill is still not finished.**
+ * **Two passes, not one.**
  *
  * The fill pass ({@link fillLinkFacts}) resolves every link once
  * ({@link resolveLinkEntries}), names the local targets
  * ({@link linkTargets}), and materialises two columns over them concurrently:
  * how every component of each resolved path is spelled on disk
  * (`fillPathSpellings`) and their canonical paths (`fillRealpaths`, together
- * with the project root). The judge pass ({@link judgeLink}) is synchronous and
+ * with the project root). A third follows from those: why each may not ship, git
+ * asked about all of them together ({@link shippingOf}). The judge pass ({@link judgeLink}) is synchronous and
  * does **no directory listing, no href resolution and no realpath** — every one
- * of those facts travels to it, the two columns in {@link LinkFactTables} and
+ * of those facts travels to it, the columns in {@link LinkFactTables} and
  * the resolution on the entry.
  *
  * ⚠️ **The judge is still not I/O-free, and no comment in this file may claim it
- * is.** One fact judgement needs remains unfilled, and it is read at judgement
- * time through a direct import rather than through anything the judge is handed:
- *
- * - `isGitIgnored` — a `spawnSync` of `git check-ignore`, reached from
- *   {@link gitIgnoreSafetyIssue} for every existing local target whenever
- *   `skipGitIgnoreCheck !== true` and no {@link GitTracker} was supplied (a real
- *   configuration: the registry makes its tracker conditional).
- *
- * That is the next column the fill should grow (ledger entry D9), and it is
- * explicitly not part of the realpath change. Until it is filled, judging a
- * corpus does interleave I/O — just far less of it, and never a `readdir` and
- * never a `realpath`.
+ * is.** {@link gitIgnoreSafetyIssue} asks at judgement time whether git ignores a
+ * FOLDER, or a target the system would not show: a lookup where there is a
+ * `GitTracker`, for most paths, and a git command where there is none.
  *
  * {@link validateLink} is the one-shot composition for a caller with a single
  * link.
  */
 
 import { createRegistryIssue, type ValidationIssue } from '@vibe-agent-toolkit/schema';
-import { classifyFsFault, issueLocation, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
-import {
-  isGitIgnored,
-  type GitTracker,
-} from '@vibe-agent-toolkit/utils/git';
-import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache } from '@vibe-agent-toolkit/utils/io';
+import { classifyFsFault, issueLocation, linkResolutionFault, safePath, toForwardSlash, toNfc } from '@vibe-agent-toolkit/utils';
+import { type GitTracker, isGitIgnored, type ShippingRefusal, shippingRefusalWords, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
+import { type RealpathTable, fillRealpaths, type PathSpellingRequest, realpathRowFrom, type VerifiedPrefix, type AbsenceCause, type RealpathFault, fillPathSpellings, spellingWalkRoot, pathSpellingFrom, type PathSpellingTable, transientRefusalClause, type FilenameMatch, FsLookupCache, followedKindSync } from '@vibe-agent-toolkit/utils/io';
 
 import type { DeferredArtifacts } from './deferred-artifacts.js';
 import type { NotAdmittedLog } from './not-admitted.js';
@@ -220,9 +209,9 @@ export function linkTargets(resolved: Iterable<ResolvedLinkEntry>): PathSpelling
 }
 
 /**
- * The pass-1′ columns the judge reads. Fill both with {@link fillLinkFacts}.
+ * The pass-1′ columns the judge reads. Fill them with {@link fillLinkFacts}.
  *
- * ⚠️ **A missing row in either table THROWS**, by design (`pathSpellingFrom`,
+ * ⚠️ **A missing row in any table THROWS**, by design (`pathSpellingFrom`,
  * `realpathRowFrom`): a divergence between the filled set and the judged set is a
  * programming error, and a crash names it — where a silent recompute would only
  * make the run slower and a `null` degradation would answer wrongly. The
@@ -259,7 +248,15 @@ export interface LinkFactTables {
    * path.
    */
   realpaths: RealpathTable;
+  /**
+   * The shipping column: what each target in the project is ({@link Shipping}), and each file that links to one something
+   * is to be said of. Empty whenever {@link needsRealpathColumn} is false.
+   */
+  shipping: ReadonlyMap<string, Shipping>;
 }
+
+/** A folder, a file that may ship, or why a file may not. */
+export type Shipping = 'folder' | 'ships' | ShippingRefusal;
 
 /**
  * What the judge reads: the filled columns, plus the policy.
@@ -271,9 +268,8 @@ export interface LinkFactTables {
  *
  * ⚠️ **Withholding the handle does not make the judge I/O-free, and this type
  * must not be read as claiming it does.** The judge's own module imports
- * `isGitIgnored` directly, so {@link gitIgnoreSafetyIssue} still reaches
- * `spawnSync('git check-ignore')` without asking this bag for anything. See the
- * module docblock.
+ * `isGitIgnored` directly, so {@link gitIgnoreSafetyIssue} can still run git
+ * without asking this bag for anything. See the module docblock.
  */
 export interface JudgeLinkOptions extends LinkFactTables {
   /** Project root directory (for git-ignore checking) */
@@ -375,11 +371,11 @@ export function unreadableTargetsFrom(log: NotAdmittedLog): UnreadableTargets {
 export type LinkPolicyOptions = Omit<JudgeLinkOptions, keyof LinkFactTables>;
 
 /**
- * What {@link gitIgnoreSafetyIssue} reads: the policy plus the one filled column
+ * What {@link gitIgnoreSafetyIssue} reads: the policy plus the filled columns
  * it consumes. Spelled as its own type so the check's dependency on a *filled
  * table* is visible in its signature rather than buried in its body.
  */
-export type GitIgnoreCheckOptions = LinkPolicyOptions & Pick<LinkFactTables, 'realpaths'>;
+export type GitIgnoreCheckOptions = LinkPolicyOptions & Pick<LinkFactTables, 'realpaths' | 'shipping'>;
 
 /**
  * What the one-shot composition reads: the judge's options, minus the table it
@@ -488,13 +484,13 @@ export function needsRealpathColumn<
  *
  * @param resolved - Entries already carrying their resolutions
  * @param fsCache - Per-run lookup cache (one instance per validation run)
- * @param policy - The judge's policy, read only through {@link needsRealpathColumn}
- * @returns Both columns, filled over the same target set
+ * @param policy - The judge's policy
+ * @returns The columns, filled over the same target set
  */
 export async function fillLinkFacts(
   resolved: readonly ResolvedLinkEntry[],
   fsCache: FsLookupCache,
-  policy: { projectRoot?: string | undefined; skipGitIgnoreCheck?: boolean | undefined },
+  policy: { projectRoot?: string | undefined; skipGitIgnoreCheck?: boolean | undefined; gitTracker?: GitTracker | undefined },
 ): Promise<LinkFactTables> {
   const targets = linkTargets(resolved);
 
@@ -506,7 +502,40 @@ export async function fillLinkFacts(
   ]);
   if (policy.projectRoot !== undefined) refuseUnresolvedRoot(realpaths, policy.projectRoot);
 
-  return { spellings, realpaths };
+  return { spellings, realpaths, shipping: needsRealpathColumn(policy) ? shippingOf(resolved, realpaths, policy) : new Map() };
+}
+
+/**
+ * What each target in the project is, and each file that links to one something is to be said of: git is asked about all the
+ * targets together, then about those files.
+ */
+function shippingOf(
+  resolved: readonly ResolvedLinkEntry[],
+  realpaths: RealpathTable,
+  { projectRoot, gitTracker }: { projectRoot: string; gitTracker?: GitTracker | undefined },
+): Map<string, Shipping> {
+  const rows = new Map<string, Shipping>();
+  const ask = (paths: Iterable<string>): void => {
+    const files = [...new Set(paths)].filter((path) => !rows.has(path));
+    for (const [at, answer] of whetherEachShips(files, { projectRoot, namedBy: 'document', gitTracker }).entries()) {
+      rows.set(files[at] ?? '', 'why' in answer ? answer : 'ships');
+    }
+  };
+  const isFaulted = (target: string): boolean => realpathRowFrom(realpaths, target).fault !== null;
+  const inProject = linkTargets(resolved).filter(({ target }) => isWithinProjectFrom(realpaths, target, projectRoot));
+  const targets = new Set(inProject.map(({ target }) => target));
+  // Nothing ships from here, so a folder is asked about by the path as written alone.
+  for (const target of targets) if (!isFaulted(target) && isFolder(target, projectRoot)) rows.set(target, 'folder');
+  ask(targets);
+  ask(inProject.filter(({ target }) => rows.get(target) !== 'ships' || isFaulted(target)).map(({ referrer }) => referrer));
+  return rows;
+}
+
+/** A row of the shipping column. One that is missing was never filled, which is a defect. */
+function shippingRowFrom(shipping: LinkFactTables['shipping'], path: string): Shipping {
+  const row = shipping.get(path);
+  if (row === undefined) throw new Error(`No shipping row for "${path}". Fill it with fillLinkFacts() before judging.`);
+  return row;
 }
 
 /**
@@ -543,6 +572,7 @@ export function judgeOptionsFrom(
   return {
     spellings: tables.spellings,
     realpaths: tables.realpaths,
+    shipping: tables.shipping,
     ...(options?.projectRoot !== undefined && { projectRoot: options.projectRoot }),
     ...(options?.skipGitIgnoreCheck !== undefined && {
       skipGitIgnoreCheck: options.skipGitIgnoreCheck,
@@ -568,13 +598,8 @@ export function judgeOptionsFrom(
  * registry, frontmatter validation) call this directly; {@link validateLink} is
  * the ad-hoc entry point that resolves and fills for one link first.
  *
- * ⚠️ **It is still not I/O-free.** With `skipGitIgnoreCheck` unset and a
- * `projectRoot` set, every *existing* local target reaches
- * {@link gitIgnoreSafetyIssue}, which calls `isGitIgnored` — a `spawnSync` of
- * `git check-ignore` — whenever no {@link GitTracker} was supplied. Judging a
- * large corpus therefore still interleaves that one spawn per existing target;
- * it is the last unfilled column (ledger entry D9), and it is not addressed
- * here.
+ * ⚠️ **It is still not I/O-free**: {@link gitIgnoreSafetyIssue} can ask whether git
+ * ignores a folder, or a target the system would not show.
  *
  * @param entry - The link, its source file, and its one resolution
  * @param fragmentsByFile - Fragment index: file path → set of valid fragments (markdown slugs + HTML id/name)
@@ -965,16 +990,14 @@ export function deferredArtifactIssue(
  * gitignored target. Returns a ValidationIssue when this rule is violated,
  * null otherwise (including when checks are disabled or out of scope).
  *
- * **The containment test is a table read, not a syscall** — hence
+ * **The containment test and the shipping answer are table reads** — hence
  * {@link GitIgnoreCheckOptions} rather than {@link LinkPolicyOptions}. The gate
  * it opens on is {@link needsRealpathColumn}, the same predicate
- * {@link fillLinkFacts} uses to decide whether to populate that column: when it
- * is false this returns before touching `options.realpaths`, and the table it
- * would have read is legitimately empty.
+ * {@link fillLinkFacts} uses to decide whether to populate those columns: when it
+ * is false this returns before touching either, and the tables it would have
+ * read are legitimately empty.
  *
- * ⚠️ **It can still spawn.** With no {@link GitTracker} threaded in,
- * `isGitIgnored` runs `git check-ignore` per call — the one remaining unfilled
- * column (ledger entry D9).
+ * ⚠️ **It can still spawn**, for a folder or a target the system would not show.
  */
 export function gitIgnoreSafetyIssue(
   link: JudgedLink,
@@ -983,7 +1006,7 @@ export function gitIgnoreSafetyIssue(
   options: GitIgnoreCheckOptions | undefined,
 ): ValidationIssue | null {
   // Same predicate the fill asked, so the two can never disagree about whether
-  // `options.realpaths` holds the rows the next line reads.
+  // the tables hold the rows the next lines read.
   if (options === undefined || !needsRealpathColumn(options)) {
     return null;
   }
@@ -992,50 +1015,58 @@ export function gitIgnoreSafetyIssue(
     return null;
   }
 
-  // Prefer the O(1) active-set lookup on the shared GitTracker (no spawn) — the
-  // in-repo path, and the only cheap one.
-  //
-  // ⚠️ **The out-of-root path is not cheap, and this comment used to claim it
-  // was** ("safe for the rare out-of-project case", unmeasured). Measured
-  // on the D9 parity fixture: an out-of-root path costs **185–427 ms**
-  // against **12–28 ms** for every in-repo path — an order of magnitude, per
-  // path. `isIgnoredByActiveSet` delegates to `isIgnored` outside the project
-  // root, and `isIgnored`'s exit-128 recovery walk spawns `git check-ignore`
-  // once per ancestor up to `/`. The cost lives on that function's own docstring
-  // in `@vibe-agent-toolkit/utils` (`git-tracker.ts`); do not restate the
-  // mechanism here, and do not assert cheapness — asserting it is how the next
-  // reader skips the measurement.
-  //
-  // Correct either way, and mostly off the expensive path AT THIS SITE: the
-  // `isWithinProjectFrom` guard above already returned for an out-of-project
-  // `resolvedTarget`. `sourceFilePath` carries no such guard, so the first call
-  // below can still take it. Any lane feeding out-of-root paths in bulk keeps
-  // the per-path spawn.
-  //
-  // When no tracker is threaded in, fall back to isGitIgnored (one-off spawn).
-  const isIgnored = (path: string): boolean => options.gitTracker
-    ? options.gitTracker.isIgnoredByActiveSet(path)
-    : isGitIgnored(path, options.projectRoot);
-
-  // An ignored source can leak nothing, whatever its target is — asked before the
-  // target's resolution, so a refused target never draws a "check could not run"
-  // for a check whose answer was already "no leak".
-  if (isIgnored(sourceFilePath)) return null;
-
-  // Inside by its ancestor, but the OS declined (or failed) to resolve the
-  // target itself: where it really leads is unknown. FAIL-CLOSED: the lexical
-  // path is still asked, and a target git ignores AS WRITTEN is the leak itself
-  // (`LINK_TO_GITIGNORED`), never the overridable "not checked" finding — so an
-  // adopter who downgrades `LINK_TARGET_UNREADABLE` silences only the case no
-  // answer exists for (the written path is tracked, where a hop leads is not).
-  // Reported against this one link — never a reason to stop the run.
-  const targetIsIgnored = isIgnored(resolvedTarget);
   const { fault } = realpathRowFrom(options.realpaths, resolvedTarget);
-  if (fault !== null && !targetIsIgnored) {
-    return unresolvedTargetIssue(fault, link, sourceFilePath, resolvedTarget, options.projectRoot);
+  // An ignored source can leak nothing, whatever its target is.
+  const isSourceIgnored = (): boolean => {
+    const source = shippingRowFrom(options.shipping, sourceFilePath);
+    return typeof source === 'object' && isIgnored(source);
+  };
+
+  const row = shippingRowFrom(options.shipping, resolvedTarget);
+  if (row === 'folder') {
+    return isIgnoredFolder(resolvedTarget, options) && !isSourceIgnored() ? leakIssue(undefined, link, sourceFilePath, resolvedTarget, options) : null;
   }
 
-  if (!targetIsIgnored) return null;
+  const refusal = row === 'ships' ? undefined : row;
+  if ((refusal === undefined && fault === null) || isSourceIgnored()) return null;
+
+  // FAIL-CLOSED: a target git ignores is the leak itself (`LINK_TO_GITIGNORED`), whatever the OS says of where it leads,
+  // so an adopter who downgrades `LINK_TARGET_UNREADABLE` silences only a target nobody can answer for.
+  // Reported against this one link — never a reason to stop the run.
+  const isLeak = (refusal !== undefined && isIgnored(refusal)) || (refusal?.why === 'unreadable' && isGitIgnored(resolvedTarget, options.projectRoot));
+  return isLeak
+    ? leakIssue(refusal, link, sourceFilePath, resolvedTarget, options)
+    : uncheckedTargetIssue(fault, refusal, link, sourceFilePath, resolvedTarget, options.projectRoot);
+}
+
+/** Whether a link leads to a folder. One the system will not show is no folder here: `whetherEachShips` says what it is. */
+function isFolder(path: string, projectRoot: string): boolean {
+  try {
+    return followedKindSync(path, projectRoot) === 'directory';
+  } catch (error) {
+    linkResolutionFault(error);
+    return false;
+  }
+}
+
+/** Whether git ignores a folder, by the path as written. */
+function isIgnoredFolder(path: string, { gitTracker, projectRoot }: GitIgnoreCheckOptions & { projectRoot: string }): boolean {
+  return gitTracker === undefined ? isGitIgnored(path, projectRoot) : gitTracker.isIgnoredByActiveSet(path);
+}
+
+/** Whether git ignores the file, or a link on the way that nobody else then has. */
+function isIgnored({ why }: ShippingRefusal): boolean {
+  return why === 'ignored' || why === 'ignored-link';
+}
+
+/** The issue for a link to what git ignores: a leak, or the expected output of a declared build. */
+function leakIssue(
+  refusal: ShippingRefusal | undefined,
+  link: JudgedLink,
+  sourceFilePath: string,
+  resolvedTarget: string,
+  options: LinkPolicyOptions & { projectRoot: string },
+): ValidationIssue {
 
   // A files:-declared DEST that already exists on disk and is gitignored is
   // the expected post-build state of a materialized build artifact (gitignored
@@ -1059,9 +1090,10 @@ export function gitIgnoreSafetyIssue(
     );
   }
 
+  const reached = refusal?.link === undefined ? '' : `, which is ${shippingRefusalWords(refusal, options.projectRoot).is}`;
   return createRegistryIssue(
     'LINK_TO_GITIGNORED',
-    `Non-ignored file links to gitignored file: ${resolvedTarget}. Gitignored files are local-only and will not exist in the repository. Remove this link or unignore the target file.`,
+    `Non-ignored file links to gitignored file: ${resolvedTarget}${reached}. Gitignored files are local-only and will not exist in the repository. Remove this link, or link a file git tracks.`,
     linkExtras(link, sourceFilePath, options.projectRoot),
   );
 }
@@ -1074,10 +1106,7 @@ export function gitIgnoreSafetyIssue(
  * on), the existence/spelling fact out of `options.spellings`, and the
  * containment fact out of `options.realpaths`.
  *
- * It can still reach the filesystem, through {@link gitIgnoreSafetyIssue} —
- * `spawnSync('git check-ignore')` when no {@link GitTracker} was supplied. That
- * fact is not filled yet (ledger entry D9); do not describe this function as
- * free of I/O until it is.
+ * It can still run git, through {@link gitIgnoreSafetyIssue}, for a folder.
  */
 function validateLocalFileLink(
   entry: ResolvedLinkEntry,
@@ -1195,22 +1224,35 @@ function unreadableTargetIssue(
 }
 
 /**
- * The issue for a link target the walk found but the OS would not RESOLVE
- * (`EACCES`/`EPERM` on a hop of a link chain, a device fault): its errno and
- * class named, so the remedy can be aimed.
+ * The issue for a link target the walk found and that nobody can answer for: the OS would not
+ * RESOLVE it (`EACCES`/`EPERM` on a hop of a link chain, a device fault), its errno and class named so
+ * the remedy can be aimed, or git gave no answer about it. None for one that may not ship for another
+ * reason: this check is of ignored files, and packaging says the rest.
  *
  * 🔑 `LINK_TARGET_UNREADABLE`, the registry's word for "this target was not
  * checked", for the same reason {@link unreadableTargetIssue} uses it — the
  * realpath column's refusal is that same fact reached through a different
  * syscall, and a second code would be a second vocabulary for it.
  */
-function unresolvedTargetIssue(
-  fault: RealpathFault,
+function uncheckedTargetIssue(
+  fault: RealpathFault | null,
+  refusal: ShippingRefusal | undefined,
   link: JudgedLink,
   sourceFilePath: string,
   resolvedTarget: string,
   projectRoot: string,
-): ValidationIssue {
+): ValidationIssue | null {
+  if (fault === null) {
+    // Nothing is shipped here: git's silence matters only for what a link leads to in the project.
+    const isUnanswered = refusal?.why === 'no-answer' || refusal?.why === 'submodule';
+    if (refusal === undefined || !(refusal.why === 'unreadable' || (isUnanswered && refusal.link !== undefined && refusal.askGitIn !== undefined))) return null;
+    const { is, remedy } = shippingRefusalWords(refusal, projectRoot);
+    return createRegistryIssue(
+      'LINK_TARGET_UNREADABLE',
+      `Link target ${messagePath(resolvedTarget, projectRoot)} is ${is}. ${remedy}`,
+      linkExtras(link, sourceFilePath, projectRoot),
+    );
+  }
   return createRegistryIssue(
     'LINK_TARGET_UNREADABLE',
     `Link target ${messagePath(resolvedTarget, projectRoot)} was NOT checked for a gitignore leak: resolving where it really leads failed (${fault.errno}, ${fault.faultClass}). The file is there; where a link on its path points is unknown, so treat this as a gap in the run rather than as a clean result. Fix the permission or the device on that path, then validate again.`,

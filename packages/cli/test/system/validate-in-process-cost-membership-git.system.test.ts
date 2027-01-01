@@ -88,8 +88,8 @@ describe.skipIf(symlinkCapability() === null)('the membership read reads only wh
 // directory from the run's git spawn log (`VAT_GIT_SPAWNS`), and checked against the phase's
 // `git.calls`. `core.symlinks` is pinned both ways on every OS: Git for Windows reads an unset key
 // as `false`, which adds the index read of the links lane wherever that lane runs. The warm run
-// (store on) never runs it, so both values name the same spawns there; the storeless run does, and
-// is the arm that shows the pin reaches the run.
+// (store on) never runs that lane, so both values name the same spawns there; the storeless run
+// does, and is the arm that shows the pin reaches the run.
 //
 // The fixture declares a skill `files:` entry, so both phases discover the skills (the resources
 // phase registers the declared files as deferred artifacts): the one shape in which the two phases
@@ -150,8 +150,10 @@ function objectReaderSpawns(): NamedSpawn[] {
  *   (`ls-files -v`, assume-unchanged and skip-worktree) and its one LFS attribute pass
  *   (`check-attr --stdin -z filter`; no `cat-file`, since no entry is `filter=lfs`), all at the
  *   root; the members' one `git --version` (the extent key resolves the tree's members, and the
- *   object reader asks git's version once per process); then skill discovery's git-routed crawl of the include base, for the declared files.
- * - skills: nothing. Its discovery is the resources phase's crawl, held by the run.
+ *   object reader asks git's version once per process); then skill discovery's git-routed crawl of the include base, for the declared files; then the index
+ *   (`ls-files -s`, `GitTracker.lists`), once per run: a listed path may have been staged as a link or a submodule and hold an
+ *   ignored file now, which only the index says, and each link's target is judged by it.
+ * - skills: nothing. Its discovery is the resources phase's crawl, held by the run, and its `GitTracker` is the run's.
  *
  * The crawl's names are the root listing's under the base, but the run holds no root listing to
  * filter: the snapshot is another command (`add --all` into a temporary index, which drops a
@@ -165,11 +167,11 @@ function objectReaderSpawns(): NamedSpawn[] {
  * `ls-files` answers; the object reader's spawns ({@link objectReaderSpawns}), which size and
  * read only the member whose object changed, the store holding every other's size (`content.gitSized` and
  * `content.gitRead`, pinned below); then the write-time check that the tree did not move while the run read it (`treeStillKeyedBy`:
- * a fresh snapshot, flags and LFS attributes, never the first key's memo); then the skills crawl.
+ * a fresh snapshot, flags and LFS attributes, never the first key's memo); then the skills crawl and the index.
  *
  * Store off: the home `GitTracker`'s listing, the links lane (`core.symlinks`, and the index under
- * `false` only), the prune listing, at the root, and the crawl; then `skills validate`'s shared
- * `GitTracker` at the root.
+ * `false` only), the prune listing, at the root, and the crawl; then the index, unless the links lane read it: the tracker
+ * holds the one reading.
  *
  * @param store - Warm with the store on, or the store off
  * @param symlinks - The pinned `core.symlinks`
@@ -183,8 +185,9 @@ function expectedGitSpawns(store: 'warm' | 'edited' | 'off', symlinks: boolean):
     { via: 'runGit', args: ['ls-files', '-v', '-z'], cwd: '.' },
     { via: 'runGit', args: ['check-attr', '--stdin', '-z', 'filter'], cwd: '.' },
   ];
+  const index: NamedSpawn = { via: 'runGit', args: ['ls-files', '-s', '-z'], cwd: '.' };
   const version: NamedSpawn = { via: 'runGit', args: ['--version'], cwd: '.' };
-  if (store === 'warm') return { resources: [...treeKey, version, crawl], skills: [] };
+  if (store === 'warm') return { resources: [...treeKey, version, crawl, index], skills: [] };
   if (store === 'edited') {
     return {
       resources: [
@@ -195,6 +198,7 @@ function expectedGitSpawns(store: 'warm' | 'edited' | 'off', symlinks: boolean):
         ...objectReaderSpawns(),
         ...treeKey,
         crawl,
+        index,
       ],
       skills: [],
     };
@@ -203,11 +207,12 @@ function expectedGitSpawns(store: 'warm' | 'edited' | 'off', symlinks: boolean):
     resources: [
       tracker,
       { via: 'runGit', args: ['config', '--type=bool', '--get', 'core.symlinks'], cwd: '.' },
-      ...(symlinks ? [] : [{ via: 'runGit', args: ['ls-files', '-s', '-z'], cwd: '.' } as const]),
+      ...(symlinks ? [] : [index]),
       { via: 'runGit', args: ['ls-files', '-z', '--others', '--exclude-standard', '--ignored', '--directory'], cwd: '.' },
       crawl,
+      ...(symlinks ? [index] : []),
     ],
-    skills: [tracker],
+    skills: [],
   };
 }
 
@@ -268,5 +273,20 @@ describe('git spawns per phase, each named', () => {
       const resources = gitObjectAsks(run).phases['resources'];
       expect({ sized: resources?.['content.gitSized'], read: resources?.['content.gitRead'] }, `${store}: the objects asked`).toEqual(objects);
     }
+  });
+});
+
+describe('the index read for the links of a folder below the top of its repository', () => {
+  it('reads that folder alone, though the audit has a tracker of the whole repository', async () => {
+    const top = writeCommittedCorpus(context.createTempDir(), {
+      'above.md': '# Above\n',
+      'sub/vibe-agent-toolkit.config.yaml': 'skills:\n  include:\n    - "skills/**/SKILL.md"\n',
+      'sub/skills/one/SKILL.md': '---\nname: one\ndescription: Turns a list of numbers into a table when asked for one.\n---\n\n# One\n',
+    });
+    runGitOrThrow(['config', 'core.symlinks', 'false'], { cwd: top });
+    const { result, processes } = await runWithGitSpawns(context, safePath.join(top, 'sub'), ['audit', '.'], { cacheDir: context.createTempDir(), storeOff: false });
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const reads = processes.flatMap(({ spawns }) => spawns.spawns).filter(({ args }) => args[0] === 'ls-files' && args.includes('-s'));
+    expect(reads.map(({ cwd }) => toForwardSlash(safePath.relative(normalizePath(top, { within: top }), normalizePath(cwd, { within: top }))))).toEqual(['sub']);
   });
 });

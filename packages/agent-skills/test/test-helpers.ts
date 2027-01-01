@@ -145,6 +145,7 @@ export function validateForPackagingInRun(
     validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, context === 'source' ? context : new PackagedOutput(path.dirname(skillPath), registries.dispatcher, new Map()), {
       unreadable: 'refuse',
       outputs: [],
+      skillFile: 'ships',
       checkUnreferencedFiles: false,
       ...shared,
       registries,

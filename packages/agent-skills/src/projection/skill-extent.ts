@@ -34,7 +34,8 @@
  * | `directory-target` *membership* | **expressible** — a refusal rule over `kinds: ['directory']`, which reads `resources.kind`; a path glob cannot express it, because a directory's path is shaped like a file's |
  * | the REASON of those four exclusions | **expressible** — each refusal rule carries a `label`, and the first-match-wins order is `classifyExclusion`'s own branch order, so the refusal reports `SKILL_REFUSED_DIRECTORY_TARGET` where the walker reports `directory-target`. Pinned by the corpus shadow's reason-mismatch bucket, not asserted here |
  * | `deferredArtifacts` (`files:`) | **not expressible** — its three-way classification is keyed on filesystem existence and on gitignore, and the closure does no I/O by construction. Only the ONE fact `admitPaths` needs — which sources are explicit, non-glob agent-instruction files — is a pure function of the config, which is why that much survives the translation |
- * | `gitignored` | **expressible, CONDITIONALLY** — a COLUMN match, not an oracle: `resource_realizations.gitignored` is a first-class boolean the registry crawl fills, and `ExtentRefusalRule.flags` reads boolean columns. Carried as `{ gitignored: true, exists: true }` — a CONJUNCTION, because `classifyGitignored` is existence-gated — and emitted only when the population has a `GitTracker`, since without one the column is `false` on every row. ⚠️ Two bounds: the WALKER needs no tracker (it spawns `git check-ignore`), so the arms diverge in the no-tracker state; and `classifyGitignoredTarget` turns a gitignored `files:` DEST into a `deferred` verdict rather than a refusal, which no declaration can say (`admitPaths` would make it a member) |
+ * | `gitignored` | **expressible, CONDITIONALLY** — a COLUMN match, not an oracle: `resource_realizations.gitignored` is a first-class boolean the registry crawl fills, and `ExtentRefusalRule.flags` reads boolean columns. Carried as `{ gitignored: true, exists: true }` — a CONJUNCTION, because `classifyShipping` is existence-gated — and emitted only when the population has a `GitTracker`, since without one the column is `false` on every row. ⚠️ Two bounds: the WALKER needs no tracker (it spawns `git check-ignore`), so the arms diverge in the no-tracker state; and the walk turns a gitignored `files:` DEST into a `deferred` verdict rather than a refusal, which no declaration can say (`admitPaths` would make it a member) |
+ * | a link the walker refuses for where it leads (`outside-project` or `gitignored` through a symbolic link) | **not expressible** — which repository holds a link and what it leads to is asked of git and the filesystem (`whetherShips`), and no column records the answer |
  * | `skill-definition` | **expressible**, as two halves that were always two verdicts under one `if`. The cross-skill half is an ordinary `basenames: ['SKILL.md']` rule, sitting between the agent-instruction rule and the globs exactly where `classifyExclusion` puts it. The self-link half is the walker's `{ kind: 'skipped' }`, and it is not a rule: the PRIMITIVE now skips a reference resolving to `closureFrom`, because the root is a member by declaration in any closure — see `closure-extent.ts`'s `hopFor`. ⚠️ The walker compares the basename with `===`; `basenames` folds case, so `Skill.md` diverges — see {@link SKILL_DEFINITION_BASENAME} |
  * | `outside-project` | **expressible as a REASON, not as a full row** — and it never needed an oracle: `relativize` states every path against the root, and one the root does not contain comes back `..`-prefixed. It was a LABELLING gap, not a knowledge gap; the closure knew, and reported `CLOSURE_REFERENCE_UNRESOLVED`, which is true and useless. It is now `CLOSURE_REFERENCE_OUTSIDE_ROOT`, naming the same target the walker's row names. ⚠️ `targetExists` stays null: the walker `stat`s the escaping path, a projection populated from one root observes nothing outside it |
  * | `missing-target` | **not expressible** — and NOT for the reason the column suggests. `exists` is a real column and `flags` reads it, but no rule can ever fire on it here: a path that is not on disk is never ENUMERATED, so it has no realization for a candidate to be, and the reference resolves to nothing long before the cascade runs. The producer is structurally blind, so the matcher is dead. The fact is still reported — as `CLOSURE_REFERENCE_UNRESOLVED` — but that code conflates "absent" with "present and not enumerated by any contributor", and only a filesystem probe separates them |
@@ -199,7 +200,7 @@ type DeclaredExcludeRule =
  * than a count is the definition: every `SKILL_REFUSED_*` constant below is a
  * member, so adding a branch adds a member without falsifying this line. (The
  * branches come from three classifiers, not one: `classifyExclusion`,
- * `classifyPathKind` and `classifyGitignored` — each label's own doc line names
+ * `classifyPathKind` and `classifyShipping` — each label's own doc line names
  * which.)
  *
  * SCREAMING_SNAKE because they land in `realization_conditions.code`, whose two
@@ -237,7 +238,7 @@ export const SKILL_REFUSED_PATTERN_MATCHED = 'SKILL_REFUSED_PATTERN_MATCHED';
  */
 export const SKILL_REFUSED_SKILL_DEFINITION = 'SKILL_REFUSED_SKILL_DEFINITION';
 
-/** `classifyGitignored`'s `gitignored`, existence-gated exactly as that branch is. */
+/** `classifyShipping`'s `gitignored`, existence-gated exactly as that branch is. */
 export const SKILL_REFUSED_GITIGNORED = 'SKILL_REFUSED_GITIGNORED';
 
 /**
@@ -260,7 +261,7 @@ const SKILL_DEFINITION_BASENAME = 'SKILL.md';
 /**
  * The realization columns {@link SKILL_REFUSED_GITIGNORED} refuses on.
  *
- * A CONJUNCTION, and both halves are load-bearing: `classifyGitignored` returns
+ * A CONJUNCTION, and both halves are load-bearing: `classifyShipping` returns
  * early on `!facts.exists` because neither ignore oracle can be trusted about a
  * path that is not there (a `GitTracker`'s active set holds only existing paths,
  * so every typo'd link would read as "absent, therefore ignored"). Read
@@ -304,7 +305,7 @@ const GITIGNORED_FLAGS: Readonly<Record<string, boolean>> = { gitignored: true, 
  *    that silence for every closure by skipping a reference to `closureFrom`.
  * 5. **one rule per `excludeReferencesFromBundle` rule**, in declared order —
  *    see below.
- * 6. **`gitignored ∧ exists`** — LAST, matching `classifyGitignored`'s position
+ * 6. **`gitignored ∧ exists`** — LAST, matching `classifyShipping`'s position
  *    at the end of the cascade, and present only when the population can answer
  *    the question at all. `resource_realizations.gitignored` is filled by
  *    `FilesystemExtentContributor` only when the population was given a
@@ -315,7 +316,7 @@ const GITIGNORED_FLAGS: Readonly<Record<string, boolean>> = { gitignored: true, 
  * ⚠️ **The gitignore rule is where the two arms stop being symmetric in the
  * no-tracker state, and that is a fact about the WALKER.**
  * `walkLinkGraph`'s branch needs no tracker: with none it spawns `git
- * check-ignore` per target (`readGitignored`), so it refuses ignored targets
+ * check-ignore` per document (`askShipping`), so it refuses ignored targets
  * anyway. The closure's only gitignore input is a column a tracker-less
  * population never fills, so the two agree in that state only on a corpus with
  * no gitignored link target.

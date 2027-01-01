@@ -67,7 +67,7 @@ interface FrontmatterLinkEntry {
  * Validate every URI-family frontmatter value against the file system.
  *
  * Uses the same fill/judge shape as the rest of link validation — classify and
- * resolve every capture (collecting external URLs as it goes), fill both judge
+ * resolve every capture (collecting external URLs as it goes), fill the judge's
  * columns, then judge synchronously — but at a **narrower scope: one fill per
  * file, not one per corpus.** The registry lane fills once for every link in the
  * whole corpus; this function is `await`ed inside a per-resource loop in
@@ -75,9 +75,8 @@ interface FrontmatterLinkEntry {
  * being validated. The shared `fsCache` keeps repeated directories and repeated
  * paths from costing repeated `readdir`s and `realpath`s across those per-file
  * fills — the project root in particular is canonicalized once for the whole run
- * rather than once per file — but the fills themselves are not batched, and the
- * judge still carries the per-link `git check-ignore` cost documented on
- * `judgeLink`.
+ * rather than once per file — but the fills themselves are not batched: git is
+ * asked once per file that links to something no listing holds.
  *
  * Issue order and `externalUrls` order both follow capture order, exactly as the
  * single-pass version did.

@@ -1,7 +1,7 @@
 /**
  * Tree-copy stream for plugin build.
  *
- * Copies everything under <sourceDir> to <destDir>, except:
+ * {@link planPluginCopy} decides what of <sourceDir> ships, and {@link copyPlannedPlugin} copies it. Everything does, except:
  *   - .claude-plugin/ (owned by plugin.json merge-write)
  *   - agent-instruction files at any depth, in ANY case (CLAUDE.md, Claude.md,
  *     agents.md, …) — a case-insensitive filesystem resolves every spelling to
@@ -13,7 +13,9 @@
  * routes: a FILE symlink whose target this copy ships is copied by content and
  * reported; one that leaves the source, does not resolve, names a directory,
  * or names a file the copy leaves out stops the copy by name
- * ({@link PluginSymlinkRefusedError}) before the first byte lands.
+ * ({@link PluginSymlinkRefusedError}) before the first byte lands. Every file is
+ * then judged as anything VAT ships is (`shippingRefusals`): a tracked folder that
+ * a link has replaced is listed by git as if its files were still there.
  *
  * Respects .gitignore via crawlDirectory (respectGitignore: true, the default).
  * Returns counts keyed to the spec's YAML summary extension.
@@ -22,18 +24,20 @@
 
 import { AGENT_INSTRUCTION_FILE_PATTERNS, toAnyDepthGlobs } from '@vibe-agent-toolkit/agent-skills';
 import { assertUnresolvableLink, everywhere, forEachInOrder, type FsFaultContext, isGlob, mapConcurrentFailingInOrder, safePath, toForwardSlash, VatError, withFsFault } from '@vibe-agent-toolkit/utils';
-import { crawlDirectory, crawlPathFilter } from '@vibe-agent-toolkit/utils/crawl';
+import { crawlDirectory, crawlPathFilter, type CrawlOptions } from '@vibe-agent-toolkit/utils/crawl';
 import { gitFindRoot } from '@vibe-agent-toolkit/utils/git';
 import { lstat, readdir, requireFollowedStat, realpathNative, pathPresent } from '@vibe-agent-toolkit/utils/io';
 import picomatch from 'picomatch';
 
 import { PLUGIN_SYMLINK_REFUSED_CODE } from '../../../utils/command-error-codes.js';
 import { copyFileIntoMarketplace } from '../../../utils/marketplace-io.js';
+import { type ShippedInput, shippingRefusals } from '../../../utils/shipped-input.js';
 import { isWithin } from '../../audit/distributed-tree.js';
 
-export interface TreeCopyOptions {
+export interface PluginCopyOptions {
   sourceDir: string;
-  destDir: string;
+  /** The folder of the config that names the plugin. */
+  projectRoot: string;
   /**
    * Names of `skills/<dir>` entries that ANOTHER build phase produces, and which
    * this verbatim copy must therefore leave alone.
@@ -46,7 +50,7 @@ export interface TreeCopyOptions {
    * dir, the parent of a nested skill) has no other producer, so excluding it here
    * would drop it from the bundle entirely.
    */
-  excludeSkillDirs?: string[];
+  excludeSkillDirs?: readonly string[];
   /**
    * Project-specific patterns (relative to `sourceDir`) to leave out of the
    * bundle — the `exclude:` knob on the marketplace plugin entry.
@@ -59,7 +63,7 @@ export interface TreeCopyOptions {
    * {@link expandExcludePattern}. A pattern that matches nothing comes back in
    * {@link TreeCopyResult.unusedExcludePatterns}; it is never silently ignored.
    */
-  exclude?: string[];
+  exclude?: readonly string[];
   /**
    * Sink for notices about INPUTS this copy ignored — currently only a
    * per-plugin `marketplace.json`, which VAT generates at the marketplace level.
@@ -109,6 +113,17 @@ export interface TreeCopyResult {
    * them: never an ignored file, or one `exclude:` names.
    */
   untrackedLeftOut: string[];
+}
+
+/** What a plugin copy will do, and why it may not. */
+export interface PluginCopyPlan {
+  /** Its links that no bundle can ship. */
+  readonly badLinks: PluginSymlinkRefusedError | undefined;
+  /** Why each file that may not ship may not, by its path. */
+  readonly refused: ReadonlyMap<string, string>;
+  /** In copy order: each file, and its name in the bundle. */
+  readonly files: readonly { readonly source: ShippedInput; readonly rel: string }[];
+  readonly found: Pick<TreeCopyResult, 'unusedExcludePatterns' | 'symlinksCopied' | 'untrackedLeftOut'>;
 }
 
 /** Why one symlink in the plugin source cannot be shipped. */
@@ -203,6 +218,9 @@ const EXCLUDE_PATTERNS = [
   '.claude-plugin/**',
   ...toAnyDepthGlobs(AGENT_INSTRUCTION_FILE_PATTERNS),
 ];
+
+/** What a plugin's folder holds under a name its readers look for: a link there is told what to put in its place. */
+const BY_DEFAULT_NAME: ReadonlySet<string> = new Set(['README.md', 'CHANGELOG.md']);
 
 /**
  * picomatch options for caller `exclude:` patterns.
@@ -381,8 +399,8 @@ async function sweepSymlinks(
 }
 
 /**
- * Judge one symlink: the one shape that ships (`'file'`, in-tree, copied by
- * content) or the refusal that stops the copy.
+ * Judge one symlink: undefined for the one shape that ships (in-tree, copied by
+ * content), or the refusal that stops the copy.
  *
  * `shipped` is the set of root-relative REGULAR files this copy will land —
  * after the crawl's membership (built-in exclusions, gitignore, tracking) and
@@ -400,7 +418,7 @@ async function classifySymlink(
   sourceDir: string,
   realSource: string,
   shipped: ReadonlySet<string>,
-): Promise<RefusedSymlink | 'file'> {
+): Promise<RefusedSymlink | undefined> {
   let real: string;
   try {
     // The chain is read beneath the plugin source first: a link to a network path is refused (a
@@ -422,7 +440,7 @@ async function classifySymlink(
   const targetStat = await withFsFault({ side: 'source', origin: 'content', action: 'examine the symbolic link target', path: real }, () => requireFollowedStat(real, realSource));
   if (targetStat.isDirectory()) return { path: link.rel, reason: 'directory' };
   const target = toForwardSlash(safePath.relative(realSource, real));
-  return shipped.has(target) ? 'file' : { path: link.rel, reason: 'target-excluded', target };
+  return shipped.has(target) ? undefined : { path: link.rel, reason: 'target-excluded', target };
 }
 
 /**
@@ -443,41 +461,35 @@ async function judgeSymlinks(
   const verdicts = await mapConcurrentFailingInOrder(sorted, (link) => classifySymlink(link, sourceDir, realSource, shipped));
   for (const [index, link] of sorted.entries()) {
     const verdict = verdicts[index];
-    if (verdict === 'file') {
-      copyable.push(link);
-    } else if (verdict !== undefined) {
-      refused.push(verdict);
-    }
+    if (verdict === undefined) copyable.push(link);
+    else refused.push(verdict);
   }
   return { copyable, refused };
 }
 
-/** See {@link TreeCopyResult.untrackedLeftOut}. `matchers` are its own: a hit here is no file the copy left out. */
-function untrackedLeftOut(sourceDir: string, tracked: readonly string[], onDisk: readonly string[], matchers: ExcludeMatcher[]): string[] {
+/** See {@link TreeCopyResult.untrackedLeftOut}. It compiles `exclude` for itself: a hit here is no file the copy left out. */
+async function untrackedLeftOut(everyFile: Omit<CrawlOptions, 'unreadable'> & { readonly baseDir: string }, tracked: readonly string[], exclude: readonly string[]): Promise<string[]> {
+  // Outside a repository the copy took every file. A directory git cannot list holds no tracked file the copy missed.
+  if (gitFindRoot(everyFile.baseDir) === null) return [];
+  const onDisk = await crawlDirectory({ ...everyFile, includeUntracked: true, unreadable: { degrade: () => undefined } });
+  const matchers = buildExcludeMatchers(exclude);
   const known = new Set(tracked);
-  const untracked = onDisk.filter((file) => !known.has(file)).map((file) => toForwardSlash(safePath.relative(sourceDir, file)));
-  return untracked
+  return onDisk
+    .filter((file) => !known.has(file))
+    .map((file) => toForwardSlash(safePath.relative(everyFile.baseDir, file)))
     .filter((rel) => !isExcludedByCaller(rel, matchers))
     .sort((a, b) => a.localeCompare(b));
 }
 
-export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopyResult> {
-  const { sourceDir, destDir, excludeSkillDirs = [], exclude: callerExclude = [], warn } = options;
-  const result: TreeCopyResult = {
-    commandsCopied: 0,
-    hooksCopied: 0,
-    agentsCopied: 0,
-    mcpCopied: 0,
-    filesCopied: 0,
-    unusedExcludePatterns: [],
-    symlinksCopied: [],
-    untrackedLeftOut: [],
-  };
+/** Decide what of a plugin's folder ships. Nothing is written, and what may not ship is in the plan, not thrown. */
+export async function planPluginCopy(options: PluginCopyOptions): Promise<PluginCopyPlan> {
+  const { sourceDir, projectRoot, excludeSkillDirs = [], exclude: callerExclude = [], warn } = options;
 
   // The plugin source is the tree this copy reads: every probe passes it as `within`, and a probe
   // the OS refuses is the source's fault, never "nothing to copy".
   if (!pathPresent(sourceDir, { follow: sourceDir }, everywhere('source'), 'probe')) {
-    return result;
+    // No folder: every pattern declared for it matched nothing.
+    return { badLinks: undefined, refused: new Map(), files: [], found: { unusedExcludePatterns: [...callerExclude], symlinksCopied: [], untrackedLeftOut: [] } };
   }
 
   const authorMarketplaceJson = safePath.join(sourceDir, '.claude-plugin', 'marketplace.json');
@@ -502,7 +514,7 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
   // Only the walk route lists directories; inside a repository `git ls-files`
   // answers and a refusal surfaces on the file copy instead.
   const everyFile = { outputs: [], baseDir: sourceDir, include: ['**/*'], exclude, absolute: true, filesOnly: true, respectGitignore: true };
-  const files = await crawlDirectory({
+  const crawled = await crawlDirectory({
     ...everyFile,
     unreadable: {
       refuse: {
@@ -529,7 +541,7 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
   // dangling one after earlier files had already landed. Collect first, judge,
   // then copy — the same shape as the listing refusal above, so a build that
   // fails on a symlink leaves no half-written bundle either.
-  const { regular, links: crawledLinks } = await partitionByLstat(sourceDir, files);
+  const { regular, links: crawledLinks } = await partitionByLstat(sourceDir, crawled);
   const links = gitFindRoot(sourceDir) === null
     ? [...crawledLinks, ...(await sweepSymlinks(sourceDir, crawlPathFilter(['**/*'], exclude)))]
     : crawledLinks;
@@ -544,38 +556,40 @@ export async function treeCopyPlugin(options: TreeCopyOptions): Promise<TreeCopy
     links.filter(notExcludedByCaller),
     new Set(shippedRegular.map((entry) => entry.rel)),
   );
-  if (refused.length > 0) {
-    throw new PluginSymlinkRefusedError(refused);
-  }
+  const inputOf = ({ abs, rel }: SourceEntry): ShippedInput => ({ path: abs, projectRoot, namedBy: BY_DEFAULT_NAME.has(rel) ? 'fixed' : 'plugin' });
+  const files = [...shippedRegular, ...copyable].map((entry) => ({ rel: entry.rel, source: inputOf(entry) }));
+  const badByDefaultName = refused.flatMap(({ path }) => (BY_DEFAULT_NAME.has(path) ? [inputOf({ abs: safePath.join(sourceDir, path), rel: path })] : []));
 
+  return {
+    badLinks: refused.length > 0 ? new PluginSymlinkRefusedError(refused) : undefined,
+    refused: shippingRefusals([...files.map(({ source }) => source), ...badByDefaultName]),
+    files,
+    found: {
+      symlinksCopied: copyable.map((entry) => entry.rel),
+      // A typo'd or wrong-shaped exclude pattern used to be perfectly silent: the
+      // knob no-oped and the junk shipped anyway. Zero matches is the only evidence
+      // the author can get, so it always leaves this function — as DATA, on the one
+      // channel the caller can count, not as a log line beside `warnings: 0`.
+      unusedExcludePatterns: excludeMatchers.filter((matcher) => matcher.hits === 0).map((matcher) => matcher.pattern),
+      untrackedLeftOut: await untrackedLeftOut(everyFile, crawled, callerExclude),
+    },
+  };
+}
+
+/** Copy what {@link planPluginCopy} found into the plugin's folder of the marketplace tree. The caller has refused a plan that names a refusal. */
+export async function copyPlannedPlugin({ files, found }: PluginCopyPlan, destDir: string): Promise<TreeCopyResult> {
+  const result: TreeCopyResult = { commandsCopied: 0, hooksCopied: 0, agentsCopied: 0, mcpCopied: 0, filesCopied: 0, ...found };
   // In order: bundle writes, where the first failed copy is the one reported.
-  await forEachInOrder([...shippedRegular, ...copyable], async (entry) => {
-    // `copyFile` follows a symlink, which is the point for the in-tree file
-    // links that reach here: the bundle carries the target's bytes. The plugin
-    // file is read first (INPUT_UNREADABLE), then the bundle written (RUN_INCOMPLETE).
-    await copyFileIntoMarketplace(entry.abs, { root: destDir, relative: entry.rel }, `plugin file ${entry.rel}`, `${entry.rel} into the plugin bundle`);
+  await forEachInOrder(files, async ({ source, rel }) => {
+    // A link's file lands under the link's name. The plugin file is read first (INPUT_UNREADABLE),
+    // then the bundle written (RUN_INCOMPLETE).
+    await copyFileIntoMarketplace(source, { root: destDir, relative: rel }, `plugin file ${rel}`, `${rel} into the plugin bundle`);
     result.filesCopied += 1;
 
-    const bucket = classifyRelative(entry.rel);
+    const bucket = classifyRelative(rel);
     if (bucket) {
       result[bucket] += 1;
     }
   });
-  result.symlinksCopied = copyable.map((entry) => entry.rel);
-
-  // A typo'd or wrong-shaped exclude pattern used to be perfectly silent: the
-  // knob no-oped and the junk shipped anyway. Zero matches is the only evidence
-  // the author can get, so it always leaves this function — as DATA, on the one
-  // channel the caller can count, not as a log line beside `warnings: 0`.
-  result.unusedExcludePatterns = excludeMatchers
-    .filter((matcher) => matcher.hits === 0)
-    .map((matcher) => matcher.pattern);
-
-  // Outside a repository the copy took every file. A directory git cannot list holds no tracked file the copy missed.
-  if (gitFindRoot(sourceDir) !== null) {
-    const onDisk = await crawlDirectory({ ...everyFile, includeUntracked: true, unreadable: { degrade: () => undefined } });
-    result.untrackedLeftOut = untrackedLeftOut(sourceDir, files, onDisk, buildExcludeMatchers(callerExclude));
-  }
-
   return result;
 }

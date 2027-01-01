@@ -1,9 +1,9 @@
 // Test file — all file operations are in temp directories, duplicated strings acceptable
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 
 import { safePath } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, normalizedTmpdir } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, mkdirSyncReal, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { composePublishTree, type ComposeOptions } from '../../../../src/commands/claude/marketplace/publish-tree.js';
@@ -60,6 +60,8 @@ async function deriveVersionFor(
   });
 }
 
+const LINKS = symlinkCapability();
+
 describe('publish-tree', () => {
   const tempDirs: string[] = [];
 
@@ -103,6 +105,21 @@ describe('publish-tree', () => {
     // Release notes still flow to the commit body via changelogDelta.
     expect(result.changelogDelta).toContain('### Added');
     expect(result.changelogDelta).toContain('- Feature');
+  });
+
+  it.skipIf(LINKS === null)('names each file that is a link out of the project at once, before it copies the build', async () => {
+    if (LINKS === null) return;
+    const base = makeTempDir(tempDirs);
+    const outputDir = makeTempDir(tempDirs);
+    const configDir = safePath.join(base, 'project');
+    const marketplaceName = seedMarketplaceBuild(configDir);
+    writeFileSync(safePath.join(base, 'away.md'), 'made-up-secret');
+    for (const name of ['r.md', 'c.md', 'l.md']) createSymlink(LINKS, '../away.md', safePath.join(configDir, name), 'file');
+
+    const error: unknown = await composePublishTree({ marketplaceName, configDir, outputDir, readme: { sourcePath: 'r.md' }, changelog: { sourcePath: 'c.md' }, license: { type: 'file', filePath: 'l.md' } }).catch((thrown: unknown) => thrown);
+    expect(refusalCodeOf(error)).toBe('INPUT_UNREADABLE');
+    expect((error as Error).message.split(' is reached by a symbolic link that leads outside the project').slice(0, -1).map((before) => before.split(/\s/).at(-1))).toEqual(['c.md', 'r.md', 'l.md']);
+    expect(readdirSync(outputDir)).toEqual([]);
   });
 
   it('should fail when build output does not exist', async () => {

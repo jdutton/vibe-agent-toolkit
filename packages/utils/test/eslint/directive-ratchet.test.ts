@@ -84,6 +84,9 @@ const CEILINGS: Readonly<Record<string, number>> = {
   'security/detect-non-literal-regexp': 16,
   'security/detect-possible-timing-attacks': 1,
   'security/detect-unsafe-regex': 8,
+  // Four copies of what VAT itself built, judged as it was built: the package's tree (`skill-packager.ts`), a pool skill
+  // (`plugin/build.ts`), the marketplace (`publish-tree.ts`) and the publish tree (`git-publish.ts`).
+  'ship/judged-copies-only': 4,
   'sonarjs/cognitive-complexity': 1,
   'sonarjs/disabled-auto-escaping': 1,
   'sonarjs/no-alphabetical-sort': 1,

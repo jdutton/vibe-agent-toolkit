@@ -33,14 +33,9 @@ export async function getOrCreateGitTracker(gitRoot: string): Promise<GitTracker
  * The {@link GitTrackerSource} both CLI inventory lanes hand to the extractors,
  * backed by the cache above.
  *
- * `walkLinkGraph` asks "is this link target gitignored?" once per distinct
- * target, and with no tracker each question is a `git check-ignore` subprocess.
- * Deep-frame stack attribution of a `vat audit` run over a 1,484-document
- * adopter monorepo put **786 of 786** such spawns in this one lane — the
- * inventory extractors were the only `walkLinkGraph` call site passing no
- * tracker — at 9,242 ms of a 16,295 ms command. One `GitTracker.initialize()`
- * plus the same 785 `isIgnoredByActiveSet` lookups cost 147 ms + 1 ms and
- * disagreed with the subprocess on nothing.
+ * `walkLinkGraph` asks whether a document's link targets may ship, once per
+ * document, and with no tracker each question is a `git check-ignore` subprocess.
+ * A tracker's one listing answers for every target git lists.
  *
  * ## Why it takes a project root and answers with a GIT root
  *
@@ -101,8 +96,7 @@ export const gitTrackerForProjectRoot: GitTrackerSource = (projectRoot) => {
   // degrade policy it is handed — so nothing environmental can throw from here.
   // A throw is a defect, and the `catch { return undefined }` that used to sit
   // here turned it into "no tracker": every gitignore question then fell back
-  // to a `git check-ignore` subprocess per file, silently, in the one lane
-  // measured at 786 of 786 such spawns.
+  // to `git check-ignore` subprocesses, silently.
   return getOrCreateGitTracker(gitRoot);
 };
 

@@ -613,7 +613,7 @@ interface Corpus {
   readonly base: ProjectionBase;
   /** Skill name → the `resolution_contexts.contextId` its extent got. */
   readonly extentIdByName: ReadonlyMap<string, string>;
-  /** Shared git oracle — the walker spawns `git check-ignore` per path without one. */
+  /** Shared git oracle — the walker spawns `git check-ignore` per document without one. */
   readonly gitTracker: GitTracker;
   /**
    * What each arm's *preparation* cost, in ms.

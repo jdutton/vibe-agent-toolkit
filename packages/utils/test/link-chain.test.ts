@@ -59,7 +59,7 @@ const FLAVORS: readonly PathFlavor[] = ['posix', 'win32'];
 describe('walkLinkChain', () => {
   it.each(FLAVORS)('resolves a chain of links that stays inside to its real path (%s)', (flavor) => {
     const verdict = walk(flavor, { docs: 'dir', 'docs/a.md': 'file', alias: '-> docs', 'x.md': '-> alias/a.md' }, 'x.md');
-    expect(verdict).toEqual({ kind: 'resolved', path: `${ROOTS[flavor]}/docs/a.md`, final: 'file' });
+    expect(verdict).toEqual({ kind: 'resolved', path: `${ROOTS[flavor]}/docs/a.md`, final: 'file', links: [`${ROOTS[flavor]}/x.md`, `${ROOTS[flavor]}/alias`] });
   });
 
   it.each([String.raw`\\attacker\share`, String.raw`\\?\UNC\attacker\share`, String.raw`\\.\pipe\x`, '//attacker/share'])('refuses a network text %s under win32, in both rules', (text) => {
@@ -90,7 +90,7 @@ describe('walkLinkChain', () => {
     const tree = { '//fileserver/team/repo': 'dir', '//fileserver/team/repo/a.md': 'file', '//fileserver/team/repo/l': String.raw`-> \\attacker\share` };
     const probe = probeOf(tree, 'win32');
     const rule = { flavor: 'win32', root: String.raw`\\fileserver\team\repo`, outside: 'refuse' } as const;
-    expect(walkLinkChain(String.raw`\\fileserver\team\repo\a.md`, rule, probe)).toEqual({ kind: 'resolved', path: '//fileserver/team/repo/a.md', final: 'file' });
+    expect(walkLinkChain(String.raw`\\fileserver\team\repo\a.md`, rule, probe)).toEqual({ kind: 'resolved', path: '//fileserver/team/repo/a.md', final: 'file', links: [] });
     expect(walkLinkChain(String.raw`\\fileserver\team\repo\l`, rule, probe)).toMatchObject({ kind: 'refused', refusal: { why: 'network' } });
   });
 
@@ -120,7 +120,7 @@ describe('walkLinkChain', () => {
 
   it.each([String.raw`D:\x`, 'D:/x'])('follows the drive-absolute text %s under win32 in the user\'s own tree', (text) => {
     const tree = { ...under('win32', { l: `-> ${text}` }), 'D:/x': 'file' };
-    expect(walkLinkChain('C:/r/l', { flavor: 'win32', root: 'C:/r', outside: 'follow' }, probeOf(tree, 'win32'))).toEqual({ kind: 'resolved', path: 'D:/x', final: 'file' });
+    expect(walkLinkChain('C:/r/l', { flavor: 'win32', root: 'C:/r', outside: 'follow' }, probeOf(tree, 'win32'))).toEqual({ kind: 'resolved', path: 'D:/x', final: 'file', links: ['C:/r/l'] });
   });
 
   it('reads a bare drive letter under win32 as drive-relative, never as the drive\'s root', () => {
@@ -176,7 +176,7 @@ describe('walkLinkChain', () => {
   it('reads L/../z beside L under win32, and below L\'s target under posix', () => {
     const tree = { sub: 'dir', 'sub/deep': 'dir', 'sub/z': 'file', L: '-> sub/deep', z: String.raw`-> \\attacker\share`, a: '-> L/../z' };
     expect(walk('win32', tree, 'a')).toMatchObject({ kind: 'refused', refusal: { why: 'network' } });
-    expect(walk('posix', tree, 'a')).toEqual({ kind: 'resolved', path: '/r/sub/z', final: 'file' });
+    expect(walk('posix', tree, 'a')).toEqual({ kind: 'resolved', path: '/r/sub/z', final: 'file', links: ['/r/a', '/r/L'] });
   });
 
   // R11-SEC-I1: a chain whose LAST hop is a link is read to its end, never left to the kernel.
@@ -206,7 +206,7 @@ describe('walkLinkChain', () => {
     const root = flavor === 'win32' ? 'C:/a/b/r' : '/a/b/r';
     const tree = { [root]: 'dir', [`${root}/docs`]: 'dir', [`${root}/docs/x.md`]: 'file', [`${root}/l`]: '-> docs/x.md', [`${root}/c1`]: '-> c2', [`${root}/c2`]: '-> c1' };
     const probe = probeOf(tree, flavor);
-    expect(walkLinkChain(`${root}/l`, { flavor, root, outside: 'refuse' }, probe)).toEqual({ kind: 'resolved', path: `${root}/docs/x.md`, final: 'file' });
+    expect(walkLinkChain(`${root}/l`, { flavor, root, outside: 'refuse' }, probe)).toEqual({ kind: 'resolved', path: `${root}/docs/x.md`, final: 'file', links: [`${root}/l`] });
     expect(walkLinkChain(`${root}/c1`, { flavor, root, outside: 'refuse' }, probe)).toMatchObject({ kind: 'nothing', cause: 'cycle' });
   });
 

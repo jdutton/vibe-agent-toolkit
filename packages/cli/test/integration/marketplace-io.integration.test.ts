@@ -7,15 +7,21 @@
  * platform and root reaches both sides.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { mkdirSyncReal, createSymlink, normalizedTmpdir, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
 import { installFaultFs, refuseAsyncFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { composePublishTree } from '../../src/commands/claude/marketplace/publish-tree.js';
+import { readAuthorPluginJson } from '../../src/commands/claude/plugin/plugin-validators.js';
 import { refusalCodeOf } from '../../src/utils/command-refusal.js';
 import { copyFileIntoMarketplace, copyTreeIntoMarketplace } from '../../src/utils/marketplace-io.js';
+import { configNamedFileAbsent } from '../../src/utils/project-root-policy.js';
+import { readShippedInput } from '../../src/utils/shipped-input.js';
+import { writeFileTree } from '../system/test-common.js';
+import { commitTestFixture } from '../test-helpers.js';
 
 /** Fail the read proof's open of exactly `path` with `EACCES`; the returned restore lifts it. */
 function refuseOpen(root: string, path: string): () => void {
@@ -52,7 +58,7 @@ describe('marketplace copies', () => {
     const target = safePath.join(root, 'out', 'LICENSE');
     restore = refuseOpen(root, source);
 
-    const refusal = await refusalOf(() => copyFileIntoMarketplace(source, { root, relative: 'out/LICENSE' }, 'LICENSE', 'dist/LICENSE'));
+    const refusal = await refusalOf(() => copyFileIntoMarketplace({ path: source, projectRoot: root, namedBy: 'config' }, { root, relative: 'out/LICENSE' }, 'LICENSE', 'dist/LICENSE'));
 
     expect(refusal).toMatchObject({ code: 'INPUT_UNREADABLE', side: 'source', message: expect.stringContaining('Could not read LICENSE (EACCES)') as unknown });
     expect(existsSync(target)).toBe(false);
@@ -65,7 +71,7 @@ describe('marketplace copies', () => {
     const session = installFaultFs({ within: root, faults: [{ family: 'write', path: (p) => p === target, errno: 'ENOSPC' }] });
     restore = () => session.restore();
 
-    const refusal = await refusalOf(() => copyFileIntoMarketplace(source, { root, relative: 'out/LICENSE' }, 'LICENSE', 'dist/LICENSE'));
+    const refusal = await refusalOf(() => copyFileIntoMarketplace({ path: source, projectRoot: root, namedBy: 'config' }, { root, relative: 'out/LICENSE' }, 'LICENSE', 'dist/LICENSE'));
 
     expect(refusal).toMatchObject({ code: 'RUN_INCOMPLETE', side: 'destination', message: expect.stringContaining('dist/LICENSE') as unknown });
   });
@@ -85,7 +91,7 @@ describe('marketplace copies', () => {
     const pointedAt = type === 'file' ? safePath.join(root, 'outside', 'victim.md') : safePath.join(root, 'outside');
     createSymlink(cap, pointedAt, safePath.join(root, 'out', link), type);
 
-    const refusal = await refusalOf(() => copyFileIntoMarketplace(source, { root: safePath.join(root, 'out'), relative }, 'payload.md', `plugin files[].dest ${relative}`));
+    const refusal = await refusalOf(() => copyFileIntoMarketplace({ path: source, projectRoot: root, namedBy: 'config' }, { root: safePath.join(root, 'out'), relative }, 'payload.md', `plugin files[].dest ${relative}`));
 
     expect(refusal).toMatchObject({ code: 'INPUT_UNREADABLE', side: 'source' });
     expect(refusal.message).toContain(`plugin files[].dest ${relative}`);
@@ -100,10 +106,10 @@ describe('marketplace copies', () => {
     mkdirSyncReal(safePath.join(root, 'out', 'a-directory'), { recursive: true });
     writeFileSync(safePath.join(root, 'out', 'README.md'), 'earlier');
 
-    await copyFileIntoMarketplace(source, { root: safePath.join(root, 'out'), relative: 'README.md' }, 'payload.md', 'README.md');
+    await copyFileIntoMarketplace({ path: source, projectRoot: root, namedBy: 'config' }, { root: safePath.join(root, 'out'), relative: 'README.md' }, 'payload.md', 'README.md');
     expect(readFileSync(safePath.join(root, 'out', 'README.md'), 'utf8')).toBe('later');
 
-    const refusal = await refusalOf(() => copyFileIntoMarketplace(source, { root: safePath.join(root, 'out'), relative: 'a-directory' }, 'payload.md', 'a-directory'));
+    const refusal = await refusalOf(() => copyFileIntoMarketplace({ path: source, projectRoot: root, namedBy: 'config' }, { root: safePath.join(root, 'out'), relative: 'a-directory' }, 'payload.md', 'a-directory'));
     expect(refusal).toMatchObject({ code: 'INPUT_UNREADABLE', side: 'source' });
     expect(readdirSync(safePath.join(root, 'out', 'a-directory'))).toEqual([]);
   });
@@ -149,7 +155,7 @@ describe('marketplace copies', () => {
     writeFileSync(source, 'MIT\n');
     restore = refuseAsyncFs('mkdir', safePath.join(root, 'out'), 'EACCES');
 
-    const refusal = await refusalOf(() => copyFileIntoMarketplace(source, { root, relative: 'out/LICENSE' }, 'LICENSE', 'dist/LICENSE'));
+    const refusal = await refusalOf(() => copyFileIntoMarketplace({ path: source, projectRoot: root, namedBy: 'config' }, { root, relative: 'out/LICENSE' }, 'LICENSE', 'dist/LICENSE'));
 
     expect(refusal).toMatchObject({ code: 'RUN_INCOMPLETE', side: 'destination' });
   });
@@ -176,5 +182,51 @@ describe('marketplace copies', () => {
     const refusal = await refusalOf(() => copyTreeIntoMarketplace({ path: tree, side: 'destination' }, { root: safePath.join(root, 'out'), relative: '' }, 'dist/skills/pool-b', 'out'));
 
     expect(refusal).toMatchObject({ code: 'RUN_INCOMPLETE', side: 'destination' });
+  });
+});
+
+/** Each judges what it is given, whoever asked about it before. */
+describe('a link to an ignored file, at each place that reads one', () => {
+  it.for([
+    ['copyFileIntoMarketplace', (root: string) => copyFileIntoMarketplace({ path: safePath.join(root, 'link.json'), projectRoot: root, namedBy: 'config' }, { root: safePath.join(root, 'out'), relative: 'a.json' }, 'link.json', 'a.json')],
+    ['readShippedInput', (root: string) => readShippedInput({ path: safePath.join(root, 'link.json'), projectRoot: root, namedBy: 'config' }, configNamedFileAbsent('publish.readme', 'link.json'))],
+    ['readAuthorPluginJson', (root: string) => readAuthorPluginJson(root, root)],
+  ] as const)('%s refuses it, and nothing is written', async ([, read], { skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    const root = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-judged-again-'));
+    try {
+      writeFileTree(root, { '.gitignore': 'hidden.json\n', 'hidden.json': '{"name":"made-up-secret"}', '.claude-plugin/README.md': 'x\n' });
+      createSymlink(cap, 'hidden.json', safePath.join(root, 'link.json'), 'file');
+      createSymlink(cap, '../hidden.json', safePath.join(root, '.claude-plugin/plugin.json'), 'file');
+      commitTestFixture(root);
+
+      const refusal = await refusalOf(async () => { await read(root); });
+
+      expect(refusal).toMatchObject({ code: 'INPUT_UNREADABLE', message: expect.stringContaining('leads to hidden.json, a file git ignores') as unknown });
+      expect(existsSync(safePath.join(root, 'out'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+/** What a publish takes by the names its config gives. */
+describe.skipIf(symlinkCapability() === null)('publishing by a link to a tracked file', () => {
+  it('publishes the text the link leads to, as a file', async () => {
+    const base = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-publish-links-'));
+    try {
+      const configDir = safePath.join(base, 'project');
+      const outputDir = safePath.join(base, 'published');
+      mkdirSyncReal(outputDir);
+      writeFileTree(configDir, { 'dist/.claude/plugins/marketplaces/m/.claude-plugin/marketplace.json': '{"name":"m"}', '.gitignore': 'dist/\n', 'texts/r.md': 'readme\n', 'texts/c.md': '## [Unreleased]\n- change\n', 'texts/l.txt': 'license\n' });
+      const cap = symlinkCapability();
+      if (cap !== null) for (const name of ['r.md', 'c.md', 'l.txt']) createSymlink(cap, `texts/${name}`, safePath.join(configDir, name), 'file');
+      commitTestFixture(configDir);
+      await composePublishTree({ marketplaceName: 'm', configDir, outputDir, readme: { sourcePath: 'r.md' }, changelog: { sourcePath: 'c.md' }, license: { type: 'file', filePath: 'l.txt' } });
+      expect(['README.md', 'CHANGELOG.md', 'LICENSE'].map((name) => [lstatSync(safePath.join(outputDir, name)).isFile(), readFileSync(safePath.join(outputDir, name), 'utf8')]))
+        .toEqual([[true, 'readme\n'], [true, '## [Unreleased]\n- change\n'], [true, 'license\n']]);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

@@ -101,7 +101,7 @@ export async function applyPluginFiles(args: ApplyPluginFilesArgs): Promise<void
     }
 
     await copyFileIntoMarketplace(
-      sourceAbs,
+      { path: sourceAbs, projectRoot, namedBy: 'config' },
       { root: pluginOutputDir, relative: dest },
       `plugin files[].source ${issueLocation(sourceAbs, projectRoot) || '.'}`,
       `plugin files[].dest ${toForwardSlashAnyPlatform(entry.dest)}`,

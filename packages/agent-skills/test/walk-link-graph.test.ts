@@ -5,6 +5,7 @@ import { DeferredArtifacts } from '@vibe-agent-toolkit/resources';
 import type { ResourceLink, ResourceMetadata, SkillFileEntry } from '@vibe-agent-toolkit/resources';
 import { testContentKey } from '@vibe-agent-toolkit/resources/testing';
 import { CRAWL_PASS_INSIDE, CRAWL_WALKER_GITIGNORE_ID, CRAWL_WALKER_ID, FS_FAULT_CODE, readWorkCounters, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import type { ShippingAnswer, ShippingQuestion, ShippingRefusal } from '@vibe-agent-toolkit/utils/git';
 import { withPlaceKindSnapshot, createSymlink, mkdirSyncReal, symlinkCapability, withoutPlaceKindSnapshot } from '@vibe-agent-toolkit/utils/io';
 import { __readCrawlTimingSnapshot, __setCrawlTimingForTest, installFaultFs } from '@vibe-agent-toolkit/utils/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,17 +15,19 @@ import { walkLinkGraph, type ExcludeRule, type WalkableRegistry, type WalkLinkGr
 
 import { setupTempDir } from './test-helpers.js';
 
-// Mock isGitIgnored — default to false (not ignored), override in specific tests
+// Mock whetherShips: a target ships unless a test says otherwise. `whetherEachShips` asks it of each path.
 vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const one = vi.fn((path: string, _: ShippingQuestion): ShippingAnswer => ({ from: path }));
   return {
     ...actual,
-    isGitIgnored: vi.fn().mockReturnValue(false),
+    whetherShips: one,
+    whetherEachShips: vi.fn((paths: readonly string[], question: ShippingQuestion) => paths.map((path) => one(path, question))),
   };
 });
 
 // Import after mock setup so we get the mocked version
-const { isGitIgnored } = await import('@vibe-agent-toolkit/utils/git');
+const { shippingRefusalText, whetherEachShips, whetherShips } = await import('@vibe-agent-toolkit/utils/git');
 
 // ============================================================================
 // Constants
@@ -244,19 +247,17 @@ function createGitignoredDestFixture(): { tmpDir: string; destRel: string } {
   const destFile = safePath.resolve(tmpDir, destRel);
   mkdirSyncReal(dirname(destFile), { recursive: true });
   writeFileSync(destFile, '{}\n');
-  vi.mocked(isGitIgnored).mockImplementation((filePath: string) => filePath === destFile);
+  ignoreOnly(destFile);
   return { tmpDir, destRel };
 }
 
-/**
- * Minimal {@link WalkLinkGraphOptions.gitTracker} stub. The walker only ever
- * calls `isIgnoredByActiveSet`, so a one-method object standing in for the real
- * tracker keeps the oracle observable without a git repo.
- */
-function makeGitTrackerStub(
-  isIgnoredByActiveSet: (filePath: string) => boolean,
-): NonNullable<WalkLinkGraphOptions['gitTracker']> {
-  return { isIgnoredByActiveSet } as unknown as NonNullable<WalkLinkGraphOptions['gitTracker']>;
+/** The first link on the way, in a refusal made up here. */
+const LINK = '/made/up/link.md';
+const IGNORED: ShippingRefusal = { why: 'ignored', namedBy: 'document' };
+
+/** Only this file is ignored. */
+function ignoreOnly(ignored: string): void {
+  vi.mocked(whetherShips).mockImplementation((path) => (path === ignored ? IGNORED : { from: path }));
 }
 
 /**
@@ -574,7 +575,7 @@ function runExcludeScenario(args: {
 // ============================================================================
 
 afterEach(() => {
-  vi.mocked(isGitIgnored).mockReturnValue(false);
+  vi.mocked(whetherShips).mockImplementation((path) => ({ from: path }));
 });
 
 /** A skill one directory level below `docs/`, so `../../docs/guide.md` leaves the skill dir. */
@@ -1149,7 +1150,7 @@ describe('walkLinkGraph', () => {
   describe('gitignored file exclusion', () => {
     it('should exclude gitignored markdown files with gitignored reason', () => {
       const { root, skillPath, guidePath, registry } = createOnDiskChain();
-      vi.mocked(isGitIgnored).mockImplementation((filePath: string) => filePath === guidePath);
+      ignoreOnly(guidePath);
 
       const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({
         projectRoot: root,
@@ -1163,12 +1164,10 @@ describe('walkLinkGraph', () => {
       // The record carries the evidence the verdict engine gates on, so a
       // downstream front-end never has to assume existence.
       expect(result.excludedReferences[0]?.targetExists).toBe(true);
-      // Verify projectRoot is passed as cwd so git checks ignore rules in the right directory
-      expect(vi.mocked(isGitIgnored)).toHaveBeenCalledWith(guidePath, root);
+      expect(vi.mocked(whetherShips)).toHaveBeenCalledWith(guidePath, { projectRoot: root, namedBy: 'document', gitTracker: undefined });
     });
 
     it('should NOT exclude files that are not gitignored', () => {
-      // isGitIgnored returns false by default (from mock setup)
       const registry = createSkillGuideRegistry();
       const result = walkLinkGraph(SKILL_ID, registry, defaultOptions());
 
@@ -1179,7 +1178,7 @@ describe('walkLinkGraph', () => {
     it('should exclude gitignored file found via transitive link', () => {
       // skill -> guide -> ref, where ref is gitignored
       const { root, skillPath, refPath, registry } = createOnDiskChain();
-      vi.mocked(isGitIgnored).mockImplementation((filePath: string) => filePath === refPath);
+      ignoreOnly(refPath);
 
       const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({
         projectRoot: root,
@@ -1204,7 +1203,7 @@ describe('walkLinkGraph', () => {
       // answers from patterns, so a never-built `dist/out.js` is "ignored"
       // too. Asked before existence, either one renames every broken link to
       // LINK_TO_GITIGNORED_FILE — an accusation about a file that is not there.
-      vi.mocked(isGitIgnored).mockReturnValue(true);
+      vi.mocked(whetherShips).mockReturnValue(IGNORED);
 
       const result = walkSingleSkill([createLocalLink('gone', MISSING_HREF)]);
 
@@ -1218,74 +1217,55 @@ describe('walkLinkGraph', () => {
       // refactor from reintroducing the question and papering over the answer.
       // (No clearMocks in the vitest config — call history is per-file, so
       // clear it explicitly rather than inheriting earlier tests' calls.)
-      vi.mocked(isGitIgnored).mockClear().mockReturnValue(true);
+      vi.mocked(whetherShips).mockClear().mockReturnValue(IGNORED);
 
       walkSingleSkill([createLocalLink('gone', MISSING_HREF)]);
 
-      expect(vi.mocked(isGitIgnored)).not.toHaveBeenCalled();
+      expect(vi.mocked(whetherShips)).not.toHaveBeenCalled();
     });
 
-    it('never asks a GitTracker about a target that does not exist', () => {
-      // The real-repo oracle. `vat audit` plumbs a pre-populated GitTracker
-      // through, and its active set answers "ignored" for anything absent.
-      const isIgnoredByActiveSet = vi.fn(() => true);
+    it.each([
+      ['outside', 'outside-project', 'LINK_OUTSIDE_PROJECT'],
+      ['ignored', 'gitignored', 'LINK_TO_GITIGNORED_FILE'],
+      ['ignored-link', 'gitignored', 'LINK_TO_GITIGNORED_FILE'],
+      ['submodule', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
+      ['no-answer', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
+      ['unreadable', 'unreadable-target', 'LINK_TARGET_UNREADABLE'],
+      ...(['git', 'repository', 'untracked'] as const).map((why) => [why, 'outside-project', 'LINK_OUTSIDE_PROJECT'] as const),
+    ] as const)('does not bundle a target that may not ship, and says why: %s', (why, reason, code) => {
+      const { root, skillPath, registry } = createOnDiskChain();
+      vi.mocked(whetherShips).mockReturnValue({ why, namedBy: 'document', link: LINK });
 
-      const result = walkSingleSkill(
-        [createLocalLink('gone', MISSING_HREF)],
-        { gitTracker: makeGitTrackerStub(isIgnoredByActiveSet) },
-      );
+      const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({ projectRoot: root, skillRootPath: skillPath }));
 
-      expect(isIgnoredByActiveSet).not.toHaveBeenCalled();
-      expect(result.excludedReferences[0]?.excludeReason).toBe(REASON_MISSING_TARGET);
+      expect(result.bundledResources).toHaveLength(0);
+      expect(result.excludedReferences.map((r) => r.excludeReason)).toEqual([reason]);
+      const [issue] = walkerExclusionsToIssues(result.excludedReferences, root);
+      expect(issue?.code).toBe(code);
+      expect(issue?.message).toContain(shippingRefusalText({ why, namedBy: 'document', link: LINK }, root));
     });
 
     // ------------------------------------------------------------------
-    // The oracle is asked ONCE per distinct target (the gitignoreFacts memo).
+    // The oracle is asked ONCE per distinct target (the shippingFacts memo).
     // ------------------------------------------------------------------
 
     /**
      * The memo's ONLY observable. Every other gitignore test here asserts the
      * walk's verdict, and an always-miss memo returns identical verdicts — just
-     * after N oracle calls instead of one. On the lane where no GitTracker is
-     * plumbed through (`extract-skill`), each of those calls is a
-     * `git check-ignore` SUBPROCESS, so the call count is the whole point.
+     * after N oracle calls instead of one. Without a listing each of those calls is
+     * a git command, so the call count is the whole point.
      */
-    it('asks the gitignore oracle once for a target three documents link', () => {
+    it.each([['ignored', IGNORED, FAN_IN_LINKER_IDS.length], ['ships', undefined, 0]] as const)('asks once about a target three documents link: %s', (_, answer, refused) => {
       const { root, skillPath, sharedPath, registry } = createFanInGitignoredFixture();
-      const isIgnoredByActiveSet = vi.fn((filePath: string) => filePath === sharedPath);
+      vi.mocked(whetherEachShips).mockClear();
+      vi.mocked(whetherShips).mockClear().mockImplementation((path) => (path === sharedPath && answer !== undefined ? answer : { from: path }));
 
-      const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({
-        projectRoot: root,
-        skillRootPath: skillPath,
-        gitTracker: makeGitTrackerStub(isIgnoredByActiveSet),
-      }));
+      const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({ projectRoot: root, skillRootPath: skillPath }));
 
-      // All three links really did reach the cascade's last branch — otherwise
-      // "asked once" would be satisfied by never asking at all.
-      const gitignored = result.excludedReferences.filter(r => r.excludeReason === 'gitignored');
-      expect(gitignored).toHaveLength(FAN_IN_LINKER_IDS.length);
-      expect(gitignored.map(r => r.path)).toEqual(Array.from({ length: 3 }, () => sharedPath));
-
-      // ...and the oracle answered for that path exactly once.
-      const asksForShared = isIgnoredByActiveSet.mock.calls.filter(([p]) => p === sharedPath);
-      expect(asksForShared).toHaveLength(1);
-    });
-
-    it('memoizes the NOT-ignored answer too, so a shared clean target is asked once', () => {
-      // The memo stores false as readily as true (`cached !== undefined`). A
-      // `if (cached)` regression would leave every clean target re-asked — the
-      // common case, and invisible in any result-only assertion.
-      const { root, skillPath, sharedPath, registry } = createFanInGitignoredFixture();
-      const isIgnoredByActiveSet = vi.fn<(filePath: string) => boolean>(() => false);
-
-      const result = walkLinkGraph(SKILL_ID, registry, defaultOptions({
-        projectRoot: root,
-        skillRootPath: skillPath,
-        gitTracker: makeGitTrackerStub(isIgnoredByActiveSet),
-      }));
-
-      expect(result.excludedReferences).toHaveLength(0);
-      expect(isIgnoredByActiveSet.mock.calls.filter(([p]) => p === sharedPath)).toHaveLength(1);
+      expect(result.excludedReferences.map(r => r.path)).toEqual(Array.from({ length: refused }, () => sharedPath));
+      expect(vi.mocked(whetherShips).mock.calls.filter(([path]) => path === sharedPath)).toHaveLength(1);
+      // SKILL.md's three targets are one question.
+      expect(vi.mocked(whetherEachShips).mock.calls.map(([paths]) => paths.length)).toEqual([FAN_IN_LINKER_IDS.length, 1]);
     });
   });
 
@@ -1757,7 +1737,7 @@ describe('walkLinkGraph', () => {
     // ⭐ The gitignore adjacency is the one that MATTERS most, because it is the
     // only cascade boundary the pass-1′ restructure actually relocated: the
     // first seven discriminators stayed inside one function as statement order,
-    // while gitignore moved out to `classifyGitignored` and is now sequenced by
+    // while gitignore moved out to `classifyShipping` and is now sequenced by
     // a `??` expression. Swapping those two operands leaves every OTHER test in
     // this file green — verified by executing that mutant — because each of them
     // builds a target that matches exactly one branch. This is the fixture that
@@ -1768,6 +1748,8 @@ describe('walkLinkGraph', () => {
       const ignoredPath = safePath.resolve(tmpDir, ignoredRel);
       mkdirSyncReal(dirname(ignoredPath), { recursive: true });
       writeFileSync(ignoredPath, '# Secret\n');
+      // Ignored by git AND matched by the rule: the earlier branch (pattern) must win.
+      ignoreOnly(ignoredPath);
 
       const result = walkOnDiskLink({
         tmpDir,
@@ -1775,9 +1757,6 @@ describe('walkLinkGraph', () => {
         linkRel: ignoredRel,
         overrides: {
           excludeRules: [{ patterns: ['docs/**'] }],
-          // Ignored by the oracle AND matched by the rule: the earlier branch
-          // (pattern) must win, so `gitignored` must never be the reason.
-          gitTracker: makeGitTrackerStub(() => true),
         },
       });
 
@@ -1865,10 +1844,10 @@ describe('walkLinkGraph', () => {
       expect(timedCalls(CRAWL_WALKER_ID)).toBe(1);
     });
 
-    it('charges the gitignore oracle per READ, not per ask', () => {
+    it('charges the gitignore oracle per question, not per target', () => {
       __setCrawlTimingForTest(getTempDir());
       const { root, skillPath, registry } = createOnDiskChain();
-      let asked = 0;
+      vi.mocked(whetherEachShips).mockClear();
 
       walkLinkGraph(SKILL_ID, registry, {
         maxDepth: 5,
@@ -1877,17 +1856,11 @@ describe('walkLinkGraph', () => {
         skillRootPath: skillPath,
         ownOutputDir: undefined,
         faultSide: SOURCE_SIDE,
-        gitTracker: makeGitTrackerStub(() => {
-          asked += 1;
-          return false;
-        }),
       });
 
-      // The chain has two existing, non-excluded targets, so the cascade reaches
-      // its last branch twice — and the memo means each is asked of the oracle
-      // once. The row must equal the oracle reads the stub actually served: an
-      // instrument that counted memo hits would report a number no `git
-      // check-ignore` spawn corresponds to.
+      // The row must equal the questions the stub served: an instrument that
+      // counted targets would report a number no git command corresponds to.
+      const asked = vi.mocked(whetherEachShips).mock.calls.length;
       expect(asked).toBeGreaterThan(0);
       expect(timedCalls(CRAWL_WALKER_GITIGNORE_ID)).toBe(asked);
     });
@@ -1903,7 +1876,6 @@ describe('walkLinkGraph', () => {
         skillRootPath: skillPath,
         ownOutputDir: undefined,
         faultSide: SOURCE_SIDE,
-        gitTracker: makeGitTrackerStub(() => false),
       });
 
       // One walk, several oracle reads. Pooling them would hide the one cost

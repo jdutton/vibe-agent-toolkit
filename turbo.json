@@ -140,6 +140,7 @@
         "$TURBO_ROOT$/bun.lock",
         "$TURBO_ROOT$/eslint-config-support.js",
         "$TURBO_ROOT$/packages/dev-tools/src/io-boundary/*.cjs",
+        "$TURBO_ROOT$/packages/dev-tools/src/shipping/*.cjs",
         "$TURBO_ROOT$/packages/dev-tools/src/typescript-ast.cjs",
         "$TURBO_ROOT$/.gitignore",
         "$TURBO_ROOT$/packages/dev-tools/corpus/compat-empirical/run/.gitignore",
@@ -173,7 +174,7 @@
       "inputs": [
         "*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
         "package.json", "packages/*/package.json", ".gitignore", "packages/dev-tools/corpus/compat-empirical/run/.gitignore",
-        "packages/utils/eslint/**", "packages/dev-tools/src/io-boundary/*.cjs",
+        "packages/utils/eslint/**", "packages/dev-tools/src/io-boundary/*.cjs", "packages/dev-tools/src/shipping/*.cjs",
         "packages/dev-tools/src/typescript-ast.cjs",
         "node_modules/typescript/package.json",
         "node_modules/eslint/package.json",

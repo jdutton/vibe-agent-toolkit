@@ -1,7 +1,8 @@
 import { type IssueCode, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { issueLocation } from '@vibe-agent-toolkit/utils';
+import { shippingRefusalText, type ShippingRefusal } from '@vibe-agent-toolkit/utils/git';
 
-import type { LinkResolution } from '../walk-link-graph.js';
+import { type LinkResolution, REFUSED_AS } from '../walk-link-graph.js';
 
 import { evaluate, makeRuleContext, materializeIssue, type RuleContext } from './rule-engine/index.js';
 
@@ -90,8 +91,9 @@ function exclusionToContext(
  * on the code, because the walker only ever sets that field for the reason it
  * describes — so this needs no branch on a code it does not own.
  */
-function exclusionDetail(r: LinkResolution, target: string): string {
+function exclusionDetail(r: LinkResolution, target: string, locationRoot: string): string {
   const link = `link: ${r.linkHref ?? target}`;
+  if (r.refusal !== undefined) return `${link}; it ${shippingRefusalText(r.refusal, locationRoot)}`;
   return r.matchedRule === undefined
     ? link
     : `${link}; matched excludeReferencesFromBundle pattern(s): ${r.matchedRule.patterns.join(', ')}`;
@@ -120,6 +122,13 @@ export function walkerExclusionsToIssues(
   return issues;
 }
 
+/** The code of a file that is there and may not ship: the one a link to it gets, whatever names it. */
+export function refusedCode(why: ShippingRefusal['why']): IssueCode {
+  const code = evaluate(exclusionToContext(REFUSED_AS[why], true));
+  if (code === null) throw new Error(`No code for a file refused as ${why}`);
+  return code;
+}
+
 /** Followed links that left the skill directory, as issues at the registry default severity. */
 export function outsideSkillDirLinksToIssues(
   links: readonly LinkResolution[],
@@ -136,7 +145,7 @@ function edgeIssue(code: IssueCode, r: LinkResolution, locationRoot: string): Va
     location: issueLocation(r.sourcePath, locationRoot),
     ...(r.sourceLine !== undefined && { line: r.sourceLine }),
     link: r.linkHref ?? target,
-    detail: exclusionDetail(r, target),
+    detail: exclusionDetail(r, target, locationRoot),
   });
 }
 

@@ -12,7 +12,7 @@
 import { safePath } from '../../path-core.js';
 
 import { runGit } from './git-run.js';
-import { GIT_MODE_SYMLINK } from './primitives.js';
+import { GIT_MODE_GITLINK, GIT_MODE_SYMLINK } from './primitives.js';
 
 /**
  * The stage git reads a path's mode from, best first: stage 0 is a merged
@@ -50,15 +50,25 @@ function symlinksOff(cwd: string): boolean | null {
  *
  * @param cwd - The listed root: the index is read under it alone, so a small
  *   root in a large repository reads only its own entries
+ * @param staged - {@link gitStagedAsNoFile} of `cwd`, or a reading of it already made
  * @returns The links' absolute, forward-slashed paths, or `null` for every way
  *   asking git can fail, as `gitLsFiles` and `gitLsOthers` return it: the
  *   caller refuses with `GIT_NO_ANSWER`
  */
-export function gitLinksCheckedOutAsFiles(cwd: string): ReadonlySet<string> | null {
+export function gitLinksCheckedOutAsFiles(cwd: string, staged: (cwd: string) => ReadonlyMap<string, string> | null = gitStagedAsNoFile): ReadonlySet<string> | null {
   const off = symlinksOff(cwd);
   if (off === null) return null;
   if (!off) return new Set();
 
+  const held = staged(cwd);
+  return held === null ? null : new Set([...held].flatMap(([path, mode]) => (mode === GIT_MODE_SYMLINK ? [path] : [])));
+}
+
+/**
+ * Every path under `cwd` the index holds as something other than a file, with its mode at the stage git reads
+ * ({@link STAGE_PREFERENCE}): a link's or a submodule's. `null` for no answer.
+ */
+export function gitStagedAsNoFile(cwd: string): ReadonlyMap<string, string> | null {
   const index = runGit(['ls-files', '-s', '-z'], { cwd, trim: false, env: { LC_ALL: 'C' } });
   if (!index.ok) return null;
   // `<mode> <oid> <stage>\t<path>`, NUL-separated, the path relative to `cwd`.
@@ -73,10 +83,10 @@ export function gitLinksCheckedOutAsFiles(cwd: string): ReadonlySet<string> | nu
     stages.set(stage, mode);
     modes.set(path, stages);
   }
-  const links = new Set<string>();
+  const staged = new Map<string, string>();
   for (const [path, stages] of modes) {
-    const stage = STAGE_PREFERENCE.find((candidate) => stages.has(candidate));
-    if (stage !== undefined && stages.get(stage) === GIT_MODE_SYMLINK) links.add(safePath.resolve(cwd, path));
+    const mode = stages.get(STAGE_PREFERENCE.find((candidate) => stages.has(candidate)) ?? '');
+    if (mode === GIT_MODE_SYMLINK || mode === GIT_MODE_GITLINK) staged.set(safePath.resolve(cwd, path), mode);
   }
-  return links;
+  return staged;
 }

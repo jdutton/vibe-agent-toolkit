@@ -286,6 +286,7 @@ export async function reviewSkill(pathArg: string, options: SkillReviewOptions, 
       unreadable: 'refuse',
       // A review only reads the project.
       outputs: [],
+      skillFile: 'not-judged',
       checkUnreferencedFiles: false,
     }),
   );

@@ -19,6 +19,7 @@ import { classifyFsFault, forEachInOrder, type FsSide, isPathAbsentError, parseS
 import { direntKindFollowing, readdir, readTextContentSync } from '@vibe-agent-toolkit/utils/io';
 
 import { CommandRefusalError } from '../../../utils/command-refusal.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 import { readShippedText } from '../../../utils/shipped-text.js';
 
 /**
@@ -114,9 +115,10 @@ export function verifyNoCaseCollidingPluginNames(names: readonly string[]): void
  */
 export function readAuthorPluginJson(
   pluginSourceDir: string,
+  projectRoot: string,
 ): (Record<string, unknown> & { version?: string }) | undefined {
   const path = safePath.join(pluginSourceDir, '.claude-plugin', 'plugin.json');
-  const content = unlessAbsentSync(path, () => readTextContentSync(path));
+  const content = unlessAbsentSync(path, () => readTextContentSync(shippedFile({ path, projectRoot, namedBy: 'fixed' })));
   return content === undefined
     ? undefined
     : parseJsonInput(content.text, path, 'Author .claude-plugin/plugin.json', JSON.parse) as Record<string, unknown>;

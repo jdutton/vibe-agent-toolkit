@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { computeContentKey, parseContentKey, ResourceRegistry, type ResourceMetadata } from '@vibe-agent-toolkit/resources';
 import { allowUnusedIssues, createAllowUsageLedger, type ValidationIssue } from '@vibe-agent-toolkit/schema';
 import { FS_FAULT_CODE, toForwardSlash, safePath } from '@vibe-agent-toolkit/utils';
-import { TREE_DEST_NOT_OWNED_CODE, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
+import { createSymlink, symlinkCapability, TREE_DEST_NOT_OWNED_CODE, TREE_DEST_HOLDS_SOURCE_CODE } from '@vibe-agent-toolkit/utils/io';
 import { buildHostileTree, CANNOT_DENY_READS, diffSnapshots, HOSTILE_NAMES, installFaultFs, snapshotTree, underTemp } from '@vibe-agent-toolkit/utils/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -252,6 +252,22 @@ describe('packageSkill - filename collision detection', () => {
     // "nothing was packaged", which would pass this test for the wrong reason.
     expect(existsSync(safePath.join(result.outputPath, 'resources', 'alpha-notes.md'))).toBe(true);
     expect(existsSync(safePath.join(result.outputPath, 'resources', 'beta-notes.md'))).toBe(true);
+  });
+
+  it('names every files: entry it refuses in a finding, and copies none', async ({ skip }) => {
+    const links = symlinkCapability() ?? skip();
+    const root = safePath.join(getTempDir(), 'refused-entries');
+    await mkdir(root, { recursive: true });
+    // A repository that is not there: git gives no answer about anything in it.
+    await writeFile(safePath.join(root, '.git'), 'gitdir: ../nowhere\n');
+    await writeFile(safePath.join(root, 'b.md'), 'made-up-secret');
+    createSymlink(links, 'b.md', safePath.join(root, 'a.txt'), 'file');
+    const skillPath = await writeSkillMd(root, UNIT_SKILL_NAME, SIMPLE_SKILL_BODY);
+
+    const result = await packWithOutput(skillPath, { files: [{ source: 'a.txt', dest: 'one.txt' }, { source: '*.txt', dest: 'all' }] });
+
+    expect((result.postBuildIssues ?? []).filter(({ severity }) => severity === 'error').map(({ code, link }) => [code, link])).toEqual([['LINK_TARGET_UNREADABLE', 'a.txt'], ['LINK_TARGET_UNREADABLE', '*.txt']]);
+    expect(existsSync(safePath.join(root, 'out/one.txt')) || existsSync(safePath.join(root, 'out/all'))).toBe(false);
   });
 
   it('still reports a collision that files: dests THEMSELVES create', async () => {

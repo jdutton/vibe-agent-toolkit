@@ -176,7 +176,7 @@ function routeInventoryNow(
 		// The tracker source is REQUIRED here now, and this is the lane it matters
 		// most on: `--user` walks every cached plugin under ~/.claude/plugins/cache,
 		// and without it every one of those skills answers its gitignore
-		// questions with a `git check-ignore` spawn per link target (which is
+		// questions with a `git check-ignore` spawn per document (which is
 		// what happened while the obligation stopped at `extract-plugin.ts`).
 		return extractClaudeInstallInventory({
 			pathsOrRoot: getClaudeUserPaths(),
@@ -201,8 +201,8 @@ function routeInventoryNow(
 		// the two rules drift.
 		//
 		// A git-tracker source IS worth handing over even for one skill: the saving is per
-		// LINK TARGET, not per skill. One `git ls-files` replaces one `git check-ignore`
-		// spawn for every distinct target this skill's link graph reaches. It is also not
+		// DOCUMENT, not per skill. One `git ls-files` replaces one `git check-ignore`
+		// spawn for every document of this skill's link graph that links. It is also not
 		// optional to hand over: the extractor requires a source, so a lane that wanted
 		// none would have to say `NO_GIT_TRACKER` out loud.
 		return withParseDispatcher(

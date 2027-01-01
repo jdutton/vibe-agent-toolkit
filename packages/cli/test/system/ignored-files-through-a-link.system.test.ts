@@ -4,7 +4,7 @@
  * the link, for an ignored file and an ordinary one alike, so a run that only finds the repository still answers wrongly.
  */
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { safePath } from '@vibe-agent-toolkit/utils';
 import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
@@ -73,20 +73,31 @@ describe.skipIf(LINKS === null)('what git ignores, in a project opened directly 
     expect(await outcome('linked', args)).toEqual(direct);
   });
 
-  it.each(['direct', 'linked'] as const)('is not shipped in a plugin whose source is outside the project: %s', async (way) => {
-    const project = safePath.join(temp, `ships-${way}`);
-    const source = way === 'direct' ? '../repository/app/plug' : '../linked/plug';
+  /** `vat claude plugin build` in a project whose one plugin is at `source`, outside the project. */
+  async function buildFrom(name: string, source: string): Promise<{ built: { status: number | null; stdout: string; stderr: string }; project: string }> {
+    const project = safePath.join(temp, name);
     writeFileTree(project, {
       'package.json': '{"name":"x","version":"1.0.0"}',
       [CONFIG]: `claude:\n  marketplaces:\n    m:\n      owner: {name: o}\n      plugins:\n        - name: plug\n          source: ${source}\n          skills: []\n`,
     });
-    const built = await executeCli(bin, ['claude', 'plugin', 'build'], { cwd: project });
+    return { built: await executeCli(bin, ['claude', 'plugin', 'build'], { cwd: project }), project };
+  }
+
+  it('is not shipped in a plugin whose source is outside the project', async () => {
+    const { built, project } = await buildFrom('ships-direct', '../repository/app/plug');
     expect(built.status, built.stderr).toBe(0);
     const shipped = readdirSync(safePath.join(project, 'dist'), { recursive: true, encoding: 'utf8' }).map((path) => safePath.join(path));
     expect(shipped.filter((path) => path.endsWith('/commands/c.md'))).toHaveLength(1);
     expect(shipped.filter((path) => path.includes('.local.') || path.includes('unshared'))).toEqual([]);
     // Git is asked about this folder by itself: a skill that is ignored is not one the author forgot to add.
     expect(built.stderr).not.toContain('unshared');
+  });
+
+  it('refuses a plugin whose source goes through a link that no repository holds, into one', async () => {
+    const { built, project } = await buildFrom('ships-linked', '../linked/plug');
+    expect(built.status, built.stderr).toBe(2);
+    expect(built.stdout).toContain('code: INPUT_UNREADABLE');
+    expect(existsSync(safePath.join(project, 'dist'))).toBe(false);
   });
 
   // Last: it damages the repository.

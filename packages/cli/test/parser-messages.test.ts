@@ -95,7 +95,7 @@ const LANES: readonly (readonly [module: string, lane: string, file: string, run
   ['agent-skills/src/skill-test/eval-inputs.ts', 'an eval suite', 'evals.json', (dir) => parseEvalSuite(BAD_JSON, safePath.join(dir, 'evals.json'))],
   ['cli/src/utils/package-json.ts', 'a package manifest', 'package.json', (dir) => readPackageJsonOrAbsent(safePath.join(dir, 'package.json'))],
   ['cli/src/commands/claude/plugin/helpers.ts', 'a package to install', 'package.json', (dir) => readPackageJson(dir, label)],
-  ['cli/src/commands/claude/plugin/plugin-validators.ts', 'a plugin an author wrote', PLUGIN, (dir) => readAuthorPluginJson(dir)],
+  ['cli/src/commands/claude/plugin/plugin-validators.ts', 'a plugin an author wrote', PLUGIN, (dir) => readAuthorPluginJson(dir, dir)],
   ['cli/src/commands/claude/plugin/plugin-validators.ts', 'the files of a built plugin', '.mcp.json', (dir) => parsePluginJsonFiles(dir, 'source', (file) => file)],
   ['cli/src/utils/config-loader.ts', 'the project config', CONFIG, (dir) => loadConfig(dir, 'source')],
   ['cli/src/commands/skill/test/configure.ts', 'the config a command edits', CONFIG, (dir) => updateSkillTestConfig(safePath.join(dir, CONFIG), 'demo', { maxTurns: 3 }, () => undefined, 'source')],

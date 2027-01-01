@@ -77,6 +77,23 @@ skills:
 - **`source`**: Path relative to the project root (where `vibe-agent-toolkit.config.yaml` lives). This is where the file exists (or will exist after your build step).
 - **`dest`**: Path relative to the skill's output directory (sibling to SKILL.md in the packaged output). This is where the file will land and what your SKILL.md content should reference.
 
+### Ignored Files and Symbolic Links
+
+An entry may name an ignored file, such as a build's output. **A pattern ships every ignored file it matches too**: a `.env`
+under `assets/**/*` goes into the bundle, so keep patterns narrow.
+
+An entry, or a pattern's match, that goes through a symbolic link is judged by the file the link leads to. It ships if git does
+not ignore it and it is in the same repository as the link. Otherwise the build and `vat skills validate` fail with
+`LINK_TO_GITIGNORED_FILE`, `LINK_OUTSIDE_PROJECT` or `LINK_TARGET_UNREADABLE`, and the message says what to do. In short:
+
+- name the file itself in place of the link;
+- where its path changes between installs or builds, as under pnpm or a `dist/latest` link, have your build copy it into the
+  project, and name the copy;
+- for a file outside the project, copy it in and name the copy.
+
+`validation.allow` does not make a refused file ship. Nothing under `.git` ships. The whole rule:
+[what a bundle may hold](../architecture/skill-packaging.md#what-a-bundle-may-hold).
+
 ### Merge Behavior
 
 Per-skill `files` entries are **additive** to defaults:

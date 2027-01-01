@@ -433,7 +433,7 @@ rather than silently shipped or silently dropped.
 `docs/architecture/skill-packaging.md` § *One listing, one answer*;
 `packages/agent-skills/src/plugin-distribution-layout.ts › listPluginSourceSkillDirs()` and
 `› listUntrackedPluginSkillDirs()`; the tree-copy at
-`packages/cli/src/commands/claude/plugin/tree-copy.ts › treeCopyPlugin()`.
+`packages/cli/src/commands/claude/plugin/tree-copy.ts › planPluginCopy()`.
 
 ### The filesystem extent keys lazily
 

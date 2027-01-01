@@ -185,19 +185,24 @@ export function gitLsFiles(options: GitListingOptions & {
 /** Room for as many paths as a listing of the names alone has: a line with its mode and object id is four times as long. */
 const RECORDED_MAX_BUFFER = 256 * 1024 * 1024;
 
+/** What the index has at a path: an ordinary file, a link, a submodule; or nothing, for one it does not track. */
+export type Recorded = 'file' | 'link' | 'submodule' | 'untracked';
+
+/** The index's entry for each mode it records. */
+const RECORDED_AS: Readonly<Record<string, Recorded>> = { 100: 'file', 120: 'link', 160: 'submodule' };
+
 /**
  * {@link gitLsFiles} of every tracked and untracked-not-ignored path, in one process too, with what the index says each is.
  *
- * @returns The same paths in the same order: `isRecordedFile` for one that the index has as an ordinary file, and not for a
- *   link, a submodule or an untracked path. What is on disk may differ: a file can have been replaced since it was staged
+ * @returns The same paths in the same order. What is on disk may differ: a file can have been replaced since it was staged
  */
-export function gitLsRecorded(options: GitListingOptions & { cwd: string }): { path: string; isRecordedFile: boolean }[] | null {
+export function gitLsRecorded(options: GitListingOptions & { cwd: string }): { path: string; recorded: Recorded }[] | null {
   // `-t` marks an untracked path `? `. A tracked one is its tag, its mode, object id and stage, a tab, and the path.
   const args = ['ls-files', '-z', '-t', '--stage', ...TRACKED_AND_UNTRACKED];
   const listed = runListing(args, options.cwd, 'gitLsRecorded', options.unreadable, RECORDED_MAX_BUFFER);
   return listed?.map((line) => (line.startsWith('? ')
-    ? { path: line.slice(2), isRecordedFile: false }
-    : { path: line.slice(line.indexOf('\t') + 1), isRecordedFile: line.startsWith('100', 2) })) ?? null;
+    ? { path: line.slice(2), recorded: 'untracked' }
+    : { path: line.slice(line.indexOf('\t') + 1), recorded: RECORDED_AS[line.slice(2, 5)] ?? 'link' })) ?? null;
 }
 
 /**

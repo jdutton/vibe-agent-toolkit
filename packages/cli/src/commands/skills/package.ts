@@ -7,9 +7,11 @@
 import { basename, dirname } from 'node:path';
 
 import {
+  describeIssues,
   isSkillPackagingInputError,
   packageSkill,
   SKILL_PACKAGE_CHECKS_FAILED_CODE,
+  skillFileIssues,
   validateSkill,
   ZipSizeLimitError,
   type PackageSkillOptions,
@@ -212,10 +214,12 @@ async function validateForPackage(
   run: RunContext,
 ): Promise<ValidationResult> {
   logger.info(`\n🔍 Validating skill...`);
+  // Before the skill is parsed: a parse error quotes the text, and that of a file that may not ship is not to be shown.
+  const issues = skillFileIssues(skillPath, runSkillRegistries(run), locationRoot);
   // `{}`: this verb reads no project config (nor does `packageSkill` below). The gate
   // reads only the skill: a read the OS refuses is the input's, of its content. Through the
   // package's run, so the packager below is served the reads this gate made.
-  const validationResult = await withFsFault(
+  const validationResult: ValidationResult = issues.length > 0 ? { path: skillPath, type: 'agent-skill', issues, ...describeIssues(issues, 'agent-skill') } : await withFsFault(
     { side: 'source', origin: 'content', action: `validate the skill at ${skillPath}` },
     () => validateSkill({
       skillPath,

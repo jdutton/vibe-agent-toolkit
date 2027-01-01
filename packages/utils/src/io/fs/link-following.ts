@@ -192,6 +192,29 @@ function walkWhole(start: string, flavor: PathFlavor): LinkChain {
   return walkHostChain(start, { flavor, root: namedPathRoot(start, flavor), outside: 'follow' }, null);
 }
 
+/** The links on the way to a path, where each really stands, and the file or folder it ends at. */
+interface LinksOnTheWay {
+  readonly links: readonly string[];
+  readonly end: string;
+  readonly isFolder: boolean;
+}
+
+/**
+ * Every link met on the way to `path` beneath the tree `within`, each `..` of a link's text applied to the folder reached.
+ *
+ * @param within - A folder: the tree `path` is read in, or `path` itself
+ * @returns undefined for a path that leads to nothing
+ * @throws LinkChainRefusedError for a chain VAT will not hand the kernel; the raw errno of an `lstat`/`readlink` the OS refused
+ */
+export function linksOnTheWay(path: string, within: string): LinksOnTheWay | undefined {
+  return crawledIn(within, () => {
+    const walked = walkWithin(path, within, HOST_PATH_FLAVOR);
+    if (walked.kind === 'refused') throw new LinkChainRefusedError(path, walked.refusal);
+    if (walked.kind === 'edge') return { links: [], end: realpathNativeSync(path, within), isFolder: true };
+    return walked.kind === 'resolved' ? { links: walked.links, end: walked.path, isFolder: walked.final === 'directory' } : undefined;
+  });
+}
+
 /**
  * Throw unless every link on the way to `path` beneath `within` has been read and leads somewhere
  * local — the check the kernel's following call is the SECOND lock behind. The user's own paths:

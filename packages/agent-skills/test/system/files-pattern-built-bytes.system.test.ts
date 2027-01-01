@@ -7,7 +7,7 @@
  * System tier: the named pipe is made by spawning `mkfifo`.
  */
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
@@ -28,7 +28,7 @@ const BINARY = Buffer.from([0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x80, 0x41]);
 
 const PROJECT: Readonly<Record<string, string | Buffer>> = {
   'vibe-agent-toolkit.config.yaml': '{}\n',
-  '.gitignore': 'dist/\n',
+  '.gitignore': 'packages/one/dist/\n',
   'skills/demo/SKILL.md': SKILL_TEXT,
   'packages/one/dist/a.json': '{"one":"a"}\n',
   'packages/one/dist/deep/.hidden.json': '{"one":"hidden"}\n',
@@ -117,5 +117,15 @@ describe('files: patterns - what the built skill holds', () => {
       ...(POSIX ? ['FILES_GLOB_SKIPPED_NON_REGULAR_FILE assets/pipe.txt'] : []),
       ...(links === null ? [] : ['FILES_GLOB_SKIPPED_NON_REGULAR_FILE data/linked']),
     ]);
+  });
+
+  it.skipIf(links === null)('is not built from a file git ignores that a pattern reaches through a link', async () => {
+    writeFileSync(safePath.join(root, '.gitignore'), 'dist/\n');
+    const outputPath = safePath.join(root, 'out', 'demo');
+
+    await expect(packageSkillInRun(safePath.join(root, 'skills/demo/SKILL.md'), { outputPath, formats: ['directory'], files: FILES })).rejects.toMatchObject({
+      result: { postBuildIssues: expect.arrayContaining([expect.objectContaining({ code: 'LINK_TO_GITIGNORED_FILE', location: 'packages/two/dist/z.json' })]) },
+    });
+    expect(existsSync(outputPath)).toBe(false);
   });
 });

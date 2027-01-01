@@ -52,27 +52,9 @@ const failingCrawlRoots = vi.hoisted(() => [] as string[]);
 const CRAWL_FAILURE_MESSAGE = vi.hoisted(() => 'simulated corpus crawl failure');
 
 /**
- * Every path the link walk asked `git check-ignore` about, in order.
+ * Every link target the walk judged with no `GitTracker`, in order: each costs a git command.
  *
- * `walkLinkGraph`'s `readGitignored` calls `isGitIgnored` — one subprocess per
- * distinct link target — whenever it holds no `GitTracker`. Only consumers that
- * import the `@vibe-agent-toolkit/utils/git` MODULE ID are intercepted here; a
- * mock is keyed on the specifier, not on the package.
- *
- * ⚠️ **Read what that does and does not buy you, because the obvious reading is
- * wrong.** `GitTracker` reaches `isGitIgnored` through a relative intra-package
- * import, so this mock **cannot see** the tracker's own fallback. That makes the
- * counter BLIND to those spawns — it is not evidence they did not happen, and an
- * earlier version of this comment claimed exactly that.
- *
- * A zero here is still sound, but for a stronger reason that has nothing to do
- * with the mock's reach: **the tracker's two spawning fallbacks are both
- * unreachable from this lane.** `classifyGitignored` (`walk-link-graph.ts`) is
- * gated on `facts.exists`, so the `!existsSync` fallback never fires; and
- * `classifyExclusion` returns `outside-project` before the gitignore branch, so
- * the outside-root fallback never fires either. In-project ⊆ in-repo, because
- * the tracker's root is `gitFindRoot(projectRoot)`, always an ancestor of
- * `projectRoot`. State the guarantee, not the mock's coverage.
+ * With one, a target its listing holds costs none: `may-ship.integration.test.ts` in `utils` counts that.
  */
 const gitIgnoreQueries = vi.hoisted(() => [] as string[]);
 
@@ -102,9 +84,9 @@ vi.mock('@vibe-agent-toolkit/utils/git', async (importOriginal) => {
   const actual = await importOriginal<typeof UtilsGitModule>();
   return {
     ...actual,
-    isGitIgnored: (filePath: string, cwd?: string) => {
-      gitIgnoreQueries.push(filePath);
-      return cwd === undefined ? actual.isGitIgnored(filePath) : actual.isGitIgnored(filePath, cwd);
+    whetherEachShips: (paths: readonly string[], question: UtilsGitModule.ShippingQuestion) => {
+      if (question.gitTracker === undefined) gitIgnoreQueries.push(...paths);
+      return actual.whetherEachShips(paths, question);
     },
   };
 });
@@ -435,26 +417,19 @@ describe('shared link registry — one corpus crawl per invocation', () => {
 });
 
 /**
- * `walkLinkGraph` asks "is this link target gitignored?" once per distinct target, and with
- * no {@link GitTracker} each question is a `git check-ignore` subprocess. Deep-frame stack
- * attribution of a `vat audit` run over a 1,484-document adopter monorepo put **786 of 786**
- * such spawns in this one lane — the inventory extractors were the only `walkLinkGraph` call
- * site passing no tracker — costing 9,242 ms of a 16,295 ms command. One
- * `GitTracker.initialize()` plus the same 785 active-set lookups cost 147 ms + 1 ms and
- * disagreed with the subprocess on nothing.
+ * `walkLinkGraph` asks whether a document's link targets may ship, once per document, and with
+ * no {@link GitTracker} each question is a `git check-ignore` subprocess.
  *
  * Both CLI lanes therefore hand the extractors `gitTrackerForProjectRoot`, and all three
  * call sites are pinned below. They need a REAL repository to be pinnable at all:
- * `isGitIgnored` settles "is there a repository here?" from the filesystem and returns
- * `false` with zero spawns outside one, so the `mkdtemp` fixtures above cannot tell a wired
+ * outside one nobody builds a tracker, so the `mkdtemp` fixtures above cannot tell a wired
  * lane from an unwired one — which is what the control case exists to demonstrate.
  *
  * Two-sided on purpose. Zero queries alone would also be satisfied by a tracker that called
- * everything ignored — a live failure mode, since a path inside the project root but absent
- * from the active set reads as ignored — and that would silently empty `files.linked`. So
- * every case asserts the links are still found.
+ * everything ignored, and that would silently empty `files.linked`. So every case asserts the
+ * links are still found.
  */
-describe('git tracker source — the link walk stops spawning `git check-ignore` per target', () => {
+describe('git tracker source — the link walk spawns no `git check-ignore`', () => {
   let gitRoot: string;
   let gitPluginDir: string;
 
@@ -477,13 +452,13 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
     gitIgnoreQueries.length = 0;
   });
 
-  it('spawns check-ignore per link target when the tracker-less walk is CHOSEN — the control', async () => {
+  it('asks git about each link target when the tracker-less walk is CHOSEN — the control', async () => {
     // The extractor doing what the CLI's call did BEFORE this wiring. Without this
     // case the zeros below are unfalsifiable: they would also hold for a fixture the
     // counter can never see.
     //
     // `NO_GIT_TRACKER`, not an omitted argument. This case used to omit the source
-    // entirely, and that made it two claims at once — "this lane spawns per target"
+    // entirely, and that made it two claims at once — "this lane spawns per document"
     // and "a caller can reach that lane by forgetting something". The second is no
     // longer true anywhere in the product, and pinning it here would have kept a
     // dead shape alive in the one test whose job is to be the honest control.
@@ -497,7 +472,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
   });
 
   it('asks git nothing about link targets in the audit lane', async () => {
-    // `pluginInventoryAt` — the call site that carried all 786 measured spawns.
+    // `pluginInventoryAt` — the audit's call site.
     const results = await auditPlugin(gitPluginDir);
     expect(results.length).toBeGreaterThanOrEqual(SKILL_NAMES.length + 1);
 
@@ -515,7 +490,7 @@ describe('git tracker source — the link walk stops spawning `git check-ignore`
     const skillMd = safePath.join(gitPluginDir, 'skills', 'alpha', 'SKILL.md');
     const inventory = (await routeInventory(skillMd, {})) as unknown as SkillInventoryShape;
 
-    // One skill still benefits: the saving is per LINK TARGET, not per skill.
+    // One skill still benefits: the saving is per DOCUMENT, not per skill.
     expect(inventory.files.linked).toHaveLength(1);
     expect(linkTargetQueries(gitRoot)).toEqual([]);
   });

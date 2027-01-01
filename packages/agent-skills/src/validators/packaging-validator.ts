@@ -54,6 +54,7 @@ import { collectPreBuildGlobFindings, globEntryDest, preBuildGlobFindingsToIssue
 import { isSkillPackagingInputError } from '../packaging-errors.js';
 import { parseRefusalIssue, parseRefusedIssues } from '../parse-refusal-issues.js';
 import { isHtml, type PackagedOutput } from '../post-build-checks.js';
+import { skillFileIssues } from '../refused-files.js';
 import { isLeftUnread, leftUnreadIssues, readSkillDocument, runContentOf, scannedSkillText, type SkillDocument, skillNameOf, storedSkillText, type SkillTextRun } from '../skill-text-lane.js';
 import {
   conventionalSuiteProbe,
@@ -528,6 +529,11 @@ export interface SkillValidationSharedContext {
    */
   outputs: readonly string[];
   /**
+   * Whether the SKILL.md is to ship from where it is, so that one that may not is refused. `not-judged` for a verb that
+   * ships nothing (`vat skill review`), and for VAT's own output, which git may ignore. Required: only the calling verb knows.
+   */
+  skillFile: 'ships' | 'not-judged';
+  /**
    * Whether to report markdown in the skill's directory that nothing in the skill links to. Required:
    * a verb whose flag asks for it must not lose the answer for the skills a config declares. `isDeclaredSkill` says of a
    * file whether the config has it for a skill of its own, which another skill beside it need not link.
@@ -676,7 +682,7 @@ export async function validateSkillForPackaging(
   context: SkillPhase,
   shared: SkillValidationSharedContext,
 ): Promise<PackagingValidationResult> {
-  const run: SkillTextRun = shared.registries;
+  const run = shared.registries;
   const rawIssues: ValidationIssue[] = [];
 
   // Validation-POLICY boundary (config root -> git root -> skill dir): what is
@@ -694,9 +700,9 @@ export async function validateSkillForPackaging(
   // A `built` skill is VAT's own output re-read: every read of its tree the OS refuses is the
   // destination's, never the user's input. The ONE mapping; every read below takes `side`.
   const side: FsSide = context === 'source' ? 'source' : 'destination';
-  const parsed = await parseSkillMarkdown(skillPath, side, locationRoot, run);
   const notAdmitted: NotAdmittedPolicy = { resourcesValidation, roots: { locationRoot, projectRoot } };
-  if ('limit' in parsed) return parseLimitResult(skillPath, parsed.limit, packagingConfig, shared, notAdmitted);
+  const parsed = await parseSkillThatShips(skillPath, side, locationRoot, shared);
+  if ('unparsed' in parsed) return unparsedResult(skillPath, parsed.unparsed, packagingConfig, shared, notAdmitted);
   // The SKILL.md as the store holds it, or as its parse decoded it: every
   // detector below reads its skill-text record, never the file again.
   const { document } = parsed;
@@ -1040,26 +1046,34 @@ async function parseSkillMarkdown(
   }
 }
 
+/** The parsed SKILL.md, or why it is not parsed. Whether it may ship is asked first: a parse error quotes the text. */
+async function parseSkillThatShips(skillPath: string, side: FsSide, locationRoot: string, { skillFile, registries }: SkillValidationSharedContext): Promise<{ document: SkillDocument } | { unparsed: ValidationIssue[] }> {
+  const refused = skillFile === 'ships' ? skillFileIssues(skillPath, registries, locationRoot) : [];
+  if (refused.length > 0) return { unparsed: refused };
+  const parsed = await parseSkillMarkdown(skillPath, side, locationRoot, registries);
+  return 'limit' in parsed ? { unparsed: [parsed.limit] } : parsed;
+}
+
 /**
- * The result for a skill whose SKILL.md could not be parsed at all: the one
- * finding, resolved as every not-admitted finding is (`resources.validation`),
- * and nothing else — no frontmatter, links or bundle to check.
+ * The result for a skill whose SKILL.md is not parsed: it could not be, or it may not
+ * ship. Its findings are why, resolved as every other is, and nothing else: there is no
+ * frontmatter, link or bundle to check.
  *
  * @param skillPath - The SKILL.md
- * @param limit - Its `RESOURCE_PARSE_LIMIT_EXCEEDED` issue
+ * @param issues - Why
  * @param packagingConfig - The skill's packaging config, for its validation block
  * @param shared - The batching caller's context, for its ledger
  * @param policy - How a file not admitted is resolved
- * @returns A result whose only finding is `limit`
+ * @returns A result whose only findings are `issues`
  */
-function parseLimitResult(
+function unparsedResult(
   skillPath: string,
-  limit: ValidationIssue,
+  issues: ValidationIssue[],
   packagingConfig: SkillPackagingConfig | undefined,
   shared: SkillValidationSharedContext,
   policy: NotAdmittedPolicy,
 ): PackagingValidationResult {
-  const framework = runFrameworkFor([limit], packagingConfig, shared, policy);
+  const framework = runFrameworkFor(issues, packagingConfig, shared, policy);
   return {
     // Named by its directory: there is no frontmatter or H1 to read a name from.
     skillName: basename(dirname(skillPath)),

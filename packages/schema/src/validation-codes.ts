@@ -117,8 +117,8 @@ export const CODE_REGISTRY = {
   LINK_OUTSIDE_PROJECT: entry(
     'finding',
     'error',
-    'Markdown link points to a file outside the project root.',
-    'Move the target inside the project or remove the link. Use validation.allow if the reference is intentional and cross-project.',
+    'Markdown link leads outside the project root, or to a file the project does not hold: in `.git`, in another repository through a link, or not in git.',
+    'Do what the message says, move the target inside the project, or remove the link. validation.allow silences the finding; the file still does not ship.',
     'link_outside_project',
   ),
   // The SKILL-DIRECTORY boundary, deliberately a separate key from the
@@ -176,7 +176,7 @@ export const CODE_REGISTRY = {
     'finding',
     'error',
     'Markdown link targets a gitignored file; risks leaking ignored data into the bundle.',
-    'Link to a non-ignored file or adjust .gitignore. Allow the specific path via validation.allow if the risk has been reviewed. If the target is a build artifact, declare it under skills.config.<name>.files instead.',
+    'Link to a file git does not ignore, or remove the link. If the file is meant to ship, a build artifact say, name the file itself under skills.config.<name>.files. validation.allow silences the finding; the file still does not ship.',
     'link_to_gitignored_file',
   ),
   LINK_MISSING_TARGET: entry(
@@ -829,7 +829,7 @@ export const CODE_REGISTRY = {
     'finding',
     'error',
     'A tracked file links to a gitignored file.',
-    'Link a tracked target or un-ignore it. If the target is a build artifact, declare it under skills.config.<name>.files instead.',
+    'Link a tracked target, or remove the link. If the target is a build artifact, declare it under skills.config.<name>.files instead.',
     'link_to_gitignored',
   ),
   LINK_UNRESOLVED_REFERENCE: entry(
@@ -898,8 +898,8 @@ export const CODE_REGISTRY = {
   FRONTMATTER_LINK_TO_GITIGNORED: entry(
     'finding',
     'error',
-    'A frontmatter URI reference targets a gitignored file.',
-    'Reference a tracked target.',
+    'A frontmatter URI reference leads to a gitignored file.',
+    'Reference a file git tracks.',
     'frontmatter_link_to_gitignored',
   ),
   FRONTMATTER_UNKNOWN_LINK: entry(
