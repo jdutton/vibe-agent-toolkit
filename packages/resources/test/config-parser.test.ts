@@ -320,10 +320,7 @@ claude:
   });
 
   it('should WARN about unknown fields in claude: section and load anyway', async () => {
-    // Was `rejects.toThrow`, and so defended the refusal. An unknown key is one
-    // VAT has no field for and was already discarding; refusing over it blocked
-    // commands that never read the section. The diagnosis is kept and asserted
-    // below — only the exit changed. See `parseConfigAllowingUnknownKeys`.
+    // Why it is a warning: see `parseConfigAllowingUnknownKeys`.
     const configPath = safePath.join(suite.tempDir, CONFIG_FILENAME);
     const content = `
 claude:

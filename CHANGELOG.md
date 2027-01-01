@@ -20,7 +20,9 @@ by command; the library changes come last.
   nothing to examine, `2` it could not do its job.** A usage mistake or a crash used to exit `1`,
   and `vat skill test run` used `1` to `4` its own way. At exit 2 the report holds
   `error: { code, message }`, where `error` was a string:
-  - `USAGE_INVALID`: a wrong path, name or flag.
+  - `USAGE_INVALID`: a wrong path or name, or flags that do not go together. An unknown command or
+    flag, an extra argument or a value that is not offered usually prints no report: exit 2, with
+    the message on stderr only.
   - `CONFIG_INVALID`: the config does not load.
   - `INPUT_UNREADABLE`: the system refuses a file the run needs, or it is damaged.
   - `BACKEND_UNAVAILABLE`, `EXTERNAL_API_FAILED`, `NOT_IMPLEMENTED`, `RUN_INCOMPLETE`, and
@@ -61,10 +63,11 @@ by command; the library changes come last.
   show it installed, by a marker that 0.1.42 did not write. Install the plugin again first, or pass
   the new `--force`. `--all` still finds such plugins.
 
-- **Delete `version: 1` from `vibe-agent-toolkit.config.yaml`.** It is no longer read, and every run
-  warns about it. Any unknown key in the config is now such a warning on stderr. Most were exit 2, and
-  one under `resources:` was ignored without a word. A wrong type or value still refuses the config.
-  If you relied on exit 2 to catch a misspelled key, read stderr.
+- **Delete `version: 1` from `vibe-agent-toolkit.config.yaml`.** It is no longer read, and a command
+  that reads the config warns about it. An unknown key is now such a warning on stderr. Most were
+  exit 2, and one under `resources:` was ignored without a word. To catch a misspelled key, read
+  stderr. A wrong type or value, or an unknown finding code under `validation`, still refuses the
+  config, except in `vat audit` (see below).
 
 - **`vat validate` also runs VAT's built-in checks and your `resources.checks` whenever `resources:`
   is configured.** They cover the whole tracked tree, whatever `resources.include` says, and an
@@ -171,8 +174,8 @@ by command; the library changes come last.
   one file that git cannot read stops `vat validate` too, even when nothing links to it, because its
   checks read the whole tree. Fix the permissions or ignore the path.
 
-- **The code `SKILL_NAME_XML_TAGS` is removed.** A name with `<` reports `SKILL_NAME_INVALID`.
-  Delete any override of the old code.
+- **The code `SKILL_NAME_XML_TAGS` is removed.** A name with `<` reports `SKILL_NAME_INVALID`: match
+  that in a script that looks for the old code.
 
 #### vat audit, vat corpus scan
 
@@ -185,9 +188,9 @@ by command; the library changes come last.
   only as written from there: `../dist/**`, no longer `dist/**`. `vendor/` leaves out the directory
   itself.
 
-- **One nested config that cannot be loaded no longer stops `vat audit` on a directory.** It is
-  named in a warning, and the skills under it are validated without config. If exit 2 told you a
-  config is broken, look for that warning.
+- **A config that cannot be loaded no longer stops `vat audit` on a directory, the project's own
+  included.** It is a `SCAN_PATH_UNREADABLE` warning, its `resources.exclude` and severities are not
+  applied, and the run can exit 0. If you relied on exit 2, look for that warning.
 
 - **`vat audit --settings` is refused (exit 2) without `--compat`, with `--user`, or when a settings
   file is missing, unreadable or invalid.** These used to run the audit without the settings check.
@@ -225,9 +228,9 @@ by command; the library changes come last.
   heading. So does frontmatter whose root is a YAML `!!set`, `!!omap`, `!!timestamp` or `!!binary`.
   Fix the file or the glob.
 
-- **A directory under a `files:` pattern that VAT cannot list stops every command on that skill**
-  (exit 2); its files were left out without a word. `vat audit` goes on and reports
-  `SCAN_PATH_UNREADABLE`.
+- **A directory under a `files:` pattern that VAT cannot list stops a validation, build, package or
+  review of that skill** (exit 2); its files were left out without a word. `vat audit` goes on and
+  reports `SCAN_PATH_UNREADABLE`.
 
 - **`vat skills package` no longer deletes what is at `--output`, nor writes a package that fails
   its own checks.** An output that holds anything is refused (exit 2): pass the new `--force` to
@@ -357,8 +360,9 @@ by command; the library changes come last.
   file itself, or a relative link inside. The second also refuses a plain directory with no
   `SKILL.md`, which it used to copy whole into `~/.claude/skills/`.
 
-- **A damaged Claude registry or settings file stops `vat claude plugin install`, `uninstall` and
-  `list`** (exit 2, naming the file). Some were read as empty and overwritten.
+- **A damaged Claude registry or settings file stops `vat claude plugin install` and `uninstall`,
+  and a damaged registry stops `list`** (exit 2, naming the file). Some were read as empty and
+  overwritten.
 
 - **`vat claude plugin uninstall <key> --all` is refused** (exit 2). It ignored the key. Pass one or
   the other.
@@ -435,8 +439,8 @@ Each command's old fields, where they are not simply under `data` with their old
   <!-- verdict-delta:resources-validate-report-contract -->
 
 - **`vat resources scan`:** `filesScanned` is `examined`; `linksFound` and `anchorsFound` are gone.
-  With `--verbose`, a file's `checksum` is `contentKey`, a different value that cannot be compared
-  with a stored checksum. It exits 1 when it scans no file (was 0).
+  With `--verbose`, a file's `checksum` is `contentKey`, which does not compare with a stored
+  checksum. It exits 1 when it scans no file (was 0).
 
 - **`vat skills validate`:** `results[]` is `data.skills[]` (`{ name, status, summary, allowed }`),
   `allErrors` and `runIssues` are in `findings[]`, and `skillsValidated` is `examined`.
@@ -504,19 +508,22 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
 - **VAT needs Zod 4 (`^4.6.6`).** If you pass VAT a Zod schema (RAG metadata), or extend, parse with
   or infer from one it exports, move to `zod` 4 first: a Zod 3 metadata schema is refused.
   `getZodTypeName()` and `ZodTypeNames` give `'string'`, not `'ZodString'`, without `EFFECTS`,
-  `BRANDED`, `PIPELINE` and `NATIVENUM`. `toJsonSchema()`, now in `@vibe-agent-toolkit/schema`,
-  takes only `name`, `target`, `repeated` and `includeToolkitMetadata`.
+  `BRANDED`, `PIPELINE`, `NATIVENUM` and `DISCRIMINATED_UNION` (now `'union'`). `toJsonSchema()`,
+  now in `@vibe-agent-toolkit/schema`, takes only `name`, `target`, `repeated` and
+  `includeToolkitMetadata`.
 
 - **Every package: a file system refusal is an `FsFaultError` with code `FS_FAULT`**, where many
   were raw Node errors. Test it with `isFsFaultError(error)` and read the errno with
   `fsFaultOf(error)`.
 
-- **Every package: validation results use `status: 'ok' | 'findings'` and `summary` for the
-  counts.** This replaces `success|warning|error` and `issueCounts` on `ValidationResult`,
-  `PackagingValidationResult` and `SettingsValidateResult`; test `summary.errors > 0`. A sentence
-  that was `summary` is `description`, and `CompatibilityResult.summary` is `fileCounts`.
-  `calculateValidationStatus` is removed: use `resultStatus` or `summarizeIssues` from
-  `@vibe-agent-toolkit/schema`.
+- **`agent-skills` and `claude-marketplace`: validation results use `status: 'ok' | 'findings'` and
+  `summary` for the counts**, in place of `success|warning|error` and `issueCounts`, on
+  `ValidationResult`, `PackagingValidationResult` and `SettingsValidateResult`. A warning alone is
+  `findings`: to ask whether it failed, test `summary.errors > 0`. A sentence that was `summary`, on
+  `Observation` and `Verdict` too, is `description`, and `CompatibilityResult.summary` is
+  `fileCounts`. The `ValidationResult` of `resources` is unchanged. `calculateValidationStatus` is
+  removed: use `summarizeIssues` from `@vibe-agent-toolkit/schema`, which gives the same `status`
+  and `summary`.
 
 - **`vibe-agent-toolkit` resolves only `/authoring`, `/testing` and `/package.json`.** Code that
   resolved `vibe-agent-toolkit/bin/vat` must run the `vat` command.
@@ -528,9 +535,9 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
 
 - **`@vibe-agent-toolkit/schema` is the new name of `agent-schema`:** rename the dependency and
   every import.
-  - Severity is one type, `Severity` (`error`, `warning`, `info`), replacing `EmittedSeverity`,
-    `SeverityLevel` and `ConsistencyIssueSeverity`. Validation codes that nothing ever emitted are
-    gone.
+  - `EmittedSeverity` is `Severity` (`error`, `warning`, `info`), and `SeverityLevel`, which adds
+    `ignore`, is `IssueSeverity`; their Zod schemas are renamed to match. Validation codes that
+    nothing ever emitted are gone.
   - Everything about agents is gone: the manifest, metadata, interface, tool, LLM and
     resource-registry schemas and their JSON files, agent results and their helpers, LLM and event
     error constants, `PackagingOptionsSchema`, and `vat.agents`, `vat.pureFunctions` and
@@ -540,32 +547,40 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
   - **Import from `/io`:** file system names, among them `findProjectRoot`, `findConfigFile`,
     `findNodeWorkspaceRoot`, `resolveAssetReference`, `mkdirSyncReal`, `normalizedTmpdir`,
     `fileContentHash`, `dynamicImportPath`, and all of the removed `/fs`, `/project` and `/asset`.
-    Replace `renderTemplate` of the removed `/template` with Handlebars.
-  - **Import from another subpath:** `/process` for running commands (`safeExecSync`,
+    Replace `renderTemplate(template, context)` of the removed `/template` with
+    `Handlebars.compile(template, { noEscape: true })(context)`; without `noEscape`, Handlebars
+    escapes HTML.
+  - **Import from another subpath**, for example: `/process` for running commands (`safeExecSync`,
     `spawnHardened`, `isToolAvailable`) and headless Claude (`spawnHeadlessClaude`, `resolveAuth`);
     `/git` for `GitTracker`, `gitFindRoot`, `gitLsFiles`, `isGitIgnored` and `parseGitUrl`; `/crawl`
     for `crawlDirectory`, `NEVER_CRAWL_GLOBS` and `BUILD_OUTPUT_GLOBS`; `/yaml` for `updateYamlIn`;
-    `/testing` for test helpers. The link-auth code (`resolveAuthenticatedUrl`, `LinkAuthConfig`,
-    `expandMacro`) is in `@vibe-agent-toolkit/resources`.
-  - **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** and always returns an
-    absolute, real path. `normalizePath(abs)` becomes `normalizePath(abs, { within: abs })`, and
-    `normalizePath(rel, base)` becomes
-    `normalizePath(safePath.resolve(base, rel), { within: base })`. `normalizePath(rel)` becomes
+    `/testing` for test helpers (await the `afterAll` of `setupSyncTempDirSuite`). The link-auth
+    code (`resolveAuthenticatedUrl`, `LinkAuthConfig`, `expandMacro`) is in
+    `@vibe-agent-toolkit/resources`.
+  - **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** and returns an
+    absolute, real path (the resolved path when nothing is there). `normalizePath(abs)` becomes
+    `normalizePath(abs, { within: abs })`, `normalizePath(rel, base)` becomes
+    `normalizePath(safePath.resolve(base, rel), { within: base })`, and `normalizePath(a, b, c)`
+    becomes `normalizePath(safePath.resolve(a, b, c), { within: a })`. `normalizePath(rel)` becomes
     `path.normalize(rel)`.
-  - **Crawls** require `outputs` (`[]` when you write nothing) and an `unreadable` policy, and throw
-    `FS_FAULT` for a base directory that does not exist. `NEVER_CRAWL_GLOBS` and
-    `BUILD_OUTPUT_GLOBS` are frozen and have new entries: copy before you change them.
-  - **Git:** `safeExecSync`, `safeExecResult`, `getToolVersion` and `isToolAvailable` refuse git.
-    Call `runGit()` from `/git`.
+  - **Crawls:** `crawlDirectory` requires `outputs` (`[]` when you write nothing) and, like
+    `gitLsFiles`, `unreadable`: `{ refuse: { root, remedy, side } }` to throw, or `{ degrade: fn }`
+    to go on. It throws `FS_FAULT` for a base directory that does not exist. `NEVER_CRAWL_GLOBS`,
+    which has new entries, and `BUILD_OUTPUT_GLOBS` are frozen: copy before you change them.
+  - **Git:** `safeExecSync`, `safeExecResult`, `safeExecFromString`, `getToolVersion` and
+    `isToolAvailable` refuse git. Call `runGit()` from `/git`.
   - `new FsLookupCache(within)` names the tree it reads, and its `readdir()` returns an `outcome`
-    (`listed`, `absent` or `unreadable`), never `null`. `mkdirSyncReal(dir, 0o700)` becomes
-    `mkdirSyncReal(dir, { mode: 0o700 })`. `toForwardSlash` changes `\` only on Windows: for text
-    someone wrote, use `toForwardSlashAnyPlatform`. `ParsedTranscript.raw` is replaced by
-    `malformedLineCount`.
+    (`listed`, `absent` or `unreadable`), never `null`. Its `realpath()` returns `{ path, fault }`,
+    not a string. `mkdirSyncReal(dir, 0o700)` becomes `mkdirSyncReal(dir, { mode: 0o700 })`.
+    `toForwardSlash` changes `\` only on Windows: for text someone wrote, use
+    `toForwardSlashAnyPlatform`. `ParsedTranscript.raw` is replaced by `malformedLineCount`.
   - `copyDirectory` is removed: the nearest call is
     `copyTree(src, dest, '', { links: 'follow-contained', side: 'source', onto: 'merge' })` from
-    `/io`. `verifyCaseSensitiveFilename` is removed: use `fillPathSpellings()` and
-    `pathSpellingFrom()` from `/io`.
+    `/io`. It too writes over files already there, but it throws for a link that leads outside
+    `src`, which `copyDirectory` followed, and for a pipe or a device.
+  - `verifyCaseSensitiveFilename` is removed: use `fillPathSpellings()` and `pathSpellingFrom()`
+    from `/io`. They judge every part of the path, not the file name alone, and answer with `match`
+    (`exact`, `case_mismatch`, `absent` and others) in place of `exists`.
 
 - **The ESLint pack, `@vibe-agent-toolkit/utils/eslint`:**
   - `no-raw-node-path` replaces `no-path-join`, `no-path-resolve` and `no-path-relative`, and
@@ -580,15 +595,18 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
     `--fix` wrote: `safeExecSync('ls -la')` runs a program named `ls -la`.
 
 - **`@vibe-agent-toolkit/resources`:**
-  - **`checksum` is replaced by `contentKey`**, `<parser>.<hash kind>.<hex>`; in a git repository
-    the hex is git's object id. Recompute any checksum you stored. `getResourcesByChecksum` and
+  - **`checksum` is replaced by `contentKey`**, `<parser>.<hash kind>.<hex>`, also on
+    `ChunkableResource` of `rag`. The kind is `sha256`, of the file's bytes, unless the run reads
+    its files from git; then the hex is git's object id. For a UTF-8 file a stored checksum equals
+    the hex of a `sha256` key: `contentKeyParts(key).hex`. `getResourcesByChecksum` and
     `getUniqueByChecksum` are `getResourcesByContentKey` and `getUniqueByContentKey`; compare keys
     with `===`, and turn a string into one with `parseContentKey`. `getDuplicates` no longer matches
     identical bytes read by different parsers.
   - **`ResourceRegistry.crawl()` and `fromCrawl()`** require `outputs`, `unreadable`,
     `populationSource`, `ignoredRefusals` and `dataClaims`, and no longer take `followSymlinks`.
     `crawl()` returns `{ resources, population }`, and `fromCrawl()`
-    `{ registry, resources, population }`. Resources come in path order. The
+    `{ registry, resources, population }`. Resources come in path order, from `addResources()` too,
+    not in the order you passed. The
     [package README](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/resources/README.md)
     has a working example. Your own `exclude` replaces the default, `DEFAULT_RESOURCE_EXCLUDE`:
     spread `NEVER_CONTENT_GLOBS` of `@vibe-agent-toolkit/utils/crawl` into it.
@@ -599,22 +617,24 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
     `withParseDispatcher(work)`. These throw `ParseLimitError` or `ParseWorkerDiedError`.
   - **Frontmatter schemas are compiled first.** Pass `ResourceRegistry.validate` a
     `frontmatterSchema` from `loadSchema(specifier, baseDir, options)` or
-    `compileSchema(schema, options)`; the mode is one of those options, so `validationMode` is gone.
-    `rewriteFrontmatterUriReferencesFromSchema` takes the compiled schema's `closure`.
+    `compileSchema(schema, options)`, where `options` is `{ mode, strictSchema }`; `validationMode`
+    is gone. `rewriteFrontmatterUriReferencesFromSchema` takes the compiled schema's `closure`.
   - **`fetchAuthenticated` takes only `deps` and `signal`, and `ContentCache` is removed.** The
     result has no `cached`, its `bytes` can be `null`, and `{ outcome: 'provider-error', reason }`
-    is new. Network failures throw `NetError`: switch on its `code`. In a test, use a local server:
-    with `fetchImpl` gone, a test that still passes one sends the real token.
-  - `matchesCollection(file, collection)` is `compileCollectionMatcher(collection)(file)`.
-    `loadConfig` needs the directory to search from, and it and `parseConfigFile` throw coded errors
-    (`CONFIG_LOAD`). `rewriteHtmlLinks` requires `onUnapplied`.
+    is new, from `resolveAuthenticatedUrl` too. `LinkAuthConfig` has no `cache`. Network failures
+    throw `NetError`: switch on its `code`. In a test, use a local server: with `fetchImpl` gone, a
+    test that still passes one sends the real token.
+  - `ProjectConfig` has no `version`. `loadConfig` needs the directory to search from, and it and
+    `parseConfigFile` throw coded errors (`CONFIG_LOAD`). `rewriteHtmlLinks` requires `onUnapplied`.
   - On values you build yourself, set `ResourceLink.nodeType` (`link`, `linkReference`, `definition`
     or `htmlAttribute`), `ParseResult.skillText` (`null` for a file that is not Markdown), and
     `frontmatterNotAMapping: true` when frontmatter is valid YAML but no mapping.
 
 - **`@vibe-agent-toolkit/agent-skills`:**
   - **`validateSkill()`** requires `validation` and `resourcesValidation` (`{}` with no config),
-    `side`, `unreadable` (`'refuse'` or `'report'`) and `run` (`undefined` for a single skill).
+    `side`, `unreadable` (`'refuse'` or `'report'`) and `run` (`undefined` for a single skill), and
+    no longer takes `isVATGenerated`. No result has the type `'vat-agent'`, nor does `discovery`
+    report that format.
   - **`validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, context, shared)`**
     requires every argument. `shared` requires `registries`, `outputs`, `unreadable`, `skillFile`
     and `checkUnreferencedFiles` (`false` keeps the old result).
@@ -630,22 +650,34 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
     `validateMarketplace`, `validateInstalledPluginsRegistry` or
     `validateKnownMarketplacesRegistry`, or `validatePlugin` of `claude-marketplace`);
     `crawlAndResolveRegistry`, `createProjectRegistry`, `resetPackagingRegistryCache`,
-    `computeDirContentHash`, `buildAgentSkill`, `importSkillToAgent` and `isVATGenerated`;
-    `serializeInventory` and `serializeInventoryShallow` (call
-    `serializedInventory(inventory, 'full' | 'shallow')` and render it yourself).
+    `computeDirContentHash`, `buildAgentSkill`, `importSkillToAgent`, `INVENTORY_SCHEMA_VERSION` and
+    the link and path entries of `VALIDATION_RULES`; `serializeInventory` and
+    `serializeInventoryShallow` (call `serializedInventory(inventory, 'full' | 'shallow')` and
+    render it yourself).
   - **Skill test:** `SkillTestExitCode`, `mapErrorToExitCode`, `verdictExitCode` and
     `tolerateEvalFailure` are removed: use `ExitCode` of `@vibe-agent-toolkit/schema`.
     `RunHarnessResult` is a union on `exitCode`, and its `summary` is `description`. Await
-    `stageEvalWorkspaces()` and `isolateEvalSuite()`. `parseEvalSuite` takes the suite's path
-    second, `parseEvalFragment` requires a warning handler, and `assertGraderPromptInvariants()`
-    takes the run nonce second, not the transcript. Import `FrictionReportSchema` from
-    `/report-shapes`.
+    `stageEvalWorkspaces()`, which requires `armDirs`, and `isolateEvalSuite()`. `parseEvalSuite`
+    takes the suite's path second, `parseEvalFragment` requires a warning handler, and
+    `assertGraderPromptInvariants()` takes the run nonce second, not the transcript. Import
+    `FrictionReportSchema` from `/report-shapes`.
+  - **The skill-test error classes, and `AuthPreflightError` of `utils`, have `reason`**
+    (`'preflight'`, `'bootstrap'` or `'internal'`) in place of `exitCode`.
+    `process.exit(error.exitCode)` now exits 0 in JavaScript: choose the code yourself.
+    `skippedOptional` of a staged harness holds `{ name, reason }`, not names.
+  - **Running the harness yourself:** now required are `RunHarnessOptions.subjectInPlace`,
+    `RunExecutorInput.workspaceDir`, `RunGraderInput.onProgress`, `baseline` and `maxBudgetUsd` of
+    `DryRunSummaryInput`, `refusal` on a failed `PreflightCheck`, and the arm (`'with'` or
+    `'without'`) as the third argument of `mergeFragmentsToGrading`. `new RateLimitSignal(message)`
+    takes only a message.
   - **New required arguments:** `walkLinkGraph` needs `faultSide` and `ownOutputDir`;
     `checkBrokenPackagedLinks(outputDir, droppedDests, route)`;
     `runCompatDetectors(facts, filePath, locationRoot, frontmatter)`, where `facts` is
     `skillTextFactsOf(text, SKILL_TEXT_DECLARATION)` of `resources`; `detectHostedIncompatibleShape`
-    needs `locationRoot`; `packagedFileEntries` and `resolveTestInputDirs` need a
-    `conventionalSuiteProbe()`; `collectPreBuildGlobFindings` needs `'refuse'` or `'report'`.
+    needs `locationRoot`; `packagedFileEntries`, `resolveTestInputDirs` and
+    `packagingConfigToPackageOptions` need a `conventionalSuiteProbe()`, and you add `registries` to
+    what the last returns; `detectPackagedAgentInstructionFiles` needs `outputs`;
+    `collectPreBuildGlobFindings` needs `'refuse'` or `'report'`.
     `findDistributedSkillLocationBySource` is
     `indexPluginLocalSkills(config, configDir).locationOf(skillMdPath)`.
 
@@ -665,13 +697,17 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
   - **Permission rules:** `matchesPermissionRule(toolName, toolInput, rule, lane, cwd)` and
     `matchesBashRule(command, rule, lane)` require the lane the rule came from (`'allow'`, `'deny'`
     or `'ask'`), and `matchesPathRule` requires `cwd`. `ParsedBashRule.regex` is `pattern`.
-  - **Inventory:** `extractClaudePluginInventory` and `extractClaudeMarketplaceInventory` take an
-    options object with a required `gitTrackerSource` (`NO_GIT_TRACKER` for none) and `purpose`:
+  - **Inventory:**
+    `extractClaudeSkillInventory(path, { gitTrackerSource, dispatcher, sharedRegistry? })` and
+    `extractClaudeInstallInventory({ gitTrackerSource, pathsOrRoot? })` take their old arguments as
+    options. `extractClaudePluginInventory` and `extractClaudeMarketplaceInventory` take an options
+    object with a required `gitTrackerSource` (`NO_GIT_TRACKER` for none) and `purpose`:
     `'claudeSettings'` for Claude's own files, `'operatorPath'` for any other. `probePathAccess`
     takes the same purpose second.
   - **Settings:** use the `fields` of `validateSettingsFile` in place of `getSettingsFileFields`; it
     throws for a missing or unreadable file. `SettingsFinding` is
-    `{ code, severity, message, field? }`, and `summarizeSettingsFindings` is removed.
+    `{ code, severity, message, fix, field? }`, where `field` was `path`, and
+    `summarizeSettingsFindings` is removed. A permission `defaultMode` can be any string.
     `MarketplaceSource` is an object with a string `source` and any other fields: check a field's
     type before you use it.
 
@@ -685,8 +721,8 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
     `LanceDBRAGProvider` rejects with `RAG_DATABASE_UNREADABLE`, before changing anything, when the
     stored table cannot be read or has another shape.
   - A custom `EmbeddingProvider` must expose `maxInputTokens`, and a custom `RAGAdminProvider` must
-    return `resourcesEmpty`. A metadata schema with a refinement on the whole object is refused: put
-    the rule on a field.
+    return `resourcesEmpty` and `resourcesWithheld`. A metadata schema with a refinement on the
+    whole object is refused: put the rule on a field.
   - **`OpenAIEmbeddingProvider` no longer uses the `openai` package, and now works under Node.**
     Remove `openai` if nothing else needs it. A missing key or failed request rejects the first
     `embed` or `embedBatch` with `EMBEDDING_REQUEST_FAILED`. `OPENAI_LOG` and
@@ -699,10 +735,11 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
   - `createDefaultCompilerOptions`, `TransformerOptions.compilerOptions` and `CompileOptions.watch`
     are removed, so a `paths` alias no longer resolves a Markdown import. In `/transformer`,
     `generateModuleReplacement` takes the importing file's absolute path third.
-  - In `/language-service`, `enhanceDefinitions` is `markdownDefinition`,
-    `getMarkdownResource(file, within)` reads the file itself, `getMarkdownPathFromExpression` takes
-    `program.getTypeChecker()`, `loadMarkdownResource` is removed, and `resolveMarkdownPath` comes
-    from `/transformer`.
+  - In `/language-service`, `enhanceDefinitions` is `markdownDefinition`, which returns
+    `{ definitions, textSpan }` and not an array, `getMarkdownResource(file, within)` reads the file
+    itself, `getMarkdownPathFromExpression` takes `program.getTypeChecker()`, `loadMarkdownResource`
+    is removed, and `resolveMarkdownPath(modulePath, containingFile)` comes from `/transformer`,
+    without `compilerOptions`.
 
 ### Added
 
@@ -728,7 +765,8 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
 - **SQL can also read what is inside your files:**
   - **Data** (`data__*`): JSON, JSONC, JSON Lines, YAML and `.npmrc`. `package.json`,
     `tsconfig*.json`, `pnpm-workspace.yaml` and `.npmrc` are read by default; choose more with
-    `resources.extractors.data`. A credentials file, `*.tfvars` included, never gives rows.
+    `resources.extractors.data`. Of `.npmrc`, only settings on a fixed list are kept, never a token.
+    Any other credentials file, `*.tfvars` included, never gives rows.
   - **TypeScript and JavaScript** (`ts_imports`, `ts__exports`, `ts_import_targets`): imports,
     exports, and what TypeScript resolves each import to.
   - **Workspaces** (`workspace_packages`, `workspace_dependencies`) for npm, yarn, bun and pnpm.
@@ -993,9 +1031,10 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
   - Text of a private file a symbolic link led to, in messages of `vat audit`, `vat inventory` and
     `vat skills package`.
 
-- **The cache directory was readable by every user of a shared machine.** It holds the external URLs
-  your project links to, private hosts included. New ones are readable only by you, on Mac and
-  Linux. Run `vat cache clear` once to remove the old one.
+- **The cache directory was readable by every user of a shared machine.** 0.1.42 kept a hash of each
+  external URL it checked, and error messages that can name a private host. New caches hold the URLs
+  themselves and are readable only by you, on Mac and Linux. Run `vat cache clear` once to remove
+  the old one.
 
 - **`vat audit --compat --settings` now applies permission rules the way Claude Code does.** It
   called some blocked commands permitted and some allowed ones blocked, and some needed rules
@@ -1040,7 +1079,7 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
 #### Dependencies
 
 - **Dependencies with advisories against the versions 0.1.42 installed are updated or gone.
-  Reinstall to pick them up**, and remove any pin below these: `zod` 4.6 (GHSA-mrhx-c7xc-m3w5),
+  Reinstall to pick them up**, and remove any pin below these: `zod` 4.6.6 (GHSA-mrhx-c7xc-m3w5),
   `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84), `tar` 8.2.3, `adm-zip` 0.6.1, `glob` 15 with `minimatch` 11,
   `semver` 7.8.6 and `proxy-agent` 8. `markdown-link-check` is gone, with `css-what` and `domutils`.
   If `npm explain basic-ftp` still shows 5.x under a VAT package, delete that lockfile entry and

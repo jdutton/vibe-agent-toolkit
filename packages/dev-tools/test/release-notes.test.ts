@@ -103,11 +103,29 @@ describe('judgeReleaseNotes', () => {
   });
 });
 
+interface WorkflowStep {
+  readonly if?: string;
+  readonly run?: string;
+  readonly 'continue-on-error'?: boolean;
+}
+
 describe('publish.yml', () => {
+  const workflow = parse(readFileSync(safePath.join(PROJECT_ROOT, '.github/workflows/publish.yml'), 'utf8')) as {
+    jobs: Record<string, { steps: WorkflowStep[] }>;
+  };
+
+  it('measures the release notes before anything is published, on every tag', () => {
+    const steps = workflow.jobs['publish']?.steps ?? [];
+    const measuring = steps.findIndex((step) => /\bpre-publish\b.*--release-readiness\b/.test(step.run ?? ''));
+    const publishing = steps.findIndex((step) => /\bpublish-packages\b|\bmarketplace publish\b/.test(step.run ?? ''));
+
+    expect(measuring).toBeGreaterThan(-1);
+    expect(publishing).toBeGreaterThan(measuring);
+    expect(steps[measuring]).not.toHaveProperty('if');
+    expect(steps[measuring]).not.toHaveProperty('continue-on-error');
+  });
+
   it('creates a GitHub release on a stable tag only, from what extract-changelog wrote', () => {
-    const workflow = parse(readFileSync(safePath.join(PROJECT_ROOT, '.github/workflows/publish.yml'), 'utf8')) as {
-      jobs: Record<string, { steps: { if?: string; run?: string }[] }>;
-    };
     const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
     const creating = steps.filter((step) => step.run?.includes('gh release create'));
     const extracting = steps.filter((step) => step.run?.includes('bun run extract-changelog'));

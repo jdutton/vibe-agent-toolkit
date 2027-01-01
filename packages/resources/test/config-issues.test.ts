@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { z } from 'zod';
 
-import { formatConfigValidationError } from '../src/config-issues.js';
+import { formatConfigValidationError, parseConfigAllowingUnknownKeys } from '../src/config-issues.js';
 import { ProjectConfigSchema } from '../src/schemas/project-config.js';
 
 /**
@@ -40,7 +40,8 @@ describe('formatConfigValidationError', () => {
       { schema: ProjectConfigSchema },
     );
     expect(message).toContain('a key this version of VAT does not have');
-    expect(message).toContain('it has no effect');
+    // Shared with refusals, where the key is a reason the config did not load.
+    expect(message).not.toContain('no effect');
   });
 
   it('lists the keys that ARE accepted at that path, derived from the schema', () => {
@@ -114,5 +115,27 @@ describe('formatConfigValidationError', () => {
       { schema: ProjectConfigSchema },
     );
     expect(message).toContain('(top level): unrecognized key "nonsense"');
+  });
+});
+
+describe('parseConfigAllowingUnknownKeys', () => {
+  it('ignores a key an earlier version read, claiming only that it changes nothing in this run', () => {
+    const warnings: string[] = [];
+    const config = parseConfigAllowingUnknownKeys(ProjectConfigSchema, { version: 1 }, (message) => warnings.push(message));
+
+    expect(config).toEqual({});
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('they change nothing in this run');
+    expect(warnings[0]).not.toContain('already');
+  });
+
+  it('refuses an unknown key of a map, and does not say the key had no effect', () => {
+    const document = {
+      resources: { maps: { text_hits: { module: 'vat:text-search', include: ['**/*.md'], parameters: { patterns: { todo: 'TODO' } }, foo: 1 } } },
+    };
+    const parse = (): unknown => parseConfigAllowingUnknownKeys(ProjectConfigSchema, document, () => undefined);
+
+    expect(parse).toThrow('resources.maps.text_hits: unrecognized key "foo"');
+    expect(parse).not.toThrow(/no effect|change nothing/);
   });
 });

@@ -216,8 +216,8 @@ export interface OpenedPopulationCache {
  * populates without a cache.
  *
  * `gitTreeKey` returns a failure for every "git could not answer" case — no `git` on PATH, not
- * a repository, a bare or unreadable one — and for a sparse index that hides files from the
- * snapshot; an empty snapshot of an initialized repository stays
+ * a repository, a bare or unreadable one — and for a snapshot it cannot vouch for, such as a
+ * sparse index that hides files from it (`gitTreeKey` lists them); an empty snapshot of an initialized repository stays
  * distinguishable from it. The notice names the cause the one classifier (`gitSnapshotFailureOf`) decides.
  *
  * 🪤 Once per root: `vat validate`'s orchestrator scope and each lane's own scope inside it both ask

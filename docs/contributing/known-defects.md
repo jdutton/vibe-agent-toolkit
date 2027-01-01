@@ -1993,5 +1993,3 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   table does not name it, and no finding does.
 - **Where:** [`file-crawler.ts`](../../packages/utils/src/io/fs/file-crawler.ts) (the paths no crawl enters)
 - **Fix:** leave out only what git does not track there, or report each tracked file left out.
-
-## Docs
