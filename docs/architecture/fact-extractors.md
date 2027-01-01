@@ -706,7 +706,7 @@ its root, and by where its links lead. The answer is in the file's key, and the 
 by name, ask that key as well (`isListedRealization`), so a link a crawl took for a file is still refused. The parser-kind decisions still made
 outside the router, by extension or by a literal kind, are listed and recorded as a known defect
 ([parser-kind decisions outside the router](../contributing/known-defects.md#parser-kind-decisions-outside-the-router)).
-`dev-tools/test/parser-kind-decisions.test.ts` holds three counted lists both ways: the files holding
+`dev-tools/test/integration/parser-kind-decisions.integration.test.ts` holds three counted lists both ways: the files holding
 a kind literal, the callers that decide for themselves or hand over text, and the files holding a parser-routed
 extension literal; and it refuses a decision made by a cast outside the router.
 

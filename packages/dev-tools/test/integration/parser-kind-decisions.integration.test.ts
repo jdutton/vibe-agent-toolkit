@@ -51,10 +51,9 @@ import * as io from '@vibe-agent-toolkit/utils/io';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { packageSources } from '../src/package-sources.js';
-import { nodesOf, sourceOf } from '../src/typescript-ast.cjs';
-
-import { disagreements, type ReviewedSite, shippingFinds } from './reviewed-sites.js';
+import { packageSources } from '../../src/package-sources.js';
+import { parentedNodesOf } from '../parented-nodes.js';
+import { disagreements, type ReviewedSite, shippingFinds } from '../reviewed-sites.js';
 
 /** The document parser kinds, bound to the type: a kind added there and not here fails to compile. */
 const KIND_SET = { markdown: true, html: true } as const satisfies Record<DocumentParserKind, true>;
@@ -240,9 +239,17 @@ const EXTENSION_SITES: ReadonlyMap<string, ReviewedSite> = new Map([
 const MAY_SPELL_KIND = /['"`](?:markdown|html)['"`]/;
 const MAY_SPELL_ROUTED_EXTENSION = /['"`}]\.?(?:md|markdown|html?|txt)['"`$]|\\\.[^\n]*(?:md|markdown|htm|txt)/i;
 
+/** What the router said of each text asked about: most words of a source are asked about, many times each. */
+const isRouted = new Map<string, boolean>();
+
 /** Whether `text` is an extension the router hands to a document parser: a `.env` file, whose text is withheld, goes to none. */
 function isRoutedExtension(text: string): boolean {
-  return /^\.[a-z0-9]+$/i.test(text) && KINDS.includes(parserKindForPath(`x${text}`));
+  let answer = isRouted.get(text);
+  if (answer === undefined) {
+    answer = /^\.[a-z0-9]+$/i.test(text) && KINDS.includes(parserKindForPath(`x${text}`));
+    isRouted.set(text, answer);
+  }
+  return answer;
 }
 
 /**
@@ -261,23 +268,11 @@ function regexExtensions(pattern: string): string[] {
   return found;
 }
 
-/** Every node of `body` outside a type position: a literal type's subtree is never visited. */
-function valueNodesOf(body: string): ts.Node[] {
-  const nodes: ts.Node[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isLiteralTypeNode(node)) return;
-    nodes.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceOf(body));
-  return nodes;
-}
-
 /** The kind literals `body` holds in value positions. */
 function kindLiterals(body: string): string[] {
   if (!MAY_SPELL_KIND.test(body)) return [];
-  return valueNodesOf(body)
-    .filter((node): node is ts.StringLiteralLike => ts.isStringLiteralLike(node))
+  return parentedNodesOf(body)
+    .filter((node): node is ts.StringLiteralLike => ts.isStringLiteralLike(node) && !ts.isLiteralTypeNode(node.parent))
     .map((node) => node.text)
     .filter((text) => KINDS.includes(text));
 }
@@ -298,8 +293,7 @@ const isOutside = ({ parent }: ts.Node): boolean => ts.isPropertyAccessExpressio
 /** Every use of `names` in `body`, called or handed on, but on `outside`, and each import of one under another name. */
 function usesOf(names: ReadonlySet<string>, body: string): string[] {
   if (![...names].some((name) => body.includes(name))) return [];
-  // With parents: what a name is there for is asked of the node around it.
-  return nodesOf(ts.createSourceFile('module.ts', body, ts.ScriptTarget.Latest, true)).flatMap((node) => {
+  return parentedNodesOf(body).flatMap((node) => {
     if (ts.isImportSpecifier(node)) {
       const from = node.propertyName?.text;
       return from !== undefined && names.has(from) ? [`${from} as ${node.name.text}`] : [];
@@ -315,10 +309,9 @@ const textReads = (body: string): string[] => usesOf(TEXT_READERS, body);
 /** The casts to a decision's type in `body`. */
 function decisionCasts(body: string): string[] {
   if (!DECISION_TYPE.test(body)) return [];
-  const source = sourceOf(body);
-  return nodesOf(source)
-    .filter((node) => (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && DECISION_TYPE.test(node.type.getText(source)))
-    .map((node) => node.getText(source));
+  return parentedNodesOf(body)
+    .filter((node) => (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && DECISION_TYPE.test(node.type.getText()))
+    .map((node) => node.getText());
 }
 
 /** Whether `text` is a routed extension spelled without its dot (`'md'`), and not a kind, which the kind list counts. */
@@ -329,7 +322,7 @@ function isDotlessRoutedExtension(text: string): boolean {
 /** The routed-extension literals in `body`: string, dotless, template and regex literals. */
 function extensionLiterals(body: string): string[] {
   if (!MAY_SPELL_ROUTED_EXTENSION.test(body)) return [];
-  return nodesOf(sourceOf(body)).flatMap((node) => {
+  return parentedNodesOf(body).flatMap((node) => {
     if (ts.isStringLiteralLike(node)) {
       return isRoutedExtension(node.text) || isDotlessRoutedExtension(node.text) ? [node.text] : [];
     }

@@ -92,6 +92,8 @@ const emptyStoreDirectory = emptyStoreDirectories();
 
 beforeEach(() => {
   directory = emptyStoreDirectory(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-'));
+  // An eviction pauses for another run's write, and there is none here: `write-lock-share.integration.test.ts` holds the pause.
+  vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
 });
 
 /** Opens {@link store} on {@link directory} for each test of the calling `describe`: first in it, and only where a test uses it. */
@@ -106,6 +108,7 @@ function withOpenStore(): void {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   // What a test left open would only fail on Windows, at the removal. The lock shows a store; with
   // the lock gone the database itself is asked, which shows a bare connection that has read the file.
   const storeOpen = isStoreInUse(directory);

@@ -22,10 +22,16 @@ import { limitedPools, sharedPool } from '../parse-limit-fixtures.js';
 
 const TEXT = 'the text';
 const LENGTH = answering('return text.length;');
+/** What compiles the maps: a thread that loads TypeScript, some 0.3 s, so a test that ends one ends a thread of {@link tight}. */
 const shared = sharedPool();
 const tight = limitedPools();
+/** For what never returns, and is stopped by the clock. */
+const stopping = sharedPool({ timeMs: 300 });
 
-const load = (pool: ParsePool, source: string): Promise<MapLoad> => loadMap({ files: filesOf({ [ENTRY]: source }), runJob: pool.runModuleJob }, { module: ENTRY, parameters: {} });
+const loadBy = (runJob: RunModuleJob, source: string): Promise<MapLoad> => loadMap({ files: filesOf({ [ENTRY]: source }), runJob }, { module: ENTRY, parameters: {} });
+const load = (pool: ParsePool, source: string): Promise<MapLoad> => loadBy(pool.runModuleJob, source);
+/** Loads a module on `pool`, which {@link shared} compiles. */
+const described = (pool: ParsePool, source: string): Promise<MapLoad> => loadBy((job, byteLength) => (job.task === 'compile' ? shared() : pool).runModuleJob(job, byteLength), source);
 async function loadedFor<Kind extends MapKind>(kind: Kind, pool: ParsePool, source: string): Promise<LoadedMap<Kind>> {
   const answer = await load(pool, source);
   if (!answer.ok || !reads(answer.map, kind)) throw new Error(answer.ok ? `It reads no ${kind}` : answer.refusal.message);
@@ -59,26 +65,18 @@ describe('a map on a parse thread', () => {
     expect(await outcomes('a: [')).toMatchObject(maps.map(() => ({ state: 'defective', code: 'DATA_PARSE_ERROR' })));
   });
 
-  it('that never returns is stopped at the time limit, and the maps beside it have their rows', async () => {
-    expect(await mapped(tight({ timeMs: 300 }), [LENGTH, answering('for (;;);'), LENGTH], [TEXT], shared())).toStrictEqual([facts('8'), refused('The map ran longer than 0.3 s'), facts('8')]);
-  });
-
   it('that never returns is stopped there for a parsed file too, which the maps beside it are given parsed again', async () => {
     const maps = await Promise.all(['file.tree.statements[0].expression.text', '(() => { for (;;); })()'].map((body) => loadedFor('ts', shared(), dataAnswering(body, ['ts']))));
-    expect(await mapFile(tight({ timeMs: 300 }).runModuleJob, maps, { kind: 'ts', text: 'two;', byteLength: 4 }, { keepPrinted: false }))
+    expect(await mapFile(stopping().runModuleJob, maps, { kind: 'ts', text: 'two;', byteLength: 4 }, { keepPrinted: false }))
       .toStrictEqual([facts('two'), refused('Reading the file or mapping it ran longer than 0.3 s')]);
-  });
-
-  it('is stopped there too when a search\'s pattern backtracks without end', async () => {
-    const search = textSearchModule({ any_a: { match: 'a' }, never_ends: { match: '^(a+)+$' } });
-    expect(await mapped(tight({ timeMs: 300 }), [search, LENGTH], [`${'a'.repeat(60)}!`], shared())).toStrictEqual([refused('The map ran longer than 0.3 s'), facts('61')]);
   });
 
   it('is held to the limits of its pool: its rows, its file and its module', async () => {
     const rows = answering('return 1;').replace('[{ value: String(answer(text)) }]', "Array(1001).fill({ value: '' })");
     expect(await mapped(shared(), [rows, LENGTH])).toStrictEqual([{ ...refused('The map returned 1001 rows, and may return at most 1000: return fewer, or give one of its tables (a search has one for each pattern) a map of its own'), state: 'defective' }, facts('8')]);
-    expect(await mapped(tight({ inputBytes: 2000 }), [LENGTH], ['x'.repeat(2001)])).toStrictEqual([{ ...refused('The file is larger than the 2000 bytes VAT reads'), state: 'defective' }]);
-    expect(await load(tight({ inputBytes: 10 }), LENGTH)).toMatchObject({ ok: false, refusal: { message: `${ENTRY}: It could not be loaded: it is larger than the 10 bytes VAT reads` } });
+    const small = tight({ inputBytes: 2000 });
+    expect(await mapped(small, [LENGTH], ['x'.repeat(2001)])).toStrictEqual([{ ...refused('The file is larger than the 2000 bytes VAT reads'), state: 'defective' }]);
+    expect(await load(small, `${LENGTH}//${'x'.repeat(2000)}`)).toMatchObject({ ok: false, refusal: { message: `${ENTRY}: It could not be loaded: it is larger than the 2000 bytes VAT reads` } });
   });
 
   it.each([
@@ -89,26 +87,28 @@ describe('a map on a parse thread', () => {
     expect(await mapped(shared(), [LENGTH, answering(body, head), LENGTH], ['1,2,x'])).toMatchObject([facts('5'), outcome, facts('5')]);
   });
 
-  it('that is stopped leaves no thread to a later pool, where one that answered does', async () => {
+  it('whose pattern backtracks without end is stopped at the time limit: the map beside it has its rows, and no later pool its thread', async () => {
     const started: Worker[] = [];
     const starts = (worker: Worker): void => { started.push(worker); };
-    const run = async (body: string): Promise<MapOutcome[]> => {
-      const pool = createParsePool({ size: 1, limits: { timeMs: 700 } });
+    const run = async (sources: readonly string[]): Promise<MapOutcome[]> => {
+      const pool = createParsePool({ size: 1, limits: { timeMs: 300 } });
       try {
-        return await mapped(pool, [answering(body)], [TEXT], shared());
+        return await mapped(pool, sources, [`${'a'.repeat(60)}!`], shared());
       } finally {
         await pool.shutdown();
       }
     };
+    const search = textSearchModule({ any_a: { match: 'a' }, never_ends: { match: '^(a+)+$' } });
     // Loaded first, so that every thread started below is of the pools below.
     await mapped(shared(), [LENGTH]);
     process.on('worker', starts);
     try {
-      expect(await run('return text.length;')).toStrictEqual([facts('8')]);
-      expect(await run('for (;;);')).toStrictEqual([refused('The map ran longer than 0.7 s')]);
-      expect([started.length, started.map(({ threadId }) => threadId)]).toStrictEqual([1, [-1]]);
-      expect(await run('return text.length;')).toStrictEqual([facts('8')]);
-      expect(started).toHaveLength(2);
+      expect(await run([LENGTH])).toStrictEqual([facts('61')]);
+      // The first pool left its thread, for it answered. The two maps are run as one, then each alone, so the search ends two.
+      expect(await run([LENGTH, search])).toStrictEqual([facts('61'), refused('The map ran longer than 0.3 s')]);
+      expect(started.map(({ threadId }) => threadId)).toStrictEqual([-1, -1]);
+      expect(await run([LENGTH])).toStrictEqual([facts('61')]);
+      expect(started).toHaveLength(3);
     } finally {
       process.off('worker', starts);
     }
@@ -117,14 +117,14 @@ describe('a map on a parse thread', () => {
   it("leaves a thread that no later pool's module answers for", async () => {
     const odd = answering("class Odd extends Error { get message() { note(); return 'odd'; } } const note = async () => { throw new Error('about ' + text); }; (async () => { throw new Odd(); })(); return 1;");
     const first = tight();
-    expect(await mapped(first, [odd])).toMatchObject([{ thrown: 'Error: odd' }]);
+    expect(await mapped(first, [odd], [TEXT], shared())).toMatchObject([{ thrown: 'Error: odd' }]);
     await first.shutdown();
-    expect(await load(tight(), answering('return 1;', '(async () => 1)();'))).toMatchObject({ ok: true });
+    expect(await described(tight(), answering('return 1;', '(async () => 1)();'))).toMatchObject({ ok: true });
   });
 
   it('that gives a promise a prototype that throws ends its thread, and is refused alone', async () => {
     const trap = answering("const p = (async () => { throw 1; })(); Object.setPrototypeOf(p, new Proxy({}, { get() { throw 1; }, getPrototypeOf() { throw 1; } })); return 1;");
-    expect(await mapped(shared(), [LENGTH, trap, LENGTH])).toMatchObject([facts('8'), { state: 'refused', code: 'PARSE_WORKER_DIED' }, facts('8')]);
+    expect(await mapped(tight(), [LENGTH, trap, LENGTH], [TEXT], shared())).toMatchObject([facts('8'), { state: 'refused', code: 'PARSE_WORKER_DIED' }, facts('8')]);
   });
 
   it('has its rows when it catches what an async helper throws', async () => {
@@ -133,17 +133,11 @@ describe('a map on a parse thread', () => {
   });
 
   it('that never returns as it loads is refused', async () => {
-    const [compiles, runs] = [shared(), tight({ timeMs: 300 })];
-    const runJob: RunModuleJob = (job, byteLength) => (job.task === 'compile' ? compiles : runs).runModuleJob(job, byteLength);
-    expect(await loadMap({ files: filesOf({ [ENTRY]: `for (;;); ${LENGTH}` }), runJob }, { module: ENTRY, parameters: {} })).toMatchObject({ ok: false, refusal: { code: 'CONFIG_INVALID', message: `${ENTRY}: It could not be loaded: it ran longer than 0.3 s` } });
+    expect(await described(stopping(), `for (;;); ${LENGTH}`)).toMatchObject({ ok: false, refusal: { code: 'CONFIG_INVALID', message: `${ENTRY}: It could not be loaded: it ran longer than 0.3 s` } });
   });
 
   it('waits for TypeScript to compile it, and names that when it does not load', async () => {
     await expect(load(tight({ loadMs: 1 }), LENGTH)).rejects.toThrow("Cannot load VAT's typescript parser module");
-  });
-
-  it('that is nested too deep to compile is refused', async () => {
-    expect(await load(shared(), `const a = ${'['.repeat(100_000)}${']'.repeat(100_000)};`)).toMatchObject({ ok: false, refusal: { message: `${ENTRY}: It is nested too deep to compile` } });
   });
 
   it('that writes to what it is given throws, and changes nothing for the next', async () => {
@@ -186,4 +180,9 @@ it('names no path of the host in any failure', async () => {
   // As JSON spells it, which doubles the backslashes of a Windows path.
   for (const host of [JSON.stringify(process.cwd()).slice(1, -1), 'node_modules', 'node:internal', 'dist', 'file:']) expect(said).not.toContain(host);
   expect(said).not.toMatch(/\bat .*:\d+:\d+/);
+});
+
+// Last: it ends the thread that compiles.
+it('a map that is nested too deep to compile is refused', async () => {
+  expect(await load(shared(), `const a = ${'['.repeat(100_000)}${']'.repeat(100_000)};`)).toMatchObject({ ok: false, refusal: { message: `${ENTRY}: It is nested too deep to compile` } });
 });

@@ -61,7 +61,7 @@ function isTypeScript(specifier, file) {
   return specifier === 'typescript' || specifier.startsWith('typescript/') || isVendoredTypeScript(specifier, file);
 }
 
-/** Every node of `source`, depth first. */
+/** Every node of `source`, itself first, depth first: a file's, or those beneath any node. */
 function nodesOf(source) {
   const nodes = [];
   const visit = (node) => {

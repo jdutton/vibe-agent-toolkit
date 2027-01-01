@@ -518,7 +518,7 @@ that only *looks* like a defect belongs in [`traps.md`](traps.md).
   the config-aware answer rewrites a `.ts` file typed `text/markdown`, and the post-build checks, which
   read packaged output with no config, never check it.
 - **Fix:** move every site onto the router in one change, the packager and the post-build checks on
-  one answer, and remove each from the reviewed lists in `parser-kind-decisions.test.ts`. The move
+  one answer, and remove each from the reviewed lists in `parser-kind-decisions.integration.test.ts`. The move
   needs an adopter run before it ships: the new findings it produces ship at default severity with
   config opt-out, per the detector policy, never behind a flag.
 
