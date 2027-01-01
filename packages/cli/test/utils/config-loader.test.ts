@@ -108,7 +108,7 @@ describe('loadConfig', () => {
     const message = warnings.join('');
     expect(message).toContain(configPath);
     expect(message).toContain('resources: unrecognized key "metadata"');
-    expect(message).toContain('removed from VAT\'s schema');
+    expect(message).toContain('a key this version of VAT does not have');
     expect(message).toContain('Accepted here:');
     expect(message).toContain('warning rather than a refusal');
     // The regression guard: `ZodError.message` is the issue array, serialized.

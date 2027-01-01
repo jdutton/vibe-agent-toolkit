@@ -7,1268 +7,1271 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-This release was driven by extensive adopter testing and QA. Every bug below was fixed test-first,
-with a regression test.
+Upgrading from 0.1.42: read the first group under Breaking, whatever you use. The groups after it go
+by command; the library changes come last.
 
 ### Breaking
 
-#### CLI
-
-- **`vat claude context` exits `1` when an answer reached a file whose facts this run refused**
-  (a parse stopped at a limit, or its worker died). The file is listed as `refused: <code>` in the
-  answer (`refused` in json/yaml, also on the `--all` map) and reported on stderr under its
-  `RESOURCE_PARSE_*` code; `resources.validation` can lower it or allow it. Before, a refused
-  path-scoped rule was read as paths-less, charged to every launch, and the run exited `0`.
-
-- **`vat okf validate` reports a refused parse under the not-admitted contract**
-  (`RESOURCE_PARSE_LIMIT_EXCEEDED` / `RESOURCE_PARSE_WORKER_DIED`, resolved through
-  `resources.validation`) instead of an `OKF_DOCUMENT_UNREADABLE` finding at error severity no
-  allow list could reach. `OkfBundleReport` gains `parseRefused`.
-
-- **One exit-code contract for every `vat` verb, `vat-lab` and every dev-tools script: `0` nothing
-  at error severity, `1` the run completed and what it examined failed its gate, `2` the command
-  could not do its job** (usage, environment, internal). `ExitCode` in `@vibe-agent-toolkit/schema` is the only vocabulary.
-
-- **`vat audit` now exits `1` over `status: error`** (an error-severity finding, or zero files
-  audited) instead of always `0`. A CI step that relied on the old "advisory" contract goes red on
-  trees with error findings; `validation.severity` is the dial that decides what gates.
-
-- **`vat audit <path>` exits `2` when the path does not exist or is a file no audit lane
-  recognises** (was exit `1` with an `UNKNOWN_FORMAT` finding and `filesScanned: 1`) — the same
-  ending every other verb gives that argument. A path INSIDE the tree the scan cannot read is
-  still `SCAN_PATH_UNREADABLE` (warning), but is no longer counted in `filesScanned`: the report
-  carries it under a new `summary.pathsUnreadable`, and a root with nothing readable is refused
-  at exit `1` like an empty tree (was `filesScanned: 1`, `status: warning`, exit `0`). An
-  unreadable skill directory inside a plugin is filed as that warning, not as `PLUGIN_INVALID_JSON`.
-
-- **A crash anywhere in a `vat` command exits `2`, never Node's default `1`** — `vat validate`,
-  `vat verify` and `vat build` run outside a project used to exit `1`, which the contract reads as
-  findings. The stack still goes to stderr.
-
-- **`vat skill test run` folds its five exit codes into the shared three**: a failed eval is `1`
-  (was `4`); every way the harness could not run is `2` (was `1`/`2`/`3`) with a `Reason: internal |
-  preflight | bootstrap` line on stderr. A CI step that tolerates `4` as "evals failed" must now match
-  `1`. `SkillTestExitCode` and `mapErrorToExitCode` are gone.
-
-- **`vat skill review` exits `0` on warnings alone** (was `1`); the new `--strict` promotes them to `1`.
-
-- **Usage mistakes and refusals that used to exit `1` now exit `2`**: a retired or unknown `--only`
-  phase, `skills install` / `agent install|uninstall|import` refusals, `claude plugin install|list`
-  `not-available`, the `claude org` stubs, a partial `cache clear`; `vat doctor` exits `2` on a crash.
-
-- **`vat-lab` exits `2` (was `3`)** when a comparison completed but a command could not be
-  measured; `EXIT_REFUSED` / `EXIT_CHANGED` / `EXIT_UNMEASURABLE` are gone.
-
-- **`vat okf validate`, `vat resources check`, `vat ard emit` (`--format json`)
-  and `vat skill review --yaml` publish ONE report envelope**: `status` (`ok | findings | error`), a
-  required `examined` count, `findings[]`, `summary` (`{errors, warnings, info}`), `durationMs`, `data`.
-  A run that could not finish publishes the SAME envelope (`status: error`, `examined: 0`, `error`,
-  `data: null`), so the shipped JSON schema describes every run; `data` is nullable in those schemas.
-
-- **Old top-level report fields of those five commands moved under `data` or were renamed**
-  (`issueCounts`, `checksRun`, `membersEnumerated`, `workingLocations`, `findingCount`, `skippedCount`,
-  `entryCount`, `automated`, `issues[].path`, and the `passed|failed|no-bundles|written|empty|success|warning` status words). The CLI package ships a JSON Schema per command.
-
-- **`vat audit` enumerates through the shared `crawl` lane** instead of its own `readdir` walk, so
-  the never-crawl list (`node_modules/`, `.git/`, `coverage/`, `.turbo/`, worktrees) applies under
-  every flag: `--include-artifacts` opts into gitignored `dist/` but never walks `node_modules/`.
-
-- **Inside a git repository a committed `SKILL.md` (or registry-file) symlink is now audited
-  through the link**, as the git route lists it for every other lane; the old walk skipped every
-  symlink. An empty `.claude-plugin/` directory is no longer a plugin subject.
-
-- **`vat claude plugin install` refuses a skill whose declared name is not a single path segment**
-  (SKILL.md `name:`, `package.json` `vat.skills[]`). A name such as `../victim` used to be joined into
-  the skills directory and, with `--force`, deleted whatever it reached — exit 0, `status: success`.
-
-- **`vat.replaces.flatSkills` entries must be single path segments.** An entry such as `../victim`
-  in an installed package used to remove a sibling of the skills directory with no flag in front
-  of it (with default paths, `"../.."` is `$HOME`).
-
-- **`vat agent install` / `vat agent uninstall` refuse a positional that is not a single path
-  segment, or that names an entry the filesystem places outside the scope root.** `agent uninstall
-  ../../../victim --scope project` used to remove an arbitrary sibling directory and print `✓ Uninstalled`.
-
-- **(contributor workflow) The gate has two tiers**: `git commit` runs build, typecheck, lint,
-  duplication and unit tests only; `bun run validate` and CI run everything, and `bun run validate`
-  sets `CI=1` and `--force` so it never replays a pre-commit-tier verdict as a full one.
-
-- **VAT now requires Node >= 22.13.0**, raised from >= 22.0.0 — `vat resources query` and
-  `vat resources check` load `node:sqlite`, which is unflagged only from 22.13.0. If you are on
-  Node 22.0–22.12, upgrade.
-
-- **An unrecognized key in `vibe-agent-toolkit.config.yaml` is now a warning on stderr, not
-  `exit 2`** — at the top level and under every section, at any depth. A wrong type, a missing
-  required field or a bad enum still refuses. **A script relying on `exit 2` for a stray key must
-  read stderr instead.**
-
-- **`vat audit` on a directory no longer exits 2 because one nested config cannot be loaded.** It
-  warns once per config, names the file, and validates the skills it governs config-free.
-  **Scripts reading `vat audit`'s exit 2 as "config is broken" must now read stderr.**
-
-- **`vat claude org skills install` now exits 1 when any upload fails** (a `--from-npm` run with a
-  rejected skill reported `status: success`, exit 0), and usage mistakes exit 2 with a YAML
-  document instead of 1 with a raw stack trace. Update CI wrappers that branch on the old codes.
-
-- **The RAG backends are no longer installed for you.** `@vibe-agent-toolkit/rag` and
-  `rag-lancedb` were plain dependencies of the CLI — **~287 MB unpacked** for every adopter — and
-  are now optional peer dependencies. **If you use `vat rag`, run
-  `npm install @vibe-agent-toolkit/rag-lancedb`.** The projection store needs no install.
-
-- **`@vibe-agent-toolkit/runtime-langchain` now requires `@langchain/core` 1.x, not 0.3.x** —
-  0.3.x pinned a `langsmith` range that held five advisories open. Upgrade `@langchain/core` to
-  `^1.2.9` and, if you use it, `@langchain/openai` to `^1.5.11`.
-
-- **Files reach a parser by MIME type, and only `text/markdown`, `text/plain` and `text/html`
-  have one.** Every non-`.html` file used to be parsed as Markdown. **A data file reachable only
-  from inside a bundled script is now in no skill's closure and will not be packaged** — declare
-  it under the skill's `files:` to ship it.
-
-- **Resource scanning now uses the projection lane with the git enumerator by default.** Set
-  `VAT_RESOURCES_CRAWL=walk` for the old link walk, or `VAT_EXTENT_SOURCE=filesystem` to keep the
-  projection and enumerate without git. ⚠️ A broken symlink is no longer reported as
-  `LINK_BROKEN_FILE` — use `walk` if you rely on it.
-
-- **Every resource crawl now sees uncommitted files** — `tracked ∪ (untracked ∧ ¬ignored)`;
-  gitignored files stay out. Expect new findings on trees with uncommitted work; commit, ignore or
-  fix the files they name.
-
-- **`vat rag index` now exits 1 and reports `status: partial` when a resource fails to index**,
-  instead of `status: success` and exit 0. The named resources are absent from the index — fix or
-  exclude them. Exit 2 remains the system-error code.
-
-- **`vat rag index` chunks are now sized from the provider's real token limit**, not a hardcoded
-  8191-token OpenAI figure applied to every provider (the default local model reads **256**).
-  **Run `vat rag clear && vat rag index`** — change detection is a content hash, so an unchanged
-  file otherwise keeps its stale, truncated vectors.
-
-- **Version labels are gone from VAT's output**, including `INVENTORY_SCHEMA_VERSION`. **Scripts
-  reading `schema == "vat.inventory/v1alpha"` must drop the check and switch on `kind` instead.**
-
-- **`vat skill test`: per-eval workspaces now live in a random OS-tmp directory, reported as
-  `workspacesPath`, and `--keep` is the only flag that retains them.** `--out` and `--workdir` no
-  longer do, and are now mutually exclusive (exit 2).
-
-- **`vat skill test` spawns `claude` with `--no-session-persistence` and refuses to run without
-  it** (exit 2 at preflight). Upgrade a `claude` too old for the flag. **Delete any transcripts
-  under `$CLAUDE_CONFIG_DIR/projects/` for a skill you do not trust** — earlier runs left the
-  grading nonce and the eval's answer key there.
-
-- **Re-run any `vat skill test --baseline` numbers taken before this release.** The control arm
-  could reach the skill through the prompt, the environment and its working directory, so a zero
-  delta may have been a contaminated control rather than a skill with no effect.
-
-- **`HarnessLockBusyError` and `UnresolvableEnvTokenError` now exit 2, not 1** — both are
-  user-correctable. Update CI recipes that read exit 1 from `vat skill test` as "the harness broke".
-
-- **A duplicate expectation string within one eval is now refused at parse time (exit 2)**
-  instead of throwing mid-run after the run was billed. Remove the duplicate; two *different*
-  evals may still share expectation text.
-
-- **`vat skills validate` and `vat skills build` now write their stdout summary after their
-  stderr findings**, as every other command does. A script splicing the two streams in order must
-  expect the summary last; one reading stdout alone needs no change.
-
-- **`vat skill test run`'s `--with`, `--with-optional`, `--env` and `--pass-env` take one value
-  per flag** (`--env A=1 --env B=2`), not a space-separated list — a variadic option swallowed the
-  positional that followed it. One value per flag was always correct and is unchanged.
-
-- **A run that checked nothing is now refused — `status: error` with one `RESOURCE_CHECK_BROKEN`
-  finding — instead of reported as a pass.** Exit 1 on every gate below. **A CI step that
-  previously went green having done no work goes red:**
-  - `vat resources validate` with a `--collection` or path filter matching nothing (was
-    `filesScanned: 0`, exit 0). Point it at a path that holds resources.
-  - `vat claude marketplace validate` validates the plugins the manifest DECLARES and refuses,
-    naming the entry, when a declared `source` does not resolve — a missing `plugins/<name>` was
-    invisible at exit 0. A co-located marketplace (`source: "./"`) now validates; a `plugins/*`
-    directory no entry names is listed under `undeclared`, not counted. Metadata publishes
-    `localPluginSources`.
-  - `vat verify`'s `packaged-content` phase publishes `bundlesExpected`, `bundlesInspected` and
-    `bundlesMissing`, and fails when any expected bundle is missing from `dist/` — a partial or
-    absent build, or a `skills.include` glob matching no `SKILL.md`. **Run `vat build` before `vat verify`.**
-  - `vat skills validate` (and the `skills` phase of `vat validate` / `vat verify`) with a
-    `skills.include` glob matching no `SKILL.md` — was one info line, no document, exit 0. Fix the
-    globs, or remove the `skills:` block if the project ships no skills.
-  - `vat audit <path>` over a tree with nothing auditable — was `status: success` beside
-    `filesScanned: 0`; now `status: error` with the finding under a new top-level `issues:` key,
-    exit 1 (the exit code follows the report's `status`).
-  - The corpus runner's `summary.yaml` reports an audit over zero files as `error`, not
-    `success`, and no longer carries a `schema_version` field.
-
-- **⚠️ `vat resources validate` now checks the case and Unicode normalization of EVERY path
-  component, not just the filename — which can turn a green repo red on a Mac or Windows box.**
-  `Docs/readme.md` against a directory named `docs` was already 404ing on Linux CI. A case mismatch
-  stays `LINK_BROKEN_FILE` (error); a normalization-only difference is the new
-  `LINK_NORMALIZATION_MISMATCH` (warning). Fix the links it names; the suggestion spells the whole path.
-
-- **`publish: false` now means an in-place skill: `vat build` / `vat skills build` skip it and
-  `vat verify` no longer expects its `dist/skills/<name>` bundle** (it reports them as `bundlesInPlace`)
-  — it is still validated at source.
-  `skills.defaults.publish: false` declares a whole tree in-place; `--skill <name>` on an in-place skill
-  now exits `1`. Plugin-local skills (git-tracked, under a plugin's `skills/`) still ship with their
-  plugin: they are counted as `skillsPluginOnly` / `skillsPluginOnlyNames`, never as in-place, and
-  `--skill` on one exits `1` pointing at `vat build --only claude`.
-- **`skills.defaults.publish` is now honoured by the consistency check**, so a project-wide
-  `publish: false` yields `SKILL_UNPUBLISHED` (info) instead of `PUBLISHED_SKILL_NOT_IN_*` errors. A
-  plugin `skills:` selector matching only in-place skills — or only `publish: false` skills local to
-  a *different* plugin — is now `PLUGIN_REFERENCES_UNKNOWN_SKILL`.
-  A skill under a plugin's `skills/` that git does not track, or that is nested inside another
-  plugin-local skill's directory, no longer counts as assigned to that plugin (the plugin build never
-  shipped it): `git add` it or move it to its own directory, or expect `PUBLISHED_SKILL_NOT_IN_PLUGIN`.
-- **The "link points outside the skill directory" warning is now `LINK_OUTSIDE_SKILL_DIR`, default
-  `ignore`** (bundled, link rewritten). For a self-contained skill set it to `error` in
-  `validation.severity` under `skills.config.<name>` or `skills.defaults`: validate and build fail,
-  plugin-local skills included. `LINK_OUTSIDE_PROJECT` now means only a project-root escape — re-key
-  an override on it that was meant for the skill-directory warning.
-
-#### RAG (library)
-
-- **A RAG filter no provider implements now throws instead of being silently ignored** — which
-  *widened* the search to the whole index. Move `filters.tags` / `type` / `headingPath` under
-  `filters.metadata` (works only where your metadata schema declares those fields); replace
-  `filters.dateRange` with a date field on your own schema; omit `hybridSearch` entirely.
-
-- **`RAGQuerySchema.safeParse` now rejects an unknown key instead of stripping it** — a misspelled
-  filter (`resourceID`) used to parse clean and widen the search. Correct the key;
-  `filters.metadata` stays open because it is your schema.
-
-- **`EmbeddingProvider` implementations must expose `maxInputTokens`** — the model's real
-  input-token limit, which chunk budgets and the over-length guard now read. Add the field to any
-  custom provider.
-
-- **`IndexResult` and `IndexProgress` gain a required `resourcesEmpty` counter** — resources that
-  chunked to nothing (frontmatter-only or blank). A custom `RAGAdminProvider` must return it.
-  `IndexResult` is now the inferred type of `IndexResultSchema`, which is strict (unknown keys and
-  negative counters are rejected); the hand-written interface is gone.
-
-#### Library
-
-- **Store-coverage helpers report WHICH keys are missing**: `blobFactsCover` is replaced by
-  `uncoveredContentKeys` (returns the keys), and the harness pass's `harnessSettled` by
-  `harnessUnsettledKeys`. `populateAndReport`'s CLI wiring takes a required `storeMissOf`.
-  `describeStoreMiss` / `storeMissOf` / `StoreMiss` are new.
-
-- **`LoadedContextAnswer` gains `refused: RefusedContextFile[]` and `ContextCostMap` gains
-  `refused`**: the files a query reached whose facts this run refused. A refused rules file now
-  carries no `rule-scope` tag and no `claude_rule_patterns` rows, and is in no launch or on-demand
-  tally.
-
-- **`validateSkill()` now requires `validation: ValidationConfig`** (`{}` when no config applies)
-  and applies its `severity` and `allow` to every issue it emits.
-
-- **A skill or agent tree copy refuses a symlink whose target is outside the source tree
-  (`CopyLinkEscapesSourceError`) and a link that leads back into it (`DirectoryWalkRevisitedError`)**;
-  `copyDirectory` (now removed) used to copy `/etc` into `dist/` through `scripts/etc -> /etc`, and recurse `scripts/loop -> .`
-  until the path length ran out. `vat agent build` and `vat agent install` reach it. The skill
-  content hash, the bundled-resource detector and the post-build checks refuse the loop the same way.
-
-- **The `resources:` collection, validation and external-URL sub-schemas are strict again**: an
-  unrecognised key under them warns and is stripped, as under every other section — it was
-  accepted in silence. No config that loaded before stops loading.
-
-- **Every error VAT throws on purpose extends `VatError` and carries a stable `code`**; the
-  `safePath.joinUnderRoot` refusal is `PathEscapesRootError` (`isVatError(err, PathEscapesRootError.code)`),
-  no longer a prefixed sentence. The 48 classes keep their names and messages.
-
-- **Every `z.object` in shipped code declares its unknown-key policy.** Internal shapes are
-  `.strict()`; the adopter config sub-schemas, the `package.json` `vat` block and Claude-owned
-  shapes are `.passthrough()` — the emitted `vat-package-metadata.json` schema now allows unknown keys, as the runtime always did.
-
-- **One severity vocabulary — `error | warning | info`** (`Severity` in `@vibe-agent-toolkit/schema`).
-  `vat claude context` spells the middle level `warning`, not `warn`; `OkfSeverity`, `ProjectionConditionSeverity(Schema)`,
-  `ConsistencyIssueSeverity`, `EmittedSeverity` and `SeverityLevel(Schema)` are deleted (`IssueSeverity` keeps `ignore`).
-
-- **`@vibe-agent-toolkit/utils`' runtime barrel no longer carries test scaffolding**: the temp-dir
-  suite helpers (`setup*TempDirSuite`, `createTempDir*`, `removeTempDir`, `getTestOutputDir`, …), the
-  `refuse*Fs` / `with*Refused` helpers and the `__*CrawlTiming*` seams are on `@vibe-agent-toolkit/utils/testing` only.
-
-- **`@vibe-agent-toolkit/cli` no longer re-exports `ProjectConfigSchema`, `ProjectConfig`,
-  `ResourcesConfig` or `ResourceCollection`**; import them from `@vibe-agent-toolkit/resources`.
-
-- **`packageSkill` without an explicit `outputPath` refuses a skill name that is not a single
-  segment** (`SKILL_NAME_NOT_A_SEGMENT`). A SKILL.md with no frontmatter `name` and an H1 of
-  `# ../../../canary` used to `rm -rf` `<package-root>/canary` with `hasErrors: false`.
-
-- **`@vibe-agent-toolkit/utils/eslint`: `no-path-join`, `no-path-resolve` and `no-path-relative`
-  are replaced by ONE rule, `no-raw-node-path`**, with a `functions` option table; messages, autofix
-  and options are unchanged. Rename the three ids in configs and `eslint-disable` comments.
-
-- **`@vibe-agent-toolkit/utils/eslint`: `no-bare-executable-spawn` joins `configs.recommended` at
-  `error`** — `spawn`/`spawnSync`/`execFile`/`execFileSync`/`execSync` with the literal `'git'` or
-  `'node'` as the command is refused (PATH is searched at spawn time). Spawn `process.execPath`, or
-  `NODE_EXECUTABLE` / `gitExecutable()` from `@vibe-agent-toolkit/utils/testing`, or disable the
-  rule by name.
-
-- **`vat-lab` and `vat-compile-resources` exit `2` on an uncaught throw**, as `vat` already did;
-  Node's default `1` read as "findings". `installLastResortExit()` and `errorDiagnostics()` ship in
-  `@vibe-agent-toolkit/schema` for any bin that wants the same ending.
-
-- **Five `VALIDATION_RULES` rows that nothing ever emitted are gone** (`BROKEN_INTERNAL_LINK`,
-  `CIRCULAR_REFERENCE`, `OUTSIDE_PROJECT_BOUNDARY`, `WINDOWS_BACKSLASH_IN_PATH`, `LINKS_TO_NAVIGATION_FILES`);
-  the link-integrity checks emit `LINK_INTEGRITY_BROKEN` / `LINK_OUTSIDE_PROJECT` through `CODE_REGISTRY`.
-
-- **Seven codes that were declared but never emitted are gone from the `InfoCode` /
-  `NonOverridableCode` unions** (`FILE_STRUCTURE_REPORT`, `RESOURCE_INVENTORY`, `METADATA_SUMMARY`, `PATH_STYLE_WINDOWS`,
-  `MARKETPLACE_MISSING_VERSION`, `REFERENCE_MISSING_TOC`, `DESCRIPTION_FIRST_PERSON`). Drop any handling you wrote for them.
-
-- **Every published package now depends on one range per shared library** (`zod ^3.25.0`,
-  `zod-to-json-schema ^3.24.5`, `yaml ^2.9.0`, `commander ^12.1.0`, `semver ^7.8.5`, `picomatch ^4.0.3`),
-  so installing several `@vibe-agent-toolkit/*` packages no longer pulls duplicates; `resource-compiler` moves to `commander` 12.
-
-- **Every crawl states what a refused directory listing means for it: `CrawlOptions` and
-  `GitListingOptions` require an `unreadable` policy** — `{ refuse: { root, remedy } }` (the listing
-  throws `DirectoryListingRefusedError` naming the directory and errno) or `{ degrade: (refusal) => void }`
-  (the listing continues and hands the refusal to you). There is no default and the optional
-  `onUnreadable` callback is gone: a caller that omits the field fails to compile (and throws a
-  `TypeError` from plain JS), so a listing can no longer be silently shorter than the tree.
-  `ResourceRegistry.crawl` / `crawlAndResolveRegistry` require the same `unreadable` field
-  (`'refuse' | { degrade }`): `vat audit` degrades and files `SCAN_PATH_UNREADABLE` at exit 0; every
-  other verb refuses at exit 2. `rewriteHtmlLinks(…, onUnapplied)` and `parseEvalFragment(raw, onWarn)` likewise take their
-  handlers as required arguments — an unapplied rewrite or a partial-friction warning is never dropped
-  because nobody asked for it.
-- **`checkSettingsCompatibility` returns `{ conflicts, unchecked }` instead of a bare conflict array.**
-  `unchecked` lists every skill the check could not compare (unreadable, unlistable, unparseable
-  frontmatter) with its reason; a consumer that reads only `conflicts` reports `compatible` for a plugin
-  it never checked, so read both.
-- **`CompatibilityResult.unchecked` is a new required field** (`{ path, reason }[]` — files the analyzer
-  could not read, list or parse; verdicts were computed without them) **and `settingsConflicts`, which was
-  never populated, is removed.**
-- **`matchesPermissionRule` and `matchesBashRule` now require a `lane` argument** (`'allow' |
-  'deny' | 'ask'`), with no default. Pass `'allow'` to keep today's semantics, or use the new
-  `matchesAllowRule` / `matchesDenyRule` wrappers. `PermissionLane` is exported alongside them.
-
-- **Deny and ask rules now match the way Claude Code publishes them, not the way allow rules
-  match**: a deny applies when *any* subcommand matches, reaches into subshells and command
-  substitution, and matches past a leading env assignment, `case` arm or function body. **Re-run
-  any saved permission-conflict report.** Allow answers are unchanged except `NODE_ENV=` is stripped.
-
-- **`ParsedBashRule.regex?: RegExp` is now `pattern?: WildcardPattern`.** Wildcard rules no longer
-  compile to a regular expression (see Security), so anything reading `.regex` must read
-  `.pattern`.
-
-- **`FsLookupCache.readdir` now returns `Promise<DirectoryListing>` instead of
-  `Promise<string[] | null>`** — `{ outcome: 'listed', names }`, `{ outcome: 'absent' }` or
-  `{ outcome: 'unreadable', code }` — because one `null` used to mean both "no such directory"
-  and "I was refused". Switch on `outcome`; only `absent` may be read as absence.
-
-- **`@vibe-agent-toolkit/agent-schema` is now `@vibe-agent-toolkit/schema`.** Rename the
-  dependency and every import specifier; nothing else about the package changed.
-
-- **`@vibe-agent-toolkit/resource-compiler`'s `parseMarkdown` is now `toMarkdownResource`.**
-  `@vibe-agent-toolkit/resources`' own `parseMarkdown`, which takes a path rather than content,
-  keeps its name.
-
-- **`safeExecSync()` and `safeExecResult()` throw when asked to run `git`.** Use `runGit()` /
-  `runGitOrThrow()` from `@vibe-agent-toolkit/utils/git` (the `/git` subpath, not the root
-  barrel), which pin the repository explicitly instead of inheriting the ambient environment's.
-
-- **The four inventory extractors take an options object with a REQUIRED `gitTrackerSource`**;
-  the install root moves into it, and `NO_GIT_TRACKER` restores the old tracker-less walk. A
-  skill's `files.linked` can change under a symlinked ancestor, in a submodule, or `.git/`.
-
-- **`@vibe-agent-toolkit/utils` no longer exports `verifyCaseSensitiveFilename`.** Use
-  `fillPathSpellings(requests, fsCache)` to build a table once, then
-  `pathSpellingFrom(table, referrer, target)` to judge. The removed function judged only the
-  basename, leaving every directory component to the host filesystem's own case-folding.
-
-- **`assertGraderPromptInvariants`'s second parameter is now the run nonce, not the transcript,
-  and it is required.** Pass the same nonce you passed to `buildGraderPrompt`.
-
-- **`ParsedTranscript.raw` is removed and `malformedLineCount: number` is added (required).**
-  `mergeFragmentsToGrading` also no longer carries `runNonce` onto the merged report. Drop any
-  reader of `raw`; it pinned the whole transcript in memory.
+#### Read these first
+
+- **Every package needs Node 22.16.0 or newer** (was 22.0.0). Upgrade Node first.
+
+- **Every `vat` command uses three exit codes: `0` passed, `1` what it examined failed or there was
+  nothing to examine, `2` it could not do its job.** A usage mistake or a crash used to exit `1`,
+  and `vat skill test run` used `1` to `4` its own way. At exit 2 the report holds
+  `error: { code, message }`, where `error` was a string:
+  - `USAGE_INVALID`: a wrong path, name or flag.
+  - `CONFIG_INVALID`: the config does not load.
+  - `INPUT_UNREADABLE`: the system refuses a file the run needs, or it is damaged.
+  - `BACKEND_UNAVAILABLE`, `EXTERNAL_API_FAILED`, `NOT_IMPLEMENTED`, `RUN_INCOMPLETE`, and
+    `INTERNAL_ERROR` for a defect in VAT.
+
+  Change every script that reads `1` as "could not run", and match on the code, not on the message.
+
+- **Report commands print one document shape.** `status` is `ok`, `findings` or `error`; beside it
+  are `examined`, `summary` (counts of `errors`, `warnings`, `info`), `gate`, `findings[]`,
+  `durationMs` and `data`. The old status words (`success`, `warning`, `failed`, `system-error`),
+  `issues[]`, `issueCounts`, `duration` and `durationSecs` are gone, and a command's own fields are
+  under `data`. Update every script that parses VAT's output: "Report fields, command by command"
+  below says where each went, and `@vibe-agent-toolkit/cli` ships a JSON Schema per command in
+  `schemas/`.
+  <!-- verdict-delta:report-union-and-gate -->
+
+- **`vat audit` exits `1` when it finds an error or finds nothing to audit;** it used to exit `0`
+  whatever it found. In CI, fix the errors, set `validation.severity` for the codes you accept, or
+  tolerate exit 1. With `--user`, `SKILL_MISCONFIGURED_LOCATION` counts too.
+
+- **A run that checked nothing fails** with `RESOURCE_CHECK_BROKEN` (exit 1) where it used to pass:
+  nothing configured for the command to work on, or an `include` that matches no file.
+  `vat validate`, `vat verify` and `vat build` fail when any configured part examined nothing. Fix
+  the globs the output names, or remove the block you do not use. `vat verify` also fails when an
+  expected skill bundle is missing from `dist/`: run `vat build` first.
+
+- **VAT no longer defines, runs or serves agents, and nothing replaces that.** Remove `vat agent`,
+  `vat mcp`, the packages listed under Deprecated, the `vat-agent-authoring` skill and the
+  `./agents/*` exports of `vat-development-agents`. `vat audit` and `@vibe-agent-toolkit/discovery`
+  ignore `agent.yaml`.
+
+- **The RAG packages are no longer installed with the CLI** (about 287 MB unpacked). If you use
+  `vat rag`, run `npm install @vibe-agent-toolkit/rag-lancedb`; without it those commands exit 2
+  with `BACKEND_UNAVAILABLE`.
+
+- **`vat claude plugin uninstall <plugin>@<marketplace>` leaves a plugin that 0.1.42 installed where
+  it is**, with a `PLUGIN_NOT_INSTALLED_BY_VAT` warning and exit 0. VAT now removes only what it can
+  show it installed, by a marker that 0.1.42 did not write. Install the plugin again first, or pass
+  the new `--force`. `--all` still finds such plugins.
+
+- **Delete `version: 1` from `vibe-agent-toolkit.config.yaml`.** It is no longer read, and every run
+  warns about it. Any unknown key in the config is now such a warning on stderr. Most were exit 2, and
+  one under `resources:` was ignored without a word. A wrong type or value still refuses the config.
+  If you relied on exit 2 to catch a misspelled key, read stderr.
+
+- **`vat validate` also runs VAT's built-in checks and your `resources.checks` whenever `resources:`
+  is configured.** They cover the whole tracked tree, whatever `resources.include` says, and an
+  error fails the run. Run `vat resources check` to see the findings. This part is stopped after 300
+  seconds without progress.
+
+#### All commands
+
+- **An argument a command does not take, or a one-value option given twice, is refused** (exit 2).
+  Both were ignored: `vat audit a b` audited only `a`. Run the command once per path, and pass the
+  option once. `vat audit --exclude` and other options documented as repeatable still take several
+  values.
+
+- **A `vat` that is killed no longer exits 1.** It dies of the signal (a shell reads 128 plus its
+  number); any other abnormal end is exit 2, as is Ctrl-C on Windows. `kill` or `timeout` on `vat`
+  also stops the work it started; a second signal ends it at once.
+
+- **A `VAT_ROOT_DIR` with no built CLI exits 2** instead of running another install. The new
+  `VAT_BIN` names a `bin.js` directly and wins over `VAT_ROOT_DIR`.
+
+- **Findings in text are now `location:line: severity: message [CODE]`**, with any fix on the next
+  line, in place of `[ERROR] [CODE] message`. A log filter on `[ERROR]` must match `: error: `.
+  `vat resources validate --format text` prints them on stdout, not stderr. `vat validate`,
+  `vat verify` and `vat resources validate` print errors on stderr, and warnings only with
+  `--verbose`; the report on stdout always lists every finding.
+
+- **A finding about a file outside the project has no `location`;** its message names the path.
+  Accept one without `location` if you read reports by program.
+
+- **VAT no longer reads the text of a file on its credentials list**, such as `.env`, `.npmrc`,
+  `*.key` or anything under `.ssh/`, by its own name or by what it links to
+  ([the list](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/validation-codes.md)).
+  Rename or move a file you want checked.
+  - A Markdown or HTML document is a `DOCUMENT_WITHHELD` warning: what it links to, and links to its
+    anchors, go unchecked.
+  - A skill that links one bundles it unchanged, and a relative link in it that breaks fails the
+    build.
+  - `vat audit --compat` warns `COMPAT_NOT_CHECKED` for a script, hook or MCP settings file.
+  - `vat rag index` leaves it out with a `RAG_DOCUMENT_WITHHELD` warning. An index made by 0.1.42
+    can still hold its text: run `vat rag clear`, then `vat rag index`.
+  - A schema or settings file is refused (`USAGE_INVALID`, exit 2).
+
+- **`__proto__` is refused as a name you choose**, such as a key of `resources.collections` or
+  `env`. It was dropped without a word. Rename it.
+
+- **A git source (`vat audit <git url>`, a `url:` skill source) is refused when anything in its
+  commit** has a path that is not UTF-8, or is a link that is absolute, leaves the repository or has
+  a name Windows cannot keep. Rename the path, or commit a relative link. A `\` in the login of a
+  git or `.zip` URL is refused too: write `%5C`.
+
+#### Validating resources and links
+
+- **The resource commands also see files you have not committed**, unless git ignores them; only
+  tracked files were read before. Expect new findings in a tree with work in progress.
+
+- **Letter case is checked on every part of a link's path**, not only the file name, so a repository
+  that passed on a Mac or Windows can fail (`LINK_BROKEN_FILE`). Such a link was already broken on
+  Linux. A difference only in Unicode form is a `LINK_NORMALIZATION_MISMATCH` warning. Fix each link
+  as the finding suggests.
+
+- **A link is judged by the file it leads to**, in text (`LINK_TO_GITIGNORED`) and in frontmatter
+  (`FRONTMATTER_LINK_TO_GITIGNORED`), so a link that reaches an ignored file through a symbolic link
+  now fails. Link to a file that git tracks.
+
+- **A Markdown file that is a symbolic link is no longer a resource of its own.** It is reported as
+  an info finding, `EXTENT_SYMLINK_NOT_REALIZED`, or `EXTENT_SYMLINK_TARGET_UNRESOLVED` when it
+  leads to nothing. Include the file it leads to. To fail on a dangling link, raise that code in
+  `resources.validation.severity`.
+
+- **A link the system will not resolve (no permission, a share that is down) is
+  `LINK_TARGET_UNREADABLE`**, not a broken link. Fix the permission or the mount.
+
+- **A link out of the skill's directory is now `LINK_OUTSIDE_SKILL_DIR`, ignored by default**,
+  because its target is bundled. Set it to `error` in `validation.severity` to keep a skill
+  self-contained. `LINK_OUTSIDE_PROJECT` now means only a link out of the project: move any override
+  you meant for the other case.
+
+- **A `resources.linkAuth` provider that cannot compile stops the run** (exit 2) and names the
+  field; it was a per-link warning, `LINK_AUTH_UNVERIFIED`. A provider that fails on one URL is
+  `LINK_AUTH_PROVIDER_ERROR` (error), and `LINK_AUTH_UNVERIFIED` now means only that no token was
+  found. Delete `linkAuth.cache`: fetched content is no longer cached.
+
+- **`--check-external-urls` gives some links another code.** A server that never answers is
+  `EXTERNAL_URL_TIMEOUT`, not `EXTERNAL_URL_ERROR`; a URL with a login for a server that asks for
+  Digest is `EXTERNAL_URL_DEAD`. A `linkAuth` provider may not set a `Host`, `Expect` or `Trailer`
+  header. Check your `severity` and `allow` entries.
+
+- **If you set `NODE_EXTRA_CA_CERTS` and pass `--cwd`, use an absolute path.** A relative one is now
+  looked for in the `--cwd` directory.
+
+- **A document over a parse limit is an error, `RESOURCE_PARSE_LIMIT_EXCEEDED`:** 8 MiB of input, 30
+  seconds, 1 GiB of heap, 1,000 levels of nesting, 16,384 rows or 4 MiB of output. Split or exclude
+  it, or lower the code under `resources.validation`. A skill that reaches such a file is never
+  built, whatever the severity. A parser that dies on a file is `RESOURCE_PARSE_WORKER_DIED`.
+
+- **`vat resources validate` and `vat resources scan` exit codes changed.** `--collection X` no
+  longer fails for an error outside X; an undeclared `--collection`, and a `--format` or
+  `--validation-mode` value that is not offered, are refused (2). A `--frontmatter-schema` that is
+  missing or does not compile is exit 2. A file that could not be read or parsed is a finding, and
+  the other files are still done; `scan` stopped at the first one.
+
+- **A directory that cannot be listed stops a resource run** (`INPUT_UNREADABLE`, exit 2) when it
+  may hold files git does not ignore; its files used to be skipped silently. In a git repository,
+  one file that git cannot read stops `vat validate` too, even when nothing links to it, because its
+  checks read the whole tree. Fix the permissions or ignore the path.
+
+- **The code `SKILL_NAME_XML_TAGS` is removed.** A name with `<` reports `SKILL_NAME_INVALID`.
+  Delete any override of the old code.
+
+#### vat audit, vat corpus scan
+
+- **`vat audit` of a plugin or marketplace audits everything beneath it**: skills at any depth, a
+  plugin inside a plugin, plugins the marketplace does not list. In a git repository it also follows
+  a committed link to a `SKILL.md`. Leave things out with `--exclude` or `resources.exclude`.
+  `node_modules/`, `.git/`, `coverage/`, `.turbo/` and worktrees are never entered, under any flag.
+
+- **`vat audit --exclude` patterns are read from the directory you name.** A path outside it matches
+  only as written from there: `../dist/**`, no longer `dist/**`. `vendor/` leaves out the directory
+  itself.
+
+- **One nested config that cannot be loaded no longer stops `vat audit` on a directory.** It is
+  named in a warning, and the skills under it are validated without config. If exit 2 told you a
+  config is broken, look for that warning.
+
+- **`vat audit --settings` is refused (exit 2) without `--compat`, with `--user`, or when a settings
+  file is missing, unreadable or invalid.** These used to run the audit without the settings check.
+
+- **`FILES_GLOB_MATCHED_NOTHING` is placed on the `SKILL.md` that declares the glob** when the
+  folder is outside the audited directory. If you match on the folder as location, read it from the
+  message.
+
+#### Building, packaging and reviewing skills
+
+- **A build refuses a file reached through a link, or by a document's link, that git does not hold
+  for your project.** No `validation` setting makes it ship.
+  - **Through a symbolic link** (pnpm, a workspace, `npm link`, a linked readme or skill folder): an
+    ignored file, or one outside the project. Name the real file under `files:`, or copy it in.
+  - **Into a submodule or nested repository:** a file not committed there. Commit it.
+  - **Above the config's folder:** a new file. Run `git add`.
+  - **When git cannot answer** (`LINK_TARGET_UNREADABLE`): make `git status` work in that folder.
+
+- **A path through a symbolic link inside a repository is judged by that repository.** If your home
+  folder is one and you reach a project by a link in it, packaging, the resource compiler and skill
+  uploads refuse its files as outside. Give the real path.
+
+- **Only Markdown, plain text and HTML files are parsed for links.** A data file mentioned only
+  inside a bundled script is therefore no longer packaged: declare it under the skill's `files:`.
+
+- **`publish: false` now means the skill is used in place.** `vat build` and `vat skills build` skip
+  it and `vat verify` expects no bundle (`SKILL_UNPUBLISHED`, info), though it is still validated.
+  `skills.defaults.publish: false` declares a whole tree. A plugin `skills:` selector that matches
+  only such skills is `PLUGIN_REFERENCES_UNKNOWN_SKILL`. Naming one with `--skill` exits 1. A skill
+  inside a plugin's `skills/` still ships with its plugin, unless git does not track it or it is
+  nested in another skill: `git add` it, or move it to its own directory.
+
+- **A file matched by `skills.include` with no YAML frontmatter fails with
+  `SKILL_MISSING_FRONTMATTER`**, which nothing can silence; it used to pass as a skill named by its
+  heading. So does frontmatter whose root is a YAML `!!set`, `!!omap`, `!!timestamp` or `!!binary`.
+  Fix the file or the glob.
+
+- **A directory under a `files:` pattern that VAT cannot list stops every command on that skill**
+  (exit 2); its files were left out without a word. `vat audit` goes on and reports
+  `SCAN_PATH_UNREADABLE`.
+
+- **`vat skills package` no longer deletes what is at `--output`, nor writes a package that fails
+  its own checks.** An output that holds anything is refused (exit 2): pass the new `--force` to
+  replace a previous package. A packaged link to nothing is a finding (exit 1) and nothing is
+  written; it was left out of the report. An unknown `--formats` name is refused. Valid:
+  `directory`, `zip`, `npm`, `marketplace`.
+
+- **`vat skill review` exits `0` when it finds only warnings** (was `1`). Pass the new `--strict` to
+  keep failing on them. Without `--yaml` it prints nothing on stdout when it cannot run.
+
+#### vat skill test
+
+- **`vat skill test run` exits `1` when an eval fails (was `4`) and `2` for anything that stopped
+  it**, a missing `evals.json` included (was `3`; an internal error was `1`). Change a CI step that
+  treats `4` as "evals failed". A `Reason: preflight`, `bootstrap` or `internal` line on stderr says
+  why it stopped. `--allow-eval-failure` turns failed evals into warnings.
+
+- **It needs a `claude` that supports `--no-session-persistence`**, and exits 2 without one: upgrade
+  Claude Code. Earlier runs left the evals' answer keys in transcripts under
+  `$CLAUDE_CONFIG_DIR/projects/`; delete those for any skill you do not trust.
+
+- **Re-run any `--baseline` numbers from 0.1.42.** The run without the skill could still reach it,
+  so a zero difference may not mean the skill had no effect.
+
+- **`--with`, `--with-optional`, `--env` and `--pass-env` take one value per flag**: write
+  `--env A=1 --env B=2`.
+
+- **Per-eval workspaces are kept only with `--keep`**, in a temp folder it prints. `--out` and
+  `--workdir` no longer keep them and cannot be combined. On macOS and Linux an existing `--out`
+  must have mode `0700`: run `chmod 700` on it, or name a new directory.
+
+- **Inputs that used to be accepted are refused** (exit 2): two identical expectations in one eval;
+  a URL as `--out` or `--workdir`; a skill source holding a named pipe, socket or device; a `.zip`
+  URL with more than 5 redirects; a `url:` skill with a query and no suite (pass `--evals`). `npm:`
+  skills are looked for only in `node_modules` of the repository and above it.
+
+- **`vat skill test configure <skill>` refuses a skill that `skills.include` does not discover**
+  (exit 2). A typo used to be written to the config.
+
+- **`friction.json` severities are `error`, `warning` and `info`** (were `high`, `medium` and
+  `low`). Run the test again to replace an older file.
+
+#### Building and publishing plugins and marketplaces
+
+- **`vat claude marketplace validate` checks the plugins the manifest declares, not whatever is in
+  `plugins/`.** It fails when a declared `source` is missing, is not a directory, or leads outside
+  the marketplace. `vat audit` and `vat inventory` refuse the same sources. Fix the `source`, or
+  keep the plugin inside the marketplace.
+
+- **`vat build` stops on a symbolic link in a plugin source that dangles, points at a directory,
+  leads outside the source, or points at a file the build leaves out.** It used to drop the link,
+  crash, or ship the outside bytes. Replace the link with the file. A build, publish or plugin
+  directory that is itself a link is copied as a link: name the real directory.
+
+- **A plugin whose `hooks/hooks.json` or `.mcp.json` Claude cannot load fails** `vat verify`,
+  `vat claude marketplace validate` and, when a `files:` entry brings it in, the build
+  (`PLUGIN_INVALID_JSON`): not JSON, UTF-16, or with a byte-order mark.
+
+- **Build exit codes changed.**
+  - `vat claude plugin build` and `vat build`: a plugin-local skill that fails its checks exits 1
+    (was 2). A skill the packager refuses is `RUN_INCOMPLETE` (exit 2) with a
+    `SKILL_PACKAGING_FAILED` finding at its `SKILL.md`.
+  - `vat claude plugin build`: no `claude.marketplaces` exits 1 (was 0), and an undeclared
+    `--marketplace` exits 2 (was 0).
+  - `vat skills build`: no `skills:` block exits 1 (was 0), as do globs that match no `SKILL.md`
+    (was 2).
+  <!-- verdict-delta:plugin-build-packaging-refusal -->
+
+- **A part of a plugin that cannot be read stops the build, publish, verify or install**
+  (`INPUT_UNREADABLE`, exit 2); an unreadable `LICENSE`, `README.md` or `dist/skills` was left out
+  at exit 0. So does a named pipe or a device in place of a file: a README that links to `/dev/null`
+  was published empty.
+
+- **Marketplace names and plugin `files[].dest` are held to their place.** A name in
+  `claude.marketplaces` must be one path segment (`../../victim` made `vat build` delete a directory
+  outside `dist/`). A `dest` inside `skills/` or at `.claude-plugin/plugin.json` is refused however
+  it is spelled: ship the file through the skill's own `files:`.
+
+- **`vat claude marketplace publish` to `https://github.com/` with `GH_TOKEN` or `GITHUB_TOKEN` set
+  needs git 2.31 or newer.** The token replaces any `http.extraheader` you set for github.com: to
+  use your own header, unset both. An empty `GH_TOKEN` no longer turns the token off when
+  `GITHUB_TOKEN` is set.
+
+- **`vat claude marketplace publish` with no `publish:` block exits 1** (was 2). Build output with
+  no usable `marketplace.json` is `INPUT_UNREADABLE` (exit 2): run `vat build` first. In the report,
+  `published[]` is `data.published[]`, and its `version` is `null` for a marketplace of several
+  plugins.
+  <!-- verdict-delta:publish-unbuilt-marketplace -->
+
+#### Installing and uninstalling
+
+- **`vat claude plugin install` installs everything or changes nothing.** A skill already installed
+  without `--force`, a registry file that is not valid JSON, or a plugin that cannot be registered
+  (it was a warning) stops the run at exit 2. `--dry-run` prints one line per change, and now really
+  changes nothing: in 0.1.42 it installed a plugin package's files. `--npm-postinstall` prints its
+  report on stdout, and the output of `--build` moved to stderr.
+
+- **It replaces a marketplace only if VAT installed it from the same package**, and refuses a name
+  another source registered (exit 2). It used to delete whatever was at
+  `~/.claude/plugins/marketplaces/<name>`. `--force` replaces it anyway. Two packages can no longer
+  share a marketplace name. **If you rename your package**, tell users to uninstall the old plugin
+  first or to install once with `--force`.
+
+- **Package authors: check `package.json` and your plugin names.** `vat.replaces` must be
+  `{ plugins?: string[], flatSkills?: string[] }` with no other key. Each name in it, and each
+  plugin and marketplace directory and version, must be one path segment, and a version may not
+  begin with `.`. Anything else is refused (exit 2) before anything under `~/.claude` changes.
+
+- **A plugin package's install hook acts only for the package you named in `npm install -g`.** One
+  that came as a dependency, or through pnpm or bun, is no longer added to Claude Code: add it with
+  `npx vibe-agent-toolkit claude plugin install npm:<package>`. To remove VAT's own plugin if it was
+  added unasked, run `npx vibe-agent-toolkit claude plugin uninstall vibe-agent-toolkit@vat-skills`.
+
+- **A ZIP or tarball is refused before anything is written or sent (`INPUT_UNREADABLE`, exit 2)**
+  when it holds a link, a device, a `.git`, a name that leaves the archive, two entries with one
+  name, or a name Windows cannot write (`:`, `?`, `NUL`, a trailing dot); when it is ZIP64,
+  self-extracting, zstd, gzipped twice or damaged; or when it has more than 50,000 entries or 256
+  MiB expanded. This holds for every install, upload and `url:` skill source (at most 100 MiB to
+  download). Pack with `npm pack` or plain `zip`, and ship large files another way.
+
+- **A skill ZIP must hold `SKILL.md` at its top, or in exactly one top-level folder**, for every
+  install and upload; otherwise exit 2. `vat claude plugin install` names the skill as its
+  `SKILL.md` does, not after the ZIP.
+
+- **`vat skills install <dir>` and `vat claude plugin install <dir>` refuse a directory with a link
+  that is absolute, leads outside it, passes through another link, or is broken** (exit 2). Use the
+  file itself, or a relative link inside. The second also refuses a plain directory with no
+  `SKILL.md`, which it used to copy whole into `~/.claude/skills/`.
+
+- **A damaged Claude registry or settings file stops `vat claude plugin install`, `uninstall` and
+  `list`** (exit 2, naming the file). Some were read as empty and overwritten.
+
+- **`vat claude plugin uninstall <key> --all` is refused** (exit 2). It ignored the key. Pass one or
+  the other.
+
+#### vat claude org
+
+- **`vat claude org` exits 2 when a write did not fully land**: `skills install --from-npm` with a
+  failed upload, and a `skills delete` or `skills versions delete` the API did not confirm, used to
+  exit 0. Output is the Admin API's payload alone, without VAT's `status` and `duration`. With
+  `--from-npm`, each of `errors` is `{ skill, error: { code, message }, unconfirmed }`, where
+  `error` was a string; the `error` text of a half-finished `skills delete --all` is now `reason`. A
+  subcommand that is not implemented exits 2 with `NOT_IMPLEMENTED`.
+
+- **`vat claude org skills install` refuses a folder that holds a file git ignores**, or one that is
+  a link to a private folder. Run `vat skills build` and upload `dist/skills/<name>`, or take the
+  file out.
+
+- **It refuses `--title` with `--from-npm`, and `--skill` without it** (exit 2). Both were ignored.
+
+#### vat rag
+
+- **Rebuild your RAG index: run `vat rag clear`, then `vat rag index`.** An index built by an
+  earlier version is refused. Chunks are now sized to the embedding model's real limit (256 tokens
+  for the default local model), where text past it was cut off. Do the same whenever your metadata
+  schema gains a field or changes a type.
+
+- **`vat rag index` exits `1` when a document does not make it into the index, or when it finds no
+  file**; both exited `0`. Each is a finding. Fix or exclude the files it names. Model download
+  progress goes to stderr.
+
+- **`vat rag` commands refuse a directory that holds anything but a RAG database** (exit 2).
+  `vat rag clear --db <dir>` used to delete the whole directory, your files included. `clear`,
+  `query` and `stats` also refuse a database that does not exist, instead of creating it or
+  reporting zeros, and `clear` refuses a symbolic link. Give the database a directory of its own.
+
+- **List filters (`filters.metadata.tags`) match what they name, so results can change.** An empty
+  list or blank value matches nothing (it matched everything), `%` and `_` are literal, and several
+  values match in any order.
+
+#### The resource compiler
+
+- **`vat-compile-resources watch` is removed.** Run `compile` from a file watcher.
+
+- **`compile` refuses a Markdown file outside the input directory**, and, like `generate-types`,
+  fails on a directory it cannot list. It used to write outside the output directory, and to leave
+  files out without a word.
+
+- **A package's Markdown is found as Node would find it:** through the package's `exports`, in the
+  nearest installed copy only. Import by a path the package exports, and update a nearest copy that
+  lacks the file. A broken `package.json` in either package fails the build.
+
+- **A document or import that a symbolic link leads to is refused when git ignores the file or it is
+  outside the project.** That includes an import from a package pnpm or `npm link` installed. Have
+  your build copy the file into the project, and import the copy.
+
+#### Report fields, command by command
+
+Each command's old fields, where they are not simply under `data` with their old names.
+
+- **`vat audit`:** `files[].issues[]` is `findings[]`, `issueCounts` is `summary`,
+  `summary.filesScanned` is `examined`, and the other file totals are in `data.counts`. `root`,
+  `files` and `hierarchical` are under `data`, and a URL audit's `# Audited:` header is
+  `data.provenance`. File rows lose `issues`, `metadata`, `linkedFiles` and `evidence`. Under
+  `--compat`, `compatibility.summary` is `compatibility.fileCounts`.
+  <!-- verdict-delta:audit-report-contract -->
+
+- **`vat audit settings`:** its fields are under `data`, with `data.mode`. Findings have
+  `SETTINGS_*` codes, with the key path in `field`. It exits 1 when no settings file can be read
+  (was 0), and 2 for an unknown `--type` or a `--file` that is missing (was 1).
+
+- **`vat resources validate`:** `filesScanned` is `examined`, `errorsFound` is `summary.errors`,
+  `issues[]` is `findings[]`. `issueSummary`, `linksChecked`, `frontmatterSchema`, `filesWithErrors`
+  and `validationMode` are gone.
+  <!-- verdict-delta:resources-validate-report-contract -->
+
+- **`vat resources scan`:** `filesScanned` is `examined`; `linksFound` and `anchorsFound` are gone.
+  With `--verbose`, a file's `checksum` is `contentKey`, a different value that cannot be compared
+  with a stored checksum. It exits 1 when it scans no file (was 0).
+
+- **`vat skills validate`:** `results[]` is `data.skills[]` (`{ name, status, summary, allowed }`),
+  `allErrors` and `runIssues` are in `findings[]`, and `skillsValidated` is `examined`.
+  `runIssueCounts`, `observations`, `evidence` and `metadata` are gone.
+  <!-- verdict-delta:skills-validate-report-contract -->
+
+- **`vat skills build`:** `skills`, `skillsStaged`, `failedSkills` and `validationFailedSkills`
+  become one `data.skills[]` of `{ name, source, output, status }`, with paths relative to the
+  config's directory and `status` `ok`, `findings` or `not-built`. `skillsFound`,
+  `skillsWithErrors`, `skillsWithErrorNames` and `filesPackaged` are gone.
+
+- **`vat skills package`:** `data` is `{ skill, version, outputPath, dryRun }`. `version` is `null`
+  when the skill declares none (was `unspecified`), and `outputPath` is relative to the working
+  directory, or `null` when nothing was written. `filesPackaged`, `artifacts` and `formats` are
+  gone. The path may now be the skill's directory.
+
+- **`vat skills list` and `vat skills install`:** `skillsFound` and `skillsInstalled` are gone
+  (count `data.skills`), and `status: dry-run` is `data.dryRun: true`. `install` installs every
+  skill of a source or none, and its `--dry-run` refuses what the real install would. A `[path]`
+  that is not a directory exits 2.
+
+- **`vat build`, `vat validate` and `vat verify`:** every phase's findings are in the top-level
+  `findings[]`, and `phases[]` is `data.phases[]` of
+  `{ name, status, examined, summary, error?, data? }`. `phases[].report`, `exitCode` and `issues`,
+  and the build's `phasesCompleted`, `phase` and `error` header fields, are gone. A missing `files:`
+  destination is a `FILES_CONFIG_DEST_MISSING` finding. An unknown `--only` exits 2 (was 1).
+  <!-- verdict-delta:orchestrators-report-contract -->
+
+- **`vat claude plugin build` and `vat claude marketplace validate`:** plugin rows of a build are
+  `{ name, outputPath, skills }`, with `outputPath` relative to the project; the `*Copied` counts
+  and `dir` are gone. In `validate`, `issues` is `findings[]` and the `summary` sentence is gone; a
+  marketplace that lists no plugins exits 1 (was 0), and a `[path]` that is not a directory exits 2
+  (was 1).
+
+- **`vat claude plugin list`, `install` and `uninstall`:** `skillsInstalled` and `pluginsRemoved`
+  are gone (count `data.skills` and the removed rows of `data.plugins`), and `sources` in `list`
+  holds the paths read, not counts. A `warning` from `uninstall` is a `PLUGIN_UNINSTALL_INCOMPLETE`
+  finding.
+
+- **`vat doctor`:** the report is on stdout, with one `data.checks[]` entry per check, and the
+  readable list moves to stderr. `--format text` puts the list on stdout, and `--format json` is
+  new.
+
+- **`vat inventory`:** the inventory is `data.inventory`, and its `schema: vat.inventory/v1alpha`
+  line is gone: switch on `kind`. A path that does not exist, or an unknown `--format`, exits 2;
+  both exited 0.
+
+- **`vat rag`:** the fields of `query`, `stats` and `index` are under `data`; `errors[]` of `index`
+  are `RAG_DOCUMENT_INDEX_FAILED` findings, and `message` of `clear` is `data.cleared`.
+
+- **`vat corpus scan`:** it prints a report on stdout, which was empty, and `<name>-audit.yaml`
+  holds the new audit report. In `summary.yaml`, `audit.status` is `ok`, `findings` or `unloadable`,
+  the totals are `audit_ok`, `audit_findings` and `audit_with_errors`, and
+  `audit.summary.files_scanned` is `audit.files_scanned`. A source that did not finish is a
+  `CORPUS_ENTRY_INCOMPLETE` warning, exit 0.
+
+- **`vat skill test run` and `configure`:** both print the report on stdout. The `Summary:` line of
+  `run` moves to stderr; its text is `data.description`, beside `data.evals[]` and `data.artifacts`.
+  `configure --print` still prints only the config text.
+
+#### Library API
+
+Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
+
+- **VAT needs Zod 4 (`^4.6.6`).** If you pass VAT a Zod schema (RAG metadata), or extend, parse with
+  or infer from one it exports, move to `zod` 4 first: a Zod 3 metadata schema is refused.
+  `getZodTypeName()` and `ZodTypeNames` give `'string'`, not `'ZodString'`, without `EFFECTS`,
+  `BRANDED`, `PIPELINE` and `NATIVENUM`. `toJsonSchema()`, now in `@vibe-agent-toolkit/schema`,
+  takes only `name`, `target`, `repeated` and `includeToolkitMetadata`.
+
+- **Every package: a file system refusal is an `FsFaultError` with code `FS_FAULT`**, where many
+  were raw Node errors. Test it with `isFsFaultError(error)` and read the errno with
+  `fsFaultOf(error)`.
+
+- **Every package: validation results use `status: 'ok' | 'findings'` and `summary` for the
+  counts.** This replaces `success|warning|error` and `issueCounts` on `ValidationResult`,
+  `PackagingValidationResult` and `SettingsValidateResult`; test `summary.errors > 0`. A sentence
+  that was `summary` is `description`, and `CompatibilityResult.summary` is `fileCounts`.
+  `calculateValidationStatus` is removed: use `resultStatus` or `summarizeIssues` from
+  `@vibe-agent-toolkit/schema`.
+
+- **`vibe-agent-toolkit` resolves only `/authoring`, `/testing` and `/package.json`.** Code that
+  resolved `vibe-agent-toolkit/bin/vat` must run the `vat` command.
+
+- **`@vibe-agent-toolkit/cli`:** `loadConfig()` takes a required second argument, `projectSide`.
+  `version` is now the function `vatVersion()`. `writeYamlOutput` is gone. Import
+  `ProjectConfigSchema`, `ProjectConfig` and `ResourcesConfig` from `@vibe-agent-toolkit/resources`,
+  where `ResourceCollection` is `CollectionConfig`.
+
+- **`@vibe-agent-toolkit/schema` is the new name of `agent-schema`:** rename the dependency and
+  every import.
+  - Severity is one type, `Severity` (`error`, `warning`, `info`), replacing `EmittedSeverity`,
+    `SeverityLevel` and `ConsistencyIssueSeverity`. Validation codes that nothing ever emitted are
+    gone.
+  - Everything about agents is gone: the manifest, metadata, interface, tool, LLM and
+    resource-registry schemas and their JSON files, agent results and their helpers, LLM and event
+    error constants, `PackagingOptionsSchema`, and `vat.agents`, `vat.pureFunctions` and
+    `vat.runtimes`.
+
+- **`@vibe-agent-toolkit/utils`: most names left the package root, and several changed.**
+  - **Import from `/io`:** file system names, among them `findProjectRoot`, `findConfigFile`,
+    `findNodeWorkspaceRoot`, `resolveAssetReference`, `mkdirSyncReal`, `normalizedTmpdir`,
+    `fileContentHash`, `dynamicImportPath`, and all of the removed `/fs`, `/project` and `/asset`.
+    Replace `renderTemplate` of the removed `/template` with Handlebars.
+  - **Import from another subpath:** `/process` for running commands (`safeExecSync`,
+    `spawnHardened`, `isToolAvailable`) and headless Claude (`spawnHeadlessClaude`, `resolveAuth`);
+    `/git` for `GitTracker`, `gitFindRoot`, `gitLsFiles`, `isGitIgnored` and `parseGitUrl`; `/crawl`
+    for `crawlDirectory`, `NEVER_CRAWL_GLOBS` and `BUILD_OUTPUT_GLOBS`; `/yaml` for `updateYamlIn`;
+    `/testing` for test helpers. The link-auth code (`resolveAuthenticatedUrl`, `LinkAuthConfig`,
+    `expandMacro`) is in `@vibe-agent-toolkit/resources`.
+  - **`normalizePath(target, { within })` replaces `normalizePath(...paths)`** and always returns an
+    absolute, real path. `normalizePath(abs)` becomes `normalizePath(abs, { within: abs })`, and
+    `normalizePath(rel, base)` becomes
+    `normalizePath(safePath.resolve(base, rel), { within: base })`. `normalizePath(rel)` becomes
+    `path.normalize(rel)`.
+  - **Crawls** require `outputs` (`[]` when you write nothing) and an `unreadable` policy, and throw
+    `FS_FAULT` for a base directory that does not exist. `NEVER_CRAWL_GLOBS` and
+    `BUILD_OUTPUT_GLOBS` are frozen and have new entries: copy before you change them.
+  - **Git:** `safeExecSync`, `safeExecResult`, `getToolVersion` and `isToolAvailable` refuse git.
+    Call `runGit()` from `/git`.
+  - `new FsLookupCache(within)` names the tree it reads, and its `readdir()` returns an `outcome`
+    (`listed`, `absent` or `unreadable`), never `null`. `mkdirSyncReal(dir, 0o700)` becomes
+    `mkdirSyncReal(dir, { mode: 0o700 })`. `toForwardSlash` changes `\` only on Windows: for text
+    someone wrote, use `toForwardSlashAnyPlatform`. `ParsedTranscript.raw` is replaced by
+    `malformedLineCount`.
+  - `copyDirectory` is removed: the nearest call is
+    `copyTree(src, dest, '', { links: 'follow-contained', side: 'source', onto: 'merge' })` from
+    `/io`. `verifyCaseSensitiveFilename` is removed: use `fillPathSpellings()` and
+    `pathSpellingFrom()` from `/io`.
+
+- **The ESLint pack, `@vibe-agent-toolkit/utils/eslint`:**
+  - `no-raw-node-path` replaces `no-path-join`, `no-path-resolve` and `no-path-relative`, and
+    `no-fs-promises-cp` is removed. Change the ids in configs and disable comments.
+  - `no-bare-executable-spawn` is in the recommended set at `error` and refuses spawning `'git'` or
+    `'node'` by bare name: use `process.execPath`, or `gitExecutable()` from `/testing`.
+  - `no-os-tmpdir`, `no-fs-mkdirSync`, `no-fs-realpathSync` and `no-child-process-execSync` report
+    calls they missed (an alias, a namespace, `require()`, a function passed as a value), so a
+    project that linted clean can fail.
+  - Fixers insert imports from `/io`: update `@vibe-agent-toolkit/utils` before `eslint --fix`.
+    `no-child-process-execSync` and `no-fs-realpathSync` no longer autofix. Check what an earlier
+    `--fix` wrote: `safeExecSync('ls -la')` runs a program named `ls -la`.
+
+- **`@vibe-agent-toolkit/resources`:**
+  - **`checksum` is replaced by `contentKey`**, `<parser>.<hash kind>.<hex>`; in a git repository
+    the hex is git's object id. Recompute any checksum you stored. `getResourcesByChecksum` and
+    `getUniqueByChecksum` are `getResourcesByContentKey` and `getUniqueByContentKey`; compare keys
+    with `===`, and turn a string into one with `parseContentKey`. `getDuplicates` no longer matches
+    identical bytes read by different parsers.
+  - **`ResourceRegistry.crawl()` and `fromCrawl()`** require `outputs`, `unreadable`,
+    `populationSource`, `ignoredRefusals` and `dataClaims`, and no longer take `followSymlinks`.
+    `crawl()` returns `{ resources, population }`, and `fromCrawl()`
+    `{ registry, resources, population }`. Resources come in path order. The
+    [package README](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/resources/README.md)
+    has a working example. Your own `exclude` replaces the default, `DEFAULT_RESOURCE_EXCLUDE`:
+    spread `NEVER_CONTENT_GLOBS` of `@vibe-agent-toolkit/utils/crawl` into it.
+  - **`parseMarkdown` and `parseHtml` are removed.** Call
+    `await parseFileCached(decideMarkdown(path), { dispatcher: undefined })`, or
+    `parseContentCached(text, decideMarkdown(path), { dispatcher: undefined })` for text you hold;
+    for HTML use `decideDocument(path, 'html')`. For many files, pass the dispatcher of
+    `withParseDispatcher(work)`. These throw `ParseLimitError` or `ParseWorkerDiedError`.
+  - **Frontmatter schemas are compiled first.** Pass `ResourceRegistry.validate` a
+    `frontmatterSchema` from `loadSchema(specifier, baseDir, options)` or
+    `compileSchema(schema, options)`; the mode is one of those options, so `validationMode` is gone.
+    `rewriteFrontmatterUriReferencesFromSchema` takes the compiled schema's `closure`.
+  - **`fetchAuthenticated` takes only `deps` and `signal`, and `ContentCache` is removed.** The
+    result has no `cached`, its `bytes` can be `null`, and `{ outcome: 'provider-error', reason }`
+    is new. Network failures throw `NetError`: switch on its `code`. In a test, use a local server:
+    with `fetchImpl` gone, a test that still passes one sends the real token.
+  - `matchesCollection(file, collection)` is `compileCollectionMatcher(collection)(file)`.
+    `loadConfig` needs the directory to search from, and it and `parseConfigFile` throw coded errors
+    (`CONFIG_LOAD`). `rewriteHtmlLinks` requires `onUnapplied`.
+  - On values you build yourself, set `ResourceLink.nodeType` (`link`, `linkReference`, `definition`
+    or `htmlAttribute`), `ParseResult.skillText` (`null` for a file that is not Markdown), and
+    `frontmatterNotAMapping: true` when frontmatter is valid YAML but no mapping.
+
+- **`@vibe-agent-toolkit/agent-skills`:**
+  - **`validateSkill()`** requires `validation` and `resourcesValidation` (`{}` with no config),
+    `side`, `unreadable` (`'refuse'` or `'report'`) and `run` (`undefined` for a single skill).
+  - **`validateSkillForPackaging(skillPath, resourcesValidation, packagingConfig, context, shared)`**
+    requires every argument. `shared` requires `registries`, `outputs`, `unreadable`, `skillFile`
+    and `checkUnreferencedFiles` (`false` keeps the old result).
+  - **`packageSkill()`** requires `registries` (open them with `withSkillRegistries`) in place of
+    `registry`, refuses an occupied `outputPath` unless `replaceExistingOutput: true`, and throws
+    `SkillPackageChecksFailedError` for a package that fails its checks. `packageSkills` requires
+    `{ registries, outputs }`.
+  - **Frontmatter readers are async and take a parse route**, `{ dispatcher }` or
+    `{ dispatcher: undefined }`:
+    `parseFrontmatter(keyContent(text, decideMarkdown(path)), route, path)` and
+    `readDeclaredSkillName(path, route)`.
+  - **Removed:** `validate`, `detectResourceFormat` and `enumerateSurfaces` (call `validateSkill`,
+    `validateMarketplace`, `validateInstalledPluginsRegistry` or
+    `validateKnownMarketplacesRegistry`, or `validatePlugin` of `claude-marketplace`);
+    `crawlAndResolveRegistry`, `createProjectRegistry`, `resetPackagingRegistryCache`,
+    `computeDirContentHash`, `buildAgentSkill`, `importSkillToAgent` and `isVATGenerated`;
+    `serializeInventory` and `serializeInventoryShallow` (call
+    `serializedInventory(inventory, 'full' | 'shallow')` and render it yourself).
+  - **Skill test:** `SkillTestExitCode`, `mapErrorToExitCode`, `verdictExitCode` and
+    `tolerateEvalFailure` are removed: use `ExitCode` of `@vibe-agent-toolkit/schema`.
+    `RunHarnessResult` is a union on `exitCode`, and its `summary` is `description`. Await
+    `stageEvalWorkspaces()` and `isolateEvalSuite()`. `parseEvalSuite` takes the suite's path
+    second, `parseEvalFragment` requires a warning handler, and `assertGraderPromptInvariants()`
+    takes the run nonce second, not the transcript. Import `FrictionReportSchema` from
+    `/report-shapes`.
+  - **New required arguments:** `walkLinkGraph` needs `faultSide` and `ownOutputDir`;
+    `checkBrokenPackagedLinks(outputDir, droppedDests, route)`;
+    `runCompatDetectors(facts, filePath, locationRoot, frontmatter)`, where `facts` is
+    `skillTextFactsOf(text, SKILL_TEXT_DECLARATION)` of `resources`; `detectHostedIncompatibleShape`
+    needs `locationRoot`; `packagedFileEntries` and `resolveTestInputDirs` need a
+    `conventionalSuiteProbe()`; `collectPreBuildGlobFindings` needs `'refuse'` or `'report'`.
+    `findDistributedSkillLocationBySource` is
+    `indexPluginLocalSkills(config, configDir).locationOf(skillMdPath)`.
+
+- **`@vibe-agent-toolkit/claude-marketplace`:**
+  - **Installing:** `installPlugin`, `uninstallPlugin`, `writeInstalledPlugins` and
+    `writeKnownMarketplaces` are removed: use `withPackageInstallPlan` and `uninstallPlugins`, which
+    throw when they cannot complete. `readKnownMarketplaces` and `readInstalledPlugins` take a
+    required second argument, `side`. A registry that is not JSON throws
+    `CLAUDE_USER_STATE_UNREADABLE`.
+  - **Compatibility:**
+    `analyzeCompatibility(pluginDir, locationRoot, dispatcher, isLeftOut, options?)` and
+    `checkSettingsCompatibility(pluginDir, effectiveSettings, dispatcher, isLeftOut)`. Open the
+    dispatcher with `withParseDispatcher` of `resources`; `() => false` leaves nothing out. Both
+    results have `unchecked`: read it, or you will call a plugin compatible that was never checked.
+    The second returns `{ conflicts, unchecked }`, and `CompatibilityResult` loses
+    `settingsConflicts`.
+  - **Permission rules:** `matchesPermissionRule(toolName, toolInput, rule, lane, cwd)` and
+    `matchesBashRule(command, rule, lane)` require the lane the rule came from (`'allow'`, `'deny'`
+    or `'ask'`), and `matchesPathRule` requires `cwd`. `ParsedBashRule.regex` is `pattern`.
+  - **Inventory:** `extractClaudePluginInventory` and `extractClaudeMarketplaceInventory` take an
+    options object with a required `gitTrackerSource` (`NO_GIT_TRACKER` for none) and `purpose`:
+    `'claudeSettings'` for Claude's own files, `'operatorPath'` for any other. `probePathAccess`
+    takes the same purpose second.
+  - **Settings:** use the `fields` of `validateSettingsFile` in place of `getSettingsFileFields`; it
+    throws for a missing or unreadable file. `SettingsFinding` is
+    `{ code, severity, message, field? }`, and `summarizeSettingsFindings` is removed.
+    `MarketplaceSource` is an object with a string `source` and any other fields: check a field's
+    type before you use it.
+
+- **`@vibe-agent-toolkit/rag` and `rag-lancedb`:**
+  - **Query fields that never did anything throw:** `hybridSearch`, the filters `tags`, `type`,
+    `headingPath` and `dateRange`, and any unknown key. They were ignored, so the query searched the
+    whole index. Filter on fields of your own schema, under `filters.metadata`. A `limit` refuses
+    `Infinity`.
+  - `indexResources(resources, content, onProgress?)` takes a content reader second: outside a VAT
+    run, `new RunContentCache(NO_GIT_MEMBERS)` from `@vibe-agent-toolkit/resources`.
+    `LanceDBRAGProvider` rejects with `RAG_DATABASE_UNREADABLE`, before changing anything, when the
+    stored table cannot be read or has another shape.
+  - A custom `EmbeddingProvider` must expose `maxInputTokens`, and a custom `RAGAdminProvider` must
+    return `resourcesEmpty`. A metadata schema with a refinement on the whole object is refused: put
+    the rule on a field.
+  - **`OpenAIEmbeddingProvider` no longer uses the `openai` package, and now works under Node.**
+    Remove `openai` if nothing else needs it. A missing key or failed request rejects the first
+    `embed` or `embedBatch` with `EMBEDDING_REQUEST_FAILED`. `OPENAI_LOG` and
+    `OPENAI_CUSTOM_HEADERS` are ignored, and the server at `OPENAI_BASE_URL` must support
+    `encoding_format: base64`. It was tested against local stand-in servers, not OpenAI's service.
+
+- **`@vibe-agent-toolkit/resource-compiler`:**
+  - `parseMarkdown` is now `toMarkdownResource`. Await `copyResources()` and
+    `createPostBuildScript()`; both refuse a `targetDir` that is a symbolic link.
+  - `createDefaultCompilerOptions`, `TransformerOptions.compilerOptions` and `CompileOptions.watch`
+    are removed, so a `paths` alias no longer resolves a Markdown import. In `/transformer`,
+    `generateModuleReplacement` takes the importing file's absolute path third.
+  - In `/language-service`, `enhanceDefinitions` is `markdownDefinition`,
+    `getMarkdownResource(file, within)` reads the file itself, `getMarkdownPathFromExpression` takes
+    `program.getTypeChecker()`, `loadMarkdownResource` is removed, and `resolveMarkdownPath` comes
+    from `/transformer`.
 
 ### Added
 
-- **`ExitCode`, `isExitCode` and `exitCodeForSeverityCounts` in `@vibe-agent-toolkit/schema`;
-  `VatError`, `isVatError`, `prefixMessageOnce` and `PathEscapesRootError` in `@vibe-agent-toolkit/utils`.**
+#### Ask questions of your repository
 
-- **`Severity`, `Finding`, `Report<T>`, `ErrorReport`, `reportSchema()`, `buildReport()`,
-  `buildErrorReport()`, `toFindings()`, `strongerSeverity()` and `compareSeverity()` in
-  `@vibe-agent-toolkit/schema`** — the one finding and the one report envelope every command
-  migrates to; a report cannot be built without saying how many things it examined.
+- **`vat resources query <sql>` runs one read-only SQL statement over your repository's documents,
+  links and collections.** Rows are in `data.rows`. Bind values with `--param`, and stop a runaway
+  statement with `--budget <seconds>`; `sha256()` and `REGEXP` work too. The tables and examples are
+  in the
+  [resources reference](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md).
+  <!-- verdict-delta:resources-query-report-contract -->
 
-- **`FollowedWalk` and `DirectoryWalkRevisitedError` in `@vibe-agent-toolkit/utils`**: the cycle
-  guard a link-following directory walk holds.
+- **`vat resources check` runs VAT's built-in checks and your own**, each a description and a SQL
+  statement under `resources.checks` that selects what breaks the rule. A check can place its
+  findings on a file and line, and prove with `examined` that it looked at something. Findings carry
+  `CUSTOM:<name>`, which `resources.validation.severity` can lower. Checks cover the whole git tree:
+  narrow them with `WHERE`.
 
-- **`vat.replaces` (`plugins`, `flatSkills`) is declared in the emitted `vat-package-metadata.json`
-  schema**; `vat claude plugin install` had read it undeclared.
+- **`changed_files` lets a check judge only what a change touched.** Pass `--base <ref>` to
+  `vat resources query`, `vat resources check` or `vat validate`; uncommitted work is included. In
+  GitHub Actions, set `fetch-depth: 0`.
 
-- **A `REPORT_SCHEMAS` registry in the CLI**: every command offering `--format json`, `--json` or
-  `--yaml` is listed as a migrated report (with its shipped, drift-tested JSON Schema), an external
-  shape, or a legacy shape with the reason — a new command cannot add the flag without registering what it publishes.
+- **SQL can also read what is inside your files:**
+  - **Data** (`data__*`): JSON, JSONC, JSON Lines, YAML and `.npmrc`. `package.json`,
+    `tsconfig*.json`, `pnpm-workspace.yaml` and `.npmrc` are read by default; choose more with
+    `resources.extractors.data`. A credentials file, `*.tfvars` included, never gives rows.
+  - **TypeScript and JavaScript** (`ts_imports`, `ts__exports`, `ts_import_targets`): imports,
+    exports, and what TypeScript resolves each import to.
+  - **Workspaces** (`workspace_packages`, `workspace_dependencies`) for npm, yarn, bun and pnpm.
 
-- **`isUnderRoot(root, candidate)` in `@vibe-agent-toolkit/utils`**: the containment verdict a
-  delete/copy/uninstall sink asks, answered by the filesystem — `'inside'`, `'outside'` or `'absent'`.
-  Both sides are canonicalized from their deepest existing ancestor; a refused path throws rather than reading as absent.
+  A file read this way that gives no rows is an error (`DATA_FILE_NO_ROWS`, `TS_FILE_NO_ROWS`), so
+  exclude what should not parse.
 
-- **`relativeEscapesRoot()` and `isSingleFsSegment()` on `@vibe-agent-toolkit/utils/path`;
-  `direntKind()`, `direntKindFollowing()` and `direntKindFollowingSync()` on the barrel.**
+- **Write your own rules over file contents.** A map (`resources.maps`) turns one file into rows; a
+  reduce (`resources.reduces`) turns rows of many files into rows. Each is a TypeScript module;
+  `module: vat:text-search` finds text with no code. Write them with `vibe-agent-toolkit/authoring`
+  and test them with `vibe-agent-toolkit/testing`. Start from the
+  [resources reference](https://github.com/jdutton/vibe-agent-toolkit/blob/main/packages/cli/docs/resources.md)
+  or the new `vat-repo-checks` skill.
 
-- **`@vibe-agent-toolkit/utils/testing`**: `buildHostileTree` / `hostileTreePerTest` / `HOSTILE_NAMES`
-  (one hostile fixture — symlink out, symlink in, dangling link, alias of the root, `..`-named member,
-  unreadable directory, 200-character name, a victim outside the root), `CANNOT_DENY_READS` / `PERMISSIONS_ENFORCED`, `createTempDir*` / `removeTempDir` / `tempDirTracker`.
+#### Claude Code, skills and plugins
 
-- **`@vibe-agent-toolkit/resources` ships the JSON Schema for `vibe-agent-toolkit.config.yaml`**, so
-  an editor or CI step can validate the config against the same rules `vat` loads it with.
+- **`vat claude context [paths...]` shows which `CLAUDE.md`, `.claude/rules` and `@`-imported files
+  Claude Code loads at a path**, why, and the estimated token cost. `--all` maps the whole tree.
 
-- **Nine ESLint rules in `@vibe-agent-toolkit/utils/eslint`** (all `recommended: false`):
-  `no-literal-process-exit`, `explicit-zod-strictness`, `no-decaying-referent`, `commands-import-boundary`,
-  `no-registry-count-pin`, `no-dotdot-containment`, `dirent-type-needs-symlink-check`, `no-version-literal`, `no-io-in-unit-tier`.
+- **`vat resources check` checks your `.claude/rules/` files with no configuration:** a `paths:`
+  glob that matches no file, frontmatter that does not parse, and a rule that is a symbolic link.
 
-- **The rule pack's manifest is now its rules directory**: every module exporting a `meta` is
-  registered, and `configs.recommended` is built from each rule's `meta.docs.recommended` /
-  `recommendedSeverity`. The README and contributor-doc rule tables are one generated, drift-tested block.
+- **New findings about a skill:**
+  - `PACKAGED_SIZE_EXCEEDS_API_LIMIT` (warning): over the Skills API's 30 MiB upload limit.
+  - `PACKAGED_REFERENCED_PATH_MISSING` (warning): a path named in prose or code did not ship.
+  - `MCP_TOOL_NAME_UNQUALIFIED` (warning): a bare MCP tool name. Use the full name.
+  - `LINK_FROM_NON_ROUTABLE_FILE` (warning): a link out of a bundled HTML page was not followed.
+    Check that its target ships.
+  - `LINK_TARGET_UNREADABLE` (error): the system refused to open a link's target.
+  - `NON_PORTABLE_ASSET_REFERENCE` also covers `${CLAUDE_SKILL_DIR}`, which is empty in the Claude
+    API container, and hardcoded `/skills/<name>/` paths. Use a relative path.
 
-- **(contributor gates)** A table-driven system test for the exit-code contract; a per-rule
-  `eslint-disable` count ratchet plus mandatory `-- reason` on every directive; a per-tier, per-file
-  test duration budget (a listed file is held to 8× what it measured and is stale under a tenth
-  of it), judged only by the three serial root configs — in CI, the coverage job, which now also
-  runs the integration and system tiers serially on the floor — and never in a per-package turbo
-  lane, where a 200 ms file read as 1–3 s and six CI runs each crossed a different handful of
-  files; the allowlist is re-seeded from the serial runs (112 → 37 entries) and
-  `bun run seed:test-tier-budget <tier> <log>` reads that run's saved output instead of turbo
-  logs; `no-io-in-unit-tier` and `no-registry-count-pin` on the test tier.
+- **`vat skill test run --baseline` reports the difference the skill made** (`baselineDelta`) and
+  whether the comparison can be trusted (`baselineIntegrity`). `--no-baseline` overrides a committed
+  `test.baseline: true`, which doubles the spend.
 
-- **(contributor gates)** `local/commands-import-boundary` (a new `node:fs` import in a CLI command
-  module is a lint error; 45 files ratcheted with reasons); `bun run unused-exports` (a knip ratchet:
-  a new unused export or a stale allowlist entry fails; the allowlist is a `<file> <name> <reason>`
-  data file, not a module); a comment-density ratchet per package. When a gate step fails in CI,
-  `bun run print-failed-step-output` prints its captured stdout and stderr verbatim — the
-  vibe-validate summary keeps only lines carrying an error keyword, so a verdict without one
-  used to vanish from the log.
+- **`vat claude org skills versions add <skill-id> <directory>` publishes a new version of an
+  uploaded skill.** Find the id with `vat claude org skills list`.
 
-- **(contributor convention) `__internal`** — a module exports one `__internal` object for its
-  test-facing helpers instead of one `export` per helper; a test holds that no barrel re-exports it
-  and nothing under `src/` imports it. Adoption is by review, not by gate. The skill-test harness is
-  the worked example (44 exports folded).
+- **`externalSource` on a marketplace plugin entry** points to a plugin published elsewhere, so you
+  do not have to copy it in.
 
-- **Every published package pins its `.` barrel's runtime export set** as a both-ways ratchet: a
-  removal is a breaking change, an addition is deliberate and needs a consumer.
+- **`vat ard emit` writes a `.well-known/ard.json` discovery manifest** from `ard.publisher` and
+  `ard.baseUrl`. See the
+  [marketplace guide](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/guides/marketplace-distribution.md).
 
-- **The resource projection** — a queryable model of the tree's documents, blobs, links and
-  membership, which the resource commands now run on; `vat resources scan` gains `--format json`
-  plus `lane` and `extentSource`.
+- **The `vibe-agent-toolkit` plugin has a `vat-repo-checks` skill** for writing a lint, guard script
+  or CI check over many files.
 
-- **VAT now caches that projection to disk, without being asked.** A SQLite file per scanned tree
-  under `<tmpdir>/.vat-cache/<version>/projection-<shape>/projection.db`
-  (measure yours with `du` after a warm run), bounded at 3 trees per repository, 8 repositories and
-  a byte budget for each kind of stored fact (see `vat cache --help`), and reclaimed by `vat cache clear`. Turn it off with `VAT_PROJECTION_STORE=off`, or `VAT_CACHE=0` for
-  every VAT cache. `VAT_CACHE_DIR` moves it, and concurrent runs may share one.
-  A run that finds a cached row lost builds the tree again. `vat resources check` looks at every kind of
-  row; a `vat resources query` or `vat resources check --check <name>` that names only relations about
-  paths (`resource_realizations` is one) skips the heading, link, skill-text and `blob_conditions` rows its answer cannot depend on. No run
-  notices a lost `@` import or bare-text reference; `vat cache clear` restores it.
+#### Validation
 
-- **`vat resources query <sql> [path]`** — runs one read-only SQL statement (`SELECT`, `WITH` or
-  `VALUES`; writes and multi-statement text are refused, exit 2) against the tree's projection.
-  `--param <value>` binds bare `?` placeholders in order, one flag per value; an unbound placeholder
-  is refused, and so is a `?NNN`, `:name`, `@name` or `$name` placeholder — positional values cannot
-  reach those on every Node this package supports (Node 22.13–22.14 refuse `?NNN` outright).
-  `[path]` locates the project and never narrows the corpus — a `WHERE` clause is the only scope.
+- **A collection can check JSON, JSONC, YAML and JSON Lines files against a JSON Schema:** set
+  `validation.dataSchema`. A failing document is `DATA_SCHEMA_ERROR`. See
+  [collection validation](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/guides/collection-validation.md).
 
-- **`vat resources check [path]`** — runs VAT's built-in checks plus the SQL assertions declared
-  under `resources.checks` (each a `description` plus one `sql` selecting the rows that VIOLATE it)
-  and exits 1 when any returns rows; declared findings carry `CUSTOM:<name>`, which
-  `resources.validation.severity` can downgrade. A check that could not run is
-  `RESOURCE_CHECK_BROKEN`, which nothing can silence. ⚠️ **Checks run over the TRACKED TREE, not
-  your configured resource set** — `resources.include`/`exclude` do not scope the projection;
-  narrow with the check's own `WHERE`. `--check <name>` runs one check and computes only what it
-  names; it does not report broken inputs that check does not read, so gate on a run without it.
-  Stopping it (or `vat validate`) also stops the child process that runs the checks; what each signal does on each platform is in `vat resources check --help`.
+- **A frontmatter schema can `$ref` other schema files**, by relative path or npm package path, and
+  can be YAML. VAT never fetches one. `validation.strictSchema: true` reports an unknown `format` or
+  keyword in the schema.
 
-- **The link graph is queryable** — `lens_contexts`, `edges` and `edge_resolutions` join
-  `vat resources query` and `check`, alongside `claude_context_chains` and `claude_context_loads`
-  (what loads into an agent's context at each working location, with a `launchCharge`).
-  A relation is computed only when your statement names it, and a statement naming a relation
-  nothing computed is refused rather than answered from an empty table.
-  Each resolution is classed by `dstKind` (`resource` |
-  `external` | `out-of-corpus`) and keyed by `dstKey`. ⚠️ **Group by the `(dstKind, dstKey)` pair,
-  never `dstKey` alone**, and split on `dstKind` before counting dangling links — `dstResource IS
-  NULL` folds external URLs and out-of-corpus targets together, and `out-of-corpus` is a class,
-  not an existence verdict.
+- **`vat okf validate` checks Open Knowledge Format bundles** declared under
+  `okf.bundles.<name>.root`: every `.md` needs frontmatter with a `type`, and links must resolve
+  inside the bundle.
 
-- **`vat claude org skills versions add <skill-id> <source>`** — publishes a new version of an
-  already-published skill, which `install` could not do (it only creates, and the API rejects a
-  reused `display_title`). Takes a built skill *directory* and the skill *id* (find it with
-  `vat claude org skills list`), never a title.
+- **`resources.collections.<name>.mimeType` declares the type of the files a collection matches.**
+  Two collections that disagree about a file are a `COLLECTION_MIME_CONFLICT` error.
 
-- **`vat claude context [paths...]`** — reports which `CLAUDE.md`, `.claude/rules` and
-  `@`-imported files load into an agent's context at a path, why each is there, and its estimated
-  token cost. `--discoverable` adds one-hop links the harness does not load; `--all` emits a cost
-  map. `--format json`/`yaml` documents carry `kind` as their discriminator.
+- **A JSON Schema for `vibe-agent-toolkit.config.yaml`** ships in `@vibe-agent-toolkit/resources`
+  (`schemas/project-config.json`), for your editor or CI.
 
-- **`vat okf validate`** — conformance checking for Open Knowledge Format bundles declared under
-  `okf.bundles.<name>.root`: parseable frontmatter with a non-empty `type` on every non-reserved
-  `.md`, and cross-links resolved against the bundle root with case and Unicode normalization
-  checked on every path component. There is no `include`/`exclude` — the population is the
-  specification's. A clean report covers §11.1 and §11.2 in full and §11.3 in part; wikilinks are
-  not read.
+- **Findings say more.** One can have a `column` beside its `line`. New codes cover Claude settings
+  files, skill builds, skill tests, `vat doctor` and `vat rag index`, among them
+  `RAG_METADATA_NOT_STORED`, a warning that a document was indexed without a metadata field. All are
+  in
+  [validation codes](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/validation-codes.md).
 
-- **`vat ard emit`** — writes a `.well-known/ard.json` discovery manifest from `ard.publisher` and
-  `ard.baseUrl`; published skills become entries automatically, while marketplaces, OKF bundles and
-  MCP servers need an `ard.entries.<name>.type` because the ARD spec names no media type for them.
-  An `ard.baseUrl` with a login is refused, since every entry would publish it.
-  Exit 1 means VAT read the project and produced no manifest by its own rules (no `ard:` block, or
-  nothing derivable; `--strict` adds "advertises nothing"); exit 2 means it never got that far —
-  **branch on that split, not on "non-zero"**.
+#### Speed and caching
 
-- **`PACKAGED_SIZE_EXCEEDS_API_LIMIT` (warning, built phase)** — a skill bundle over the Skills
-  API's **30 MiB (31,457,280 bytes)** upload ceiling is flagged at build time, with the largest
-  file as its `link` so one legitimately large runtime is waivable with `validation.allow`. A
-  warning, because the bundle still installs as a Claude Code plugin.
+- **VAT caches what it parses, on by default, in `<tmpdir>/.vat-cache`**, so later runs skip
+  unchanged files. `VAT_CACHE_DIR` moves it: give it a directory only VAT uses, and allow about 1
+  GB. `--no-cache` or `VAT_CACHE=0` turns it off. A locked, damaged or full cache slows a run and
+  never changes its answer.
 
-- **`MCP_TOOL_NAME_UNQUALIFIED` (warning)** — a bare MCP tool name may fail to locate the tool
-  when several MCP servers are available. Reported only when the same document also spells that
-  tool fully-qualified; the finding carries the bare name as its `link` for waiving.
+- **CI can keep the cache between runs:** save and restore `VAT_CACHE_DIR`, outside the checkout,
+  for the same OS, Node version and lockfile. Run `vat cache prune` before saving. The
+  `vat-adoption-and-configuration` skill has a GitHub Actions example.
 
-- **Two skill-portability checks for hosts that are not Claude Code.** `NON_PORTABLE_ASSET_REFERENCE`
-  gains `claude-skill-dir` (`${CLAUDE_SKILL_DIR}`, which expands to *empty* in the Anthropic API
-  container) and `api-skill-mount` (a hardcoded `/skills/<name>/` path). Use a bare relative path,
-  or `cd` into the skill directory first. The `$env:` PowerShell spellings are matched too.
+- **`vat cache clear` empties the caches, and `vat cache prune` removes what other VAT versions
+  left** (`--dry-run` shows it). Both refuse a directory VAT did not mark as its own.
 
-- **`PACKAGED_REFERENCED_PATH_MISSING` (warning, built phase)** — every bare path token in prose,
-  code spans and code blocks must ship in the bundle; it is the only check that sees a reference
-  whose target the build dropped. Markdown links stay with `PACKAGED_BROKEN_LINK` (error).
+- **`VAT_WORK_COUNTERS=<dir>` and `VAT_GIT_SPAWNS=<dir>` show what a run did**, as JSON files of
+  counts and of the git commands it started.
 
-- **`LINK_TARGET_UNREADABLE` (error)** — a link whose target could not be checked because a
-  directory on its path refused a listing (`EACCES`, `ELOOP`, `EMFILE`…), or because the target
-  file itself could not be read, is reported as unreadable, naming the path and errno, instead of
-  as a broken link or a silently unverified anchor. Both the packaging walk and
-  `vat resources validate` emit it; re-run first when the errno is transient.
+#### Library API
 
-- **`LINK_FROM_NON_ROUTABLE_FILE` (warning)** — a link out of a bundled HTML page that VAT did not
-  follow.
+- **New exports:**
+  - **`@vibe-agent-toolkit/schema`:** `ExitCode`, `buildReport()`, `reportSchema()`,
+    `summarizeIssues` and `RefusalCodeSchema`, for reading and building reports.
+  - **`@vibe-agent-toolkit/utils`:** `VatError` and `isVatError()`, to test an error's `code`
+    instead of its message; `/net` (`fetch` with time and size limits and proxy support); `/git`
+    (`runGit()`); `/sqlite`; `/expand`; `/recorded-calls`; `parse` and `parseDocument` in `/yaml`;
+    and in `/io` `copyTree`, `readRegularFile` and `writeFileUnder`, which do not follow links out
+    of a tree.
+  - **`@vibe-agent-toolkit/claude-marketplace`:** failed calls of `OrgApiClient` reject with
+    `ApiRequestError` or `ApiTransportError`, whose `outcome` says what a failed write may have
+    done.
+  - **`@vibe-agent-toolkit/resources`:** `resolveEdges()`, and `/parse-conformance` for testing a
+    parser.
 
-- **A cross-process parse cache, on by default.** Results are reused across runs and processes.
-  `vat cache clear` removes VAT's on-disk caches; `--no-cache` on the root command, or
-  `VAT_CACHE=0` (`false`, `no`, `off`), disables them for one run.
-
-- **A collection can declare the MIME type of the files it matches.**
-  `resources.collections.<name>.mimeType` overrides the built-in extension tables. Two collections
-  declaring different types for one file fails `vat resources validate` with `COLLECTION_MIME_CONFLICT`
-  (error, `severity`-overridable), naming the file; it is also a `realization_conditions` row.
-
-- **`vat skill test --baseline` now reports the delta it always claimed**: `baselineDelta` per
-  run and per eval, and `baselineIntegrity` (`signals`, `degraded`, `comparable`, `contaminated`)
-  plus a warning when the control arm reached the skill anyway. `--no-baseline` on `configure` and
-  `run` overrides a committed `test.baseline: true` (which doubles spend — `--max-budget-usd` is
-  per spawn); `results/` is kept after a default run as `resultsPath`.
-
-- **A new `@vibe-agent-toolkit/resources` subpath, `./parse-conformance`**, for testing a parser
-  implementation. It reaches the markdown parser, so it is deliberately absent from the `.` barrel
-  — import it directly.
-
-- **`externalSource` on a marketplace plugin entry** — reference a plugin published elsewhere
-  rather than vendoring it.
-
-- **Five new rules in the published ESLint pack** — `@vibe-agent-toolkit/no-raw-text-decode`,
-  `no-self-package-import`, `no-bare-symlink-in-tests`, `no-process-exit-in-phase` and
-  `no-fragile-entrypoint-guard`. All ship in `rules`; none is in `configs.recommended`.
-
-- **`@vibe-agent-toolkit/no-blind-catch`** — flags a `catch` that neither reads its error nor
-  throws, so a permission refusal or a bug cannot be absorbed into the same `return null` as a
-  missing file. In `configs.recommended` at `warn` (no autofix; expect a long first list on an
-  existing tree). Pair it with the new `isPathAbsentError(e)` (`ENOENT`/`ENOTDIR` only) from
-  `@vibe-agent-toolkit/utils`, which answers "is it there?" without absorbing an `EACCES`.
-
-- **New concept guide: [Knowledge interop formats](docs/concepts/knowledge-interop-formats.md)** —
-  what the Open Knowledge Format and Agentic Resource Discovery each are, how they differ, and
-  VAT's producer-side stance toward both.
-
-- **(library) New exports.** `@vibe-agent-toolkit/utils`: `decodeTextContent()` on the new
-  `./text` subpath, `runGit()` / `runGitOrThrow()` on `./git`, `isEntrypoint()` on `./process`,
-  and `removeScratchDir()` and the path-spelling surface
-  (`DirectorySpellingIndex`, `spellingWalkRoot`, `fillPathSpellings`, `pathSpellingFrom`,
-  `PathSpelling`, `ComponentMatch` — whose `because.kind` distinguishes `no_such_entry` from
-  `directory_unreadable`) on the barrel. `resources`: `vatCacheNamespace()`,
-  `vatCacheNamespaceRoot()`, `codeContextRangesFrom(spans)`, `resolveEdges(projection, lens)`,
-  `resolveReferencePath` and the edge-destination builders. `agent-skills`:
-  `API_SKILL_MAX_UPLOAD_BYTES` (31,457,280), `describeOversizeBundle()`, `formatBytes()`,
-  `SizedFile`, `declaredSkillNameIn()` and the three portability collectors, so your own uploader
-  can apply VAT's checks. `claude-marketplace`: `matchesAllowRule`, `matchesDenyRule`,
-  `PermissionLane`. `rag`: `assertFiltersProducedConditions`.
-
-- **(library) Claude `@`-import closures are now projected.** `ClaudeImportExtentContributor`
-  registers one closure extent per `CLAUDE.md` / `CLAUDE.local.md` / `.claude/rules` file to the
-  vendor's four-hop bound (an extent's `referenceDialect` is `href` or `claude-import`). Dangling
-  `@` imports are `CLOSURE_REFERENCE_UNRESOLVED`; escaping `@~/…` is `CLOSURE_REFERENCE_OUTSIDE_ROOT`.
-
-- **(library) `resource_tags` is now populated** — each resource is tagged with the harness
-  convention its path carries (`claude-md`, `skill-md`, `subagent`, …) plus a `loading` row valued
-  `always` or `selected`; the `claude_context_*` relations read the same rows.
-
-- **(library) HTML files now contribute `blob_references` rows** — `<a href>` and `<img src>`
-  under an `html-link` syntactic form, which is in no closure's `follow` default, so HTML
-  references are reported but never traversed.
-
-- **(library) `RAGQuerySchema` gained a `filters.metadata` key.** Without it a schema-validated
-  `filters.metadata` was stripped — the one filter path that works could not be expressed.
+- **New ESLint rules in `@vibe-agent-toolkit/utils/eslint`.** `no-blind-catch` is recommended at
+  `warn` and flags a `catch` that neither reads its error nor throws: expect a long first list.
+  Opt-in ones include `no-raw-text-decode`, `no-self-package-import` and `explicit-zod-strictness`.
 
 ### Changed
 
-- **`vat audit --include-artifacts` help text says what the flag lifts and what no flag lifts.**
+#### All commands
 
-- **(contributor convention) Source comments no longer cite issue/PR numbers, dates or people**: the rule a comment states
-  stays, the history moves to the commit, CHANGELOG or contributor docs. Enforced by
-  `no-decaying-referent` at `error` (`@vendor-claim reviewed=` dates and path-glued dates are exempt).
+- **In a git repository, validation reads a file as git stores it**: with normalized line endings
+  and any clean filter applied. Builds still ship the bytes on disk. `VAT_PROJECTION_STORE=off`
+  makes validation read the disk too. The first run on a tree reads every file git does not ignore;
+  later ones on an unchanged tree parse nothing again.
 
-- **(contributor-facing) Rule-stating comments the audit found false or stale were corrected to what the code does**
-  (`ValidationIssue`'s scope and relative-`location` guarantee, the parser loader's caller set,
-  `loadConfig`'s caller set, the retired `no-path-*` rule names).
+- **Documents are parsed in worker threads**, at most four, so one bad file cannot end the run;
+  `VAT_PARSE_POOL_SIZE` sets the number. `vat validate` can also run its checks beside its resources
+  phase: where memory is capped, allow for both processes at once.
 
-- **The validation-codes reference now lists every code VAT emits, not only the overridable ones**:
-  the `vat verify` consistency codes, the `vat okf validate` conformance codes and the projection's
-  blob-condition rows each have a table naming the severity rule that governs them.
+- **A file, directory or output the system refuses is named, and the code says whose fault it is.**
+  An input is `INPUT_UNREADABLE`; an output, a temp directory or a full disk is `RUN_INCOMPLETE`
+  (both exit 2); one unreadable document is a `RESOURCE_UNREADABLE` finding, and the rest is
+  checked.
 
-- **(contributor workflow)** Integration and system tiers run four packages at a time; the three
-  native-memory packages are chained so they never overlap. Turbo no longer hashes `CI` globally or
-  the root `package.json`, so a root script edit no longer cold-starts every cache.
+- **A temp directory VAT could not remove is a `TREE_CLEANUP_INCOMPLETE` warning**, with its path in
+  `link`. It does not fail a command whose work is done.
 
-- **(contributor workflow)** Coverage counts the CLI commands, every `schemas/` directory and every
-  `index.ts`; the thresholds are 82/76/86/82 %, measured by the CI coverage job (Linux, the Node
-  floor) — the one run that may raise them (`COVERAGE_RATCHET=write`), and it fails on the diff
-  when it does, so the ratchet is asserted both ways; a local run never writes them. The unit-tier
-  per-test timeout is 15 s (150 s on Windows), down from 60 s.
+#### Links and resources
 
-- **(dev-tools)** The compat-empirical corpus manifest and trigger-prompts file no longer carry a
-  `version: 1` field; the strict schema decides whether a file can be read.
+- **`linkAuth` links, embedding requests, the embedding model's download and `vat claude org` use
+  the proxy your environment names** (`HTTPS_PROXY`, `ALL_PROXY`). To connect directly, list the
+  host in `NO_PROXY`. For a plain `http:` link, that proxy can read the provider's token.
 
-- **A stray key under `resources:` is now named on stderr instead of being silently discarded**
-  (the long-removed `resources.metadata`, say); the run continues. 🪤 A misspelled key inside
-  `resources.collections.<name>` is still accepted with nothing said.
+- **External link limits are fixed:** each request of a `linkAuth` link gets 15 seconds and at most
+  5 redirects. The settings `ignorePatterns`, `timeout` and `retryOn429` never had an effect: use
+  `resources.validation.allow` to silence a link.
 
-- **`vat claude org skills install` refuses a bundle over the API's 30 MiB ceiling before
-  uploading it** (exit 2), naming the largest files; a `.zip` is weighed *uncompressed*, as the
-  API weighs it. Sizes print in binary units matching the divisor (`34.2 MiB`, not `35058.9KB`).
+- **When two files have the same resource id, the one whose path sorts first keeps it**, on every
+  machine. Files are listed in that order too.
 
-- **`vat validate`, `vat verify` and `vat build` no longer spawn a child process per phase**, so a
-  phase's output is no longer capped by a stdout buffer.
+- **Outside a git repository, no Markdown is read in a folder named `coverage`, `.test-output` or
+  `.turbo`.** Rename the folder to have it checked.
 
-- **`vat` starts faster, and `vat audit`, `vat inventory` and the skill validators do less
-  filesystem work on large trees.** `vat` no longer imports every command before running one;
-  `audit`/`inventory` no longer spawn `git check-ignore` per link target; the validators no longer
-  probe for each skill's eval suite once per skill, per skill. Reports are unchanged.
+#### Skills, plugins and audits
 
-- **`vat inventory` answers skill membership from the projection** for a plugin-directory
-  subject — same answer, ~5× slower on a large adopter tree. `VAT_INVENTORY_CRAWL=walker` restores
-  the walk. Linked files are listed in sorted order rather than discovery order.
+- **`validation.allow` also applies in `vat claude marketplace validate` and to the built skills
+  `vat verify` checks.** The published `validation-config.json` schema accepts `CUSTOM:<name>`
+  severity keys.
 
-- **`LINK_DROPPED_BY_DEPTH` now says how depth is counted**: SKILL.md's own links are depth 1, a
-  link inside a depth-1 file is depth 2.
+- **`SKILL_DESCRIPTION_XML_TAGS` reports markup, not every `<` or `>`.** Comparisons, arrows and
+  generics pass. Put a free-standing `<word>` in backticks.
 
-- **`vat audit --help` now states the `status`/exit-code contract**: `status` describes what was
-  found, the exit code whether the run completed, so `status: error` beside exit 0 is correct —
-  gate CI on the report. No behaviour changed.
+- **`vat build` and `vat claude plugin build` warn of plugin files that git does not track**, which
+  are not in the built plugin. Run `git add` on what should ship.
 
-- **A frontmatter link-validation failure is no longer reported as `FRONTMATTER_SCHEMA_ERROR`
-  once per resource** against a schema that loaded fine; such a throw now aborts the run naming
-  the real fault.
+- **Built and installed files are the same on every machine.** They are `0644`, or `0755` when
+  executable, with no setuid, setgid or sticky bit, and a plugin's pool skills are in path order.
 
-- **`vat skill review` files five codes under named sections instead of `Other automated
-  findings`** — `SKILL_FRONTMATTER_EXTRA_FIELDS`, `SKILL_DESCRIPTION_STYLE_MIXED_IN_PACKAGE`,
-  `SKILL_CROSS_SKILL_AUTH_UNDECLARED`, `NON_PORTABLE_ASSET_REFERENCE` and `NON_PORTABLE_COMMAND`.
+- **`vat audit` checks more and says what it did not look at**, so expect new findings.
+  - A marketplace that is its own plugin (source `"./"`) is audited as a plugin too, and
+    `--warn-unreferenced-files` covers the skills your config declares.
+  - A link not followed, or a path the system refuses to show, is a `SCAN_PATH_UNREADABLE` warning.
+    Such a plugin was called missing.
+  - `--compat` reports a settings conflict as a `SETTINGS_POLICY_CONFLICT` warning and what it could
+    not read as `COMPAT_NOT_CHECKED`, once per plugin. It also sees hooks in `hooks/hooks.json`.
 
-- **`vat skill test` preflight's `flag <name>` checks now verify something** — all six passed
-  unconditionally, because `claude --help` exits 0 for a flag that does not exist. Preflight can
-  now fail (exit 2) on a `claude` the spawn would have failed on anyway; `--max-turns` is
-  reported as unverifiable rather than confirmed.
+- **A manifest or registry file the system will not read is `SCAN_PATH_UNREADABLE`**, not
+  `PLUGIN_INVALID_JSON` with advice to fix the syntax. `vat claude marketplace validate` and
+  `vat verify` also fail on it (exit 1).
 
-- **The published `validation-config.json` schema constrains `severity` keys by `pattern`, not
-  `enum`**, so it admits `CUSTOM:<name>` check codes. ⚠️ An editor can still flag a bad key but
-  no longer completes a good one.
+- **`vat skill review` lists five more codes under their own checklist section**, among them
+  `NON_PORTABLE_COMMAND`.
+
+#### Installing and vat claude org
+
+- **To add a plugin from an npm package, run
+  `npx vibe-agent-toolkit claude plugin install npm:<package>`.** It works with every package
+  manager. npm 12 blocks install hooks unless you pass `--allow-scripts=<package>`. If you publish a
+  plugin package, drop `2>/dev/null` from its `postinstall` line, which hid why an install failed.
+
+- **`vat claude org` copes with a bad connection.** A read or a delete is tried up to three times;
+  an upload is sent once. A stalled connection no longer hangs it. A failed upload or delete says
+  whether it may have been applied all the same: look with `vat claude org skills list` before you
+  repeat it. `skills delete --all` goes on after a version that fails, and lists `deletedVersions`,
+  `failedVersions` and `unconfirmedVersions`.
+
+- **`vat claude org skills install <zip>` uploads a ZIP that VAT builds from the entries it
+  checked**, not your file's own bytes: times, order and modes can differ.
+
+#### vat skill test
+
+- **With `--baseline`, a failure of the run without the skill no longer throws away the run with
+  it.** That run can exit 0 with `PASS` and no comparison: a CI gate must read `baselineDelta` and
+  `baselineIntegrity` in `baseline.json`.
+
+- **Harness directories of `url:` skills have other names when the URL has a login or query.** Move
+  an `evals.json` you filled in to the path the next run prints.
+
+#### Packages
+
+- **Dependencies:** `vibe-agent-toolkit` now installs `typescript` 6.0.3 (24 MB), for the types that
+  maps and reduces are written against. `@vibe-agent-toolkit/resources` ships its own copy of
+  TypeScript 6.0.3 (about 9 MB), and its licence is now `MIT AND Apache-2.0`; dependency scanners
+  cannot see the copy. `@lancedb/lancedb` is 0.39.
+
+- **Messages and errors:** the resource compiler always prints a Markdown import it cannot find, not
+  only with `verbose`. In `@vibe-agent-toolkit/utils`, `resolveAssetReference` throws a `VatError`
+  with code `ASSET_REFERENCE_UNRESOLVED`, and `describeStdioBlocking` returns `undefined` when there
+  is nothing to report.
+
+### Deprecated
+
+- **Every package removed from VAT is deprecated on npm**, so installing one warns:
+  `@vibe-agent-toolkit/agent-config`, `agent-runtime`, `agent-schema` (now `schema`), `gateway-mcp`,
+  `runtime-claude-agent-sdk`, `runtime-claude-skills` (now `agent-skills`), `runtime-langchain`,
+  `runtime-openai`, `runtime-vercel-ai-sdk`, `transports` and `vat-example-cat-agents`. Remove them
+  from your dependencies.
 
 ### Security
 
-- **`vat audit --compat --settings` can no longer be stalled by a crafted `allowed-tools` path
-  entry** — a `Read(…)`/`Edit(…)` declaration with a handful of wildcards took seconds to minutes
-  against an ordinary deny rule. The path lane now matches in linear time. No action needed.
+#### Check what you published, shared or stored
 
-- **A permission rule with wildcards separated by literals (`Bash(ab*b*b*b*b*b*b*b*z)`) could
-  hang the process, and `vat audit` on an untrusted plugin was the way in** — a plugin's
-  `allowed-tools:` reaches that path. Wildcard rules are no longer compiled to a regular
-  expression; same answers. No action needed.
+- **A built skill, plugin or marketplace could hold a file that git ignores, that is outside the
+  project, or that is under `.git`**, when a link led to it, and no command said so. Releases up to
+  0.1.42 are affected. The build now refuses such a file:
+  [what a bundle may hold](https://github.com/jdutton/vibe-agent-toolkit/blob/main/docs/architecture/skill-packaging.md#what-a-bundle-may-hold).
+  - **Rebuild before you publish.** If the build is refused, delete `dist/skills` and
+    `dist/.claude`: the earlier output is still there.
+  - **Check what you have published:** list each release's links (`git ls-tree -r <tag>`, mode
+    `120000`; repeat in submodules) and compare the bundle with the tag. Replace any key or password
+    you find.
 
-- **Regexes in production code that could be driven into quadratic backtracking on hostile input
-  — the inline-link scanner among them — are now linear**, with identical output. No action needed.
+- **`vat claude org skills install` published more than the skill:** everything in a ZIP, eval
+  answer keys included; files git ignores, such as a `.env` beside `SKILL.md`; and what a symbolic
+  link led to. It now refuses a ZIP that holds `evals/`, `node_modules/` or `.git`, a skill with a
+  link, and a bundle over the API's 30 MiB limit. It does not see a suite at a custom `test.evals`
+  path. Check your skills with `vat claude org skills list`, and replace any secret in one: deleting
+  the skill does not take it back.
 
-- **Dependency advisories: every open OSV advisory is closed, and the accepted-risk register is
-  down from 17 entries to 2 since v0.1.42.** Bumped: `sharp` 0.35.3 → 0.35.4
-  (GHSA-rgj7-g3m4-5g8c, CVSS 8.9; dev-tools only), `js-yaml` 4.3.1 → 4.3.2 (GHSA-2883-xcg3-v3hh,
-  7.5), `hono` 4.12.34 → 4.13.5 (three advisories), `@hono/node-server` 1.19.13 → 1.19.17,
-  `fast-uri` 3.1.5 → 3.1.6 (four, 7.5), `qs` 6.15.2 → 6.16.0 (two, 6.3), `smol-toml` 1.6.1 → 1.8.0
-  (GHSA-7w5x-hrqm-74c2, 8.2; dev-only), `vitest` / `@vitest/mocker` 3.2.6 → 4.1.11
-  (GHSA-82fw-gwwq-j7x9; dev-only), `eslint-plugin-sonarjs` 3.0.7 → 4.2.0 (releases three
-  `minimatch` advisories, one CVSS 8.7; dev-only), and `langsmith` 0.3.87 → 0.10.1 via the
-  `@langchain/core` 1.x move (four `langsmith` and one `uuid` advisory). `osv-scanner` reports
-  `No issues found` with two filtered — the register: `adm-zip` GHSA-vwc7-r8mq-g2x9
-  (CVE-2026-76845, CVSS 6.8; no fixed version exists, and none of VAT's three extraction sites can
-  present the pre-existing symlink the exploit needs) and `esbuild` GHSA-g7r4-m6w7-qqqr (CVSS 2.5;
-  the `esbuild serve` dev server, which VAT never runs and does not ship). The CI job installs
-  `osv-scanner` as the pinned, checksum-verified release binary instead of `go install`ing it — the
-  Go module proxy failed mid-stream on a transitive module twice in one day and the scan never ran.
+- **The resource compiler compiled a file git ignores, or one outside the project, when a symbolic
+  link led to it.** Delete the compiled output and compile again. If you published such a package,
+  replace any password, key or token in it.
 
-- **The settings checker reported an unparseable Bash command as permitted** — `Bash(echo *)`
-  approved `echo hi # don't` + newline + `rm -rf /`. **Re-run any saved permission report.**
+- **`vat claude marketplace publish` put `GH_TOKEN` or `GITHUB_TOKEN` on git's command line, where
+  any local user could read it.** It now goes through git's environment. If you publish from a
+  shared machine, replace the token.
 
-- **A backslash in a permission rule compiled as a regex escape instead of as itself.**
-  `Bash(a\b *)` reported `a b` as permitted, and any rule holding a Windows path matched something
-  other than what it said. **Re-check any rule containing a backslash.**
+- **Secrets no longer reach what VAT prints or writes.** If you shared such output, or it is in a
+  public CI log, change the secret.
+  - A login or query in a URL: in `vat skill test run` and `vat audit <git-url>` reports, a
+    `vat corpus scan` summary, a debug log, and the commit message of a marketplace whose
+    `publish.sourceRepo` holds one. `vat inventory` still prints an MCP server's `url` as written.
+  - A malformed `linkAuth` header value in an error. All configured headers also followed a redirect
+    to another host.
+  - A proxy URL with its password, in a finding about a bad proxy setting.
+  - Text of a private file a symbolic link led to, in messages of `vat audit`, `vat inventory` and
+    `vat skills package`.
 
-- **`Bash(x:*)` and `Bash(x *)` gave different answers** despite being documented as equivalent,
-  and `:*` granted a bare-command permit the ` *` spelling refuses. **Re-check reports for rules
-  using the `:*` spelling.**
+- **The cache directory was readable by every user of a shared machine.** It holds the external URLs
+  your project links to, private hosts included. New ones are readable only by you, on Mac and
+  Linux. Run `vat cache clear` once to remove the old one.
 
-- **The settings auditor advised deleting rules that were not redundant.** A rule appearing at two
-  settings levels had BOTH copies reported redundant, and `Bash(npm test *)` was reported redundant
-  under `Bash(npm * *)`. **Re-read any rule you deleted on that advice** — deleting it revokes it.
+- **`vat audit --compat --settings` now applies permission rules the way Claude Code does.** It
+  called some blocked commands permitted and some allowed ones blocked, and some needed rules
+  redundant. Re-run every saved permission report, and re-check any rule you deleted because VAT
+  called it redundant.
 
-- **Path deny rules were checked for six tools and matched none of them in practice.** Claude
-  Code consults `Read(path)` and `Edit(path)` only, so `Write(…)`, `Glob(…)` and the Notebook
-  rules now report as blocking nothing; relative paths now resolve against the plugin's directory,
-  not the process's, so the path lane matches at all.
+- **`VAT_LINKAUTH_ALLOW_COMMAND` now fails closed.** `0`, `false`, `no`, `off` and any value VAT
+  cannot read disable tokens that come from a command; only `0` did before. Check any CI job that
+  sets it.
 
-- **The Bash permission matcher now follows Claude Code's published behavior table**: a trailing
-  ` *` matches the bare command when it is the rule's only wildcard; compound commands split on
-  `&&`, `||`, `;`, `|`, `|&`, `&` and newlines and an allow rule must match *every* subcommand;
-  a dangling `&&` approves nothing; the documented wrappers are stripped first. Whether the ALLOW
-  lane descends into `$(…)` is undetermined in the table, so only deny/ask nesting is implemented,
-  and a nesting scan that exhausts its budget fails closed on the deny lane. **Re-run any saved
-  permission report.**
+#### Hostile plugins, skills and repositories
 
-- **A skill's narrowed Bash declaration was reported as not conflicting with an org deny rule
-  that blocks it** — `allowed-tools: Bash(git:*)` against deny `Bash(git push:*)` said "no
-  conflict". Containment is now judged per tool lane, in both directions, for every spelling.
-  Re-run `vat audit --compat`.
+- **Installing or uninstalling can no longer delete or overwrite files outside Claude's
+  directories.** A skill name, a `vat.replaces` entry or a plugin key such as `../victim` removed
+  whatever it reached, and a link among copied files could be written through. Each name must now be
+  one path segment: rename any that contains a path.
 
-- **A `linkAuth` credential in any header could reach stdout, and followed a cross-origin
-  redirect to another host.** Only `authorization` was redacted, so a malformed `PRIVATE-TOKEN` or
-  `X-API-Key` value was printed verbatim in the thrown `TypeError`. A failed request's error now holds
-  no header value at all, and a cross-origin redirect carries **no** adopter headers.
+- **A git repository can no longer make VAT read files outside its clone.** `vat audit <git-url>`
+  and a git `url:` skill source refuse a subpath or a link that leads out of it.
 
-- **`VAT_LINKAUTH_ALLOW_COMMAND` now fails closed**: `0`, `false`, `no`, `off` and any unreadable
-  value disable command-sourced tokens (only the literal `0` did before); unset, `1`, `true`,
-  `yes` or `on` enables them. Check any CI that sets this variable.
+- **On Windows, a link to `\\host\share` in a project, plugin or git source could make VAT offer
+  your NTLM credentials to that host.** A link that leads to a network or device path is now
+  refused.
 
-- **A link whose URL contains `${` (a Backstage `${{values.name}}` segment, say) no longer crashes
-  `vat resources validate` and `vat audit`** for every adopter with `resources.linkAuth` configured.
+- **A `publish.remote` that starts with `-` could make `vat claude marketplace publish` run a
+  command.** It is refused: use a remote name or a full URL.
 
-- **`vat claude org skills install <file>.zip` published your eval suite — answer keys included.**
-  The directory lane withholds `evals/`, `node_modules/` and `.git/`; the ZIP lane uploaded the
-  whole tree. VAT now **refuses** an archive carrying those directories, naming the entries (a suite
-  at a custom `test.evals` path is not seen). **Check what you already published with `skills list`.**
+- **Audit plugins you do not trust with a timeout.** A crafted permission rule can no longer hang
+  `vat audit`, but a hostile glob may: picomatch 4.0.x has no fix
+  ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf), withdrawn).
 
-- **`vat claude org skills install` read symbolic links through to their targets and published
-  the bytes** under the in-bundle name (`notes.md -> /etc/passwd`), with nothing in the run saying
-  so. **Any symbolic link is now refused**, naming the path; the build-time size walk no longer
-  weighs a file through a link either.
+- **`vat skill test` resists a hostile eval suite or skill.** Suite text can no longer pass as
+  instructions to the grader, and graded text cannot print lines that look like VAT's own.
 
-- **An eval suite could inject instructions into the grader prompt** — `toolExpectations.mustRun`
-  / `mustNotRun` / `mustSucceed` / `sequence` went raw into the grader's instruction region. They
-  are now nonce-fenced. No action needed.
+- **`vat claude org` escapes names and ids it sends**, so text in a downloaded skill cannot add a
+  header or address another resource. It no longer prints your API key when a server repeats it.
 
-- **A grader's tool verdict must now name the checks the eval actually declared.** Omitting one
-  made that expectation vacuously pass; inventing one added a check the eval never declared.
+- **Smaller ones:** when VAT refuses a git source, a link or a file, control and invisible
+  characters in its name are shown as escapes. On Windows, VAT stops a process with the system's own
+  `taskkill`, never one found through `PATH`.
 
-- **Untrusted text can no longer write its own lines on your terminal.** Grader
-  `friction[].message`, the contamination scan's detail and `parseGradingJson`'s error message
-  echoed attacker-influenced bytes, so a grader could print a green line in vat's own voice.
+#### Dependencies
 
-- **The run nonce no longer reaches the run's artifacts.** A grader's nonce-bearing fragment is
-  written under an owner-only (`0700`) directory and unlinked on read, and `grading.json` no
-  longer carries `runNonce`.
+- **Dependencies with advisories against the versions 0.1.42 installed are updated or gone.
+  Reinstall to pick them up**, and remove any pin below these: `zod` 4.6 (GHSA-mrhx-c7xc-m3w5),
+  `parse5` 8.1.1 (GHSA-wp8c-jm64-5g84), `tar` 8.2.3, `adm-zip` 0.6.1, `glob` 15 with `minimatch` 11,
+  `semver` 7.8.6 and `proxy-agent` 8. `markdown-link-check` is gone, with `css-what` and `domutils`.
+  If `npm explain basic-ftp` still shows 5.x under a VAT package, delete that lockfile entry and
+  install again.
 
-- **`vat skill test` no longer copies your eval suite — `expected_output` answer keys included —
-  into the OS temp dir when it does not need to.** The copy is made only when the suite exists
-  nowhere else.
+- **`@vibe-agent-toolkit/rag-lancedb` still installs older packages through an optional dependency
+  of `@lancedb/lancedb`:** sharp 0.33 (libvips advisories), which VAT never loads, and tar 7, which
+  `onnxruntime-node` uses only in its own install script. No action needed.
 
-- **VAT's on-disk cache directory is now created owner-only (`0700`) on POSIX.** It sits in a
-  world-readable location shared by every user on the host and holds the external URLs a project
-  links to, private hostnames included. A directory an earlier release created is not re-tightened
-  — `chmod 700` it or delete it.
-
-- **`@vibe-agent-toolkit/utils` now depends on `@vibe-validate/git` (0.20.1)**, replacing its
-  own git-environment scrub and tree-snapshot code; `@vibe-validate/utils` joins the installed
-  tree and `handlebars` leaves it.
+- **Tar archives are read more strictly.** A package tarball with malformed or duplicate headers, or
+  a sparse file, is refused: pack it again with a current `tar` or `npm pack`.
 
 ### Fixed
 
-- **A VAT install with no parse worker (or one that will not spawn) fails the run as
-  parser-unavailable** instead of filing every document as `BLOB_PARSE_FAILED`. Only an error the
-  parser raised from a document's own bytes is stored against it; anything else fails the run loud.
-- **A NUL byte in a SKILL.md's frontmatter no longer crashes `vat audit` / `vat skills list`**
-  with `INTERNAL_ERROR`; the identity check now compares against the source as the parser
-  normalises it.
-- **The parse pool's total worker heap is bounded by the machine's memory** (the width first, then
-  the heap, floored at 96 MiB; 1 GiB reserved for the main thread), including a pinned
-  `VAT_PARSE_POOL_SIZE`.
-- **An idle parse worker's death no longer counts toward the broken-install breaker**, so three
-  idle deaths can no longer fail the next real document as parser-unavailable.
-- **A store miss caused by a parse refusal is named**: `store miss: N refused pair(s)` on stderr.
-  While a refusal persists, the whole population re-derives every run.
-
-- **A file no parser reads that is too large to decode as text (over ~512 MiB) no longer crashes a
-  whole run.** It is refused by size without being read and reported as `RESOURCE_UNREADABLE
-  (TEXT_TOO_LARGE)`. No action needed.
-- **`vat verify` now reads a plugin-local skill's `skills.config` entry exactly as the plugin build
-  does** (declared name, then directory path, then its last segment) when checking its plugin-tree
-  copy — including a skill no `skills.include` glob reaches. A skill whose directory is not named
-  after it had its `files:` dests and severity overrides ignored there. Fixed; a newly reported
-  missing dest is a real one.
-- **`vat claude plugin install`, `list` and `uninstall` now see a plugin or marketplace installed as a
-  symlink** (a `--dev` install); the listing skipped links, so a dev install was invisible to the
-  commands that manage it. A skill directory that is itself a link is linked like any other.
-
-- **Every `startsWith('..')`-style containment test now goes through one lexical classifier,
-  `relativeEscapesRoot`.** A member whose name merely begins with two dots (`..notes.md`) was read as
-  OUTSIDE the skill by `vat audit` and dropped from the package by `vat skills package`, at exit 0.
-
-- **Directory walks that tested a `Dirent` with `isFile()`/`isDirectory()` alone no longer drop
-  symlinked entries silently**: `skills list`, `skills install`, agent discovery, `claude plugin build`,
-  `build`'s shipped-skill collection, the packager and the bundled-resource listing follow a link to what it points at.
-
-- **`listNodeModulePackages` used to skip every workspace package** (those are symlinks), and
-  `copyDirectory` used to fail with `EISDIR` on a symlinked directory. `cache clear`'s size accounting
-  and the harness fixture walk now decide a link explicitly.
-
-- **Session ids are validated as single path segments**; an id containing `..` inside a name
-  (`a..b`) is no longer refused.
-
-- **`vat validate`'s orchestrator refuses a phase that ends on a code outside the contract**
-  instead of rounding it to `system-error`.
-
-- **`vat skill test run` spawns `claude --help` for the flag-support probe only when preflight
-  first asks**, not while its input is assembled — a run that fails an earlier preflight check no
-  longer pays for a subprocess whose answer it never reads.
-
-- **`claude plugin install --dev` no longer recognises its own "already installed" refusal by the
-  words in the message**, and no longer reads a permission refusal on the destination as "not installed".
-
-- **`PLUGIN_TOPLEVEL_BIN_DIR` reported an absolute `location`** (the host's plugin directory),
-  against the anchor contract every other issue keeps; it is now relative to the anchor root.
-
-- **`breed-advisor` (example agent) emitted a `message` field its output schema never declared**;
-  strictness surfaced it and the schema now declares it.
-
-- **A release tag that did not match the manifests would have published the manifest version under
-  the tag's dist-tag.** The publish workflow now refuses before building; no action needed.
-
-- **The skill-distribution guide and the `vat-skill-distribution` skill described commands and
-  config shapes VAT rejects.** Corrected: `vat.skills` is an array of skill names; `vat skills install`
-  requires `--target` and `--scope`; there is no `vat skills uninstall`; every marketplace plugin entry needs a `skills:` selector.
-
-- **`vat audit` documentation matched the command**: there is no `--recursive` flag (`--no-recursive`
-  turns recursion off), the compatibility codes are `CAPABILITY_*` (info) and `COMPAT_TARGET_*`, the
-  description limit is 1024 characters. The `--help` text named `COMPAT_REQUIRES_*` codes that never existed.
-
-- **`vat resources validate` documentation**: severity override keys are the UPPERCASE code names,
-  `frontmatterSchema` is optional, `FRONTMATTER_UNKNOWN_LINK` is a warning, and a file without
-  frontmatter is `FRONTMATTER_MISSING` only when the schema has required fields.
-
-- **Package READMEs no longer import names that do not exist** (`FrontmatterValidator`,
-  `generateCatName`, `haikuValidator`, `createAgentSkillAdapter`, …); each example uses the shipped API.
-
-- **The `vat-example-cat-agents` manifest's `vat.skills` entry was the object form the metadata
-  schema rejects**; it is now the skill-name array every other package uses.
-
-- **(contributor)** Both golden suites' failure messages carry the full regeneration procedure,
-  including "build first"; every Windows `skipIf` names its reason at the site; the six CLI system
-  files excluded on Windows are listed once, not in two configs.
-
-- **`vat claude plugin install` no longer overwrites `~/.claude/settings.json`,
-  `installed_plugins.json` or `known_marketplaces.json` when one is present but unreadable or not
-  valid JSON** — it warns naming the file and leaves it as it was. Previously a corrupt
-  `settings.json` was replaced by `{ "enabledPlugins": {…} }`.
-- **A file or directory the OS REFUSES (`EACCES`, `EPERM`, `ELOOP`, a directory where a file
-  belongs) is no longer reported as ABSENT — across 202 `catch` sites in every package.** The
-  visible change is the same everywhere: a refusal now fails the command by errno (or lands in
-  the report as its own row) where it used to read as "no plugins", "not installed", "no agents",
-  "0 bytes", "no version", "not configured", or a bundle with something silently missing. A
-  genuinely missing path behaves exactly as before. Commands with a new refusal surface:
-  `vat audit` (`SCAN_PATH_UNREADABLE`; a refused `marketplace.json` no longer reads
-  as "no surfaces"), `vat audit --compat`/`--settings` (an unreadable layer is `unchecked`, never
-  `compatible`), `vat inventory` (a parse error per unlistable `skills/`/`commands/`/`agents/`),
-  `vat verify`/`vat build`/`vat ard emit` (a `package.json` that is not JSON fails by name),
-  `vat build` (an unloadable config fails the build instead of dropping the claude phase),
-  `vat claude marketplace validate` (exit 2 by errno, not "does not resolve"), `vat claude plugin
-  list|uninstall`, `vat agent list|install|build|validate|run|uninstall`, `vat cache clear`, `vat
-  okf validate` (a symlink the OS refuses to follow is `OKF_DOCUMENT_UNREADABLE`, not
-  `OKF_DOCUMENT_ESCAPES_BUNDLE`), `vat rag stats`, `vat skill test` (refused staged files fail
-  the run instead of silently disarming the `--baseline` scan), `vat skills list|install`.
-  Library: `normalizePath`/`normalizedTmpdir`/`mkdirSyncReal` throw on a refused ancestor,
-  `loadGitignoreRules`/`findNodeWorkspaceRoot`/`FileSessionStore.exists()`/`ParseCache.clear()`
-  throw instead of answering "none".
-- **`vat build` no longer ships a skill whose collection `frontmatterSchema` is missing, unreadable
-  or not JSON** — the receipt carries `FRONTMATTER_SCHEMA_ERROR` and `hasErrors` is true. A skill
-  whose `scripts/` or `LICENSE.txt` exists but cannot be copied fails the build instead of
-  producing a bundle without them.
-- **`vat skills list npm:…` leaked its extracted package on every successful run** — cleanup sat
-  after a `process.exit(0)`. A temp directory that cannot be removed is now warned about by path.
-- **`vat claude org skills install <zip>`: an archive VAT cannot parse is still uploaded, but the
-  command now says so and names the checks it skipped**; members it could not inflate are listed
-  by name and reason instead of skipped silently.
-- The `VAT_DEBUG` stdio line no longer claims stdout/stderr are blocking when libuv refused the
-  switch (Windows TTY) — the libuv return value was ignored. A CLI transport whose session file is
-  corrupt now warns before starting a fresh session in its place. The ONNX provider's `dispose()`
-  no longer swallows a failed `session.release()`.
-- **`vat skill test` no longer fails the whole suite as harness-broke when a grader echoes an integer
-  eval id as a number.** `evals.json` documents `id: 1` as a first-class form, but the grader prompt
-  rendered it unquoted (`MUST be exactly: 3`), so the grader wrote `"evalId": 3` and the fail-closed
-  fragment schema refused it (`Expected string, received number`) — exit 1 for every eval in the run.
-  The prompt now renders the id as a JSON string literal in both places (a prompt invariant enforces
-  it), and the fragment schema accepts the integer form and normalises it to the string every other
-  layer already carries. `runNonce`, `expectations` and `tool` stay exactly as strict as before.
-- **`vat skill test`: one grader fragment that is not valid JSON no longer takes the whole suite
-  down as harness-broke (exit 1 on rc.7; `2` under this release's contract).** A bad escape the
-  grader model emitted in a free-text `evidence` was indistinguishable from a broken harness. The
-  eval is now re-graded once — same transcript, a fresh integrity nonce the stale file cannot
-  satisfy, the bad file consumed first, and the prompt told what went wrong. Only a second
-  unparseable fragment surfaces, and then as that eval's own `fail` with reason
-  `grader-fragment-unparseable` in every `evidence`; the other evals' verdicts are reported and the
-  exit code follows the verdict (1, or 0 under `--allow-eval-failure`). On a `--baseline` control
-  arm it is recorded as a control-arm failure with the delta withheld, like every other control-arm
-  grader failure. Schema refusals and nonce mismatches stay fail-closed with no retry.
-- **`resources.linkAuth` now applies whenever it is declared — it was silently inert unless
-  `resources.collections` was also declared, so every link on a claimed host was checked anonymously.**
-  Adopters with `linkAuth` and no `collections`: expect new `LINK_AUTH_*` findings in CI output.
-- **A `resources.linkAuth` provider that cannot compile (bad `when` regex, malformed template, unknown
-  transform, undeclared capture) refuses the run at config load — exit 2, naming `providers[<n>]` and the
-  field — instead of a per-link `LINK_AUTH_UNVERIFIED` warning that `severity: ignore` turned into a green run.**
-  A provider failing on one URL now reports `LINK_AUTH_PROVIDER_ERROR` (error); `LINK_AUTH_UNVERIFIED` means only "no token".
-- **A directory the resource crawl could not list refuses the run by name instead of silently narrowing
-  the population.** `vat resources validate`/`scan`, `vat skills validate`/`build` and `vat build` exit 2
-  naming the directory and errno on BOTH crawl lanes with the same sentence — inside a git repository too,
-  where git's own "could not open directory" warning was discarded — and the remedy names an ignore rule
-  only when a repository exists to read one. A locked directory in gitignored territory (a root-owned
-  cache under `build/`) does not abort the run: it stays a `gitignored` directory row plus an
-  `EXTENT_DIRECTORY_UNLISTABLE` warning.
-- **Every other crawl caller now states what a refused listing means for it** instead of silently
-  reporting a shorter set: `vat audit` files `SCAN_PATH_UNREADABLE` on the skill, and on a `skills.include`
-  directory it cannot list (warning once on stderr; the readable skills keep their config-aware checks);
-  `vat skills list` reports `unreadable:` with `status: warning`; `vat claude plugin build`, `skills validate`,
-  `skill test` (exit 2) and the inventory link walk refuse by name, with the directory and errno.
-- **`vat audit --compat` now reports a settings conflict on `~/`-prefixed path declarations
-  (`Read(~/.ssh/**)` vs the identical or a narrower deny rule) and on tool-name glob declarations
-  (`mcp__srv__*` vs a deny naming one member); both answered "no conflict".**
-- **`vat audit --compat --settings` read only a comma-separated `allowed-tools:` — a space-separated
-  value (Claude Code's documented spelling) or a YAML list indented four spaces was read as no declaration
-  and reported "compatible" against a deny that blocks it.** Every spelling is read now; `CAPABILITY_LOCAL_SHELL`
-  detection had the same blind spot and now sees `Bash` in any spelling, including `Bash(git:*)`.
-- **`vat audit --compat --settings` reported `settings.compatible: true` for a plugin whose skill
-  frontmatter could not be parsed.** Such skills are listed under `settings.unchecked` with the reason and
-  `compatible` is `false`.
-- **Path rules with a character class or an escape (`Read(a[!b]c)`, `Read(**/x[0-9].env)`) did not
-  conflict with an identical declaration; `Read()`, `Read(/)`, `Read(~/)`, `Read(./)` matched every file;
-  `Read(**/)` matched a top-level file; a file named `..secret` matched no rule.** All four fixed;
-  `Read(~/)` and friends now match nothing, as under gitignore semantics. Re-run `vat audit --compat`.
-- **`vat claude marketplace validate`, `vat audit` and `vat inventory` walked a plugin `source` that
-  resolved outside the marketplace root** (an absolute path, `..` behind either separator, or a symlink
-  pointing out) and published its findings at `../…` locations. Such a source is now refused by name
-  (`MARKETPLACE_INVALID_SCHEMA` at the manifest, or an unresolved source at exit 1) and never walked.
-- **`vat skills validate` (and the `skills` phase of `vat validate` / `vat verify`) passed a matched
-  file with no YAML frontmatter as a skill named by its H1** — a `skills.include` glob reaching a README,
-  or a `SKILL.md` that lost its `---` fence, was green. It now fails with `SKILL_MISSING_FRONTMATTER`
-  (error, non-overridable) at the file. **A CI gate over such a file goes red; fix the file or the glob.**
-- **`vat build` handled symlinks in a plugin source differently in and out of a git repository** —
-  silently dropped off-git; copied through (even to a file outside the source) or crashed mid-copy in-git.
-  A symlink pointing outside the source, a dangling one, or a directory symlink now stops the build by name
-  before anything is copied; an in-tree file symlink is copied by content and counted in `symlinksCopied`
-  on the plugin's row of the build document. **A file symlink whose target the copy leaves out** (`exclude:`,
-  gitignore, a packaged skill directory, `.claude-plugin/`) used to ship the excluded bytes under the
-  link's name with `warnings: 0`; it is now refused by name (`target-excluded`) naming link and target.
-- **`vat audit` died (exit 2, `Cannot read properties of null (reading 'name')`) on a SKILL.md whose
-  `---` block is empty, `~`, a scalar or a sequence.** The file now gets one `SKILL_MISSING_FRONTMATTER`
-  naming what was found, and every reader of frontmatter refuses it the same way.
-- **`vat audit --compat --settings`: a plugin with one unreadable SKILL.md or skill directory printed
-  NEITHER a `compatibility:` nor a `settings:` block, at exit 0, with the reason under `--debug` only —
-  the settings check never ran.** It now gets `compatibility: { analyzed: false, reason }` and a
-  `settings:` block whose `unchecked` names the refused path (`compatible: false`), both said on stderr.
-  The settings check also follows symlinked skill directories and SKILL.md files (previously skipped
-  silently ⇒ `compatible: true` beside a deny that blocks them), and the stderr line "N settings
-  conflict(s) found" prints again — it read a field the renderer had already moved, so it was 0 on every run.
-- **`vat audit --compat` analyzed a plugin whose skills live behind a symlinked directory WITHOUT them**
-  (`summary.skillFiles` short by every linked skill, verdicts over the rest) while the validator lane in
-  the same document reported them; the analyzer now follows symlinked directories and files, cycle-safe.
-  **One unreadable file, unlistable directory or unparseable `hooks.json`/`.mcp.json` no longer costs the
-  whole plugin its `compatibility:` block** — every readable file is analyzed and the refused paths are
-  listed under `compatibility.unchecked` (root-relative, with the reason); `analyzed: false` is reserved
-  for a plugin-wide failure.
-- **`vat audit --compat --settings` on Windows: a `Read`/`Edit` rule anchored at `~` matched plugin files
-  on another drive (and vice versa)** — `path.win32.relative` across drives returns an absolute path,
-  which the outside-the-root guard passed as if it were under the root. **A rule or `allowed-tools` entry
-  carrying a `..` segment matched nothing**; it is now resolved the way a file path is (`a/../b` is `b`,
-  `../x` is `x` in the parent) and can conflict with the rules it overlaps.
-- **`vat claude marketplace validate`: a `skills/`, skill directory, `SKILL.md` or `plugin.json` symlink
-  inside a plugin that points outside the marketplace root was followed and its findings published at
-  root-relative locations.** Every path the walk opens is now realpath-checked; refused paths are listed
-  under a new always-present `refused:` key and the run is refused as `RESOURCE_CHECK_BROKEN` (exit 1).
-  A link pointing inside the root is followed, and a linked skill directory (previously skipped silently)
-  is now validated.
-- **`vat inventory` / `vat audit` on a marketplace walked a string plugin `source` naming a regular file,
-  an empty string, or a path with a `..` segment as an empty plugin with no error.** Each is now refused
-  with a parse error naming the reason and reported as `MARKETPLACE_PLUGIN_SOURCE_MISSING`.
-- **`vat verify`: a regular file sitting where a skill bundle directory should be crashed the command
-  (exit 2, `Base path is not a directory: /abs/…`).** It is now reported under `bundlesMissing` at exit 1
-  with the document.
-- **`LINK_TO_GITIGNORED_FILE` and the link-graph walker called an untracked file *gitignored* when its
-  parent directory was traversable but not listable (`--x`).** The tracker now records the directory git
-  could not open and asks `git check-ignore` about anything beneath it instead of reading its absence
-  from the active set as an ignore.
-- **`vat rag index` dropped a declared resource it had enumerated but could not read (permission denied)
-  and reported `success`.** It now reports `status: partial`, exits 1 and lists the file under `errors`.
-- **(library) After `close()`, `LanceDBRAGProvider.indexResources()` reported `resourcesIndexed` /
-  `chunksCreated` with nothing written, and `deleteResource()` / `getDocument()` silently no-op'd.** The
-  write paths now reopen the released connection the way `query()` already did.
-- **`vat resources validate` exited 2 — printing the absolute walk root and discarding every other
-  finding — on a Windows-spelled relative link such as `[x](..\outside\secret.md)`.** A backslash in an
-  href is read as the separator it is; the link gets exactly the verdict its `/` spelling gets. A
-  percent-encoded separator (`./sub%2Ftarget.md`) is now a character in the file name, so the link is
-  reported broken as GitHub would 404 it, instead of resolving to `sub/target.md`.
-- **(library) `fetchAuthenticated` collapsed a provider that could not build the request into
-  `{ outcome: 'unsupported' }`**, indistinguishable from "no provider claims this host". It now returns
-  `{ outcome: 'provider-error', reason }` — a new `ContentFetchResult` variant; exhaustive switches must add
-  the arm.
-
-- **A command that merely mentions `resources`, `rag` or `agent` on its command line no longer
-  prints that group's verbose help instead of running** — `vat inventory resources --verbose`
-  exited 0 having run nothing, and `vat resources scan rag --verbose` scanned nothing.
-
-- **Skill packaging no longer ships a wrong link when an image sits inside a link**
-  (`[![alt](img.png)](url)` — a badge) **or when link text carries balanced brackets**
-  (`[a [b] c](x.md)`); both left the bundle still pointing at their source location.
-  Reference-style uses, autolinks and `<a href>` keep their form.
-
-- **A reference definition inside a code block could be mis-skipped after a link rewrite** — code
-  ranges were measured on the pre-rewrite string.
-
-- **`vat audit` no longer dies with an uncaught `TypeError` on a bare `Read`/`Edit` declaration**
-  when org settings carry a `Read(…)`/`Edit(…)` deny rule.
-
-- **The settings checker and the permission matcher can no longer disagree about the same rule.**
-  One deny rule produced opposite answers depending only on whether a skill spelled the tool
-  `Write` or `Write(./out/**)`. A tool VAT cannot introspect is no longer reported as conflicting
-  with a bare declaration.
-
-- **A usage mistake no longer reports itself as a failed check.** An unknown option or command
-  fell through to Commander's `exit(1)`, which every `--help`'s exit-code contract reads as "a
-  check was violated". Usage mistakes now exit **2** on every command; `--help` and `--version`
-  still exit 0.
-
-- **`--format json` was ignored on `vat resources validate`'s failure path**, which emitted YAML —
-  the one document a CI wrapper most needs arrived in a format its parser rejects.
-
-- **`vat audit` ignored `resources.validation.severity`**, so a link code silenced for the whole
-  project was hidden by `vat resources validate` and reported at full severity by `vat audit`,
-  from the same config. Audit now merges `resources.validation.severity` → `skills.defaults` →
-  `skills.config.<name>`, for plugins and marketplaces too. Still advisory: no exit code changed.
-
-- **`LINK_DROPPED_BY_DEPTH` fired on a link whose target shipped anyway** — on a diamond, a page
-  cited from SKILL.md and again one hop deeper was reported dropped for the deep route, with a
-  remedy that was a no-op. The finding is now decided against the final bundle.
-
-- **`vat claude org skills delete --all` stopped at the first version it could not delete**, with
-  the remaining versions never attempted and not named. Every version is now attempted; the
-  exit-1 report carries `deletedVersions`, `failedVersions` and each refusal's reason in `error`.
-
-- **Link-validation messages embedded the absolute path** — `$HOME` in every CI log. Every
-  message path is now spelled against the same root as the finding's `location`, and a finding
-  with no suggestion to make no longer carries `suggestion: ''`.
-
-- **Skill packaging: three link-rewrite defects.** A reference definition whose label has an
-  upper-case letter or a doubled space (`[Guide]: ./guide.md`) was never rewritten or removed; a
-  fenced block with two blank lines lost one after a definition was removed; and a CRLF file came
-  back with mixed line endings. All fixed; line endings are preserved per file.
-
-- **A network failure was cached as a broken link for 24 hours.** DNS, connect and timeout
-  failures, `429`, a `503` with `Retry-After` and a rate-limited `403` were written to the
-  external-link cache as durable errors. None are cached now, on either lane, and neither is a `401`, a
-  `408` or any `5xx` except `501`. A plain `403` still is.
-
-- **`vat audit` printed "Audit failed" while exiting 0.** The line now names the count and says it
-  is advisory. **No exit code changed.**
-
-- **Git commands run from inside a git hook could read — or write — the wrong repository.** Worst
-  case, `vat claude marketplace publish` switched a branch and landed a commit in the repository
-  you were committing from. Also affected `gitLsFiles()`, `isGitIgnored()` and `cloneGitSource()`.
-
-- **VAT could not read a UTF-16 document at all** — a file written by PowerShell's `>` or
-  `Out-File` yielded no headings, links or sections. Content is now decoded from its byte-order
-  mark, and a UTF-8 BOM no longer stops a config file, JSON schema or `.gitignore` from parsing.
-
-- **A tracked file with a non-ASCII filename vanished from every git-aware command**, and a link to
-  a file whose name carries an accent was reported broken even though the file was there.
-
-- **`vat` now runs the version your lockfile pinned when you install with pnpm.**
-
-- **A `vibe-agent-toolkit.config.yaml` that could not be loaded silently voided every
-  `resources.exclude` it declared**, so deliberately-broken fixtures were audited as production
-  skills. It now warns, names the config, and says the excludes were dropped.
-
-- **Two `NON_PORTABLE_*` waivers applied when validating and were ignored when building.** An
-  `allow` glob matches an issue's `location`, and `vat skills validate` names the authored source
-  while `vat build` names the packaged artifact. **If a waiver works under one and not the
-  other, name both spellings.**
-
-- **`vat claude org skills *` demanded an admin key it never sends, locking every non-admin out
-  of the Skills API.** All four commands refused to start without `ANTHROPIC_ADMIN_API_KEY` while
-  authenticating with `ANTHROPIC_API_KEY` alone. Each key is now required only where it is sent.
-
-- **`vat claude org skills install` uploaded without running any of VAT's checks.** Both the
-  directory and the ZIP lane now scan the bundle for non-portable asset references and commands
-  and unqualified MCP tool names before upload, and **warn without blocking**; `vat skills build`
-  and `vat audit` remain the gates.
-
-- **`vat claude org skills delete` reported `status: success` and exited 0 when the API said the
-  skill was NOT deleted.** It now exits **1**.
-
-- **A dropped connection part-way through `delete --all` left the skill half-deleted.** Transport
-  failures and rate-limit or gateway responses on idempotent methods are now replayed (honouring
-  `Retry-After`, at most three attempts); a POST never is. **When an upload gets no status at all,
-  check `vat claude org skills list` before re-running: the skill may exist.**
-
-- **`vat claude org` read any HTTP status below 400 as success** — a proxy answering `302` to a
-  `DELETE` printed `status: success` with the skill still there. Anything outside `200`–`299` is
-  now a refusal naming the status, a non-JSON error body is shown instead of `Failed to parse API
-  response`, and a `204` is accepted.
-
-- **`vat claude org` could hang indefinitely on a stalled connection, and died with a raw stack on
-  a reset.** Requests abort after 120 s of socket *inactivity* (a slow-but-progressing upload is
-  never cut off), with a 30 s connect deadline for a DNS blackhole.
-
-- **Multipart uploads now percent-encode `Content-Disposition` parameters (RFC 7578 §4.2)** — a
-  value from a downloaded package's SKILL.md frontmatter carrying CRLF could open a new header
-  line inside the part. Field *values* are unchanged: a part body must stay byte-exact.
-
-- **`vat claude org` no longer splices raw ids into URL paths.** User and workspace ids taken from
-  argv are percent-encoded, so one containing a `/` addresses the resource you named.
-
-- **`vat claude org skills install <file>.zip` took its display title from the FILENAME**, not
-  from the `SKILL.md` inside, so `my-skill-v2.zip` published a separate skill titled `my-skill-v2`.
-  VAT now reads the archive's `SKILL.md`, prints both spellings when they diverge, and names the
-  `--title` that reconciles them.
-
-- **`vat claude org skills install MySkill.ZIP` was refused as "not a directory or .zip file".**
-  Both the match and the title derivation are now case-insensitive.
-
-- **`--title` with `--from-npm`, and `--skill` without it, were accepted and silently ignored.**
-  The first can publish a skill under the wrong title, the second publishes every skill in a
-  package when the operator named one. Both are now refused with exit 2.
-
-- **A Windows operator's absolute `<source>` path was joined onto the working directory**, so the
-  command reported `Source not found: <cwd>/D:/builds/skill`. Drive letters and UNC paths are now
-  recognised on every host.
-
-- **`vat claude org --help` told every reader that skills commands need two keys.** They need
-  only a regular workspace key. The help now groups commands under the one key each family
-  requires, and the stale exit-code table beneath it is corrected.
-
-- **A skill upload refused for a duplicate title now says what to do** — find the id with
-  `vat claude org skills list`, then `vat claude org skills versions add <skill-id> <source>`.
-  Likewise, `skills delete` now names `--all`, which deletes every version and then the skill.
-
-- **A list filter that nothing can satisfy matched everything instead of nothing.**
-  `filters.metadata.tags: []` — and `tags: ['']`, which `tags: [selectedTag]` yields on a blank
-  selection — compiled to `tags LIKE '%%'` and returned the whole index. Any value that stringifies
-  to nothing now emits an always-false condition.
-
-- **A metadata filter value containing `%` or `_` no longer widens the search it was meant to
-  narrow** — only quotes were escaped, so `tags: ['%']` matched every row. Every currently-working
-  query compiles byte-identically.
-
-- **A multi-value list filter required the stored order.** `filters.metadata.tags: ['a','b']`
-  compiled to one `tags LIKE '%a,b%'`, so a document tagged `b,a` did not match. Each element now
-  gets its own condition, ANDed. **A query relying on the old adjacency behaviour will return more
-  rows than before.**
-
-- **The chunker rejected a whole document rather than splitting its longest line**, so one wide
-  table row or unwrapped bullet produced zero chunks for the entire file. It now never throws and
-  drops no content. Separately, **`splitBySentences` discarded sentence-terminating punctuation.**
-
-- **Prose above the first heading was never indexed, and a heading-less file's YAML frontmatter
-  was indexed as prose.** A frontmatter-only file now indexes as zero chunks, counted under the new
-  `resourcesEmpty`. ⚠️ **Already-indexed documents are not re-chunked** — run
-  `vat rag clear && vat rag index` to pick up preambles.
-
-- **A parser-load failure mid-index left chunks that could never be re-indexed** — the document
-  row was written once at the end, so a throw part-way left embedded chunks with no
-  `rag_documents` row, and the next run's unchanged content hash read as "skip". The row is now
-  written per resource, and chunks without a row are re-indexed.
-
-- **A corrupt ONNX embedding model could be cached permanently**, surfacing as `protobuf parsing
-  failed`. Downloads now publish atomically and a short body is never cached.
-
-- **A corrupted cache entry could report a reachable link as broken, or return a fetched page with
-  no status.** Entries written by earlier versions are discarded, so external links are re-checked
-  once on the first run after upgrading.
-
-- **A protocol-relative URL was classified as a local file**, so `//cdn.example.com/x.js` was
-  reported as a broken link. Both the markdown and the HTML parser now share one classifier.
-
-- **A markdown document that declares the same reference-definition label twice** resolved every
-  use to the wrong target.
-
-- **A merely broken root-absolute link was reported as escaping the project**, and
-  **`directFileCount` counted link occurrences rather than files**, so it could exceed the bundle's
-  own file count.
-
-- **Three CLI options were silently doing nothing** — Commander represents `--no-x` as the positive
-  key, and three flags read the wrong one. Separately, **`--debug` produced no debug output from
-  any command**, and an unexpected failure printed no stack.
-
-- **`vat skills build` no longer dies on a `files:` glob that matches a symlink to a directory** —
-  anything a glob matches that cannot be packaged is skipped and reported as
-  `FILES_GLOB_SKIPPED_NON_REGULAR_FILE` (a warning), and the rest of the entry ships.
-
-- **A file that cannot be read no longer kills `vat resources scan` / `validate`**, and **`vat
-  audit` no longer aborts when its own config cannot be read** or throws away every finding when it
-  hits one unreadable file.
-
-- **`crawlDirectory({ followSymlinks: true })` no longer enumerates a file once per symlink level.**
-
-- **`vat agent install --force` could not replace a broken dev-mode symlink**, such as one left
-  dangling by a rebuild that removed `dist/`, and **a failed `vat claude plugin install --dev` no
-  longer denies the partial state it leaves behind.**
-
-- **`vat skill test run --dry-run` destroyed the previous run's artifacts** — `grading.json`,
-  `baseline.json`, `friction.json` and `tool-eval.json` from the expensive real run you were about
-  to read. A dry run, and any failure before the run proper, now writes nothing under `results/`.
-
-- **An exhausted control-arm rate limit annihilated a fully-billed treatment run.** Both treatment
-  executors and both treatment graders had run and been paid for.
-
-- **A transcript line could be silently corrupted and then dropped.** Executor stdout was decoded
-  per chunk, so a multi-byte character straddling a 64 KiB boundary damaged a line the parser then
-  discarded unreported. `malformedLineCount` now counts what is dropped.
-
-- **The shipped exit-code table said the opposite of what the code does**, and the CI recipe built
-  on it greened runs whose comparison did not exist: a stall, timeout, spawn error or missing
-  grader fragment on the *control* arm exits 0 with `PASS`. **A `--baseline` gate must read
-  `baselineDelta.delta`, `controlArmFailures`, `degraded`, `comparable` and `contaminated`.**
-
-- **The published `GradingReportJsonSchema` dropped `summary.passed <= summary.total`** —
-  `zod-to-json-schema` discards every `.refine()`, so external tooling accepted
-  `{"passed": 9, "total": 3}`. The constraint is now stated in the emitted `description`.
-
-- **`vat skill test run --help` no longer promises cleanup that `--out`/`--workdir` never
-  perform.** Under a location you chose, staged untrusted skill bytes are retained whether or not
-  you pass `--keep`. Behaviour is unchanged; the documentation was wrong.
-
-- **`Harness:` printed a path cleanup had already removed** on any run returning early, and a
-  failure while releasing the harness lock could replace a good run's result with an exit-1 error.
-
-- **The `vat-skill-distribution` skill taught a config key that does not exist**
-  (`skills.config.<name>.claudeWebTarget`), which the strict schema refuses, so an agent following
-  it produced a config that failed on **every** vat command. It also claimed `--target claude-web`
-  sorts files into `scripts/` and `assets/`; it flattens everything into `references/`.
-
-- **Every `rag:` config block in the RAG usage guide was unparseable.** There is no top-level
-  `rag:` key, so copying an example broke every vat command. All eight blocks are now validated
-  against the shipped schemas.
-
-- **The `vat-knowledge-resources` skill documented an output field that no longer exists.**
-
-- **Two published ESLint autofixers could rewrite or delete code that had nothing to do with the
-  rule**, and `prefer-startswith-over-regex` missed some patterns ending in an escaped backslash.
+#### All commands
+
+- **VAT run from inside a git hook could read or write the wrong repository.**
+  `vat claude marketplace publish` could switch a branch and commit in the repository you were
+  committing from. Fixed; no action needed.
+
+- **What the system refuses is no longer taken for absent, and a named pipe no longer hangs a
+  command.** VAT answered "not installed" or "0 bytes", or left files out of a check or a bundle
+  without a word. One unreadable file is now a finding and the rest is checked; a directory that
+  cannot be listed stops validators and builds (exit 2), while `vat audit` and `vat skills list`
+  report it and go on. A file whose path is really missing behaves as before.
+
+- **Files saved as UTF-16 or with a UTF-8 byte-order mark are read, or refused by name.** They had
+  no headings or links, or did not parse. Save a `hooks.json`, an `.mcp.json` and a `SKILL.md` you
+  upload as UTF-8 without the mark.
+
+- **File names are read exactly.** A tracked file with a non-ASCII name was missing from every
+  git-aware command; on macOS and Linux a `\` in a name was read as `/`; and `GIT_LITERAL_PATHSPECS`
+  and its like changed which files VAT finds.
+
+- **Project boundaries are right in more layouts:** a repository at the file system root, as in some
+  containers; a project opened through a link to a folder below its repository's top; and a file a
+  submodule tracks. `.gitignore` or `resources.exclude` was not honoured in them, so a plugin could
+  ship an ignored file: rebuild and check yours.
+
+- **Commands and options that did nothing now work:** a command whose argument is the word
+  `resources` or `rag` printed that group's help, and `vat resources validate --no-cache`,
+  `vat skills package --no-rewrite-links` and `--debug` had no effect.
+
+- **`vat` and `vat-compile-resources` exit 2, not 1, when the install is broken**, such as a missing
+  dependency.
+
+- **The right `vat` runs:** the one your lockfile pins when you install with pnpm, and a workspace
+  package's own install before the root's.
+
+- **The docs and skills no longer teach config that VAT refuses:** `claudeWebTarget` under
+  `skills.config.<name>`, and a top-level `rag:` block. If you copied either, delete it.
+
+#### Links
+
+- **`resources.linkAuth` applies whenever it is declared.** It did nothing unless
+  `resources.collections` was declared too. If you declare only `linkAuth`, expect new `LINK_AUTH_*`
+  findings.
+
+- **Working external links are no longer reported broken.** A network failure, `401`, `408`, `429`,
+  a rate-limited `403` or most `5xx` is asked again on the next run, not remembered for 24 hours. A
+  URL with `%2F`, `%23`, `)` or a space works, and one malformed URL no longer ends the check. An
+  answer now belongs to the login that asked. Links are checked again once after the upgrade. Known
+  gap: for a plain `http:` link, a proxy's own 403 or 502 still counts as the server's.
+
+- **Links judged wrongly:** `//cdn.example.com/x.js` was called a broken local file, a label defined
+  twice led to the wrong target, and a link with backslashes or a URL with `${` stopped the run. A
+  percent-encoded separator (`./sub%2Ftarget.md`) is now part of the file name, as on GitHub: write
+  `/`.
+
+- **Link messages are right:** `LINK_DROPPED_BY_DEPTH` is not reported for a file that ships by a
+  shorter route, and paths are relative to the project, not absolute ones with your home directory.
+
+- **`vat skill review` run from above a repository with no VAT config reported links inside it as
+  `LINK_OUTSIDE_PROJECT`.** Remove any `allow` entry you added for that.
+
+#### Validation
+
+- **Schema checks that were skipped now run, so a collection may report new errors.** A document
+  with no frontmatter is checked against fields required through a root `$ref` or `allOf`. A schema
+  with `$async` always passed: remove it. A `.json` or `.yaml` file is no longer
+  `FRONTMATTER_MISSING`.
+
+- **A collection schema that is missing, not installed or does not compile is a
+  `FRONTMATTER_SCHEMA_ERROR` finding** that says which, in `vat resources validate`, `vat verify`,
+  `vat build` and `vat doctor`; it stopped or crashed the run. A failure while checking frontmatter
+  links is reported as itself.
+
+- **`vat resources validate --format json` prints JSON when validation fails.** It printed YAML.
+
+#### vat audit, vat corpus scan
+
+- **`vat audit` honours `resources.validation.severity`**, then `skills.defaults`, then
+  `skills.config.<name>`, for plugins and marketplaces too. It warns when the config cannot be
+  loaded and its `resources.exclude` was not applied.
+
+- **Each skill, plugin and marketplace is audited once, and each finding stated once**, whatever
+  links lead there; a marketplace that links back to itself no longer runs for ever. A directory
+  with both a `plugin.json` and a `marketplace.json` is audited as both, not called ambiguous.
+
+- **Malformed files no longer crash or stop `vat audit`, and are reported:** an empty `---` block, a
+  manifest that holds only `null`, a `plugins` that is not a list, and a `hooks.json` or `.mcp.json`
+  that does not parse beside a `SKILL.md`.
+
+- **`vat audit --compat` says what it could not check.** A plugin with an unreadable skill was
+  reported `compatible: true`. Such files are listed under `unchecked`, and `settings.compatible` is
+  `false`.
+
+- **Settings are read where Claude Code keeps them.** `vat audit settings` and `--user` honour
+  `CLAUDE_CONFIG_DIR`, a marketplace named by `git`, `directory`, `file` or `pathPattern` is
+  accepted, and a settings file the system refuses is exit 2, not skipped.
+
+- **Findings that were wrong:** files below the top level with `--no-recursive`, files absent from a
+  sparse checkout, an absolute `location` of `PLUGIN_TOPLEVEL_BIN_DIR`, every GitHub marketplace
+  called private without `GITHUB_TOKEN`, a query on a `/tree/` URL read as part of the path, and,
+  with `--warn-unreferenced-files`, directories named `*.md` and files mentioned with `/` on
+  Windows.
+
+- **`vat corpus scan` overwrote `vibe-agent-toolkit.config.yaml` in a local source whose seed entry
+  has a `validation:` block.** Restore a replaced config from version control. The block now takes
+  effect, in place of the source's own.
+
+- **`vat corpus scan` reports a source as `vat audit` does**, with the source's own severities, so
+  counts may change. It refuses a second seed file, which it ignored, and a defect in VAT ends it at
+  exit 2.
+
+#### Building and packaging
+
+- **`vat build` no longer ships a skill it could not check or copy in full**, and
+  `vat skills package` no longer reports a ZIP it could not write.
+
+- **`vat verify` finds a plugin-local skill's `skills.config` entry the way the build does.** When
+  the directory and skill names differ, its `files:` and severity settings were ignored. A newly
+  reported missing file is a real one.
+
+- **Packaging rewrites links it used to leave pointing at the source tree:** an image inside a link,
+  link text with brackets, and every reference definition. It keeps blank lines in fenced blocks and
+  CRLF line endings.
+
+- **Files no longer go missing from a package:** one whose name starts with two dots, and linked
+  files and directories, which are followed unless they lead out of the tree. What a `files:` glob
+  matches and cannot be packaged is a `FILES_GLOB_SKIPPED_NON_REGULAR_FILE` warning, not a failed
+  build.
+
+- **`validation.allow` entries for `NON_PORTABLE_*` codes apply when building too.**
+  `vat skills validate` names the source file and `vat build` the packaged one: if a waiver works in
+  one only, list both paths.
+
+- **A failed `vat claude plugin build` leaves the previous marketplace in place.** `dist/skills` has
+  ordinary directory permissions, not `0700`, and `vat skills list npm:<package>` and
+  `vat claude marketplace publish` no longer leave files in the temp directory.
+
+- **`vat claude marketplace publish` handles large and oddly named branches.** It fetches only the
+  tip, so a large branch no longer fails with `non-fast-forward`. It publishes exactly
+  `refs/heads/<branch>`, and refuses while the remote has a tag or other ref git would take for it.
+  If the branch moves during a publish, run it again.
+
+#### Installing and vat claude org
+
+- **A plugin or skill install or uninstall that fails leaves what was there in place.**
+  `vat skills install --force` no longer deletes the old skill before the new one is copied.
+  Uninstalling works for a plugin from a read-only source, and keeps a directory another plugin
+  uses. A failed `--dev` install says what it left behind.
+
+- **`vat claude plugin install` no longer overwrites a Claude settings or registry file it cannot
+  read or parse.** A `settings.json` with a syntax error lost its contents.
+
+- **More installs are handled:** a project-scope install of the same plugin is kept, plugins
+  installed with `--dev` are seen by `list` and `uninstall`, `--dev --build` runs the build, and
+  `npm install -g` of two plugin packages adds both.
+
+- **A damaged archive is no longer installed in part**, at exit 0. It is refused before anything is
+  replaced, by `--dry-run` too.
+
+- **Relative links inside an installed plugin stay relative.** They pointed into the source
+  directory, and broke when it moved.
+
+- **`vat claude org` reports a failed call as a failure**, a status outside 200-299 included.
+  `skills` needs only `ANTHROPIC_API_KEY`, which may have spaces around it. An empty id, `.` or `..`
+  is refused: `skills versions delete <id> ..` asked to delete the skill itself.
+
+- **`vat claude org skills install` says more before and after an upload.** It warns of non-portable
+  references, unqualified MCP tool names, and a ZIP whose file name differs from the skill's name. A
+  refused upload or delete says what to do next. An absolute Windows path works.
+
+#### vat skill test
+
+- **An eval with input `files` could fail because the executor was pointed at the wrong directory.**
+  Re-run affected suites.
+
+- **One unreadable grader answer no longer fails the whole run**, and transcript lines with
+  non-ASCII text are no longer damaged or dropped.
+
+- **Your files are safe:** `--dry-run` no longer deletes the last results, `configure` can no longer
+  leave the config empty, and with `--out` or `--workdir` the staged skill stays there. The output
+  of a `test.build` hook goes to stderr.
+
+- **Skill sources:** two git sources that differ only in ref or subpath no longer share a checkout;
+  a `.zip` URL can carry a query or a login, uses your proxy and may take 5 minutes; a failed
+  refresh keeps the cached copy; and `npm:@scope/pkg@1.2.3` may be the skill itself or name a
+  directory in the package.
+
+#### vat rag
+
+- **Documents missing from the index:** one with a very long line, text above the first heading, the
+  one an interrupted run stopped in, and a changed one whose embedding failed. Run `vat rag clear`,
+  then `vat rag index`. A cut-off download of the local embedding model is no longer kept.
+
+- **`vat rag clear` removes a damaged database**, which it could not open. The other commands refuse
+  one they cannot use and say what to do; `index` stored vectors cut to the old size and reported
+  success.
+
+- **RAG metadata comes back as it was written.** A missing enum or boolean came back as `''` or
+  `false`, and a real `''`, `-1`, `[]` or Markdown date as missing. Filter by `null` for documents
+  without a field; a value of the wrong type, such as `'false'` for a boolean, matches nothing.
+
+- **Library:** `LanceDBRAGProvider` works again after `close()`, `clear()` and `close()` wait for an
+  `indexResources()` under way, and so does `OnnxEmbeddingProvider.dispose()` for embeddings.
+
+#### Library API and tools
+
+- **The ESLint pack's `--fix` no longer breaks code.** It rewrote functions that only shared a name,
+  deleted imports in use, and wrote `import` into CommonJS files. If you ran it, review that diff.
+  The plugin also type-checks in an `eslint.config.ts`.
+
+- **The resource compiler:** its editor plugin loads (in VS Code, choose "Use Workspace Version" of
+  TypeScript), and go to definition on an import opens the document. An import of a package's
+  `doc.md` no longer inlines `doc.md.d.ts`, a byte-order mark no longer turns frontmatter into text,
+  and an input directory that is a link is no longer taken for empty. Compile again.
+
+- **`crawlDirectory({ followSymlinks: true })` lists a file once**, not once for each level of
+  links.
 
 ## [0.1.42] - 2026-08-08
 

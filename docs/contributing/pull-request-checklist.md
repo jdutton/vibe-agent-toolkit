@@ -42,7 +42,8 @@ Releases are cut from `main` after merge — never from a branch.
    marketplace publish dry-run, no tag of this version already on the remote, the npm registry
    guard (every package to publish is on npm already, and every package removed from the repo is
    deprecated there; on an RC, a prerelease `latest` is a warning), and (stable only) a non-empty, stamped CHANGELOG section with
-   nothing left under `[Unreleased]` and no entry in [`known-defects.md`](known-defects.md)
+   nothing left under `[Unreleased]`, release notes within GitHub's size limit (on an RC, over it
+   is a warning), and no entry in [`known-defects.md`](known-defects.md)
    marked `- **Blocks:** the stable tag`. It needs network access to npmjs.org.
 2. Only then `git tag v<version>` and `git push origin main v<version>` — the tag push triggers
    `publish.yml`, which re-runs the same check against the pushed tag.

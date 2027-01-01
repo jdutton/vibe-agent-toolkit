@@ -229,6 +229,38 @@ export function mergeFragmentsIntoBody(body: string, fragments: readonly Changel
   return `${lines.join('\n')}\n`;
 }
 
+const UNRELEASED_HEADING = '## [Unreleased]';
+
+/** Where the `[Unreleased]` body starts and ends in `changelog`; throws when the section is missing. */
+function unreleasedSpan(changelog: string): { start: number; end: number } {
+  const heading = changelog.indexOf(UNRELEASED_HEADING);
+  if (heading === -1) throw new Error('CHANGELOG.md is missing the [Unreleased] section');
+  const start = heading + UNRELEASED_HEADING.length;
+  const next = changelog.indexOf('\n## [', start);
+  return { start, end: next === -1 ? changelog.length : next };
+}
+
+/** The text under `## [Unreleased]`, up to the next version heading. */
+export function unreleasedBody(changelog: string): string {
+  const { start, end } = unreleasedSpan(changelog);
+  return changelog.slice(start, end);
+}
+
+/**
+ * The changelog a stable bump writes: the `[Unreleased]` body and `fragments`
+ * moved under a new `## [version] - date` heading, `[Unreleased]` left empty.
+ */
+export function foldUnreleased(
+  changelog: string,
+  fragments: readonly ChangelogFragment[],
+  version: string,
+  date: string,
+): string {
+  const { start, end } = unreleasedSpan(changelog);
+  const merged = mergeFragmentsIntoBody(changelog.slice(start, end).replace(/^\n/, ''), fragments);
+  return `${changelog.slice(0, start)}\n\n## [${version}] - ${date}\n${merged}${changelog.slice(end)}`;
+}
+
 /** Delete the fragment files that were folded in. */
 export function deleteFragments(repoRoot: string, fragments: readonly ChangelogFragment[]): void {
   for (const fragment of fragments) rmSync(safePath.join(repoRoot, fragment.relPath));

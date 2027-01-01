@@ -84,7 +84,7 @@ CHANGELOG.md uses a strict format. **RC/prerelease versions NEVER get their own 
    to publish is on npm already, see [A new package](#a-new-package), and every package removed
    from the repo is deprecated there; on an RC, a prerelease `latest` is a warning), and on a
    stable release a non-empty stamped CHANGELOG section with nothing left under
-   `[Unreleased]`. It needs network access to npmjs.org.
+   `[Unreleased]` and release notes within GitHub's size limit (on an RC, over it is a warning). It needs network access to npmjs.org.
 
    **Do NOT skip this step** - the CI publish workflow runs the same check against the pushed tag and will fail if it finds issues.
 

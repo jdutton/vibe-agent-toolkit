@@ -138,20 +138,16 @@ function dottedPath(path: readonly PropertyKey[]): string {
 /**
  * The remedy sentence for a key the schema does not have.
  *
- * States both causes because an adopter cannot tell them apart from the outside,
- * and the second one — a key VAT used to accept, took no notice of, and has now
- * started refusing — is the one that reads as VAT breaking for no reason unless
- * it is said out loud.
+ * States both causes because an adopter cannot tell them apart from the outside:
+ * a misspelling, and a key another version of VAT reads (`version`, until 0.1.42).
  *
  * @param accepted - The keys the schema does accept here, or undefined when the
  *   schema walk could not resolve the path
  * @returns The sentences that follow the key list
  */
 function unrecognizedKeyRemedy(accepted: readonly string[] | undefined): string {
-  const cause = 'It is either misspelled, or it was removed from VAT\'s schema in an'
-    + ' earlier release — in which case VAT accepted it and silently discarded it,'
-    + ' and now says so rather than letting you believe it took effect.'
-    + ' Delete it, or correct the spelling.';
+  const cause = 'It is either misspelled, or a key this version of VAT does not have,'
+    + ' and it has no effect. Delete it, or correct the spelling.';
   if (accepted === undefined || accepted.length === 0) return cause;
   return `${cause} Accepted here: ${[...accepted].sort((a, b) => a.localeCompare(b)).join(', ')}.`;
 }

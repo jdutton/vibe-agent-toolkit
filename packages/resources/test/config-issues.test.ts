@@ -33,16 +33,14 @@ describe('formatConfigValidationError', () => {
     expect(message).toContain('resources: unrecognized key "metadata"');
   });
 
-  it('says the key may have been REMOVED, not only misspelled', () => {
-    // The whole reason a strict-schema tightening reads as VAT breaking for no
-    // reason: the adopter's config worked yesterday. Saying "removed, and we
-    // were discarding it" is the half that makes the refusal make sense.
+  it('says the key may be one this version does not have, not only misspelled', () => {
+    // An adopter whose config worked yesterday looks for a typo and finds none.
     const message = formatConfigValidationError(
       refusalOf({ resources: { metadata: true } }),
       { schema: ProjectConfigSchema },
     );
-    expect(message).toContain('removed from VAT\'s schema');
-    expect(message).toContain('silently discarded');
+    expect(message).toContain('a key this version of VAT does not have');
+    expect(message).toContain('it has no effect');
   });
 
   it('lists the keys that ARE accepted at that path, derived from the schema', () => {

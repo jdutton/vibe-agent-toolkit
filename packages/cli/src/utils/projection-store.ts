@@ -26,10 +26,9 @@
  * {@link gitTreeKey} answers it with `git write-tree` against a throwaway
  * index, which covers staged edits, unstaged edits and untracked files, and
  * carries **no timestamp** — byte-identical content always produces the same
- * hash. It declines a tree whose index flags a file assume-unchanged or
- * skip-worktree that is on disk: git does not read such a file, so the hash
- * would not describe its bytes, and the run populates without a store. A sparse
- * checkout's absent files hide nothing, so it keys (see `git-tree-key.ts`).
+ * hash. It declines a tree whose hash would not describe the bytes on disk, such
+ * as a sparse index that hides an edited file, and the run populates without a
+ * store. `git-tree-key.ts` has the cases.
  * 🪤 Never `git stash create`: a stash is a *commit*, so two calls over
  * identical content agree only within the same wall-clock second, and every
  * read would miss.
@@ -217,8 +216,8 @@ export interface OpenedPopulationCache {
  * populates without a cache.
  *
  * `gitTreeKey` returns a failure for every "git could not answer" case — no `git` on PATH, not
- * a repository, a bare or unreadable one — and for an index that hides files from the snapshot
- * (assume-unchanged, skip-worktree); an empty snapshot of an initialized repository stays
+ * a repository, a bare or unreadable one — and for a sparse index that hides files from the
+ * snapshot; an empty snapshot of an initialized repository stays
  * distinguishable from it. The notice names the cause the one classifier (`gitSnapshotFailureOf`) decides.
  *
  * 🪤 Once per root: `vat validate`'s orchestrator scope and each lane's own scope inside it both ask

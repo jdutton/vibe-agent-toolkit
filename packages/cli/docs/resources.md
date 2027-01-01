@@ -83,14 +83,13 @@ vat resources scan docs/ --verbose
 # durationMs: 234
 # data:
 #   root: /home/you/my-project
-#   lane: projection
 #   extentSource: git
 #   collections: {}
 #   files:
 #     - path: docs/README.md
 #       links: 5
 #       anchors: 3
-#       contentKey: markdown.sha256.47dd7b50af765df240fe2514f029fc697c907fc37a3267e22060f2f9f611975c
+#       contentKey: markdown.git-sha1.e6e2c08cbf071403dfa984bbf81e62b47f9b89de
 ```
 
 **Requirements:**
@@ -485,8 +484,8 @@ conditions, and its file and document rows) and 64 MiB of the rows' JSON, agains
 4 MiB for a markdown or HTML document; the depth cap (1,000 levels) is the same for both. A file
 past one is `defective` with `PARSE_LIMIT_EXCEEDED`, and no config moves them. A 1.1 MB JSON Schema
 document is about 23,000 rows and 6.6 MB of rows' JSON. With no projection store
-(`VAT_PROJECTION_STORE` off, or a tree git cannot key: one outside a git repository, or with a file on
-disk that its index marks assume-unchanged or skip-worktree), a run holds at most 64 MiB of extracted rows'
+(`VAT_PROJECTION_STORE` off, or a tree git cannot key: one outside a git repository, or with a
+skip-worktree file on disk inside a directory a sparse index holds collapsed), a run holds at most 64 MiB of extracted rows'
 JSON in memory, and a routed file past that is `refused` with `PARSE_LIMIT_EXCEEDED`, named; with
 the store on, row sets are written as they are extracted, so no such bound applies. Nor does it when
 the store is full, locked or damaged: the run writes them to a temporary file of its own. Only when that

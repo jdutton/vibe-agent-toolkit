@@ -21,7 +21,7 @@ Every top-level script under `src/`, by basename (generated from the directory; 
 `known-defects-gate`, `link-all`, `link-workspace-packages`, `markdown-it-parser`,
 `npm-registry-guard`, `osv-ignore-register`, `osv-ignore-scan`, `override-register`,
 `package-sources`, `parser-bakeoff`, `pin-barrel-exports`, `pin-emitted-schemas`,
-`pre-publish-check`, `prepare-bin`, `print-failed-step-output`, `publish-packages`,
+`pre-publish-check`, `prepare-bin`, `print-failed-step-output`, `publish-packages`, `release-notes`,
 `resolve-workspace-deps`, `run-vat`, `structure-finding`, `test-tier-budget-allowlist`,
 `test-tier-budget-reporter`, `test-tier-budget-seed`, `tsc-clean-build`, `unlink-all`,
 `unused-exports-allowlist`, `unused-exports`, `validate-part`, `validate-repo-structure`,

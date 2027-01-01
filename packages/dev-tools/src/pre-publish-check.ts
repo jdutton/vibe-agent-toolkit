@@ -25,6 +25,8 @@
  * 17. The npm registry guard (`npm-registry-guard.ts`): a package on npm that is no longer a
  *     workspace package must be deprecated, and a package to publish must be on npm already;
  *     on a prerelease, a prerelease `latest` is reported as a warning
+ * 18. The release notes fit in a GitHub release body (`release-notes.ts`); over the limit, a
+ *     stable version is refused and a prerelease, which creates no GitHub release, is warned
  *
  * Usage:
  *   tsx packages/dev-tools/src/pre-publish-check.ts --root DIR [--allow-branch BRANCH] [--skip-git-checks] [--release-readiness] [--tag VERSION] [--registry URL]
@@ -57,6 +59,7 @@ import {
   printFindings,
   registryGet,
 } from './npm-registry-guard.js';
+import { checkReleaseNotes, releaseNotesFor } from './release-notes.js';
 import { DEPENDENCY_FIELDS } from './resolve-workspace-deps.js';
 import { publishedPackagesInDependencyOrder } from './workspace-graph.js';
 
@@ -158,6 +161,7 @@ Options:
                            - Tag doesn't already exist on remote
                            - No stale unreleased content
                            - CHANGELOG section non-empty
+                           - Release notes within GitHub's size limit
   --tag VERSION          The pushed tag's version (publish workflow only). Replaces the
                          "tag absent" check with: the tag names the manifest version and
                          EXISTS on the remote — the release is the tag that was pushed.
@@ -590,6 +594,17 @@ try {
     process.exit(ExitCode.FINDINGS);
   }
 
+  // Check 18: GitHub accepts the release notes. Before the stamp check, so a
+  // stable version the bump has not folded yet is measured too.
+  if (releaseReadiness) {
+    const { level, message } = checkReleaseNotes(projectRoot, currentVersion);
+    if (level === 'refused') {
+      log(`✗ ${message}`, 'red');
+      process.exit(ExitCode.FINDINGS);
+    }
+    log(level === 'ok' ? `✓ ${message}` : `⚠ ${message}`, level === 'ok' ? 'green' : 'yellow');
+  }
+
   // Skip CHANGELOG check for prerelease versions (RC, alpha, beta, etc.)
   if (isPrereleaseVersion(currentVersion)) {
     log(`⊘ CHANGELOG check skipped (prerelease version: ${currentVersion})`, 'yellow');
@@ -771,13 +786,7 @@ if (releaseReadiness) {
     console.log(`Checking CHANGELOG section for v${currentVersion} is non-empty...`);
 
     {
-      const escapedVersion = currentVersion.replaceAll('.', String.raw`\.`);
-      // eslint-disable-next-line security/detect-non-literal-regexp -- version from package.json is trusted
-      const sectionPattern = new RegExp(String.raw`^## \[${escapedVersion}\][^\n]*\n([\s\S]*?)(?=^## \[|(?![\s\S]))`, 'm');
-      const sectionMatch = sectionPattern.exec(changelogContent);
-      const sectionContent = sectionMatch?.[1]?.trim() ?? '';
-
-      if (sectionContent.length === 0) {
+      if ((releaseNotesFor(changelogContent, currentVersion) ?? '').trim() === '') {
         log(`✗ CHANGELOG section for v${currentVersion} is empty`, 'red');
         console.log('  Add at least one entry under the version heading before releasing.');
         process.exit(ExitCode.FINDINGS);

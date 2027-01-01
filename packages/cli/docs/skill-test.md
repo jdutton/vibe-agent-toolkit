@@ -45,9 +45,9 @@ skills:
         evals: evals/suite.json
 ```
 
-Both blocks are validated under a **strict** schema — an unknown key is a config
-error, not a silent no-op. (This is the deliberate inverse of `evals.json`, which
-VAT reads liberally as adopter-authored data.)
+An unknown key in either block has no effect, and every run that loads the config says so in a
+warning on stderr. A wrong type or value refuses the config (exit `2`, `CONFIG_INVALID`).
+(`evals.json` is different: VAT reads it liberally, as adopter-authored data.)
 
 `vat skill test configure <skill>` writes the **per-skill** block using a
 comment-preserving YAML upsert, and validates values before writing. Prefer it over
