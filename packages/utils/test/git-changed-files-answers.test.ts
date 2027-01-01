@@ -1,6 +1,7 @@
 /**
  * What `gitChangedFiles` makes of each answer git can give: a scripted git that answers as a healthy repository does but
- * for the one question a test changes. Real repositories are in the integration suite.
+ * for the one question a test changes. Asked in the root, it lists paths from there, and only `diff-tree` from the top.
+ * Real repositories are in the integration suite.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,15 +10,19 @@ import type { DirectoryRefusal } from '../src/io/fs/fs-utils.js';
 import { gitChangedFiles, type GitChangedFilesResult, isPartialClone } from '../src/io/git/git-changed-files.js';
 import type { GitRunResult } from '../src/io/git/git-run.js';
 import type { GitSnapshotOutcome } from '../src/io/git/git-snapshot.js';
+import { safePath } from '../src/path-core.js';
 
 import { gitSpawnFailure } from './test-helpers.js';
 
 /** One answer: what git printed, or how it failed. A list is one for each time it is asked. */
 type Said = string | Partial<GitRunResult>;
 type Answer = Said | readonly Said[];
-interface Disk { readonly shallowFile: string | Uint8Array | undefined; readonly absent: readonly string[] }
+/** What is on disk: the list of cut-off commits, and the files by name from the root. Nothing else is there. */
+interface Disk { readonly shallowFile: string | Uint8Array | undefined; readonly files: readonly string[] }
 
-const ROOT = '/repository/site';
+const TOP = safePath.resolve('/repository');
+const ROOT = safePath.join(TOP, 'site');
+const SHALLOW_AT = safePath.join(TOP, '.git/shallow');
 const fake = vi.hoisted(() => ({
   git: new Map<string, unknown>(),
   asked: [] as string[],
@@ -25,11 +30,13 @@ const fake = vi.hoisted(() => ({
   refused: [] as unknown[],
   listing: [] as unknown,
   snapshot: {} as unknown,
-  disk: { shallowFile: undefined, absent: [] } as Disk,
+  disk: { shallowFile: undefined, files: [] } as Disk,
 }));
 
-function answerTo(args: readonly string[]): GitRunResult {
+function answerTo(args: readonly string[], { cwd }: { readonly cwd?: string }): GitRunResult {
   const asked = args.join(' ');
+  // The listing that says which path a failed snapshot stopped at is of the whole repository.
+  if (cwd !== (asked === LISTED ? TOP : ROOT)) throw new Error(`Git was asked in ${String(cwd)}: ${asked}`);
   fake.asked.push(asked);
   const held = fake.git.get(asked) as Answer | undefined;
   const answer = Array.isArray(held) ? (held as Said[])[fake.asked.filter((each) => each === asked).length - 1] : held as Said | undefined;
@@ -41,8 +48,8 @@ const absent = (): never => { throw Object.assign(new Error('ENOENT'), { code: '
 vi.mock('../src/io/git/git-run.js', async (original) => ({
   ...await original<object>(),
   runGit: answerTo,
-  runGitBytes: (args: readonly string[]) => {
-    const answer = answerTo(args);
+  runGitBytes: (args: readonly string[], options: { readonly cwd?: string }) => {
+    const answer = answerTo(args, options);
     return { ...answer, stdout: Buffer.from(answer.stdout) };
   },
 }));
@@ -60,8 +67,8 @@ vi.mock('../src/io/fs/primitives.js', async (original) => {
   const actual = await original<{ outside: object }>();
   return {
     ...actual,
-    lstatSync: (path: string) => (fake.disk.absent.some((name) => path.endsWith(name)) ? absent() : {}),
-    outside: { ...actual.outside, readFileSync: () => (fake.disk.shallowFile === undefined ? absent() : Buffer.from(fake.disk.shallowFile)) },
+    lstatSync: (path: string) => (fake.disk.files.some((name) => path === safePath.join(ROOT, name)) ? {} : absent()),
+    outside: { ...actual.outside, readFileSync: (_purpose: string, path: string) => (fake.disk.shallowFile === undefined || path !== SHALLOW_AT ? absent() : Buffer.from(fake.disk.shallowFile)) },
   };
 });
 
@@ -84,17 +91,17 @@ const PARTIAL = 'config --get extensions.partialClone';
 const PROMISOR = String.raw`config --get-regexp ^remote\..*\.promisor$`;
 
 const HEALTHY: Readonly<Record<string, Answer>> = {
-  [PREFIX]: 'true\nsite/\n', [HEAD]: 'h1', [BASE]: 'b1', [IS_SHALLOW]: 'false', [MERGE_BASE]: 'm1', [IGNORE_CASE]: 'true', [FLAGS]: 'H site/a.md\0',
+  [PREFIX]: 'true\nsite/\n', [HEAD]: 'h1', [BASE]: 'b1', [IS_SHALLOW]: 'false', [MERGE_BASE]: 'm1', [IGNORE_CASE]: 'true', [FLAGS]: 'H a.md\0',
   [DIFF]: 'M\0site/a.md\0A\0elsewhere.md\0', [PARTIAL]: {}, [PROMISOR]: {}, [LISTED]: '',
 };
 /** A shallow clone whose one cut-off commit is `cut`, between no two tips. */
-const SHALLOW: Readonly<Record<string, Answer>> = { [IS_SHALLOW]: 'true', [SHALLOW_FILE]: '/repository/.git/shallow', [BETWEEN]: 'h1\nh0\n' };
-const SNAPSHOT = { ok: true, hash: 'tree1', repositoryRoot: '/repository', entries: [] } satisfies GitSnapshotOutcome;
+const SHALLOW: Readonly<Record<string, Answer>> = { [IS_SHALLOW]: 'true', [SHALLOW_FILE]: SHALLOW_AT, [BETWEEN]: 'h1\nh0\n' };
+const SNAPSHOT = { ok: true, hash: 'tree1', repositoryRoot: TOP, entries: [] } satisfies GitSnapshotOutcome;
 const ANSWERED = { ok: true, baseCommit: 'm1', files: [{ path: 'a.md', status: 'modified', oldPath: null, similarity: null }] };
 const NO_GIT = gitSpawnFailure('ETIMEDOUT');
 
 beforeEach(() => {
-  Object.assign(fake, { git: new Map(Object.entries(HEALTHY)), asked: [], folds: false, refused: [], listing: [], snapshot: SNAPSHOT, disk: { shallowFile: 'cut\n', absent: [] } });
+  Object.assign(fake, { git: new Map(Object.entries(HEALTHY)), asked: [], folds: false, refused: [], listing: [], snapshot: SNAPSHOT, disk: { shallowFile: 'cut\n', files: ['a.md', 'b.md'] } });
 });
 
 function changed(answers: Readonly<Record<string, Answer>> = {}, base = 'main'): GitChangedFilesResult {
@@ -160,7 +167,7 @@ describe('a shallow clone', () => {
   });
 
   it('answers when it is deepened in the meantime', () => {
-    fake.disk = { shallowFile: undefined, absent: [] };
+    fake.disk = { ...fake.disk, shallowFile: undefined };
     expect(changed({ ...SHALLOW, [IS_SHALLOW]: ['true', 'false'] })).toStrictEqual(ANSWERED);
   });
 
@@ -178,30 +185,28 @@ describe('a shallow clone', () => {
     ['git stops as it is asked where', { [SHALLOW_FILE]: NO_GIT }, '', 'git-failed', ['did not finish']],
     ['the commits between cannot be listed', { [BETWEEN]: { stderr: 'fatal: bad revision' } }, 'x\n', 'repository', ['git rev-list failed', 'bad revision']],
   ])('has no answer when %s', (_what, answers, shallowFile, kind, words) => {
-    fake.disk = { shallowFile, absent: [] };
+    fake.disk = { ...fake.disk, shallowFile };
     expectRefused(changed({ ...SHALLOW, ...answers }), kind, ...words);
   });
 });
 
 describe('a file that git is told not to read', () => {
   it('hides nothing when it is only assumed unchanged, or is on disk and no folder is collapsed', () => {
-    expect(changed({ [FLAGS]: 'h site/a.md\0S site/b.md\0', [COLLAPSED]: '100644 1 0\tsite/b.md\0' })).toStrictEqual(ANSWERED);
+    expect(changed({ [FLAGS]: 'h a.md\0S b.md\0', [COLLAPSED]: '100644 1 0\tb.md\0' })).toStrictEqual(ANSWERED);
   });
 
-  it.each<readonly [string, Record<string, Answer>, readonly string[], readonly string[]]>([
-    ['is on disk beside a collapsed folder', { [FLAGS]: 'S site/a.md\0s site/b.md\0', [COLLAPSED]: '040000 1 0\tfar/\0' }, [], ['sparse index', '2 file(s) flagged', 'assume-unchanged and skip-worktree']],
-    ['is gone from disk', { [FLAGS]: 'S site/gone.md\0', [IS_SPARSE]: {} }, ['gone.md'], ['is marked skip-worktree in', 'Clear the flag', '--no-skip-worktree --']],
-    ['is gone, with both flags', { [FLAGS]: 's site/gone.md\0', [IS_SPARSE]: 'false' }, ['gone.md'], ['skip-worktree and assume-unchanged', 'Clear the flags', '--no-skip-worktree --no-assume-unchanged']],
-    ['is on disk and git does not say what is collapsed', { [FLAGS]: 'S a\0', [COLLAPSED]: { stderr: 'usage: git ls-files' } }, [], ['git ls-files --sparse -s -z failed', 'usage']],
-    ['is on disk and the list of folders is cut short', { [FLAGS]: 'S a\0', [COLLAPSED]: '040000' }, [], ['git ls-files --sparse', 'does not end in NUL']],
-  ])('leaves no answer when it %s', (_what, answers, gone, words) => {
-    fake.disk = { shallowFile: undefined, absent: gone };
+  it.each<readonly [string, Record<string, Answer>, readonly string[]]>([
+    ['is on disk beside a collapsed folder', { [FLAGS]: 'S a.md\0s b.md\0', [COLLAPSED]: '040000 1 0\tfar/\0' }, ['sparse index', '2 file(s) flagged', 'assume-unchanged and skip-worktree']],
+    ['is gone from disk', { [FLAGS]: 'S gone.md\0', [IS_SPARSE]: {} }, ['is marked skip-worktree in', 'Clear the flag', '--no-skip-worktree --']],
+    ['is gone, with both flags', { [FLAGS]: 's gone.md\0', [IS_SPARSE]: 'false' }, ['skip-worktree and assume-unchanged', 'Clear the flags', '--no-skip-worktree --no-assume-unchanged']],
+    ['is on disk and git does not say what is collapsed', { [FLAGS]: 'S a.md\0', [COLLAPSED]: { stderr: 'usage: git ls-files' } }, ['git ls-files --sparse -s -z failed', 'usage']],
+    ['is on disk and the list of folders is cut short', { [FLAGS]: 'S a.md\0', [COLLAPSED]: '040000' }, ['git ls-files --sparse', 'does not end in NUL']],
+  ])('leaves no answer when it %s', (_what, answers, words) => {
     expectRefused(changed(answers), 'repository', ...words);
   });
 
   it('is gone by design in a sparse checkout', () => {
-    fake.disk = { shallowFile: undefined, absent: ['gone.md'] };
-    expect(changed({ [FLAGS]: 'S site/gone.md\0', [IS_SPARSE]: 'true' })).toStrictEqual(ANSWERED);
+    expect(changed({ [FLAGS]: 'S gone.md\0', [IS_SPARSE]: 'true' })).toStrictEqual(ANSWERED);
   });
 });
 
@@ -222,8 +227,8 @@ describe('a disk that folds case', () => {
 describe('a tree that git cannot read whole', () => {
   it('leaves no answer, by the first folder git cannot list and how many more there are', () => {
     const refusal = (directory: string): DirectoryRefusal => ({ kind: 'directory_unreadable', code: 'EACCES', directory, transient: false });
-    fake.refused = [refusal('/repository/site/locked'), refusal('/repository/site/other')];
-    expectRefused(changed(), 'repository', 'add it to .gitignore', 'and 1 more directories');
+    fake.refused = [refusal(safePath.join(ROOT, 'locked')), refusal(safePath.join(ROOT, 'other'))];
+    expectRefused(changed(), 'repository', 'locked', 'add it to .gitignore', 'and 1 more directories');
   });
 
   it('leaves no answer when it cannot be listed at all', () => {
@@ -232,7 +237,7 @@ describe('a tree that git cannot read whole', () => {
   });
 
   it('leaves no answer when git takes no snapshot, in its words', () => {
-    fake.snapshot = { ok: false, kind: 'not-taken', cwd: ROOT, repositoryRoot: '/repository', attempt: { ok: false, status: 128, stdout: '', stderr: 'fatal: adding files failed' } };
+    fake.snapshot = { ok: false, kind: 'not-taken', cwd: ROOT, repositoryRoot: TOP, attempt: { ok: false, status: 128, stdout: '', stderr: 'fatal: adding files failed' } };
     expectRefused(changed(), 'repository', 'adding files failed');
   });
 });

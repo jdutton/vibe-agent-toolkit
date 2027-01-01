@@ -1,4 +1,7 @@
-/** How a run reaches the maps and reduces its config names, and what the helpers for an adopter's own tests answer, over files held in memory. */
+/**
+ * How a run reaches the maps and reduces its config names, and what the helpers for an adopter's own tests answer, over
+ * modules held in memory. Whether a `module` is a file is asked of the disk, about this file and one that is not there.
+ */
 
 import { pathToFileURL } from 'node:url';
 
@@ -54,11 +57,12 @@ describe('the maps a run reaches', () => {
     await expect(loaded[0]?.load()).resolves.toMatchObject({ ok: true, map: loaded[0]?.map });
   });
 
-  it('are told apart by their code, and alike when only their names differ', async () => {
-    const { loaded: [first, same, other] } = await load({ sizes: mapOf('../tools/size.ts'), again: mapOf('../tools/size.ts'), prints: mapOf('../tools/prints.ts') });
+  it('are told apart by their code and by their tables, and alike when only their names differ', async () => {
+    const { loaded: [first, same, other, search] } = await load({ sizes: mapOf('../tools/size.ts'), again: mapOf('../tools/size.ts'), prints: mapOf('../tools/prints.ts'), words: SEARCH });
     expect(same?.digests).toStrictEqual(first?.digests);
     expect(other?.digests.codeDigest).not.toBe(first?.digests.codeDigest);
     expect(other?.digests.tablesDigest).toBe(first?.digests.tablesDigest);
+    expect(search?.digests.tablesDigest).not.toBe(first?.digests.tablesDigest);
   });
 
   it('are refused one by one, each with the words and the prints of its own module', async () => {
@@ -151,7 +155,7 @@ describe("one module run for an adopter's own test", () => {
     it('is given a data file that is no text as raw, if it reads that', async () => {
       await expect(run('json-or-raw', '{}', 'json')).resolves.toStrictEqual(answered('json'));
       await expect(run('json-or-raw', '{}\0', 'json')).resolves.toStrictEqual(answered('raw'));
-      await expect(run('json', '{}\0', 'json')).resolves.toMatchObject({ outcome: 'failed' });
+      await expect(run('json', '{}\0', 'json')).resolves.toStrictEqual(failed('Its bytes are not text', [], 'BLOB_NOT_TEXT'));
     });
 
     it('that throws has failed with its own words', async () => {
@@ -199,7 +203,7 @@ describe("one module run for an adopter's own test", () => {
     });
 
     it('has failed over a row that is not what it declares, or its own error', async () => {
-      await expect(run('count', { needs: [{ path: 1 }] })).resolves.toMatchObject({ outcome: 'failed', printed: [] });
+      await expect(run('count', { needs: [{ path: 1 }] })).resolves.toStrictEqual(failed('REDUCE_FAILED: `needs[0].path` must be text', [], 'INPUT_UNREADABLE'));
       await expect(run('fails', { needs: [] })).resolves.toMatchObject({ outcome: 'failed', message: expect.stringMatching(/: Error: no rows$/u) as string });
     });
 

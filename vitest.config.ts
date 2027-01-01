@@ -123,7 +123,7 @@ export default defineConfig({
       // regression to fix, or an exclusion to justify in place.
       thresholds: {
         statements: 87,
-        branches: 81,
+        branches: 82,
         functions: 88,
         lines: 88,
         autoUpdate: process.env['COVERAGE_RATCHET'] === 'write' ? (measured: number) => Math.floor(measured) : false,

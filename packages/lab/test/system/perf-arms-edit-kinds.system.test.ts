@@ -6,7 +6,8 @@
  * committed.
  *
  * Two rounds of one command: the second is the first that could meet a tree the store has seen.
- * `perf-arms-edit.system.test.ts` runs the whole sequence, in three.
+ * `perf-arms-edit.system.test.ts` runs the whole `ci-c` sequence, in three, for the modify kind only: no system
+ * test runs `ci-c`'s resources and skills surfaces over a created or a deleted file.
  *
  * System-tier: real git, the built vat, warm arms under a cleared environment.
  */

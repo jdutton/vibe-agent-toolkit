@@ -15,6 +15,7 @@
  */
 
 import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -74,14 +75,26 @@ let directory: string;
 /** Every writer process this file started and has not yet seen exit. */
 const running = new Set<ChildProcess>();
 
+/**
+ * Kill every writer still running, and wait until each is gone: a test or a hook that failed before its writers exited
+ * must not leave them running, nor the store they hold open.
+ */
+async function endWriters(): Promise<void> {
+  const started = [...running].filter(({ pid }) => pid !== undefined);
+  running.clear();
+  await Promise.all(started.map(async (child) => {
+    const gone = once(child, 'exit');
+    child.kill('SIGKILL');
+    await gone;
+  }));
+}
+
 beforeEach(() => {
   directory = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-conc-'));
 });
 
-afterEach(() => {
-  // A test that failed before its writers exited must not leave them running.
-  for (const child of running) child.kill('SIGKILL');
-  running.clear();
+afterEach(async () => {
+  await endWriters();
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -468,7 +481,11 @@ function killedWriters(cases: Readonly<Record<string, readonly string[]>>): (nam
     parent = mkdtempSync(safePath.join(normalizedTmpdir(), 'vat-projection-sqlite-killed-'));
     await Promise.all(Object.entries(cases).map(async ([name, args]) => ended.set(name, await runWriterChild(WRITER, mkdirSyncReal(storeOf(name)), args, running))));
   });
-  afterAll(() => { rmSync(parent, { recursive: true, force: true }); });
+  // No `afterEach` runs where the hook above failed, so the group ends its own writers.
+  afterAll(async () => {
+    await endWriters();
+    rmSync(parent, { recursive: true, force: true });
+  });
   return (name) => {
     const result = ended.get(name);
     if (result === undefined) throw new Error(`no writer was started for ${name}`);

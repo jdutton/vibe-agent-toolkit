@@ -87,7 +87,7 @@ describe('a map on a parse thread', () => {
     expect(await mapped(shared(), [LENGTH, answering(body, head), LENGTH], ['1,2,x'])).toMatchObject([facts('5'), outcome, facts('5')]);
   });
 
-  it('whose pattern backtracks without end is stopped at the time limit: the map beside it has its rows, and no later pool its thread', async () => {
+  it('whose pattern backtracks without end is stopped at the time limit, and leaves no thread to a later pool, where one that answered does', async () => {
     const started: Worker[] = [];
     const starts = (worker: Worker): void => { started.push(worker); };
     const run = async (sources: readonly string[]): Promise<MapOutcome[]> => {
@@ -104,11 +104,10 @@ describe('a map on a parse thread', () => {
     process.on('worker', starts);
     try {
       expect(await run([LENGTH])).toStrictEqual([facts('61')]);
-      // The first pool left its thread, for it answered. The two maps are run as one, then each alone, so the search ends two.
-      expect(await run([LENGTH, search])).toStrictEqual([facts('61'), refused('The map ran longer than 0.3 s')]);
-      expect(started.map(({ threadId }) => threadId)).toStrictEqual([-1, -1]);
+      expect(await run([search])).toStrictEqual([refused('The map ran longer than 0.3 s')]);
+      expect([started.length, started.map(({ threadId }) => threadId)]).toStrictEqual([1, [-1]]);
       expect(await run([LENGTH])).toStrictEqual([facts('61')]);
-      expect(started).toHaveLength(3);
+      expect(started).toHaveLength(2);
     } finally {
       process.off('worker', starts);
     }
@@ -133,7 +132,8 @@ describe('a map on a parse thread', () => {
   });
 
   it('that never returns as it loads is refused', async () => {
-    expect(await described(stopping(), `for (;;); ${LENGTH}`)).toMatchObject({ ok: false, refusal: { code: 'CONFIG_INVALID', message: `${ENTRY}: It could not be loaded: it ran longer than 0.3 s` } });
+    // Nothing that is well has to finish in the time.
+    expect(await described(tight({ timeMs: 50 }), `for (;;); ${LENGTH}`)).toMatchObject({ ok: false, refusal: { code: 'CONFIG_INVALID', message: `${ENTRY}: It could not be loaded: it ran longer than 0.05 s` } });
   });
 
   it('waits for TypeScript to compile it, and names that when it does not load', async () => {

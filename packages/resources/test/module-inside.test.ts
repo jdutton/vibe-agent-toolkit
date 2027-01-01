@@ -6,7 +6,7 @@ import type { InsideScript } from '../src/modules/inside-context.js';
 import { DEFAULT_PARSE_LIMITS } from '../src/parse-limits.js';
 import { readDataTree } from '../src/projection/data-extractor.js';
 
-import { BUFFER_MAX, CAPS, defining, ENTRY_FILE, FULL, type Here, mapHere, openHere, PRINTED_MAX, seenBy, TEXT_MAX, WORDS_MAX } from './helpers/inside-here.js';
+import { BUFFER_MAX, CAPS, defining, ENTRY_FILE, FULL, type Here, mapHere, openHere, PARAMETERS, PRINTED_MAX, seenBy, TEXT_MAX, WORDS_MAX } from './helpers/inside-here.js';
 
 const PLACE = [[ENTRY_FILE, 3, 7]];
 const raise = (thrown: unknown): never => { throw thrown; };
@@ -122,7 +122,8 @@ describe('what a map returns', () => {
     expect(returning(returned)).toStrictEqual({ outcome: 'returned', returned: null });
   });
 
-  it('has null for a table that is no list, and for one that is not declared', () => {
+  it('has null for a table that is no list or is not there, and for one that is not declared', () => {
+    expect(returning({})).toStrictEqual({ outcome: 'returned', returned: { answers: null } });
     expect(returning({ answers: { length: 1 }, SECRET: [1] })).toStrictEqual({ outcome: 'returned', returned: { answers: null, SECRET: null } });
   });
 
@@ -158,14 +159,14 @@ describe('what a map returns', () => {
 
 describe('the file a map is given', () => {
   interface Given {
-    readonly kind: string; readonly text: string; readonly binary: boolean; readonly parameters: object;
+    readonly kind: string; readonly text: string; readonly binary: boolean; readonly parameters: typeof PARAMETERS;
     readonly bounded: (text: unknown, max: unknown) => object;
     readonly positionAt: (offset: unknown) => object;
   }
   const given = (of: (file: Given) => unknown, text = 'abc', host = {}): unknown => seenBy(of as (file: never) => unknown, (inside) => inside.raw(text, true, CAPS), host);
 
   it('has its text, its kind and the parameters, all frozen', () => {
-    expect(given((file) => [file.kind, file.text, file.binary, Object.isFrozen(file), Object.isFrozen(file.parameters)])).toStrictEqual(['raw', 'abc', true, true, true]);
+    expect(given((file) => [file.kind, file.text, file.binary, file.parameters, [file, file.parameters, file.parameters.most].map((each) => Object.isFrozen(each))])).toStrictEqual(['raw', 'abc', true, PARAMETERS, [true, true, true]]);
   });
 
   it('bounds a text, never through a character', () => {
@@ -245,6 +246,7 @@ describe('a script', () => {
     const { inside, late } = mapHere(() => raise(new TheirError()));
     expect(late(new TheirError())).toMatchObject({ isError: false });
     expect(JSON.parse(inside.script(script, '', CAPS))).toStrictEqual({ outcome: 'threw', isError: true, words: 'TheirError: of the parser', frames: [['typescript', 1, 2]] });
+    expect(late(new TheirError())).toMatchObject({ isError: true });
   });
 });
 
@@ -399,7 +401,8 @@ describe('a buffer', () => {
 
 describe('a full stack met while a program is read', () => {
   it('is no fault of the JSON file that was being parsed', () => {
-    const here: Here = openHere({ 'a.json': '{}', [ENTRY_FILE]: { ...defining(() => raise(new RangeError(FULL))), imports: { './a.json': 'a.json' } } });
+    const deep = 200_000;
+    const here: Here = openHere({ 'a.json': `${'['.repeat(deep)}${']'.repeat(deep)}`, [ENTRY_FILE]: { ...defining({ map: () => null }), imports: { './a.json': 'a.json' } } });
     expect(here.raw()).toStrictEqual({ outcome: 'over-stack' });
   });
 });

@@ -8,17 +8,18 @@ import type { ErrorsOfContext } from '../../src/modules/error-frames.js';
 import { type ContextHost, type Inside, insideContext, type InsideDeclared, type InsideMapped, type InsideProgram, type InsideStop, type ReturnCaps } from '../../src/modules/inside-context.js';
 import { AUTHORING_SPECIFIER } from '../../src/modules/program.js';
 import { FENCE_KINDS } from '../../src/modules/read-tree.js';
-import { saysStackIsFull } from '../../src/parse-limits.js';
+import { overflowMessage, saysStackIsFull } from '../../src/parse-limits.js';
 import { NODE_TYPES } from '../../src/projection/data-tree.js';
 
 export const ENTRY_FILE = 'rule.ts';
-/** What the stand-in engine says of a full stack. */
-export const FULL = 'the stack is full';
+/** What this engine says of a full stack. */
+export const FULL = overflowMessage();
 export const WORDS_MAX = 100;
 export const PRINTED_MAX = 100;
 export const BUFFER_MAX = 64;
 export const TEXT_MAX = 8;
 export const DECLARATION_DEPTH = 3;
+export const PARAMETERS = { most: { words: 3 } };
 export const CAPS: ReturnCaps = { outputRows: 4, outputBytes: 1000 };
 
 type Getters = Record<string, () => unknown>;
@@ -91,7 +92,7 @@ export function openHere(files: Files, host: Partial<ContextHost> = {}, change: 
       : { kind: 'code', path, dependencies: Object.entries({ [AUTHORING_SPECIFIER]: null, ...file.imports }), exports: file.exports ?? [] })),
     tables: { answers: ['value'] },
     textMax: TEXT_MAX,
-    parameters: {},
+    parameters: PARAMETERS,
     ...change,
   };
   inside.open(JSON.stringify(program));

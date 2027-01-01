@@ -31,6 +31,8 @@ interface World {
   readonly unreadable: readonly string[];
   /** A name that ends git's whole answer about what is ignored. */
   readonly poison: string | undefined;
+  /** Whether the disk takes either case of a name for one file. */
+  readonly folds: boolean;
 }
 
 const held = vi.hoisted(() => ({ world: {} as World, known: [] as { clear(): void }[], asked: [] as string[][], listed: [] as string[] }));
@@ -77,8 +79,8 @@ vi.mock('../src/io/git/git-root.js', async (original) => ({
 vi.mock('../src/errors/fs-fault.js', async (original) => ({ ...await original<object>(), isFsFaultError: (error: unknown) => (error as { code?: unknown }).code === 'FS_FAULT' }));
 vi.mock('../src/io/git/git-case-collision.js', async (original) => ({
   ...await original<object>(),
-  // This disk takes either case for one file, so what it numbers files by is their name in lower case.
-  lstatIdentity: (path: string) => ({ dev: 1n, ino: BigInt(`0x${Buffer.from(path.toLowerCase()).toString('hex')}`) }),
+  // A disk that takes either case for one file numbers files by their name in lower case.
+  lstatIdentity: (path: string) => ({ dev: 1n, ino: BigInt(`0x${Buffer.from(held.world.folds ? path.toLowerCase() : path).toString('hex')}`) }),
 }));
 vi.mock('../src/io/git/git-utils.js', async (original) => ({
   ...await original<object>(),
@@ -102,7 +104,7 @@ vi.mock('../src/io/git/git-run.js', async (original) => ({
 /** The project: a repository that tracks a document, ignores `dist`, and has one file nobody committed. */
 const OWN: Repository = { files: { 'docs/a.md': 'file', 'new.md': 'untracked', 'docs/to-a.md': 'link' }, ignored: ['dist', 'docs/to-hidden.md'] };
 function given(change: Partial<World>, own: Repository = OWN): void {
-  held.world = { links: {}, others: [], gone: [], unreadable: [], poison: undefined, ...change, repositories: { [PROJECT]: own, ...change.repositories } };
+  held.world = { links: {}, others: [], gone: [], unreadable: [], poison: undefined, folds: false, ...change, repositories: { [PROJECT]: own, ...change.repositories } };
 }
 beforeEach(() => {
   for (const each of held.known) each.clear();
@@ -123,6 +125,8 @@ describe('a path with no link on the way', () => {
 
   it('ships when a document names it, if git tracks it or it is a new file of the project', () => {
     expect(askedOf(['project/docs/a.md', 'project/new.md'], 'document')).toStrictEqual([ships('project/docs/a.md'), ships('project/new.md')]);
+    // Of a project in a folder of its repository, a new file beside that folder is not.
+    expect(ask('project/new.md', 'document', at('project/docs'))).toMatchObject({ why: 'untracked' });
   });
 
   it('is refused to a document that names an ignored one', () => {
@@ -145,9 +149,13 @@ describe('a path with no link on the way', () => {
     expect(held.listed).toStrictEqual([]);
   });
 
-  it('ships by the name the disk takes for a tracked file, in any case', () => {
-    given({ others: [at('project/docs/A.md')] });
-    expect(ask('project/docs/A.md', 'document')).toStrictEqual(ships('project/docs/A.md'));
+  it('ships in any case of its name where the disk takes that for the tracked file, and not where it is another file', () => {
+    const own: Repository = { files: { 'dist/a.md': 'file' }, ignored: ['dist'] };
+    given({ others: [at('project/dist/A.md')], folds: true }, own);
+    expect(ask('project/dist/A.md', 'document')).toStrictEqual(ships('project/dist/A.md'));
+    for (const each of held.known) each.clear();
+    given({ others: [at('project/dist/A.md')] }, own);
+    expect(ask('project/dist/A.md', 'document')).toMatchObject({ why: 'ignored' });
   });
 
   it.each<readonly [string, string, string]>([['its links are no path to follow', 'refused.md', 'outside'], ['the system will not show it', 'locked.md', 'unreadable']])('is refused when %s', (_what, name, why) => {
@@ -189,10 +197,18 @@ describe('a path through a link', () => {
     expect(ask('project/to-drafts', 'source')).toMatchObject({ why: 'untracked', leadsTo: at('project/drafts'), askGitIn: PROJECT });
   });
 
-  it('is judged as if it were none when the project was opened through it', () => {
+  it("is refused when a link on the way is git's own, wherever it leads", () => {
+    given({ links: { [at('project/docs/to-a.md')]: at('project/.git/current'), [at('project/.git/current')]: at('project/docs/a.md') } });
+    expect(ask('project/docs/to-a.md')).toMatchObject({ why: 'git' });
+    expect(ask('project/.git/current')).toMatchObject({ why: 'git' });
+  });
+
+  it('is judged as if it were none when it is another name of the project', () => {
     given({ links: { [at('by-name')]: PROJECT }, others: [at('project/dist/out.js')] });
     expect(ask('by-name/dist/out.js', 'config', at('by-name'))).toStrictEqual(ships('by-name/dist/out.js'));
     expect(ask('by-name/dist/out.js', 'document', at('by-name'))).toMatchObject({ why: 'ignored' });
+    // So is the other name of a project opened by its own.
+    expect(ask('by-name/dist/out.js')).toStrictEqual(ships('by-name/dist/out.js'));
   });
 
   it('is refused between plain folders once it leaves the project', () => {
@@ -312,8 +328,8 @@ describe('what is said of a refusal', () => {
 });
 
 describe('what is said of many refused files', () => {
-  const through = (namedBy: ShippingNamer, count: number): { path: string; refusal: ShippingRefusal }[] =>
-    Array.from({ length: count }, (_, index) => ({ path: at(`project/shared/${String(index)}.md`), refusal: { why: 'ignored', namedBy, link: at('project/shared'), isLinkAbove: true } }));
+  const through = (namedBy: ShippingNamer, count: number, folder = 'shared'): { path: string; refusal: ShippingRefusal }[] =>
+    Array.from({ length: count }, (_, index) => ({ path: at(`project/${folder}/${String(index)}.md`), refusal: { why: 'ignored', namedBy, link: at(`project/${folder}`), isLinkAbove: true } }));
 
   it('is one finding for a folder of git\'s own, by the folder', () => {
     const files = ['config', 'objects/aa'].map((name) => ({ path: at(`project/skill/.git/${name}`), refusal: { why: 'git', namedBy: 'plugin' } as const }));
@@ -325,6 +341,7 @@ describe('what is said of many refused files', () => {
   it('is one finding for more than five that a pattern finds through one link, and one each for five', () => {
     expect(shippingFindings(through('pattern', 5), PROJECT)).toHaveLength(5);
     expect(shippingFindings(through('pattern', 6), PROJECT)).toMatchObject([{ path: at('project/shared/0.md'), text: expect.stringMatching(/The same goes for 5 more files through the link shared\.$/u) as string }]);
+    expect(shippingFindings([...through('pattern', 6), ...through('pattern', 6, 'other')], PROJECT)).toMatchObject([{ path: at('project/shared/0.md') }, { path: at('project/other/0.md') }]);
   });
 
   it('is one finding each for files the config names one by one', () => {
