@@ -1,9 +1,14 @@
 /**
- * The one read of a markdown file the compiler makes, and the parse of what it read.
+ * The one read of a markdown file the compiler makes, and the parse of what it read. What is compiled ships, so a command
+ * or the transformer reads by {@link documentsThatShip}; the editor's support, which writes nothing, by {@link readMarkdownResource}.
  */
 
 import { quotableParserError } from '@vibe-agent-toolkit/resources';
-import { openForReadingSync } from '@vibe-agent-toolkit/utils/io';
+import { safePath } from '@vibe-agent-toolkit/utils';
+import { shippingRefusalText, type ShippingQuestion, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
+import { findProjectRoot, openForReadingSync } from '@vibe-agent-toolkit/utils/io';
+
+import { packageAround } from '../transformer/path-resolver.js';
 
 import { toMarkdownResource } from './markdown-parser.js';
 import type { MarkdownResource } from './types.js';
@@ -34,4 +39,34 @@ export function readMarkdownResource(path: string): { readonly resource: Markdow
   } catch (error) {
     throw quotableParserError(error, path);
   }
+}
+
+/** A document to compile: where it is as named, and its text, parsed. */
+export interface NamedDocument {
+  readonly path: string;
+  /** @throws for one that may not ship, saying why and what to do; and as {@link readMarkdownResource} does */
+  readonly read: () => MarkdownResource;
+}
+
+/**
+ * Each document at `paths`, to be read as the file its links lead to, where that may ship.
+ *
+ * @param folder - The input folder, or the importing file's: its project is the nearest folder above with a VAT config,
+ *   else its repository, else its package
+ * @param namedBy - A command's pattern, or an import, which names a file as a config does
+ * @param subject - What a refusal says its words of
+ */
+export function documentsThatShip(paths: readonly string[], folder: string, namedBy: ShippingQuestion['namedBy'], subject: string): NamedDocument[] {
+  const at = safePath.resolve(folder);
+  const projectRoot = findProjectRoot(at) ?? packageAround(at) ?? at;
+  const answers = whetherEachShips(paths, { projectRoot, namedBy });
+  return paths.map((path, nth) => ({
+    path,
+    read: () => {
+      const answer = answers[nth];
+      if (answer === undefined) throw new TypeError(`No answer for ${path}`);
+      if ('why' in answer) throw new Error(`${subject} ${shippingRefusalText(answer, projectRoot)}`);
+      return readMarkdownResource(answer.from).resource;
+    },
+  }));
 }

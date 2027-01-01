@@ -138,7 +138,25 @@ own. Where the project holds a submodule, the submodule is asked. A document's l
 
 What this does not see: a hard link, a folder swapped between the question and the copy, a git folder kept under another name
 (`git init --separate-git-dir`), and an ignored file where no repository says so. `validate` and `audit` do not look inside a
-plugin's folder; its build does. The resource compiler does not ask yet: [known defects](../contributing/known-defects.md).
+plugin's folder; its build does.
+
+**What else asks:**
+
+- **The resource compiler:** `compile`, `generate-types` and the transformer, of each document. A refused one fails the
+  command or the import. A pattern's documents, or an import's, ship where no link leads to them, ignored or not. The
+  editor's plugin reads through links: it writes nothing.
+- **`vat skills package`,** of the `SKILL.md` and of each document it links to, before it says what it found in them.
+- **Every message that a file does not parse,** once the parse has failed (`quotableParserError` and `quotableFrontmatterError` in
+  [`parser-error.ts`](../../packages/resources/src/parser-error.ts)). Of a file that a link leads to and that may not ship, it
+  says what is wrong, and where if the parser gives the place, and quotes nothing. `vat audit` and `vat inventory` ship nothing, so they read a skill no config
+  declares, and a plugin's own files, through links and refuse none; what parsed, such as a name, is reported as it is.
+- **`vat claude org skills`,** of each file of the folder it uploads, as if a document named it: an ignored file is refused,
+  though a config's `files:` names it, since an upload reads no config. A folder ignored as a whole, such as `dist/skills/<name>`,
+  is sent as it is. `SKILL.md` is judged as the builds judge it.
+- **`vat claude plugin build`,** of the `package.json` it takes a version from.
+
+`copyResources` does not ask: it follows no link out of its source folder, which is most often a build's own ignored output.
+Its `exclude` leaves out a link that leads to an excluded file.
 
 Skill sources from npm, a URL or a workspace refuse every link, and a published tree keeps links as links.
 

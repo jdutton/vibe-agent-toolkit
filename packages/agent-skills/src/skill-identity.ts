@@ -54,7 +54,7 @@ export async function readDeclaredSkillName(skillMdPath: string, route: ParseRou
  * exactly how one lane starts answering differently from another.
  */
 export async function declaredSkillNameIn(input: ParsableContent, route: ParseRoute): Promise<string | undefined> {
-  const parsed = await parseFrontmatter(input, route);
+  const parsed = await parseFrontmatter(input, route, undefined);
   if (!parsed.success) {
     // Refused for this run is not "declares no name": thrown, never a fallback.
     if (isPerRunParseRefusal(parsed.cause)) throw parsed.cause;

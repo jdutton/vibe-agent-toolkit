@@ -100,6 +100,7 @@ const IO_EXPORTS = [
   'fsBoundary',
   'homeDirectory',
   'isInsideByIdentity',
+  'isLinkAt',
   'isLinkChainRefusedError',
   'isParkedTreeEntry',
   'isTreeChangeResidue',

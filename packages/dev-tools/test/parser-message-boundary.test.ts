@@ -185,7 +185,7 @@ const SITES: ReadonlyMap<string, ReviewedSite> = new Map([
   ['packages/resource-compiler/src/compiler/markdown-parser.ts', { count: 1, reason: 'parses a text: `readMarkdownResource` has the path and the helper' }],
   ['packages/resources/src/external-link-cache.ts', { count: 1, reason: "VAT's own cache file; a syntax error is an answer, not a message" }],
   ['packages/resources/src/frontmatter-editor.ts', { count: 1, reason: '`openFrontmatter`, whose callers this test looks at' }],
-  ['packages/resources/src/frontmatter-source.ts', { count: 1, reason: 'kept as `frontmatterError`, which the parse dispatcher rewrites for a listed file' }],
+  ['packages/resources/src/frontmatter-source.ts', { count: 1, reason: 'kept as `frontmatterError`, which the parse dispatcher rewrites for a listed file, and `quotableFrontmatterError` for a linked one' }],
   ['packages/resources/src/link-auth/expand-macro.ts', { count: 1, reason: 'an asset this package ships' }],
   ['packages/resources/src/modules/compile.ts', { count: 1, reason: 'the source map TypeScript has just made' }],
   ['packages/resources/src/modules/inside-context.ts', { count: 3, reason: 'texts VAT wrote for the context of a map' }],

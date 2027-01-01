@@ -75,7 +75,7 @@ export interface DetectorOutput {
  * "declares nothing", and the caller names the file unchecked.
  */
 export async function detectorFrontmatter(input: ParsableContent, route: ParseRoute): Promise<Record<string, unknown> | undefined> {
-  const parsed = await parseFrontmatter(input, route);
+  const parsed = await parseFrontmatter(input, route, undefined);
   if (parsed.success) return parsed.frontmatter;
   if (isPerRunParseRefusal(parsed.cause)) throw parsed.cause;
   return undefined;

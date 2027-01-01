@@ -24,7 +24,7 @@
  *     untracked skill directory — content the author kept out of the repo, and which
  *     `vat skills build` never discovers — was packaged into the published bundle.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 
 import { countBySeverity } from '@vibe-agent-toolkit/schema';
 import { safePath } from '@vibe-agent-toolkit/utils';
@@ -626,5 +626,20 @@ describe('plugin build — never-package defaults and the exclude knob (integrat
     const row = results[0]?.plugins[0];
     expect(row?.symlinksCopied).toEqual(['hooks/alias.json']);
     expect(row?.treeFilesCopied).toBe(2);
+  });
+
+  it.skipIf(!symlinkCapability())('takes no version from a package.json that is a link to a file git ignores', async () => {
+    const cap = symlinkCapability();
+    if (!cap) throw new Error('gated by skipIf');
+    tempDir = createTestTempDir('vat-plugin-private-version-');
+    writeGuidedFixture(tempDir);
+    writeTestFile(safePath.join(tempDir, '.gitignore'), 'dist/\nhidden/\n');
+    mkdirSyncReal(safePath.join(tempDir, 'hidden'));
+    writeTestFile(safePath.join(tempDir, 'hidden/package.json'), '{"version":"made-up-secret"}');
+    rmSync(safePath.join(tempDir, 'package.json'));
+    createSymlink(cap, 'hidden/package.json', safePath.join(tempDir, 'package.json'), 'file');
+    commitTestFixture(tempDir);
+
+    await expect(runClaudePluginBuild(tempDir, { logger: silentLogger, runOutputs: [] })).rejects.toThrow(/package\.json is reached by a symbolic link that leads to hidden\/package\.json, a file git ignores/);
   });
 });

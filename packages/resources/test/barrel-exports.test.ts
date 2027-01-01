@@ -384,6 +384,7 @@ const BARREL_EXPORTS = [
   'projectionStoreDirectoryName',
   'queryableRelationNames',
   'queryableRelationSpecs',
+  'quotableFrontmatterError',
   'quotableParserError',
   'quoteIdentifier',
   'reachOf',

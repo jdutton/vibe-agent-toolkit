@@ -49,13 +49,14 @@ export function manyLinks(count: number): string {
 
 /**
  * Limits tight enough for a test to breach quickly, loose enough for a normal
- * document. The heap is NOT
- * tight: these pools run in the test runner's own process, where a thread that
+ * document. The clock is NOT tight: how long a document takes is the machine's to say, so one meant to
+ * meet the stack or a cap would meet a short clock first on a slow machine. A test of the clock names a
+ * short one itself ({@link SHORT_CLOCK}). Nor is the heap: these pools run in the test runner's own process, where a thread that
  * reaches V8's ceiling can abort it. A test of the heap names a small bound
  * itself, in a child process (`test/system/parse-pool-child.ts`).
  */
 export const TIGHT_LIMITS: ParseLimits = {
-  timeMs: 2000,
+  timeMs: 10 * 60_000,
   // The tight limits tighten what a document can breach; how long a thread takes to load its parser is not the document's.
   loadMs: DEFAULT_PARSE_LIMITS.loadMs,
   heapMb: 512,
@@ -65,6 +66,9 @@ export const TIGHT_LIMITS: ParseLimits = {
   outputDepth: 1000,
   inputBytes: 8 * 1024 * 1024,
 };
+
+/** A wall clock for a document that takes many times longer on any machine, such as {@link deeplyNestedList}. */
+export const SHORT_CLOCK = { timeMs: 2000 } as const;
 
 /**
  * Register a suite's pool lifecycle: every pool the returned factory opens is

@@ -92,7 +92,7 @@ export function createTransformer(
             }
 
             // Generate the replacement const declaration
-            const replacement = generateModuleReplacement(importInfo, resolvedPath);
+            const replacement = generateModuleReplacement(importInfo, resolvedPath, sourceFile.fileName);
             return replaceImportWithConst(node, replacement);
           }
         }

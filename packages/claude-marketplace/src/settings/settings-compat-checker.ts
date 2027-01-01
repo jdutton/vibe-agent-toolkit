@@ -86,7 +86,7 @@ async function parseSkillFrontmatter(
     return { reason: reasonOf(error) };
   }
 
-  const parsed = await parseFrontmatter(read, { dispatcher });
+  const parsed = await parseFrontmatter(read, { dispatcher }, skillPath);
   if (!parsed.success) return { reason: parseRefusedEntryFor(skillPath, parsed.cause)?.reason ?? parsed.error };
   const fields = parsed.frontmatter;
 

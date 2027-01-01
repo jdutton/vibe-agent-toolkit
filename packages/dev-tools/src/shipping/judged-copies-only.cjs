@@ -20,13 +20,14 @@
 
 /** Where a file VAT ships is copied. Not where one is installed, staged for a test, or sent to an organization. */
 const SHIPPING_FILES = {
-  files: ['packages/agent-skills/src/**/*.ts', 'packages/cli/src/commands/claude/**/*.ts', 'packages/cli/src/commands/skills/**/*.ts', 'packages/cli/src/commands/build.ts', 'packages/cli/src/utils/**/*.ts'],
+  files: ['packages/agent-skills/src/**/*.ts', 'packages/cli/src/commands/claude/**/*.ts', 'packages/cli/src/commands/skills/**/*.ts', 'packages/cli/src/commands/build.ts', 'packages/cli/src/utils/**/*.ts', 'packages/resource-compiler/src/**/*.ts'],
   ignores: ['packages/agent-skills/src/skill-test/**', 'packages/agent-skills/src/skill-source/**', 'packages/cli/src/commands/claude/org/**', 'packages/cli/src/commands/claude/plugin/install.ts'],
 };
 
 /**
  * The functions that may write: each package's judged copy and its one writer of composed text, the copy of a tree of VAT's
- * own, a report written to the file a user names, and a skill or plugin unpacked or installed on the user's machine.
+ * own, a report written to the file a user names, a skill or plugin unpacked or installed on the user's machine, and what
+ * the resource compiler makes of a document it asked about, or copies of a build's own output.
  */
 const SHIPPING_FUNCTIONS = {
   'packages/agent-skills/src/bundle-copy.ts': ['copyIntoBundle', 'writeComposed'],
@@ -35,6 +36,9 @@ const SHIPPING_FUNCTIONS = {
   'packages/cli/src/utils/install-plan.ts': ['skillCopyChange', 'extractSkillZip'],
   'packages/cli/src/commands/claude/plugin/helpers.ts': ['downloadNpmPackage'],
   'packages/cli/src/commands/skills/source-resolvers.ts': ['extractTarballToTemp'],
+  'packages/resource-compiler/src/compiler/markdown-compiler.ts': ['compileSingleFile'],
+  'packages/resource-compiler/src/cli/generate-types-command.ts': ['processMarkdownFile'],
+  'packages/resource-compiler/src/utils/copy-resources.ts': ['copyResources'],
 };
 
 /** What puts bytes, or a name for them, where they were not. */

@@ -7,9 +7,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { safePath } from '@vibe-agent-toolkit/utils';
+import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
 import { createSymlink, mkdirSyncReal, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
-import { setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
+import { plantFiles, setupSyncTempDirSuite } from '@vibe-agent-toolkit/utils/testing';
 import { describe, it, expect, afterEach, beforeEach, beforeAll, afterAll } from 'vitest';
 
 import { copyResources, createPostBuildScript } from '../../src/utils/copy-resources.js';
@@ -159,6 +159,20 @@ describe('copyResources', () => {
 
     expect(existsSync(safePath.join(targetDir, EXCLUDED_SUBDIR))).toBe(false);
     expect(existsSync(safePath.join(targetDir, SIBLING_SUBDIR, 'note.txt'))).toBe(true);
+  });
+
+  it('leaves out an excluded file or folder under every name a link gives it', async ({ skip }) => {
+    const cap = symlinkCapability() ?? skip();
+    plantFiles(sourceDir, { 'private.md': 'made-up-secret', 'kept/evals/case.md': 'made-up-secret', 'kept/open.md': 'open-text' });
+    createSymlink(cap, 'private.md', safePath.join(sourceDir, 'open.md'), 'file');
+    createSymlink(cap, 'open.md', safePath.join(sourceDir, 'again.md'), 'file');
+    createSymlink(cap, 'kept/evals', safePath.join(sourceDir, 'linked'), 'dir');
+    createSymlink(cap, 'kept/evals/case.md', safePath.join(sourceDir, 'case.md'), 'file');
+    createSymlink(cap, 'kept/open.md', safePath.join(sourceDir, 'other.md'), 'file');
+
+    await copyResources({ sourceDir, targetDir, exclude: ['private.md', 'kept/evals'] });
+
+    expect(new Set(readdirSync(targetDir, { recursive: true, encoding: 'utf8' }).map(toForwardSlash))).toEqual(new Set(['kept', 'kept/open.md', 'other.md']));
   });
 
   it('should wrap copy errors with context', async () => {

@@ -30,6 +30,7 @@ import { copyFileIntoMarketplace, copyTreeIntoMarketplace, writeComposed, writin
 import { readPackageJsonOrAbsent } from '../../../utils/package-json.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
 import { NO_HOME_SETTLED_LISTENER, withRunContext } from '../../../utils/resource-loader.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 import { collectDeclaredEvalSuites, mergeSkillPackagingConfig, pluginLocalSkillConfigEntry } from '../../../utils/skill-packaging-config.js';
 import { runSkillRegistries } from '../../../utils/skill-registries.js';
 import { isWithin } from '../../audit/distributed-tree.js';
@@ -335,8 +336,8 @@ async function buildClaudePluginMarketplaces(
   // Code caches by version instead of "unknown/" when no per-plugin version
   // is supplied.
   // No package.json: the version is omitted. One that is there and cannot be
-  // read is refused by name.
-  const rootPkg = readPackageJsonOrAbsent(safePath.join(configDir, 'package.json'));
+  // read, or that is a link to a file that may not ship, is refused by name.
+  const rootPkg = readPackageJsonOrAbsent(shippedFile({ path: safePath.join(configDir, 'package.json'), projectRoot: configDir, namedBy: 'fixed' }));
   const rootVersion = typeof rootPkg?.['version'] === 'string' ? rootPkg['version'] : undefined;
 
   // Discover available skills from dist/skills/ for pool-to-plugin selectors

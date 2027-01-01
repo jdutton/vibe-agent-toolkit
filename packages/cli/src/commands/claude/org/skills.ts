@@ -15,6 +15,7 @@ import {
   formatBytes,
   hostAddedToSkillZip,
   NEVER_UPLOADED_DIR_NAMES,
+  skillProjectOf,
 } from '@vibe-agent-toolkit/agent-skills';
 import {
   ApiRequestError,
@@ -35,6 +36,7 @@ import { ARCHIVE_REFUSED_CODE, archiveEntryPlace, classifyFsFault, decodeTextCon
 // Type-only: the runtime import stays lazy inside `inspectZipArchive`, so the
 // archive readers are loaded on the one path that parses an archive.
 import type { ArchiveEntry, ArchiveRefusedError, OpenedArchive } from '@vibe-agent-toolkit/utils/archive';
+import { shippingRefusalWords, whetherEachShips } from '@vibe-agent-toolkit/utils/git';
 import { currentDirectory, withTempDir, direntKindFollowingSync, readRegularFile, requireFollowedStatSync, pathPresent, readdirSync } from '@vibe-agent-toolkit/utils/io';
 import { Command } from 'commander';
 
@@ -44,6 +46,7 @@ import { leftoverIssueOf } from '../../../utils/document-writer.js';
 import { requireSkillZipLayout } from '../../../utils/install-plan.js';
 import { formatIssueLines } from '../../../utils/issue-rendering.js';
 import { requireInputPath } from '../../../utils/project-root-policy.js';
+import { shippedFile } from '../../../utils/shipped-input.js';
 import { declaredNameOrRefuse } from '../../skills/skill-discovery.js';
 import { downloadNpmPackage } from '../plugin/helpers.js';
 
@@ -1046,6 +1049,29 @@ export async function collectSkillUploadFiles(skillDir: string): Promise<Collect
 	return collected;
 }
 
+const TAKE_IT_OUT = 'Run `vat skills build` and upload the built skill from `dist/skills`, or take it out of the folder.';
+
+/**
+ * Refuse files of a skill folder that git ignores: the folder holds them, and nobody named them. In a folder that is
+ * ignored as a whole, as a build's output is, git says nothing of one file, and the folder is what was named. `SKILL.md`
+ * is what makes the folder a skill, so it is named with it.
+ *
+ * @throws {CommandRefusalError} `INPUT_UNREADABLE`, naming every such file
+ */
+function refusePrivateFiles(skillDir: string, files: CollectedUploadFiles['files']): void {
+	const asked = files.filter(({ relativePath }) => relativePath.toLowerCase() !== 'skill.md');
+	const [folder, ...answers] = whetherEachShips([skillDir, ...asked.map(({ absolutePath }) => absolutePath)], { projectRoot: skillDir, namedBy: 'document' });
+	if (folder !== undefined && 'why' in folder && folder.why === 'ignored') return;
+	const refused = answers.flatMap((answer, at) => {
+		if ('from' in answer) return [];
+		const { is, remedy } = shippingRefusalWords(answer, skillDir);
+		return [{ name: asked[at]?.relativePath ?? '', why: `${is}. ${answer.why === 'ignored' || answer.why === 'git' ? TAKE_IT_OUT : remedy}` }];
+	});
+	if (refused.length === 0) return;
+	const lines = [...Map.groupBy(refused, ({ why }) => why)].map(([why, alike]) => `Cannot upload ${alike.map(({ name }) => name).join(', ')}: ${why}`);
+	throw new CommandRefusalError('INPUT_UNREADABLE', lines.join('\n'));
+}
+
 /** A skill directory packaged for upload, before any decision about where to send it. */
 interface PreparedUpload {
 	readonly displayTitle: string;
@@ -1098,8 +1124,11 @@ async function prepareSkillUpload(
 ): Promise<PreparedUpload> {
 	const skillMdPath = safePath.join(skillDir, 'SKILL.md');
 	statNamedPath(skillMdPath, skillDir, `SKILL.md not found in ${skillDir}. Is this a built skill directory?`);
+	// A folder that is a link is judged as the builds judge it: by what its SKILL.md leads to.
+	shippedFile({ path: skillMdPath, projectRoot: skillProjectOf(skillMdPath), namedBy: 'fixed' });
 
 	const collected = await collectSkillUploadFiles(skillDir);
+	refusePrivateFiles(skillDir, collected.files);
 	// Each file once: what is checked, weighed and named after is what is sent.
 	const read: { readonly relativePath: string; readonly content: Buffer }[] = [];
 	await forEachInOrder(collected.files, async ({ relativePath, absolutePath }) => {
@@ -1829,7 +1858,12 @@ Description:
 
   A symbolic link is refused rather than followed, whatever it points at: a
   multipart body cannot express one, and reading through it would publish the
-  target's bytes under an in-bundle name.
+  target's bytes under an in-bundle name. A DIRECTORY that is itself a link is
+  refused when it leads to a file git ignores or out of the project.
+
+  A file git ignores is refused (INPUT_UNREADABLE) in a DIRECTORY git does not
+  ignore as a whole, such as a .env beside SKILL.md: nothing but the directory
+  names it. Upload the built skill, which holds only what the build let in.
 
   Before anything is sent, every markdown document in the bundle is run through
   the non-portable reference, non-portable command, and unqualified MCP tool-name
@@ -2087,7 +2121,8 @@ Description:
 
   The same exclusions and the same ${formatBytes(API_SKILL_MAX_UPLOAD_BYTES)} request
   ceiling as \`install\` apply: the eval suite, node_modules/ and .git/ are never
-  uploaded, and a symbolic link is refused rather than followed.
+  uploaded, a symbolic link is refused rather than followed, and so is a file
+  git ignores, unless the whole DIRECTORY is ignored, as a build's output is.
 
   The uploaded files are keyed under the top-level directory named by this
   tree's SKILL.md \`name\`, and that root is printed as the upload runs. The API

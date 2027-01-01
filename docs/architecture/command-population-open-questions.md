@@ -206,11 +206,11 @@ If that is the right model, the other routes are wrong; if it is not, it is.
 `node_modules`, `.git` — plus any declared eval-suite input, resolved inside
 `› collectSkillUploadFiles()` so no caller can obtain a set with the exclusion skipped, as that
 function's docstring states; and every exclusion is reported rather than silent, which is what
-`› CollectedUploadFiles.excluded` exists for. It deliberately does not consult git, and that is
-correct: a skill legitimately ships generated assets git ignores. What is undeclared is the SHAPE — a
-denylist can only exclude what somebody thought of, so a stray `.env` or scratch note at the skill
-root still uploads, where an allowlist (the skill declares what it ships, as npm `files` does) could
-not.
+`› CollectedUploadFiles.excluded` exists for. A file git ignores, such as a stray `.env`, refuses the
+upload, unless the whole folder is ignored, as a build's output is ([what a bundle may
+hold](./skill-packaging.md#what-a-bundle-may-hold)). What is undeclared is the SHAPE: a denylist can
+only exclude what somebody thought of, so a scratch note git does not ignore still uploads, where an
+allowlist (the skill declares what it ships, as npm `files` does) could not.
 
 ### Is the skill link registry meant to be a separate seam?
 

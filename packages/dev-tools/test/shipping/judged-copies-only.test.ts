@@ -10,7 +10,7 @@ import { rule, SHIPPING_FILES, SHIPPING_FUNCTIONS, WRITES } from '../../src/ship
 
 const MARKETPLACE = 'packages/cli/src/commands/claude/marketplace/a.ts';
 const COPIES = 'packages/cli/src/utils/marketplace-io.ts';
-const LINTED = ['packages/agent-skills/src/a.ts', 'packages/cli/src/commands/claude/plugin/a.ts', 'packages/cli/src/commands/skills/a.ts', MARKETPLACE, COPIES, 'packages/cli/src/commands/build.ts', 'packages/cli/src/utils/a.ts'];
+const LINTED = ['packages/agent-skills/src/a.ts', 'packages/cli/src/commands/claude/plugin/a.ts', 'packages/cli/src/commands/skills/a.ts', MARKETPLACE, COPIES, 'packages/cli/src/commands/build.ts', 'packages/cli/src/utils/a.ts', 'packages/resource-compiler/src/a.ts'];
 const EXCLUDED = ['packages/agent-skills/src/skill-test/a.ts', 'packages/agent-skills/src/skill-source/a.ts', 'packages/cli/src/commands/claude/org/a.ts', 'packages/cli/src/commands/claude/plugin/install.ts', 'packages/cli/src/commands/skill/a.ts'];
 
 /** The rule's findings on `code` in `filename`, by message. */
@@ -32,7 +32,7 @@ const NOT_WRITERS = `
   applyTreePlanOrLeftover archiveEntryRefusal assertLocalChain assumeProjectRoot canonicalPath changeDirectory chmod contentAnswer currentDirectory direntKindFollowing direntKindFollowingSync
   disposeTempDir disposeTempDirAfterFailure disposeTempDirSync dynamicImportPath ensureTimingDirectory entryIdentities entryPresentAs entryPresentIn envSnapshot exceedsDecodableLength
   existsSync fileContentHash fillPathSpellings fillRealpaths findConfigFile findNodeWorkspaceRoot findProjectRoot foldsCase followedKind followedKindSync followedRealpath followedRealpathSync
-  followedStat followedStatSync fsBoundary homeDirectory isInsideByIdentity isLinkChainRefusedError isParkedTreeEntry isTreeChangeResidue isUnderRoot isWithinUnder libraryCall listArchive
+  followedStat followedStatSync fsBoundary homeDirectory isInsideByIdentity isLinkAt isLinkChainRefusedError isParkedTreeEntry isTreeChangeResidue isUnderRoot isWithinUnder libraryCall listArchive
   lstat lstatSync makeDirectoryUnder markVatCacheRoot mkdir mkdirSync mkdirSyncReal mkdirSyncRealAs mkdtemp modelCacheDirectory normalizePath normalizeTimingDirectory normalizedTmpdir
   openArchive openForReading openForReadingSync openOnceSync opendirNamesSync operatorEnvironment operatorUserName pathPresent pathSpellingFrom planTreeChanges proveTreeReadable
   readArchiveFile readDecodableBytes readEnv readFile readFileForText readFileSync readOperatorEnv readRegularFile readTextContent readTextContentSync readTimingProcess readdir readdirSync

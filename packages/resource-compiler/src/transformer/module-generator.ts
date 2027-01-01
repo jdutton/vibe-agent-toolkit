@@ -3,9 +3,11 @@
  * Replaces import statements with inline resource objects
  */
 
+import { dirname } from 'node:path';
+
 import ts from 'typescript';
 
-import { readMarkdownResource } from '../compiler/markdown-text.js';
+import { documentsThatShip } from '../compiler/markdown-text.js';
 
 import { resourceToAst, createConstDeclaration } from './ast-helpers.js';
 import type { MarkdownImportInfo } from './import-detector.js';
@@ -15,7 +17,9 @@ import type { MarkdownImportInfo } from './import-detector.js';
  *
  * @param importInfo - Information about the markdown import
  * @param resolvedPath - Absolute path to the markdown file
+ * @param containingFile - Absolute path of the file doing the import
  * @returns Variable statement node replacing the import
+ * @throws When a link leads to a file that may not ship, or the file cannot be read
  *
  * @example
  * ```typescript
@@ -26,12 +30,14 @@ import type { MarkdownImportInfo } from './import-detector.js';
 export function generateModuleReplacement(
   importInfo: MarkdownImportInfo,
   resolvedPath: string,
+  containingFile: string,
 ): ts.VariableStatement {
   // Read and parse the markdown file
-  const { resource } = readMarkdownResource(resolvedPath);
+  const [document] = documentsThatShip([resolvedPath], dirname(containingFile), 'config', `Cannot compile the import of '${importInfo.modulePath}' in ${containingFile}: it`);
+  if (document === undefined) throw new TypeError(`No document for ${resolvedPath}`);
 
   // Convert resource to AST
-  const resourceAst = resourceToAst(resource);
+  const resourceAst = resourceToAst(document.read());
 
   // Create const declaration
   return createConstDeclaration(importInfo.identifier, resourceAst);

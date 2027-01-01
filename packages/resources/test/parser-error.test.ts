@@ -4,14 +4,16 @@
 
 import { inspect } from 'node:util';
 
-import { VatError } from '@vibe-agent-toolkit/utils';
-import { describe, expect, it } from 'vitest';
+import { parseShippedJson, safePath, VatError } from '@vibe-agent-toolkit/utils';
+import { createSymlink, symlinkCapability } from '@vibe-agent-toolkit/utils/io';
+import { plantFiles, tempDirTracker } from '@vibe-agent-toolkit/utils/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 import { keyContent } from '../src/content-key.js';
 import { ParseCache } from '../src/parse-cache.js';
 import { ParseDispatcher } from '../src/parse-dispatcher.js';
-import { quotableParserError } from '../src/parser-error.js';
+import { quotableFrontmatterError, quotableParserError } from '../src/parser-error.js';
 import { decideMarkdown } from '../src/projection/router.js';
 
 import { fakePool } from './parse-pool-fixture.js';
@@ -65,5 +67,59 @@ describe('frontmatter that does not parse', () => {
 
     expect(frontmatterError).toBeDefined();
     expect(frontmatterError?.includes(TOLD)).toBe(isQuoted);
+  });
+});
+
+const LINKS = symlinkCapability();
+
+describe.skipIf(LINKS === null)('of a file a link leads to that is outside the project', () => {
+  const scratch = tempDirTracker('parser-error-');
+  const json = (text: string) => (): unknown => parseShippedJson(text, 'claude-refuses-a-mark');
+  const yaml = (text: string) => (): unknown => parse(text);
+  const why = '; a link leads to this file, which may not ship, so none of its text is quoted';
+  let project = '';
+
+  beforeAll(() => {
+    const root = scratch.create();
+    project = safePath.join(root, 'project');
+    plantFiles(root, { 'project/vibe-agent-toolkit.config.yaml': '{}\n', 'project/own.json': '', 'outside/plugin.json': '' });
+    if (LINKS === null) return;
+    createSymlink(LINKS, safePath.join(root, 'outside/plugin.json'), safePath.join(project, 'plugin.json'), 'file');
+    createSymlink(LINKS, safePath.join(root, 'outside'), safePath.join(project, 'folder'), 'dir');
+    createSymlink(LINKS, safePath.join(project, 'own.json'), safePath.join(project, 'alias.json'), 'file');
+  });
+  afterAll(() => { scratch.cleanupAll(); });
+
+  it.each([
+    ['Unexpected token', json(`{\n"a": ${TOLD}}`)],
+    ["Expected ',' or '}' after property value at line 1, column 9", json(`{"a": 1 "${TOLD}"}`)],
+    ['Unterminated string at line 1, column 20', json(`{"a": "${TOLD}`.slice(0, 19))],
+    ['Unexpected end of JSON input', json('{"a":')],
+    ['Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1', yaml(`a: [${TOLD}\nb: 1`)],
+    ['Block scalar header includes extra characters at line 1, column 5', yaml(`a: |${TOLD}`)],
+    ['Missing closing "quote at line 1, column 18', yaml(`a: "${TOLD}`)],
+    ['Map keys must be unique at line 2, column 1', yaml(`${TOLD}: 1\n${TOLD}: 2`)],
+    ['it does not parse at line 1, column 5', yaml(`a: "\\${TOLD}"`)],
+    ['it does not parse', yaml(`a: *${TOLD}`)],
+  ])('says: %s', (said, run) => {
+    for (const path of ['plugin.json', 'folder/plugin.json']) {
+      const quotable = quotableParserError(thrownBy(run), safePath.join(project, path));
+
+      expect(quotable.message).toBe(`${said}${why}`);
+      expect(inspect(quotable, { depth: null, showHidden: true })).not.toContain(TOLD.slice(0, 5));
+    }
+  });
+
+  it('is quoted where the file is the project\'s own, by its name or through a link', () => {
+    const error = thrownBy(json(`{"a": ${TOLD}}`));
+    for (const path of ['own.json', 'alias.json']) expect(quotableParserError(error, safePath.join(project, path))).toBe(error);
+  });
+
+  it('is not quoted in an error kept as data', () => {
+    const { message } = thrownBy(yaml(`a: |${TOLD}`)) as Error;
+
+    expect(quotableFrontmatterError(message, safePath.join(project, 'plugin.json'))).toBe(`Block scalar header includes extra characters at line 1, column 5${why}`);
+    expect(quotableFrontmatterError(message, safePath.join(project, 'own.json'))).toBe(message);
+    expect(quotableFrontmatterError(message, undefined)).toBe(message);
   });
 });

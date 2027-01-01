@@ -6,8 +6,8 @@
 import { dirname } from 'node:path';
 
 import { ExitCode } from '@vibe-agent-toolkit/schema';
-import { safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
-import { mkdirSyncReal, followedKindSync, copyTree } from '@vibe-agent-toolkit/utils/io';
+import { linkResolutionFault, safePath, toForwardSlash } from '@vibe-agent-toolkit/utils';
+import { mkdirSyncReal, followedKindSync, copyTree, realpathNativeSync } from '@vibe-agent-toolkit/utils/io';
 
 export interface CopyResourcesOptions {
   /** Source directory containing generated resources, e.g. 'generated' or 'generated/resources'. */
@@ -22,7 +22,8 @@ export interface CopyResourcesOptions {
   /**
    * Paths relative to sourceDir to leave out of the copy, along with everything
    * under them. Example: ['resources/skills/evals'] to keep eval fixtures — test
-   * input, not distributed skill content — out of the published package.
+   * input, not distributed skill content — out of the published package. A link
+   * that leads to one of them is left out too, whatever its name.
    */
   exclude?: string[];
 }
@@ -33,13 +34,31 @@ function isExcludedPath(relativePath: string, exclude: readonly string[]): boole
   return normalized !== '' && exclude.some((entry) => normalized === entry || normalized.startsWith(`${entry}/`));
 }
 
+/** The path relative to `root`, a real folder, of what is at `relative` in it, with every link followed. */
+function leadsTo(root: string, relative: string): string {
+  try {
+    return safePath.relative(root, realpathNativeSync(safePath.join(root, relative), root));
+  } catch (error) {
+    // A link to nothing, or one the system will not follow: the copy meets it next and says so. Anything else is thrown.
+    linkResolutionFault(error);
+    return relative;
+  }
+}
+
+/** What the copy takes: nothing `exclude` names, by its own path or by where a link leads. */
+function keptBy(exclude: readonly string[], sourceDir: string): (relative: string) => boolean {
+  const root = realpathNativeSync(sourceDir, sourceDir);
+  return (relative) => !isExcludedPath(relative, exclude) && !isExcludedPath(leadsTo(root, relative), exclude);
+}
+
 /**
  * Copy generated resources to dist directory (cross-platform).
  *
  * The copy goes INTO `targetDir` and never removes anything: a file the source holds is
  * written over, anything else already there stays. VAT does not delete what it cannot prove
  * it made, and the target is the adopter's. A link in the source is copied as what it points
- * at, inside the source only; a named pipe or device is refused, never waited on.
+ * at, inside the source only, so git is not asked about it: the source is what the caller
+ * ships, and is itself most often ignored. A named pipe or device is refused, never waited on.
  *
  * @example
  * ```typescript
@@ -73,7 +92,7 @@ export async function copyResources(options: CopyResourcesOptions): Promise<void
       links: 'follow-contained',
       // The adopter's build output, written again on every build: what a previous build left is replaced.
       onto: 'merge',
-      ...(exclude.length === 0 ? {} : { filter: (relative: string) => !isExcludedPath(relative, exclude) }),
+      ...(exclude.length === 0 ? {} : { filter: keptBy(exclude, safePath.resolve(sourceDir)) }),
     });
 
     if (verbose) {

@@ -8,6 +8,7 @@ import {
   parseInputRefusal,
   parseRefusal,
   type ParseRoute,
+  quotableFrontmatterError,
   SKILL_TEXT_DECLARATION,
 } from '@vibe-agent-toolkit/resources';
 
@@ -111,11 +112,12 @@ function asParserReads(source: string): string {
  * @param route - Where the parse runs: the run's dispatcher when a run decodes many
  *   blocks, or `{ dispatcher: undefined }` for one read, whose cache miss builds a one-thread pool for this
  *   call. Required, so a caller holding a run's dispatcher cannot forget to pass it
+ * @param path - The file the content is of, which decides whether a refusal may quote it; `undefined` for one that is no file
  * @returns Parsed frontmatter and body, or the refusal
  * @throws `ParserUnavailableError` for a broken install, and anything else the
  *   bounded route throws that is not a per-run refusal of this block
  */
-export function parseFrontmatter(input: ParsableContent, route: ParseRoute): Promise<FrontmatterResult> {
+export function parseFrontmatter(input: ParsableContent, route: ParseRoute, path: string | undefined): Promise<FrontmatterResult> {
   // The whole content is held to the route's input cap, as a file read for a parse is
   // (`readContentForParse`): content past it is refused, never cut down to a block that fits.
   const tooLarge = parseInputRefusal(input.byteLength, route);
@@ -123,8 +125,8 @@ export function parseFrontmatter(input: ParsableContent, route: ParseRoute): Pro
   const { content } = input;
   const { lines, opened, closing } = frontmatterFencesOf(content, SKILL_TEXT_DECLARATION);
 
-  if (!opened) return Promise.resolve(withBody(frontmatterVerdictOf('none', NOTHING_DECODED), ''));
-  if (closing === -1) return Promise.resolve(withBody(frontmatterVerdictOf('unclosed', NOTHING_DECODED), ''));
+  if (!opened) return Promise.resolve(withBody(frontmatterVerdictOf('none', NOTHING_DECODED, path), ''));
+  if (closing === -1) return Promise.resolve(withBody(frontmatterVerdictOf('unclosed', NOTHING_DECODED, path), ''));
 
   const { lineSeparator } = SKILL_TEXT_DECLARATION;
   const source = lines.slice(1, closing).join(lineSeparator);
@@ -135,9 +137,9 @@ export function parseFrontmatter(input: ParsableContent, route: ParseRoute): Pro
   // "no value" by the document's own word, NOT a non-mapping, and no keys. A
   // skill without frontmatter fields is not a skill, so it is refused — saying
   // it is empty, never that it is not a mapping.
-  if (source.trim() === '') return Promise.resolve(withBody(frontmatterVerdictOf('closed', NOTHING_DECODED), body));
+  if (source.trim() === '') return Promise.resolve(withBody(frontmatterVerdictOf('closed', NOTHING_DECODED, path), body));
 
-  return decodeBlock(source, body, input, route);
+  return decodeBlock(source, body, input, route, path);
 }
 
 /**
@@ -160,15 +162,16 @@ export function parseFrontmatter(input: ParsableContent, route: ParseRoute): Pro
  *
  * @param fence - Where the fences are
  * @param decoded - The block's decode; nothing for a document whose fences are not closed
+ * @param path - As {@link parseFrontmatter} takes it
  * @returns The frontmatter, or the refusal
  */
-export function frontmatterVerdictOf(fence: FrontmatterFence, decoded: DecodedFrontmatter): FrontmatterVerdict {
+export function frontmatterVerdictOf(fence: FrontmatterFence, decoded: DecodedFrontmatter, path: string | undefined): FrontmatterVerdict {
   if (fence === 'none') {
     return { success: false, error: 'No frontmatter found - must start at beginning with "---" delimiter', cause: undefined };
   }
   if (fence === 'unclosed') return { success: false, error: 'No closing delimiter found', cause: undefined };
   if (decoded.frontmatterError !== undefined) {
-    return { success: false, error: `Failed to parse YAML frontmatter: ${decoded.frontmatterError}`, cause: undefined };
+    return { success: false, error: `Failed to parse YAML frontmatter: ${quotableFrontmatterError(decoded.frontmatterError, path)}`, cause: undefined };
   }
   if (decoded.frontmatterNotAMapping) {
     return {
@@ -197,9 +200,10 @@ function refused(error: Parameters<typeof parseRefusal>[0]): FrontmatterError {
  * @param body - What follows the closing fence
  * @param from - The read the block was cut from
  * @param route - Where the parse runs
+ * @param path - As {@link parseFrontmatter} takes it
  * @returns The frontmatter, or the refusal
  */
-async function decodeBlock(source: string, body: string, from: ParsableContent, route: ParseRoute): Promise<FrontmatterResult> {
+async function decodeBlock(source: string, body: string, from: ParsableContent, route: ParseRoute, path: string | undefined): Promise<FrontmatterResult> {
   let parsed: Awaited<ReturnType<typeof parseContentCached>>;
   try {
     parsed = await parseContentCached(`---\n${source}\n---\n`, decisionOfText(from), route);
@@ -221,7 +225,7 @@ async function decodeBlock(source: string, body: string, from: ParsableContent, 
     frontmatter: parsed.frontmatter,
     frontmatterError: parsed.frontmatterError,
     frontmatterNotAMapping: parsed.frontmatterNotAMapping === true,
-  });
+  }, path);
   return withBody(verdict, body);
 }
 

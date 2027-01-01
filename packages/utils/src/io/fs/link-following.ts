@@ -28,12 +28,13 @@
 import type { BigIntStats, Stats } from 'node:fs';
 
 import { isPathAbsentError, isUnresolvableLinkError, nativeRealpathNeedsJsWalk } from '../../errors/errno-table.js';
+import { linkResolutionFault } from '../../errors/fs-fault.js';
 import { LinkChainRefusedError } from '../../errors/link-chain-refused.js';
 import { relativeEscapesRoot, safePath, toForwardSlash } from '../../path-core.js';
 import { classifiedAtWalked, resolvedRootSpellingsOf } from '../place/primitives.js';
 import { type RootSpellings, withGivenRoot } from '../place/root-store.js';
 
-import { realpath, realpathSync, stat, statSync } from './primitives.js';
+import { lstatSync, realpath, realpathSync, stat, statSync } from './primitives.js';
 import { walkHostChain, withoutPlaceKindMemo, withPlaceKindMemo, withWalkPlaceKindMemo } from './tree-change/host-chain.js';
 import { HOST_PATH_FLAVOR, type LinkChain, namedPathRoot, type PathFlavor } from './tree-change/link-chain.js';
 
@@ -190,6 +191,17 @@ function walkWithin(path: string, within: string, flavor: PathFlavor): Walked {
 /** The whole chain to `start` (forward-slashed, absolute), ancestors included, from the root it hangs from. */
 function walkWhole(start: string, flavor: PathFlavor): LinkChain {
   return walkHostChain(start, { flavor, root: namedPathRoot(start, flavor), outside: 'follow' }, null);
+}
+
+/** Whether what is at a path is itself a link. Nothing there, or nothing the system will show, is none: who reads it says so. */
+export function isLinkAt(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch (error) {
+    // Throws what is no answer of the system's.
+    linkResolutionFault(error);
+    return false;
+  }
 }
 
 /** The links on the way to a path, where each really stands, and the file or folder it ends at. */

@@ -27,8 +27,25 @@ describe.skipIf(LINKS === null)('a skill file that may not ship from where it is
       'dev/foo/a.md': `# A\n\n${OPEN}\n`,
       'project/.gitignore': 'hidden/\ndist/\n',
       'project/hidden/SKILL.md': `---\nname: [${SECRET}\ndescription: "x\n---\n# Bad\n`,
+      'project/hidden/whole.md': skillText('whole', `[it](${SECRET}.md)`).replace('Use when', SECRET),
+      'project/hidden/bad.json': `{\n  "a": ${SECRET}\n}\n`,
       'project/README.md': 'x\n',
-    }, { 'project/skills/foo': '../../dev/foo', 'project/unparsed/bad/SKILL.md': '../../hidden/SKILL.md' });
+      'project/deny.json': '{"permissions":{"deny":["Bash"]}}',
+      'project/linking/SKILL.md': skillText('linking', '[notes](notes.md)'),
+      'project/allow.json': '{}',
+      'project/plug/.claude-plugin/plugin.json': '{"name":"plug","version":"1.0.0","description":"Made up."}',
+      'project/sound/.claude-plugin/plugin.json': '{"name":"sound","version":"1.0.0","description":"Made up."}',
+      'project/shop/README.md': 'x\n',
+      'project/unnamed/README.md': 'x\n',
+    }, {
+      'project/linking/notes.md': '../hidden/whole.md',
+      'project/plug/skills/broken/SKILL.md': '../../../hidden/SKILL.md',
+      'project/plug/.mcp.json': '../hidden/bad.json',
+      'project/plug/hooks/hooks.json': '../../hidden/bad.json',
+      'project/shop/.claude-plugin/marketplace.json': '../../hidden/bad.json',
+      'project/unnamed/.claude-plugin/plugin.json': '../../hidden/bad.json',
+      'project/sound/skills/foo': '../../../dev/foo',
+      'project/skills/foo': '../../dev/foo', 'project/unparsed/bad/SKILL.md': '../../hidden/SKILL.md' });
     commitTestFixture(safePath.join(temp, 'dev'));
     commitTestFixture(project);
   });
@@ -39,6 +56,36 @@ describe.skipIf(LINKS === null)('a skill file that may not ship from where it is
     const run = await vat(...args);
     expectRefused(run, 1);
     expect(run.said).toContain(IGNORED);
+  });
+
+  // No config declares it. Each file is a link to one git ignores that does not parse.
+  it.each([['audit', 'plug'], ['audit', 'plug', '--compat', '--settings', 'deny.json', '--verbose'], ['inventory', 'plug'], ['audit', 'shop'], ['audit', 'shop', '--compat'], ['inventory', 'shop'], ['audit', 'unnamed', '--compat'], ['inventory', 'unnamed']])('says that a plugin\'s own file does not parse, and quotes none of it: %s %s', async (...args) => {
+    configure(project, '{}');
+    const { said } = await vat(...args);
+    // A parser quotes the start of what it stopped at.
+    expect(said).not.toContain(SECRET.slice(0, 5));
+    expect(said.replaceAll(/\s+/g, ' ')).toMatch(/(?:Unexpected token|at line \d+, column \d+); a link leads to this file, which may not ship, so none of its text is quoted/);
+  });
+
+  it.each([['audit', 'sound'], ['audit', 'sound', '--compat', '--settings', 'allow.json']])('reads a plugin\'s skill that is a link into another repository, and passes it: %s %s', async (...args) => {
+    configure(project, '{}');
+    const run = await vat(...args);
+    expect(run.status, run.said).toBe(0);
+    expect(run.said).toContain('skills/foo/SKILL.md');
+    expect(run.said).not.toContain('LINK_OUTSIDE_PROJECT');
+  });
+
+  it('never prints the text of a document that one it packages links to by a link', async () => {
+    configure(project, '{}');
+    const run = await vat('skills', 'package', 'linking', '--output', 'dist/linking');
+    expectRefused(run, 1);
+    expect(run.said.replaceAll(/\s+/g, ' ')).toMatch(/notes\.md is reached by a symbolic link that leads to \S*hidden\/whole\.md, a file git ignores/);
+  });
+
+  it.each([['audit', 'skills/foo/SKILL.md'], ['skills', 'install', 'skills/foo', '--target', 'claude', '--scope', 'project', '--dry-run']])('reads the documents of a skill whose folder the user names through a link: %s %s', async (...args) => {
+    configure(project, '{}');
+    const run = await vat(...args);
+    expect(run.status, run.said).toBe(0);
   });
 
   it('says of a skill whose folder is a link to use its real path or put the folder there, and either works', async () => {

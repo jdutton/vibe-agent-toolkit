@@ -40,6 +40,7 @@ export {
   followedRealpathSync,
   followedStat,
   followedStatSync,
+  isLinkAt,
   realpathNative,
   realpathNativeSync,
   requireFollowedStat,
