@@ -49,7 +49,7 @@ interface ParsedFrontmatter {
 }
 
 /** The document judged: its bundle-relative path, for the finding, and its absolute one, which says what of it may be quoted. */
-export interface JudgedDocument {
+interface JudgedDocument {
   readonly document: string;
   readonly path: string;
 }
