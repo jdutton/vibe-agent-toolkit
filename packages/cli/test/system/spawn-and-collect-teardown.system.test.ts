@@ -21,7 +21,7 @@
 
 import { afterAll, beforeAll, it, type MockInstance, vi } from 'vitest';
 
-import { cleanupTestTempDir, createTestTempDir, describe, executeCli, expect, fs, join, writeFileTree } from './test-common.js';
+import { cleanupTestTempDir, createTestTempDir, describe, executeCli, expect, fs, join, startedCommandExited, writeFileTree } from './test-common.js';
 import { alive, within } from './test-helpers/live-vat.js';
 
 /** What the teardown said of a command still running, in the order it said it. */
@@ -160,7 +160,7 @@ describe('a command whose output has not ended when its test does says what it h
     expect(await within(20_000, () => fs.existsSync(talked) && fs.existsSync(left) && fs.readFileSync(left, 'utf-8').includes(' '))).toBe(true);
     const [own = Number.NaN, its] = fs.readFileSync(left, 'utf-8').split(' ').map(Number);
     leftPid = its;
-    expect(await within(20_000, () => !alive(own)), 'it exited').toBe(true);
+    expect(await within(20_000, () => startedCommandExited(own)), 'it exited').toBe(true);
   });
 
   it('said each once, with its arguments, its time, whether it had exited and a bounded end of what it printed', () => {

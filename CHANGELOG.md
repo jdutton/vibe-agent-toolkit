@@ -579,8 +579,9 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
     `/io`. It too writes over files already there, but it throws for a link that leads outside
     `src`, which `copyDirectory` followed, and for a pipe or a device.
   - `verifyCaseSensitiveFilename` is removed: use `fillPathSpellings()` and `pathSpellingFrom()`
-    from `/io`. They judge every part of the path, not the file name alone, and answer with `match`
-    (`exact`, `case_mismatch`, `absent` and others) in place of `exists`.
+    from `/io`. They take the referring file too, judge every part of the path below the directory
+    the two share, and answer with `match` (`exact`, `case_mismatch`, `absent` and others) in place
+    of `exists`.
 
 - **The ESLint pack, `@vibe-agent-toolkit/utils/eslint`:**
   - `no-raw-node-path` replaces `no-path-join`, `no-path-resolve` and `no-path-relative`, and
@@ -651,7 +652,9 @@ Only for code that imports VAT's packages. If you only run `vat`, skip to Added.
     `validateKnownMarketplacesRegistry`, or `validatePlugin` of `claude-marketplace`);
     `crawlAndResolveRegistry`, `createProjectRegistry`, `resetPackagingRegistryCache`,
     `computeDirContentHash`, `buildAgentSkill`, `importSkillToAgent`, `INVENTORY_SCHEMA_VERSION` and
-    the link and path entries of `VALIDATION_RULES`; `serializeInventory` and
+    five entries of `VALIDATION_RULES` (`BROKEN_INTERNAL_LINK`, `CIRCULAR_REFERENCE`,
+    `OUTSIDE_PROJECT_BOUNDARY`, `WINDOWS_BACKSLASH_IN_PATH`, `LINKS_TO_NAVIGATION_FILES`);
+    `serializeInventory` and
     `serializeInventoryShallow` (call `serializedInventory(inventory, 'full' | 'shallow')` and
     render it yourself).
   - **Skill test:** `SkillTestExitCode`, `mapErrorToExitCode`, `verdictExitCode` and
