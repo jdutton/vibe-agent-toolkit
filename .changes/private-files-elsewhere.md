@@ -21,8 +21,9 @@
   `.DS_Store` is left out too, and `vat skills install` and `vat claude plugin install` do not install one. A ZIP that holds a
   file named `evals` or `node_modules` is no longer refused: only a folder of that name is.
 - **`copyResources` did not exclude what `exclude` names as `./private.md` or `priv/`.** They are `private.md` and `priv`.
-- **In a package of an npm or Bun workspace that has its own install of VAT, `vat` ran the one at the workspace's root.** It runs
-  the nearest, as `npx` does.
+- **In a package of an npm or Bun workspace that has its own install of VAT, `vat` ran the one at the workspace's root.** It looks
+  from the package up. An `@vibe-agent-toolkit/cli` that a folder above depends on directly still goes before a
+  `vibe-agent-toolkit` in the package.
 - **A link with `%00` in it ended the run with `INTERNAL_ERROR`.** It is reported as a link whose target is not found.
 
 ### Breaking
@@ -30,11 +31,11 @@
 - **The resource compiler refuses a document or an import that a symbolic link leads to, when git ignores the file or it is outside
   the project.** That includes an import from a package pnpm or `npm link` installed. Have your build copy the file into the
   project, and name the copy. In no repository, as in a container, a package beside the importing one compiles where a folder
-  above declares the workspace: `workspaces` in its `package.json`, or a `pnpm-workspace.yaml`.
+  above declares the workspace: `workspaces` in its `package.json`, or `packages` in a `pnpm-workspace.yaml`.
 - **A path through a link that stands in a repository is judged by that repository.** Where your home folder is a repository and
   you reach a project by a link in it, `vat skills package`, the resource compiler and a skill upload refuse the files: they are
   outside that repository. Give the real path.
-- **`findNodeWorkspaceRoot` of `@vibe-agent-toolkit/utils/io` also finds a folder with a `pnpm-workspace.yaml`.**
+- **`findNodeWorkspaceRoot` of `@vibe-agent-toolkit/utils/io` also finds a folder whose `pnpm-workspace.yaml` lists `packages`.**
 - **`@vibe-agent-toolkit/agent-skills` exports `isNeverUploaded(name, isFolder)` in place of `NEVER_UPLOADED_DIR_NAMES`.**
 - **`parseFrontmatter` of `@vibe-agent-toolkit/agent-skills` takes a third argument, the absolute path of the file the text came from,**
   or `undefined` for a text that is no file. It decides what a message may quote.

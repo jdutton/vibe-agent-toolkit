@@ -163,6 +163,8 @@ describe.skipIf(capability === null).each([['without', ''], ['with', 'vibe-agent
 });
 
 const CONFIG = 'vibe-agent-toolkit.config.yaml';
+/** pnpm keeps settings in this file too: with no `packages` it declares no workspace. */
+const PNPM_SETTINGS = 'onlyBuiltDependencies: [esbuild]\n';
 describe.skipIf(capability === null).each([
   ['nowhere', ''], ['at its root', CONFIG], ['in the importing package', `packages/app/${CONFIG}`],
 ])('in a workspace of packages that is in no repository, with a VAT config %s', (where, config) => {
@@ -170,7 +172,7 @@ describe.skipIf(capability === null).each([
   beforeAll(() => {
     const workspace = safePath.join(root, `workspace ${where}`);
     app = safePath.join(workspace, 'packages/app');
-    plantFiles(workspace, { ...(config !== '' && { [config]: '' }), 'package.json': '{"workspaces":["packages/*"]}', 'packages/app/package.json': '{}', 'packages/app/docs/own.md': '# open-text', 'packages/app/node_modules/@w/.keep': '', 'packages/prompts/package.json': '{"name":"@w/prompts"}', 'packages/prompts/core.md': '# open-text' });
+    plantFiles(workspace, { ...(config !== '' && { [config]: '' }), 'package.json': '{"workspaces":["packages/*"]}', 'packages/app/package.json': '{}', 'packages/app/pnpm-workspace.yaml': PNPM_SETTINGS, 'packages/app/docs/own.md': '# open-text', 'packages/app/node_modules/@w/.keep': '', 'packages/prompts/package.json': '{"name":"@w/prompts"}', 'packages/prompts/core.md': '# open-text' });
     if (capability === null) return;
     createSymlink(capability, '../../../prompts', safePath.join(app, 'node_modules/@w/prompts'), 'dir');
     createSymlink(capability, '../../prompts/core.md', safePath.join(app, 'docs/shared.md'), 'file');
@@ -193,7 +195,7 @@ describe.skipIf(capability === null)('in a package in no repository, below a fol
   beforeAll(() => {
     const home = safePath.join(root, 'home');
     project = safePath.join(home, 'project');
-    plantFiles(home, { 'package.json': '{}', 'notes.md': PRIVATE, 'other/package.json': '{}', 'other/o.md': PRIVATE, 'project/package.json': '{}', 'project/docs/own.md': '# open-text' });
+    plantFiles(home, { 'package.json': '{}', 'pnpm-workspace.yaml': PNPM_SETTINGS, 'notes.md': PRIVATE, 'other/package.json': '{}', 'other/o.md': PRIVATE, 'project/package.json': '{}', 'project/docs/own.md': '# open-text' });
     if (capability === null) return;
     createSymlink(capability, '../../notes.md', safePath.join(project, 'docs/beside.md'), 'file');
     createSymlink(capability, '../other', safePath.join(project, 'other'), 'dir');

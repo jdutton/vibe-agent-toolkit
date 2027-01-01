@@ -313,7 +313,7 @@ function main(): void {
   }
   // Priority 4: Check for local install (node_modules)
   else {
-    // The nearest install, as `npx` takes: a package of a workspace can pin one that its root has not.
+    // From the working directory up: a package of a workspace can pin one that its root has not.
     const localBin = findLocalInstall(cwd);
     if (localBin) {
       binPath = localBin;

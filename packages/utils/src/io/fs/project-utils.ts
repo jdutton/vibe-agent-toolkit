@@ -42,15 +42,24 @@ export function findConfigFile(startDir: string): string | null {
   }
 }
 
+/**
+ * A `packages` key that lists something, at the top level of a `pnpm-workspace.yaml`. pnpm keeps settings in that file too,
+ * and with those alone it declares no workspace. Read as text, since this entry loads no YAML parser; a file written as one
+ * flow mapping is not seen, and is then no workspace.
+ */
+const LISTS_PACKAGES = /^(["']?)packages\1[ \t]*:(?![ \t]*\[[ \t]*\])/m;
+
 /** Whether a folder declares a workspace: see {@link findNodeWorkspaceRoot}. */
 function declaresWorkspace(folder: string): boolean {
-  if (entryPresentIn(folder, PNPM_WORKSPACE_FILENAME, 'projectRootSearch')) return true;
-  if (!entryPresentIn(folder, PACKAGE_JSON_FILENAME, 'projectRootSearch')) return false;
+  const textOf = (name: string): string | null => (entryPresentIn(folder, name, 'projectRootSearch')
+    ? readTextContentSyncOutside('projectRootSearch', safePath.join(folder, name)).text
+    : null);
   try {
+    if (LISTS_PACKAGES.test(textOf(PNPM_WORKSPACE_FILENAME) ?? '')) return true;
     // Through the decoding seam: this is the ADOPTER's manifest, not ours,
     // and a UTF-8 BOM in front of `{` makes `JSON.parse` throw — which the
     // `catch` below would silently report as "not the workspace root".
-    const parsed: unknown = JSON.parse(readTextContentSyncOutside('projectRootSearch', safePath.join(folder, PACKAGE_JSON_FILENAME)).text);
+    const parsed: unknown = JSON.parse(textOf(PACKAGE_JSON_FILENAME) ?? 'null');
     return typeof parsed === 'object' && parsed !== null && 'workspaces' in parsed;
   } catch (error) {
     // Not JSON: not a manifest this walk can read, so skip it and keep
@@ -65,7 +74,7 @@ function declaresWorkspace(folder: string): boolean {
 
 /**
  * Find the nearest folder that declares a workspace, by walking up: its package.json has a "workspaces" key, or it holds
- * pnpm's `pnpm-workspace.yaml`, which pnpm reads in place of that key.
+ * a `pnpm-workspace.yaml` that lists `packages`, which pnpm reads in place of that key.
  *
  * Used for Node-monorepo binary discovery and Node-specific tooling only.
  * NOT a substitute for findProjectRoot — VAT projects are not required to be

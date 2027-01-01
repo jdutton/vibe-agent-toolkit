@@ -13,7 +13,7 @@ help block.
 |---|---|---|---|
 | **`projectRoot`** | nearest `vibe-agent-toolkit.config.yaml` → else nearest `.git/` | The VAT authoring boundary for a run. Used for URI-reference resolution (leading-`/` links), asset references, `isWithinProject` gates, validation scope, gitignore-safety scope. | No config and no `.git/` ancestor exist anywhere up the tree. |
 | **`gitRoot`** | nearest `.git/` | Version-control operations only — gitignore filtering, git metadata. Never used as a stand-in for `projectRoot`. | Not in a git repository. |
-| **`nodeWorkspaceRoot`** | nearest folder with a `package.json` that has a `"workspaces"` key, or with a `pnpm-workspace.yaml` | Node-specific tooling: monorepo binary discovery, locating the dev-mode CLI build, plugin dist build paths. Absent for Python skills, single-skill repos, plain doc projects. | No folder above declares a workspace. |
+| **`nodeWorkspaceRoot`** | nearest folder with a `package.json` that has a `"workspaces"` key, or with a `pnpm-workspace.yaml` that lists `packages` | Node-specific tooling: monorepo binary discovery, locating the dev-mode CLI build, plugin dist build paths. Absent for Python skills, single-skill repos, plain doc projects. | No folder above declares a workspace. |
 
 **Key principle: each discovery function returns `string | null`.** No internal
 fallbacks. The fallback policy is enforced at the CLI boundary, per command —

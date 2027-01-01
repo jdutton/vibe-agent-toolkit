@@ -167,6 +167,20 @@ describe('findNodeWorkspaceRoot', () => {
     expect(findNodeWorkspaceRoot(pkgDir)).toBe(root);
   });
 
+  it.each([
+    ['settings alone', 'onlyBuiltDependencies:\n  - esbuild\n', false],
+    ['an empty list', 'packages: []\n', false],
+    ['a key of that name further in', 'catalogs:\n  packages: 1\n', false],
+    ['a list after settings', 'nodeLinker: hoisted\r\n"packages":\r\n  - packages/*\r\n', true],
+  ])('takes a pnpm-workspace.yaml with %s for a workspace only where it lists packages', (what, text, isOne) => {
+    const root = safePath.join(tempDir, what);
+    const pkgDir = safePath.join(root, 'pkg');
+    mkdirSyncReal(pkgDir, { recursive: true });
+    fs.writeFileSync(safePath.join(root, 'pnpm-workspace.yaml'), text);
+
+    expect(findNodeWorkspaceRoot(pkgDir) === root).toBe(isOne);
+  });
+
   it('skips invalid JSON package.json and keeps walking', () => {
     const root = safePath.join(tempDir, 'mono');
     const middle = safePath.join(root, 'middle');
